@@ -13,7 +13,8 @@ const SKILLS = {
   hard: { spread: 0.028, react: [0.3, 0.6], turn: 5.5, pause: [0.25, 0.6], view: 60 },
 } as const;
 const requested = (process.env.BOT_SKILL ?? 'normal').trim().toLowerCase();
-export const SKILL_NAME = requested in SKILLS ? (requested as keyof typeof SKILLS) : 'normal';
+// hasOwn, not `in`: `in` also accepts inherited names such as "constructor"
+export const SKILL_NAME = Object.hasOwn(SKILLS, requested) ? (requested as keyof typeof SKILLS) : 'normal';
 const SKILL = SKILLS[SKILL_NAME];
 
 const BOT_SPEED = 4.6;

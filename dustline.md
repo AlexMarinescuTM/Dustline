@@ -87,7 +87,11 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 - **The client owns its own movement.** It runs the shared physics locally and sends `input` (position, yaw, pitch) 30 times a second.
 - **The server owns everything else**: HP, hit detection, kills, respawns, the match clock and the bots. It runs a fixed 30 Hz tick and broadcasts a `state` snapshot every tick.
 - **Shots:** the client sends `shoot` (origin, direction) and draws a predicted impact right away. The server raycasts the shot against the level boxes and the player hitboxes, then broadcasts `shot`, `hit` and `kill`.
-- **Server-side checks:** fire rate (at least 70 % of the fire interval between shots), shot origin within 1.5 m of the eye (otherwise the eye position is used), position clamped to the arena, a `seq` check so messages from before a respawn are ignored, and player names stripped of unusual characters and cut to 16 characters.
+- **Server-side checks:**
+  - **Message shape.** Anything that isn't a JSON object is ignored. `pos`, `origin` and `dir` must each be exactly 3 finite numbers (`isVec3` in `shared/math.ts`), and `dir` can't be zero. Message handling is wrapped in try/catch, and every socket has an `error` listener, so one bad client can't crash the server.
+  - **Fire rate.** A token bucket per player refills at the rifle's real rate (one shot per 0.1 s) on the wall clock and holds up to 3 spare shots to absorb network jitter. A full magazine of legitimate full-auto always gets through, while anything faster than 600 rpm on average is capped.
+  - **Other checks.** The shot origin must be within 1.5 m of the eye (otherwise the eye position is used), positions are clamped to the arena, a `seq` check ignores messages from before a respawn, and player names are stripped of unusual characters and cut to 16 characters.
+- **HTTP server hardening.** Bad `%` encoding gets a 400. Requests must resolve inside `dist/` (checked with `path.relative`, not a string prefix). A file that disappears mid-request (for example during a rebuild) fails only that request. A port that's already in use prints a clear message and exits.
 - **Not cheat-proof.** This is deliberate: the game is meant for friends.
 - Connections that stop answering are dropped by a ping/pong check every 10 s.
 - In development, Vite forwards `/ws` to `ws://localhost:3001`. That is how LAN play works without extra setup.
@@ -102,8 +106,8 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 ### Match flow (`server/game.ts`)
 
 - The first human to join resets the match. Bots are added so that humans + bots = 4 (unless `BOTS=off`). When a human joins a full lobby, a bot is removed to make room.
-- Respawn after 3 s. The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires.
-- The match ends at 20 kills or when time runs out. Then comes a 10 s intermission and a full reset.
+- Respawn after 3 s. The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires. A protected player still stops bullets, but takes no damage and shows no blood.
+- The match ends at 20 kills or when time runs out. If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
 ### Bots (`server/bot.ts`, `server/nav.ts`)
 
@@ -189,8 +193,41 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-06 · `chore/node-engines-and-dustline-md`
+### 2026-12-06 · `fix/code-review-baseline`
 **Status:** committed, pushed, PR open into `dev`.
+
+Fixes all 14 findings from the first full `/code-review` of `src/`, `shared/` and `server/`, to give the game a solid baseline.
+
+*The server could be crashed by any client (all 3 reproduced before the fix):*
+1. **Malformed WebSocket messages** (`null`, `pos: 1`, `origin: {}`, wrong-length arrays) threw inside the message handler and killed the process. Fix: object check, `isVec3` validation, try/catch (`server/index.ts`, `server/game.ts`, `shared/math.ts`).
+2. **No `error` listener on sockets**, so one invalid frame (bad UTF-8, protocol violation) crashed the server. Fix: per-socket listener that drops just that connection, plus `server`/`wss` error handlers (`server/index.ts`).
+3. **Bad `%` encoding in a URL** (`GET /%`) crashed the server. Fix: try/catch, answer 400 (`server/index.ts`).
+4. **Static files:** a file vanishing mid-request (stat race, stream with no error listener) could crash the server, and the `startsWith(DIST)` check allowed sibling folders such as `dist-old/`. Fix: safe `isFile`, stream error handling, `path.relative` containment check (`server/index.ts`).
+
+*Gameplay:*
+
+5. **The server dropped legitimate full-auto shots.** The fire-rate check used the 33 ms tick clock, so a normal 100 ms gap could look like 67 ms and fail the 70 ms limit. Fix: wall-clock token bucket (`server/game.ts`).
+6. **Every player heard a death sound at match restart**, because the reset marked everyone dead. Fix: the reset respawns everyone immediately (`server/game.ts`).
+7. **A timer-end tie named the first-joined player the winner.** Fix: equal kills and deaths is a draw (`server/game.ts`).
+8. **Shooting a spawn-protected player drew blood** even though no damage was done. Fix: the server sends `hitPlayer: false` for protected targets, and the client's local prediction skips blood for them (`server/game.ts`, `src/game/Engine.ts`).
+9. **The client sent its position about 20–25 times a second instead of 30** on 60 Hz screens (the timer reset caused frame-jitter misses). Fix: fixed-step schedule (`src/game/Engine.ts`).
+
+*Polish:*
+
+10. Your tracers started at last frame's muzzle position. Fix: update the camera before the gun each frame (`src/game/Engine.ts`).
+11. The scoreboard stuck open after switching windows while holding Tab. Fix: close it on blur (`src/game/Engine.ts`).
+12. The first-person magazine was drawn 3 cm too high. Fix: keep its shifted resting height (`src/game/Weapon.ts`).
+13. A connection drop just before the game view mounted left a frozen screen. Fix: `Network.onClose` runs right away if the socket already closed (`src/game/Network.ts`).
+14. `BOT_SKILL=constructor` (or any other inherited object property name) broke the bots. Fix: `Object.hasOwn` (`server/bot.ts`).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes.
+- Logic checks on the server game code, 17/17 passing: draw/winner rules; restart respawns with no kill messages; a 30-round magazine with realistic timing jitter fully registers; burst and sustained rate caps; spawn protection blocks damage and blood; malformed fields are ignored without throwing.
+- End-to-end against a running server, all passing: `null`, invalid UTF-8 and malformed-field messages keep the server up; `GET /%` gets a 400; `/..%2fdist-<sibling>/…` gets a 403; normal pages get a 200; a port already in use prints a clear message; `BOT_SKILL=constructor` falls back to `normal` with 3 working bots.
+- The client-side fixes (#8 local blood, #9–#13) were type-checked and built, but **not yet play-tested in a browser**.
+
+### 2026-12-06 · `chore/node-engines-and-dustline-md`
+**Status:** merged into `dev` (PR #1, merge commit `c6636f6`).
 
 - **`package.json`:** added `"engines": { "node": ">=22.12" }`. Vite 8 needs Node `^20.19 || >=22.12`, and the project targets the Node 22 line. npm now warns when someone installs on an older Node.
 - **`package-lock.json`:** updated to record the new `engines` field.

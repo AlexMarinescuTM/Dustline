@@ -23,6 +23,7 @@ export class Weapon {
   private root = new THREE.Group();
   private model = new THREE.Group();
   private mag: THREE.Mesh;
+  private magBaseY = 0; // resting height, after the sight-line shift below
   private muzzle = new THREE.Object3D();
   private flash: THREE.Mesh;
   private kick = 0;
@@ -118,6 +119,7 @@ export class Weapon {
     this.model.children.forEach((c, i) => {
       if (i < firstSight || i >= lastSight) c.position.y -= SIGHT_H - 0.02;
     });
+    this.magBaseY = this.mag.position.y;
 
     const ft = flashTexture();
     this.flash = new THREE.Mesh(
@@ -181,7 +183,7 @@ export class Weapon {
       const p = f.reload;
       magDrop = p < 0.2 ? p / 0.2 : p < 0.55 ? 1 : p < 0.75 ? 1 - (p - 0.55) / 0.2 : 0;
     }
-    this.mag.position.y = -0.19 - magDrop * 0.3;
+    this.mag.position.y = this.magBaseY - magDrop * 0.3;
     this.mag.visible = magDrop < 0.95;
 
     const pos = new THREE.Vector3().lerpVectors(HIP, ADS, f.ads);

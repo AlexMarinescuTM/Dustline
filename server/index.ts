@@ -24,53 +24,100 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
+/** True only for an existing regular file. Never throws (the file may vanish at any time). */
+function isFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
 const server = http.createServer((req, res) => {
-  const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
-  let file = path.normalize(path.join(DIST, urlPath));
-  if (!file.startsWith(DIST)) {
+  let urlPath: string;
+  try {
+    urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
+  } catch {
+    res.writeHead(400).end(); // malformed %-encoding, e.g. "/%"
+    return;
+  }
+  let file = path.join(DIST, urlPath);
+  // Must stay inside dist/ – a plain prefix check would also allow e.g. "dist-old/"
+  const rel = path.relative(DIST, file);
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     res.writeHead(403).end();
     return;
   }
-  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, 'index.html');
-  if (!fs.existsSync(file)) {
+  if (!isFile(file)) file = path.join(DIST, 'index.html');
+  if (!isFile(file)) {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('DUSTLINE game server is running.\n\nFor development open http://localhost:5173 (npm run dev).\nTo serve the game from this port, run "npm run build" first.');
     return;
   }
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream' });
-  fs.createReadStream(file).pipe(res);
+  const stream = fs.createReadStream(file);
+  stream.on('open', () => {
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream' });
+    stream.pipe(res);
+  });
+  stream.on('error', () => {
+    // The file vanished or is locked (e.g. dist/ is being rebuilt) – fail this request only
+    if (res.headersSent) res.destroy();
+    else res.writeHead(503).end();
+  });
 });
 
 const game = new Game(BOTS);
 const wss = new WebSocketServer({ server, path: '/ws' });
 const alive = new WeakMap<WebSocket, boolean>();
 
+// Server-level errors (e.g. the port is taken) are fatal, but should say why.
+// ws re-emits the HTTP server's errors on wss, so both need a listener.
+function fatal(err: NodeJS.ErrnoException) {
+  if (err.code === 'EADDRINUSE') console.error(`\n  Port ${PORT} is already in use. Stop the other server or set PORT.\n`);
+  else console.error('[server] fatal error:', err);
+  process.exit(1);
+}
+server.on('error', fatal);
+wss.on('error', fatal);
+
 wss.on('connection', (ws) => {
   let player: Player | null = null;
   alive.set(ws, true);
   ws.on('pong', () => alive.set(ws, true));
+  // Without this listener a single malformed frame would crash the whole server
+  ws.on('error', (err) => {
+    console.warn(`[ws] dropping connection: ${err.message}`);
+    ws.terminate();
+  });
 
   ws.on('message', (data) => {
-    let msg: ClientMsg;
+    let raw: unknown;
     try {
-      msg = JSON.parse(String(data));
+      raw = JSON.parse(String(data));
     } catch {
       return;
     }
-    if (!player) {
-      if (msg.t !== 'join') return;
-      player = game.addHuman(ws, String(msg.name ?? ''));
+    if (typeof raw !== 'object' || raw === null) return; // e.g. "null" or "42"
+    const msg = raw as ClientMsg;
+    try {
       if (!player) {
-        const full: ServerMsg = { t: 'full' };
-        ws.send(JSON.stringify(full));
-        ws.close();
+        if (msg.t !== 'join') return;
+        player = game.addHuman(ws, String(msg.name ?? ''));
+        if (!player) {
+          const full: ServerMsg = { t: 'full' };
+          ws.send(JSON.stringify(full));
+          ws.close();
+          return;
+        }
+        const welcome: ServerMsg = { t: 'welcome', id: player.id, killLimit: KILL_LIMIT };
+        ws.send(JSON.stringify(welcome));
         return;
       }
-      const welcome: ServerMsg = { t: 'welcome', id: player.id, killLimit: KILL_LIMIT };
-      ws.send(JSON.stringify(welcome));
-      return;
+      game.handleMessage(player, msg);
+    } catch (err) {
+      // Last line of defence: one bad message must never take every player down
+      console.error('[ws] error while handling a message:', err);
     }
-    game.handleMessage(player, msg);
   });
 
   ws.on('close', () => {

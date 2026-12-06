@@ -230,6 +230,11 @@ export class Engine {
     this.keys.clear();
     this.fireHeld = false;
     this.adsHeld = false;
+    // The Tab keyup goes to the other window, so close the scoreboard here
+    if (this.showScores) {
+      this.showScores = false;
+      this.emitHud();
+    }
   };
 
   private onContextMenu = (e: Event) => e.preventDefault();
@@ -260,8 +265,10 @@ export class Engine {
     this.now = now;
 
     this.updateMovement(dt);
-    this.updateGun(dt);
+    // Camera before gun: shots read the camera to place the muzzle, so it must already
+    // be at this frame's position (otherwise tracers start where the gun was last frame)
     this.updateCamera(dt);
+    this.updateGun(dt);
     for (const s of this.soldiers.values()) s.update(dt);
     this.effects.update(dt);
     this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - dt * 150);
@@ -277,8 +284,11 @@ export class Engine {
     });
     this.lookDX = this.lookDY = 0;
 
-    if (this.alive && this.phase === 'playing' && now - this.lastInput >= 1 / INPUT_RATE) {
-      this.lastInput = now;
+    const inputInterval = 1 / INPUT_RATE;
+    if (this.alive && this.phase === 'playing' && now - this.lastInput >= inputInterval) {
+      // Step the schedule instead of resetting it to `now`: with normal frame jitter a reset
+      // made 60 Hz screens send only ~20-25 times a second. Re-sync if we fell far behind.
+      this.lastInput = now - this.lastInput > 2 * inputInterval ? now : this.lastInput + inputInterval;
       this.net.send({
         t: 'input',
         pos: [b.pos[0], b.pos[1], b.pos[2]],
@@ -412,19 +422,22 @@ export class Engine {
     const world = raycastWorld(origin, dir, RIFLE.range, MAP_BOXES);
     let t = world ? world.t : RIFLE.range;
     let hitSoldier = false;
-    for (const s of this.soldiers.values()) {
+    let hitShielded = false;
+    for (const [id, s] of this.soldiers) {
       if (!s.alive) continue;
       const h = rayPlayer(origin, dir, s.position, t);
       if (h) {
         t = h.t;
         hitSoldier = true;
+        hitShielded = !!this.players.get(id)?.shielded; // protected: no damage, so no blood
       }
     }
     const end: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
     const muzzle = this.muzzleWorld();
     this.effects.tracer(muzzle, new THREE.Vector3(...end));
-    if (hitSoldier) this.effects.blood(end);
-    else if (world) this.effects.impact(end, world.normal);
+    if (hitSoldier) {
+      if (!hitShielded) this.effects.blood(end);
+    } else if (world) this.effects.impact(end, world.normal);
     this.muzzleLight.position.copy(muzzle);
     this.muzzleLight.intensity = 6;
     this.weapon.fire();
