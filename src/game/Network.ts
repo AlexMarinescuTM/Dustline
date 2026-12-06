@@ -9,7 +9,8 @@ export interface Welcome {
 export class Network {
   private handler: ((m: ServerMsg) => void) | null = null;
   private queue: ServerMsg[] = [];
-  onClose: (() => void) | null = null;
+  private closeHandler: (() => void) | null = null;
+  private closed = false;
   private closedByUs = false;
 
   private constructor(private ws: WebSocket) {
@@ -24,8 +25,22 @@ export class Network {
       else if (this.queue.length < 2000) this.queue.push(msg);
     });
     ws.addEventListener('close', () => {
-      if (!this.closedByUs) this.onClose?.();
+      this.closed = true;
+      if (!this.closedByUs) this.closeHandler?.();
     });
+  }
+
+  /**
+   * Called when the server drops the connection. If it already dropped before a handler was
+   * attached (e.g. between joining and the game view mounting), the handler runs right away,
+   * so the player is never left on a dead game screen.
+   */
+  get onClose() {
+    return this.closeHandler;
+  }
+  set onClose(h: (() => void) | null) {
+    this.closeHandler = h;
+    if (h && this.closed && !this.closedByUs) h();
   }
 
   /** Connects and joins. `server` is an optional "host:port"; default is the page's own host. */

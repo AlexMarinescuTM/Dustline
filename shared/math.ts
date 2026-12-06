@@ -1,5 +1,10 @@
 export type Vec3 = [number, number, number];
 
+/** True for exactly three finite numbers. Use it on anything that arrives over the network. */
+export function isVec3(v: unknown): v is Vec3 {
+  return Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+}
+
 export const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 

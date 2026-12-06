@@ -14,7 +14,7 @@ import {
   SPAWN_PROTECTION,
 } from '../shared/constants';
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
-import { clamp, dist2D, dist3, normalize, type Vec3 } from '../shared/math';
+import { clamp, dist2D, dist3, isVec3, normalize, type Vec3 } from '../shared/math';
 import { raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
 import type { ClientMsg, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
 import { Bot } from './bot';
@@ -22,6 +22,12 @@ import { Bot } from './bot';
 const BOT_NAMES = ['Pvt. Kowalski', 'Sgt. Reyes', 'Cpl. Novak', 'Lt. Okafor', 'Pvt. Ivanov', 'Sgt. Haddad', 'Cpl. Lindqvist'];
 
 let nextId = 1;
+
+// Fire-rate limit: a token bucket refilled at the rifle's real rate (one shot per fireInterval),
+// measured on the wall clock when each message arrives. A few spare tokens absorb network
+// jitter and the client's frame-timing catch-up, so legitimate full-auto is never dropped.
+const SHOT_BURST = 3;
+const wallClock = () => performance.now() / 1000;
 
 export class Player {
   readonly id = String(nextId++);
@@ -34,7 +40,8 @@ export class Player {
   deaths = 0;
   respawnAt = 0;
   shieldUntil = 0;
-  lastShotAt = -99;
+  shotTokens = SHOT_BURST;
+  shotTokensAt = 0;
   spawnSeq = 0;
 
   constructor(
@@ -120,8 +127,8 @@ export class Game {
 
   private handleInput(p: Player, msg: Extract<ClientMsg, { t: 'input' }>) {
     if (this.phase !== 'playing' || !p.alive || msg.seq !== p.spawnSeq) return;
-    const [x, y, z] = msg.pos ?? [];
-    if (![x, y, z, msg.yaw, msg.pitch].every(Number.isFinite)) return;
+    if (!isVec3(msg.pos) || !Number.isFinite(msg.yaw) || !Number.isFinite(msg.pitch)) return;
+    const [x, y, z] = msg.pos;
     p.body.pos[0] = clamp(x, -ARENA, ARENA);
     p.body.pos[1] = clamp(y, 0, 20);
     p.body.pos[2] = clamp(z, -ARENA, ARENA);
@@ -131,9 +138,13 @@ export class Game {
 
   private handleShoot(p: Player, msg: Extract<ClientMsg, { t: 'shoot' }>) {
     if (this.phase !== 'playing' || !p.alive || msg.seq !== p.spawnSeq) return;
-    if (this.time - p.lastShotAt < RIFLE.fireInterval * 0.7) return; // fire-rate limit
     const o = msg.origin, d = msg.dir;
-    if (!o || !d || ![...o, ...d].every(Number.isFinite)) return;
+    if (!isVec3(o) || !isVec3(d) || Math.hypot(d[0], d[1], d[2]) < 1e-6) return;
+    const now = wallClock();
+    p.shotTokens = Math.min(SHOT_BURST, p.shotTokens + (now - p.shotTokensAt) / RIFLE.fireInterval);
+    p.shotTokensAt = now;
+    if (p.shotTokens < 1) return; // firing faster than the rifle can
+    p.shotTokens -= 1;
     const eye: Vec3 = [p.pos[0], p.pos[1] + EYE_HEIGHT, p.pos[2]];
     const origin: Vec3 = dist3(o, eye) < 1.5 ? o : eye;
     this.fire(p, origin, normalize(d));
@@ -141,7 +152,6 @@ export class Game {
 
   // ---- Combat ---------------------------------------------------------------
   fire(shooter: Player, origin: Vec3, dir: Vec3) {
-    shooter.lastShotAt = this.time;
     shooter.shieldUntil = 0; // shooting ends spawn protection
     const world = raycastWorld(origin, dir, RIFLE.range, MAP_BOXES);
     let maxT = world ? world.t : RIFLE.range;
@@ -157,15 +167,17 @@ export class Game {
       }
     }
     const end: Vec3 = [origin[0] + dir[0] * maxT, origin[1] + dir[1] * maxT, origin[2] + dir[2] * maxT];
+    // A spawn-protected player still stops the bullet, but takes no damage and shows no blood
+    const wounded = victim !== null && this.time >= victim.shieldUntil;
     this.broadcast({
       t: 'shot',
       from: shooter.id,
       origin,
       end,
       normal: victim ? null : (world?.normal ?? null),
-      hitPlayer: !!victim,
+      hitPlayer: wounded,
     });
-    if (victim) this.damage(victim, shooter, RIFLE.damage * (head ? RIFLE.headshotMultiplier : 1), head);
+    if (victim && wounded) this.damage(victim, shooter, RIFLE.damage * (head ? RIFLE.headshotMultiplier : 1), head);
   }
 
   private damage(victim: Player, attacker: Player, amount: number, head: boolean) {
@@ -217,22 +229,26 @@ export class Game {
     this.phase = 'ended';
     this.restartAt = this.time + INTERMISSION;
     const standings = this.standings();
-    const winner = standings.length && standings[0].kills > 0 ? standings[0].id : null;
-    this.broadcast({ t: 'matchEnd', winner, standings, restartIn: INTERMISSION });
-    console.log(`[game] match over – winner: ${standings[0]?.name ?? 'nobody'}`);
+    const [first, second] = standings;
+    // Same kills and deaths as the runner-up (the scoreboard's own tiebreak) is a draw
+    const tied = !!second && second.kills === first.kills && second.deaths === first.deaths;
+    const winner = first && first.kills > 0 && !tied ? first : null;
+    this.broadcast({ t: 'matchEnd', winner: winner?.id ?? null, standings, restartIn: INTERMISSION });
+    console.log(`[game] match over – ${winner ? `winner: ${winner.name}` : 'draw'}`);
   }
 
   private resetMatch(announce = true) {
     this.phase = 'playing';
     this.matchEndsAt = this.time + MATCH_TIME;
-    let i = 0;
     for (const p of this.players.values()) {
       p.kills = 0;
       p.deaths = 0;
-      p.alive = false;
-      p.respawnAt = this.time + 0.1 * i++;
     }
     if (announce) this.broadcast({ t: 'matchStart' });
+    // Move everyone to a fresh spawn right away. (Marking them dead instead made every
+    // client play a death that never happened.) One at a time, so each spawn pick already
+    // sees where the players before it landed.
+    for (const p of this.players.values()) this.respawn(p);
   }
 
   // ---- Simulation -------------------------------------------------------------
