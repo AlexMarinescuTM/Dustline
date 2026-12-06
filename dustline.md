@@ -1,0 +1,205 @@
+# DUSTLINE: Project Record
+
+This file is the project's running record. It covers how we work, what the project is, how it is built, and what changed when. Update it with every change. Add a new entry at the top of the [Change log](#change-log) each time.
+
+For how to install, run and play the game, see [README.md](README.md).
+
+---
+
+## 1. Workflow rules
+
+1. `dev` is the main development branch.
+2. Every code change goes on a **new branch based on `dev`**.
+3. When the work is done, the files are **staged only** for review. Nothing is committed.
+4. Committing, pushing and opening the PR happen only when the owner says so.
+5. Pull requests **always target `dev`**.
+6. The `/code-review` skill runs only when the owner asks for it.
+7. Every change is recorded in this file (`dustline.md`) so it can be traced.
+
+Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `fix/respawn-timer` or `chore/node-engines`.
+
+---
+
+## 2. Project summary
+
+| | |
+|---|---|
+| **Name** | DUSTLINE: Free For All (`dustline-ffa` in `package.json`) |
+| **What it is** | A browser military FPS. Free-for-all, up to 4 players. Bots fill the empty slots. |
+| **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends |
+| **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
+| **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
+| **Assets** | None. Textures are drawn on canvases and sounds are made with the Web Audio API. |
+
+---
+
+## 3. Tech stack
+
+| Area | Technology | Version (as installed) |
+|---|---|---|
+| Runtime | Node.js | 22.23.x (requires `>=22.12`, see `engines` in `package.json`) |
+| Package manager | npm | 12.1.0 |
+| Language | TypeScript (strict) | ~5.9.3 |
+| UI | React + React DOM | ^19.2.0 |
+| 3D | Three.js | ^0.187.0 |
+| Bundler / dev server | Vite + `@vitejs/plugin-react` | ^8.0.0 / ^6.0.0 |
+| Server transport | `ws` (WebSocket) | ^8.18.0 |
+| Server runner | `tsx` (runs TypeScript directly, no build step) | ^4.20.0 |
+| Dev orchestration | `concurrently` | ^9.2.0 |
+
+### npm scripts
+
+| Script | What it does |
+|---|---|
+| `npm run dev` | Starts the game server (`tsx watch`, port 3001) and the Vite dev server (port 5173) together |
+| `npm run dev:server` | Game server only, with file watching |
+| `npm run dev:client` | Vite only |
+| `npm run build` | Type-checks, then builds the client into `dist/` |
+| `npm start` | Production: one server on port 3001 serves `dist/` and the WebSocket |
+| `npm run typecheck` | `tsc --noEmit` |
+
+### Server environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `3001` | Game server port |
+| `BOTS` | `on` | `off` / `0` / `false` / `no` turns bots off |
+| `BOT_SKILL` | `normal` | `easy`, `normal` or `hard` |
+
+---
+
+## 4. Architecture
+
+```
+┌──────────── Browser (src/) ────────────┐        ┌──────── Node server (server/) ────────┐
+│ React UI: menu, HUD, scoreboard        │        │ HTTP: serves dist/ (production)       │
+│ Engine: Three.js render, input,        │  /ws   │ WebSocket /ws                         │
+│   local movement and physics,          │◄──────►│ Game: health, hit detection, kills,   │
+│   shot prediction, effects, audio      │  JSON  │   respawns, match timer, bots (A*)    │
+└────────────────────────────────────────┘        └───────────────────────────────────────┘
+                      ▲                                            ▲
+                      └───────────── shared/ (both sides) ─────────┘
+                       constants · map · physics · math · protocol
+```
+
+### Networking model
+
+- **The client owns its own movement.** It runs the shared physics locally and sends `input` (position, yaw, pitch) 30 times a second.
+- **The server owns everything else**: HP, hit detection, kills, respawns, the match clock and the bots. It runs a fixed 30 Hz tick and broadcasts a `state` snapshot every tick.
+- **Shots:** the client sends `shoot` (origin, direction) and draws a predicted impact right away. The server raycasts the shot against the level boxes and the player hitboxes, then broadcasts `shot`, `hit` and `kill`.
+- **Server-side checks:** fire rate (at least 70 % of the fire interval between shots), shot origin within 1.5 m of the eye (otherwise the eye position is used), position clamped to the arena, a `seq` check so messages from before a respawn are ignored, and player names stripped of unusual characters and cut to 16 characters.
+- **Not cheat-proof.** This is deliberate: the game is meant for friends.
+- Connections that stop answering are dropped by a ping/pong check every 10 s.
+- In development, Vite forwards `/ws` to `ws://localhost:3001`. That is how LAN play works without extra setup.
+
+### Protocol (`shared/protocol.ts`)
+
+| Direction | Messages |
+|---|---|
+| Client → Server | `join {name}` · `input {pos, yaw, pitch, seq}` · `shoot {origin, dir, seq}` |
+| Server → Client | `welcome {id, killLimit}` · `full` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+
+### Match flow (`server/game.ts`)
+
+- The first human to join resets the match. Bots are added so that humans + bots = 4 (unless `BOTS=off`). When a human joins a full lobby, a bot is removed to make room.
+- Respawn after 3 s. The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires.
+- The match ends at 20 kills or when time runs out. Then comes a 10 s intermission and a full reset.
+
+### Bots (`server/bot.ts`, `server/nav.ts`)
+
+- Bots run on the server. They roam, react to being shot by heading toward the shooter, and fight anything in view, checking line of sight against the map boxes.
+- Navigation uses a 1 m grid over the arena with A* path finding. The grid is built at startup from map boxes lower than 1 m, so map edits need no extra work.
+- Skill settings:
+
+| Skill | Spread | Reaction (s) | Turn (rad/s) | View (m) |
+|---|---|---|---|---|
+| easy | 0.06 | 0.7–1.2 | 3.5 | 40 |
+| normal | 0.042 | 0.45–0.9 | 4.2 | 50 |
+| hard | 0.028 | 0.3–0.6 | 5.5 | 60 |
+
+---
+
+## 5. Gameplay numbers (`shared/constants.ts`)
+
+| Group | Values |
+|---|---|
+| Lobby | 4 players max, 30 Hz tick and input rate |
+| Body | radius 0.4 m, height 1.8 m, eyes at 1.62 m, steps up to 0.45 m |
+| Movement | walk 5.5 · sprint 8.5 · aiming 3.2 m/s · jump 7.2 m/s · gravity 20 m/s² |
+| Hitboxes | body box half-width 0.36 m, height 1.45 m · head sphere at 1.6 m, radius 0.24 m |
+| Match | 100 HP · respawn 3 s · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
+| M4 Carbine | 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · 2.1 s reload · 200 m range |
+| Spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 |
+| Colors | Red, Blue, Green, Yellow (one per player slot) |
+
+**Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 8 spawn points around the edge, each facing the centre.
+
+---
+
+## 6. File map
+
+```
+index.html            Vite entry HTML
+vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001
+tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server
+public/favicon.svg
+shared/
+  constants.ts        every gameplay number
+  map.ts              level boxes, quadrant rotation, spawn points
+  physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player; line of sight
+  math.ts             Vec3, angles, yaw/pitch → direction, spread cone
+  protocol.ts         ClientMsg and ServerMsg types
+server/
+  index.ts            HTTP static server for dist/, WebSocket /ws, 30 Hz loop, heartbeat
+  game.ts             Player and Game classes: join/leave, bot top-up, combat, respawn, match flow
+  bot.ts              bot AI and skill presets
+  nav.ts              nav grid and A* (MinHeap)
+src/
+  main.tsx            React root (StrictMode left out on purpose: it would create two engines)
+  App.tsx             menu ↔ game screens; settings kept in localStorage ("dustline-settings")
+  components/         MainMenu, GameView, Hud, Scoreboard, util
+  game/
+    Engine.ts         renderer, input, pointer lock, movement, shooting, recoil, network handling, HUD output
+    Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
+    World.ts          level meshes, lights, sky
+    Soldier.ts        models for the other players
+    Weapon.ts         first-person rifle (hip, aiming and sprint poses)
+    Effects.ts        tracers, particles, impacts, blood
+    Audio.ts          synthesized sound effects
+    textures.ts       canvas-drawn textures
+    hud.ts            HudState types
+  styles.css
+```
+
+---
+
+## 7. Known issues and open items
+
+| # | Item | Status |
+|---|---|---|
+| 1 | The README's "In VS Code" section mentions F5 launch configs (*Play in Edge/Chrome*, *Debug game server*) and a Ctrl+Shift+B task, but the repo has no `.vscode/` folder. | Open |
+| 2 | `dev` existed only locally. It was pushed to `origin` on 2026-12-06 so PRs can target it. | Resolved |
+| 3 | Node 22 stops getting updates at the end of April 2027. Plan a move to Node 24 LTS, and bump `@types/node` to `^24` at the same time. | Planned |
+| 4 | Deliberately held back: `typescript` 7 (a full rewrite of the compiler in Go), `@types/node` 26 (must match the Node version), `concurrently` 10 (optional). | Deferred |
+| 5 | The installed Node is 22.23.2. Security releases 22.23.4 and 22.23.5 are available. This is an update on the local machine, not a code change. | Open |
+
+---
+
+## Change log
+
+Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-06 · `chore/node-engines-and-dustline-md`
+**Status:** committed, pushed, PR open into `dev`.
+
+- **`package.json`:** added `"engines": { "node": ">=22.12" }`. Vite 8 needs Node `^20.19 || >=22.12`, and the project targets the Node 22 line. npm now warns when someone installs on an older Node.
+- **`package-lock.json`:** updated to record the new `engines` field.
+- **`README.md`:** the Node requirement now says 22.12 or newer instead of 18, to match `engines`.
+- **`dustline.md`:** created. This file holds the workflow rules, the project summary and the change log.
+- **Repository:** pushed `dev` to `origin` (same commit as `main`, `9e07a1b`) so this PR can target it.
+- **Dependency check (no change):** `npm audit` found 0 vulnerabilities. Every dependency is at the newest version its range allows.
+
+### 2026-12-06 · `main` @ `9e07a1b`
+**Status:** committed.
+
+- First commit: the full game (client, server, shared code, README).
