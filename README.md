@@ -6,7 +6,7 @@ Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSo
 
 ## Run it
 
-You need Node.js 18 or newer.
+You need Node.js 22.12 or newer.
 
 ```bash
 npm install
