@@ -1,0 +1,46 @@
+import type { Vec3 } from './math';
+
+/** Network messages (JSON over a WebSocket). `t` is the message type. */
+
+export interface PlayerSnapshot {
+  id: string;
+  name: string;
+  color: number;
+  pos: Vec3;
+  yaw: number;
+  pitch: number;
+  hp: number;
+  alive: boolean;
+  kills: number;
+  deaths: number;
+  bot: boolean;
+  /** true while the player is protected right after spawning */
+  shielded: boolean;
+}
+
+export interface Standing {
+  id: string;
+  name: string;
+  color: number;
+  kills: number;
+  deaths: number;
+  bot: boolean;
+}
+
+export type Phase = 'playing' | 'ended';
+
+export type ServerMsg =
+  | { t: 'welcome'; id: string; killLimit: number }
+  | { t: 'full' }
+  | { t: 'state'; players: PlayerSnapshot[]; timeLeft: number; phase: Phase }
+  | { t: 'spawn'; pos: Vec3; yaw: number; seq: number }
+  | { t: 'shot'; from: string; origin: Vec3; end: Vec3; normal: Vec3 | null; hitPlayer: boolean }
+  | { t: 'hit'; attacker: string; victim: string; damage: number; head: boolean; from: Vec3 }
+  | { t: 'kill'; killer: string; victim: string; head: boolean }
+  | { t: 'matchEnd'; winner: string | null; standings: Standing[]; restartIn: number }
+  | { t: 'matchStart' };
+
+export type ClientMsg =
+  | { t: 'join'; name: string }
+  | { t: 'input'; pos: Vec3; yaw: number; pitch: number; seq: number }
+  | { t: 'shoot'; origin: Vec3; dir: Vec3; seq: number };

@@ -1,0 +1,668 @@
+// The game client: rendering, input, local movement/shooting and server message handling.
+import * as THREE from 'three';
+import {
+  ADS_SPEED,
+  EYE_HEIGHT,
+  INPUT_RATE,
+  JUMP_SPEED,
+  MAX_HP,
+  RESPAWN_TIME,
+  RIFLE,
+  SPRINT_SPEED,
+  WALK_SPEED,
+} from '../../shared/constants';
+import { MAP_BOXES } from '../../shared/map';
+import { angleDiff, applySpread, clamp, dirFromYawPitch, lerp, yawTowards, type Vec3 } from '../../shared/math';
+import { raycastWorld, rayPlayer, stepBody, type Body } from '../../shared/physics';
+import type { Phase, PlayerSnapshot, ServerMsg, Standing } from '../../shared/protocol';
+import { GameAudio } from './Audio';
+import { Effects } from './Effects';
+import type { Network } from './Network';
+import { Soldier } from './Soldier';
+import { Weapon } from './Weapon';
+import { buildWorld } from './World';
+import type { DamageIndicator, HudState, KillFeedItem } from './hud';
+
+const BASE_FOV = 75;
+const ADS_FOV = 50;
+const MOUSE_BASE = 0.0022; // radians per pixel at sensitivity 1
+
+export interface EngineOptions {
+  sensitivity: number;
+  volume: number;
+}
+
+export class Engine {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.05, 1200);
+  private sky: THREE.Mesh;
+  private weapon: Weapon;
+  private effects: Effects;
+  private audio: GameAudio;
+  private muzzleLight = new THREE.PointLight(0xffb060, 0, 9, 2);
+  private soldiers = new Map<string, Soldier>();
+  private players = new Map<string, PlayerSnapshot>();
+
+  // Local player
+  private body: Body = { pos: [0, 0, 0], vel: [0, 0, 0], onGround: true };
+  private yaw = 0;
+  private pitch = 0;
+  private recoilPitch = 0;
+  private recoilYaw = 0;
+  private bloom = 0;
+  private alive = false;
+  private hp = MAX_HP;
+  private shielded = false;
+  private spawnSeq = 0;
+  private ammo: number = RIFLE.magSize;
+  private reserve: number = RIFLE.reserveAmmo;
+  private reloading = false;
+  private reloadStart = 0;
+  private nextFireAt = 0;
+  private lastShotAt = -1;
+  private triggerFresh = true;
+  private adsT = 0;
+  private sprinting = false;
+  private keys = new Set<string>();
+  private fireHeld = false;
+  private adsHeld = false;
+  private locked = false;
+  private showScores = false;
+  private lookDX = 0;
+  private lookDY = 0;
+  private stepDist = 0;
+  private bobPhase = 0;
+  private airTime = 0;
+
+  // Match state
+  private phase: Phase = 'playing';
+  private timeLeft = 0;
+  private killFeed: KillFeedItem[] = [];
+  private uid = 0;
+  private hitMarker: HudState['hitMarker'] = null;
+  private killPopup: HudState['killPopup'] = null;
+  private damageSources: { key: number; from: Vec3; time: number }[] = [];
+  private lastDamageAt = -99;
+  private deathAt = 0;
+  private killedBy: HudState['killedBy'] = null;
+  private killerId: string | null = null;
+  private matchEnd: { winner: string | null; standings: Standing[]; restartAt: number } | null = null;
+
+  private now = 0;
+  private lastFrame = 0;
+  private lastInput = 0;
+  private lastHud = 0;
+  private raf = 0;
+  private disposed = false;
+  private tmp = new THREE.Vector3();
+  private seg = new THREE.Line3();
+
+  constructor(
+    private container: HTMLElement,
+    private net: Network,
+    private myId: string,
+    private killLimit: number,
+    private opts: EngineOptions,
+    private onHud: (h: HudState) => void,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.autoClear = false;
+    this.renderer.domElement.className = 'game-canvas';
+    container.appendChild(this.renderer.domElement);
+
+    this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera);
+    this.sky = buildWorld(this.scene).sky;
+    this.scene.add(this.muzzleLight);
+    this.weapon = new Weapon(BASE_FOV, 1);
+    this.weapon.visible = false;
+    this.effects = new Effects(this.scene);
+    this.audio = new GameAudio(opts.volume);
+    this.resize();
+
+    document.addEventListener('keydown', this.onKeyDown);
+    document.addEventListener('keyup', this.onKeyUp);
+    document.addEventListener('mousemove', this.onMouseMove);
+    document.addEventListener('mousedown', this.onMouseDown);
+    document.addEventListener('mouseup', this.onMouseUp);
+    document.addEventListener('pointerlockchange', this.onLockChange);
+    document.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('blur', this.onBlur);
+
+    net.setHandler((m) => this.onMessage(m));
+    this.lastFrame = performance.now() / 1000;
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** Called from a click: grabs the mouse and unlocks audio. */
+  lock() {
+    this.audio.resume();
+    if (this.locked) return;
+    try {
+      const r: Promise<void> | undefined = this.renderer.domElement.requestPointerLock();
+      r?.catch(() => {});
+    } catch {
+      /* browser refused (e.g. clicked too soon after Esc) */
+    }
+  }
+
+  dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    document.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('keyup', this.onKeyUp);
+    document.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener('mousedown', this.onMouseDown);
+    document.removeEventListener('mouseup', this.onMouseUp);
+    document.removeEventListener('pointerlockchange', this.onLockChange);
+    document.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('blur', this.onBlur);
+    this.net.setHandler(null);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.audio.close();
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
+  }
+
+  // ---- Input ------------------------------------------------------------------
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (e.code === 'Tab') {
+      e.preventDefault();
+      this.showScores = true;
+      this.emitHud();
+      return;
+    }
+    if (!this.locked) return;
+    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    this.keys.add(e.code);
+    if (e.code === 'KeyR') this.startReload();
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    if (e.code === 'Tab') {
+      this.showScores = false;
+      this.emitHud();
+    }
+    this.keys.delete(e.code);
+  };
+
+  private onMouseMove = (e: MouseEvent) => {
+    if (!this.locked) return;
+    const dx = clamp(e.movementX, -250, 250);
+    const dy = clamp(e.movementY, -250, 250);
+    const sens = MOUSE_BASE * this.opts.sensitivity * (this.camera.fov / BASE_FOV);
+    this.yaw -= dx * sens;
+    this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
+    this.pitch = clamp(this.pitch - dy * sens, -1.45, 1.45);
+    this.lookDX += dx;
+    this.lookDY += dy;
+  };
+
+  private onMouseDown = (e: MouseEvent) => {
+    if (!this.locked) return;
+    if (e.button === 0) this.fireHeld = true;
+    else if (e.button === 2) this.adsHeld = true;
+  };
+
+  private onMouseUp = (e: MouseEvent) => {
+    if (e.button === 0) {
+      this.fireHeld = false;
+      this.triggerFresh = true;
+    } else if (e.button === 2) this.adsHeld = false;
+  };
+
+  private onLockChange = () => {
+    this.locked = document.pointerLockElement === this.renderer.domElement;
+    if (!this.locked) this.onBlur();
+    this.emitHud();
+  };
+
+  private onBlur = () => {
+    this.keys.clear();
+    this.fireHeld = false;
+    this.adsHeld = false;
+  };
+
+  private onContextMenu = (e: Event) => e.preventDefault();
+  private onResize = () => this.resize();
+
+  private resize() {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.weapon.setFov(this.camera.fov, w / h);
+    this.updatePointScale();
+  }
+
+  private updatePointScale() {
+    const h = this.renderer.domElement.height; // device pixels
+    this.effects.setPointScale(h / (2 * Math.tan((this.camera.fov * Math.PI) / 360)));
+  }
+
+  // ---- Main loop ----------------------------------------------------------------
+  private frame = () => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.frame);
+    const now = performance.now() / 1000;
+    const dt = Math.min(0.05, Math.max(0, now - this.lastFrame));
+    this.lastFrame = now;
+    this.now = now;
+
+    this.updateMovement(dt);
+    this.updateGun(dt);
+    this.updateCamera(dt);
+    for (const s of this.soldiers.values()) s.update(dt);
+    this.effects.update(dt);
+    this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - dt * 150);
+    const b = this.body;
+    this.weapon.update(dt, {
+      ads: this.adsT,
+      speed: Math.hypot(b.vel[0], b.vel[2]),
+      onGround: b.onGround,
+      sprinting: this.sprinting,
+      reload: this.reloading ? (now - this.reloadStart) / RIFLE.reloadTime : null,
+      lookDX: this.lookDX,
+      lookDY: this.lookDY,
+    });
+    this.lookDX = this.lookDY = 0;
+
+    if (this.alive && this.phase === 'playing' && now - this.lastInput >= 1 / INPUT_RATE) {
+      this.lastInput = now;
+      this.net.send({
+        t: 'input',
+        pos: [b.pos[0], b.pos[1], b.pos[2]],
+        yaw: this.yaw + this.recoilYaw,
+        pitch: this.pitch + this.recoilPitch,
+        seq: this.spawnSeq,
+      });
+    }
+    if (now - this.lastHud > 0.05) this.emitHud();
+
+    this.sky.position.copy(this.camera.position);
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.camera);
+    if (this.alive) {
+      this.renderer.clearDepth();
+      this.renderer.render(this.weapon.scene, this.weapon.camera);
+    }
+  };
+
+  private updateMovement(dt: number) {
+    const b = this.body;
+    const canMove = this.alive && this.phase === 'playing' && this.locked;
+    let f = 0;
+    let s = 0;
+    if (canMove) {
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) f += 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) f -= 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) s += 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) s -= 1;
+    }
+    const shift = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    this.sprinting = canMove && f > 0 && shift && !this.adsHeld && !this.fireHeld;
+    const speed = this.adsT > 0.5 ? ADS_SPEED : this.sprinting ? SPRINT_SPEED : WALK_SPEED;
+
+    let wx = -Math.sin(this.yaw) * f + Math.cos(this.yaw) * s;
+    let wz = -Math.cos(this.yaw) * f - Math.sin(this.yaw) * s;
+    const len = Math.hypot(wx, wz);
+    if (len > 0) {
+      wx = (wx / len) * speed;
+      wz = (wz / len) * speed;
+    }
+    const k = 1 - Math.exp(-dt * (b.onGround ? 14 : 2.5));
+    b.vel[0] += (wx - b.vel[0]) * k;
+    b.vel[2] += (wz - b.vel[2]) * k;
+    if (canMove && this.keys.has('Space') && b.onGround) {
+      b.vel[1] = JUMP_SPEED;
+      b.onGround = false;
+    }
+    if (!this.alive) return;
+
+    stepBody(b, dt, MAP_BOXES);
+
+    if (!b.onGround) this.airTime += dt;
+    else {
+      if (this.airTime > 0.3) this.audio.jumpLand();
+      this.airTime = 0;
+    }
+    const hs = Math.hypot(b.vel[0], b.vel[2]);
+    if (b.onGround && hs > 1.5) {
+      this.stepDist += hs * dt;
+      if (this.stepDist > (this.sprinting ? 2.6 : 2.1)) {
+        this.stepDist = 0;
+        this.audio.footstep(this.sprinting);
+      }
+      this.bobPhase += hs * dt * 1.7;
+    }
+  }
+
+  private updateGun(dt: number) {
+    const now = this.now;
+    if (this.reloading && now - this.reloadStart >= RIFLE.reloadTime) {
+      const take = Math.min(RIFLE.magSize - this.ammo, this.reserve);
+      this.ammo += take;
+      this.reserve -= take;
+      this.reloading = false;
+    }
+    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading;
+    if (this.fireHeld && canShoot && now >= this.nextFireAt) {
+      if (this.ammo > 0) this.shoot(now);
+      else if (this.triggerFresh) {
+        this.triggerFresh = false;
+        this.audio.dryFire();
+        this.startReload();
+      }
+    }
+    // Recoil recovers once you stop shooting
+    if (now - this.lastShotAt > 0.15) {
+      const d = Math.exp(-dt * 6);
+      this.recoilPitch *= d;
+      this.recoilYaw *= d;
+    }
+    this.bloom *= Math.exp(-dt * 4);
+    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting ? 1 : 0;
+    this.adsT += (adsTarget - this.adsT) * (1 - Math.exp(-dt * 14));
+  }
+
+  private startReload() {
+    if (!this.alive || this.reloading || this.ammo >= RIFLE.magSize || this.reserve <= 0) return;
+    this.reloading = true;
+    this.reloadStart = this.now;
+    this.audio.reload();
+  }
+
+  private currentSpread() {
+    const b = this.body;
+    const hs = Math.hypot(b.vel[0], b.vel[2]);
+    let s = lerp(RIFLE.hipSpread, RIFLE.adsSpread, this.adsT);
+    s += RIFLE.moveSpread * Math.min(1, hs / WALK_SPEED) * (1 - 0.75 * this.adsT);
+    if (!b.onGround) s += RIFLE.airSpread;
+    s += this.bloom * (1 - 0.6 * this.adsT);
+    return s;
+  }
+
+  private muzzleWorld() {
+    this.camera.updateMatrixWorld();
+    return this.weapon.getMuzzleCameraSpace(new THREE.Vector3()).applyMatrix4(this.camera.matrixWorld);
+  }
+
+  private shoot(now: number) {
+    this.nextFireAt = (now - this.nextFireAt < 0.05 ? this.nextFireAt : now) + RIFLE.fireInterval;
+    this.lastShotAt = now;
+    this.ammo--;
+
+    const aim = dirFromYawPitch(this.yaw + this.recoilYaw, this.pitch + this.recoilPitch);
+    const dir = applySpread(aim, this.currentSpread());
+    const p = this.body.pos;
+    const origin: Vec3 = [p[0], p[1] + EYE_HEIGHT, p[2]];
+    this.net.send({ t: 'shoot', origin, dir, seq: this.spawnSeq });
+
+    // Predict the impact locally so shooting feels instant (the server decides real hits)
+    const world = raycastWorld(origin, dir, RIFLE.range, MAP_BOXES);
+    let t = world ? world.t : RIFLE.range;
+    let hitSoldier = false;
+    for (const s of this.soldiers.values()) {
+      if (!s.alive) continue;
+      const h = rayPlayer(origin, dir, s.position, t);
+      if (h) {
+        t = h.t;
+        hitSoldier = true;
+      }
+    }
+    const end: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    const muzzle = this.muzzleWorld();
+    this.effects.tracer(muzzle, new THREE.Vector3(...end));
+    if (hitSoldier) this.effects.blood(end);
+    else if (world) this.effects.impact(end, world.normal);
+    this.muzzleLight.position.copy(muzzle);
+    this.muzzleLight.intensity = 6;
+    this.weapon.fire();
+    this.audio.shot(true);
+
+    const ads = this.adsT > 0.5 ? 0.6 : 1;
+    this.recoilPitch = Math.min(0.22, this.recoilPitch + (0.011 + Math.random() * 0.006) * ads);
+    this.recoilYaw += (Math.random() - 0.5) * 0.012 * ads;
+    this.bloom = Math.min(0.03, this.bloom + 0.004);
+    if (this.ammo === 0) this.startReload();
+  }
+
+  private updateCamera(dt: number) {
+    const fov = lerp(BASE_FOV, ADS_FOV, this.adsT);
+    if (Math.abs(fov - this.camera.fov) > 0.01) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+      this.weapon.setFov(fov, this.camera.aspect);
+      this.updatePointScale();
+    }
+    const p = this.body.pos;
+    if (this.alive) {
+      const hs = Math.hypot(this.body.vel[0], this.body.vel[2]);
+      const moving = this.body.onGround ? Math.min(1, hs / WALK_SPEED) : 0;
+      const bob = Math.sin(this.bobPhase * 2) * 0.03 * moving * (1 - 0.8 * this.adsT);
+      this.camera.position.set(p[0], p[1] + EYE_HEIGHT + bob, p[2]);
+      this.camera.rotation.set(this.pitch + this.recoilPitch, this.yaw + this.recoilYaw, 0);
+    } else {
+      // Death cam: drop to the ground and turn towards the killer
+      const k = Math.min(1, (this.now - this.deathAt) / 0.8);
+      const e = 1 - Math.pow(1 - k, 3);
+      const killer = this.killerId ? this.soldiers.get(this.killerId) : undefined;
+      if (killer) {
+        const want = yawTowards(killer.position[0] - p[0], killer.position[2] - p[2]);
+        this.yaw += angleDiff(this.yaw, want) * (1 - Math.exp(-dt * 3));
+        this.pitch += (0 - this.pitch) * (1 - Math.exp(-dt * 3));
+      }
+      this.camera.position.set(p[0], p[1] + lerp(EYE_HEIGHT, 0.4, e), p[2]);
+      this.camera.rotation.set(this.pitch, this.yaw, e * 0.45);
+    }
+  }
+
+  // ---- Server messages -------------------------------------------------------
+  private onMessage(m: ServerMsg) {
+    switch (m.t) {
+      case 'state':
+        this.onState(m);
+        break;
+      case 'spawn':
+        this.body = { pos: [...m.pos] as Vec3, vel: [0, 0, 0], onGround: true };
+        this.yaw = m.yaw;
+        this.pitch = 0;
+        this.recoilPitch = this.recoilYaw = this.bloom = 0;
+        this.spawnSeq = m.seq;
+        this.alive = true;
+        this.hp = MAX_HP;
+        this.ammo = RIFLE.magSize;
+        this.reserve = RIFLE.reserveAmmo;
+        this.reloading = false;
+        this.killedBy = null;
+        this.killerId = null;
+        this.damageSources = [];
+        this.airTime = 0;
+        this.weapon.visible = true;
+        break;
+      case 'shot':
+        if (m.from !== this.myId) this.onRemoteShot(m);
+        break;
+      case 'hit':
+        this.onHit(m);
+        break;
+      case 'kill':
+        this.onKill(m);
+        break;
+      case 'matchEnd':
+        this.matchEnd = { winner: m.winner, standings: m.standings, restartAt: this.now + m.restartIn };
+        this.emitHud();
+        break;
+      case 'matchStart':
+        this.matchEnd = null;
+        this.killFeed = [];
+        this.emitHud();
+        break;
+    }
+  }
+
+  private onState(m: Extract<ServerMsg, { t: 'state' }>) {
+    this.phase = m.phase;
+    this.timeLeft = m.timeLeft;
+    const seen = new Set<string>();
+    for (const p of m.players) {
+      seen.add(p.id);
+      this.players.set(p.id, p);
+      if (p.id === this.myId) {
+        this.hp = p.hp;
+        this.shielded = p.shielded;
+        if (!p.alive && this.alive) this.die(null);
+        continue;
+      }
+      let s = this.soldiers.get(p.id);
+      if (!s) {
+        s = new Soldier(p.name, p.color);
+        this.soldiers.set(p.id, s);
+        this.scene.add(s.root);
+      }
+      s.setState(p);
+    }
+    for (const [id, s] of this.soldiers) {
+      if (seen.has(id)) continue;
+      this.scene.remove(s.root);
+      s.dispose();
+      this.soldiers.delete(id);
+    }
+    for (const id of [...this.players.keys()]) if (!seen.has(id)) this.players.delete(id);
+  }
+
+  private onRemoteShot(m: Extract<ServerMsg, { t: 'shot' }>) {
+    const s = this.soldiers.get(m.from);
+    const from = s ? s.getMuzzleWorld() : new THREE.Vector3(...m.origin);
+    const end = new THREE.Vector3(...m.end);
+    this.effects.tracer(from, end);
+    s?.flash();
+    if (m.normal) this.effects.impact(m.end, m.normal);
+    else if (m.hitPlayer) this.effects.blood(m.end);
+
+    const cam = this.camera.position;
+    const dx = m.origin[0] - cam.x;
+    const dz = m.origin[2] - cam.z;
+    const dist = Math.hypot(dx, m.origin[1] - cam.y, dz);
+    const pan = -Math.sin(angleDiff(this.yaw, yawTowards(dx, dz))) * 0.8;
+    this.audio.shot(false, dist, pan);
+
+    // Near miss: bullet passed close to our head
+    if (this.alive && dist > 4) {
+      this.seg.set(new THREE.Vector3(...m.origin), end);
+      this.seg.closestPointToPoint(cam, true, this.tmp);
+      if (this.tmp.distanceTo(cam) < 2.2) this.audio.whiz(pan);
+    }
+  }
+
+  private onHit(m: Extract<ServerMsg, { t: 'hit' }>) {
+    if (m.attacker === this.myId && m.victim !== this.myId) {
+      this.hitMarker = { key: ++this.uid, head: m.head, kill: false };
+      this.audio.hitmarker(m.head);
+    }
+    if (m.victim === this.myId) {
+      this.damageSources.push({ key: ++this.uid, from: m.from, time: this.now });
+      this.lastDamageAt = this.now;
+      this.hp = Math.max(0, this.hp - m.damage);
+      this.recoilPitch += 0.012; // flinch
+      this.audio.hurt();
+    } else {
+      this.soldiers.get(m.victim)?.hit();
+    }
+    this.emitHud();
+  }
+
+  private onKill(m: Extract<ServerMsg, { t: 'kill' }>) {
+    const k = this.players.get(m.killer);
+    const v = this.players.get(m.victim);
+    this.killFeed.push({
+      key: ++this.uid,
+      killer: k?.name ?? '?',
+      killerColor: k?.color ?? 0xffffff,
+      victim: v?.name ?? '?',
+      victimColor: v?.color ?? 0xffffff,
+      head: m.head,
+      mine: m.killer === this.myId || m.victim === this.myId,
+      time: this.now,
+    });
+    if (this.killFeed.length > 5) this.killFeed.shift();
+    if (m.killer === this.myId && m.victim !== this.myId) {
+      this.hitMarker = { key: ++this.uid, head: m.head, kill: true };
+      this.killPopup = { key: this.uid, name: v?.name ?? '', head: m.head };
+      this.reserve = Math.min(this.reserve + RIFLE.magSize, RIFLE.reserveAmmo + 90); // scavenge ammo
+      this.audio.killConfirm();
+    }
+    if (m.victim === this.myId) this.die(m.killer);
+    this.emitHud();
+  }
+
+  private die(killer: string | null) {
+    if (!this.alive && this.killedBy) return;
+    const wasAlive = this.alive;
+    this.alive = false;
+    this.reloading = false;
+    this.weapon.visible = false;
+    this.adsT = 0;
+    this.killerId = killer;
+    const kp = killer ? this.players.get(killer) : undefined;
+    this.killedBy = kp ? { name: kp.name, color: kp.color } : this.killedBy;
+    if (wasAlive) {
+      this.deathAt = this.now;
+      this.audio.death();
+    }
+  }
+
+  // ---- HUD ----------------------------------------------------------------------
+  private emitHud() {
+    const now = this.now || performance.now() / 1000;
+    this.lastHud = now;
+    this.damageSources = this.damageSources.filter((d) => now - d.time < 1.5);
+    this.killFeed = this.killFeed.filter((k) => now - k.time < 7);
+    const p = this.body.pos;
+    const damage: DamageIndicator[] = this.damageSources.map((d) => {
+      const rel = angleDiff(this.yaw, yawTowards(d.from[0] - p[0], d.from[2] - p[2]));
+      return { key: d.key, angle: (-rel * 180) / Math.PI, opacity: 1 - (now - d.time) / 1.5 };
+    });
+    const h = this.renderer.domElement.clientHeight || window.innerHeight;
+    const gap = (Math.tan(this.currentSpread()) / Math.tan((this.camera.fov * Math.PI) / 360)) * (h / 2);
+
+    this.onHud({
+      myId: this.myId,
+      hp: this.hp,
+      alive: this.alive,
+      shielded: this.shielded && this.alive,
+      ammo: this.ammo,
+      reserve: this.reserve,
+      reloading: this.reloading,
+      reloadProgress: this.reloading ? clamp((now - this.reloadStart) / RIFLE.reloadTime, 0, 1) : 0,
+      crosshairGap: gap,
+      ads: this.adsT > 0.6,
+      timeLeft: this.timeLeft,
+      phase: this.phase,
+      killLimit: this.killLimit,
+      players: [...this.players.values()],
+      killFeed: [...this.killFeed],
+      hitMarker: this.hitMarker,
+      killPopup: this.killPopup,
+      damage,
+      damageFlash: clamp(1 - (now - this.lastDamageAt) / 0.4, 0, 1),
+      respawnIn: this.alive ? 0 : Math.max(0, this.deathAt + RESPAWN_TIME - now),
+      killedBy: this.killedBy,
+      matchEnd: this.matchEnd
+        ? { winner: this.matchEnd.winner, standings: this.matchEnd.standings, restartIn: Math.max(0, this.matchEnd.restartAt - now) }
+        : null,
+      locked: this.locked,
+      showScores: this.showScores,
+    });
+  }
+}

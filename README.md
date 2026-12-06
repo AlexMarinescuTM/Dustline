@@ -1,0 +1,110 @@
+# DUSTLINE – Free For All
+
+A simple browser military FPS. There is one mode: **free-for-all for up to 4 players**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. Bots fill the empty slots, so you can play alone or with 1–3 friends.
+
+Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image or sound files: the textures are drawn on canvases and the sounds are made with the Web Audio API.
+
+## Run it
+
+You need Node.js 18 or newer.
+
+```bash
+npm install
+npm run dev
+```
+
+Open **http://localhost:5173**, enter a callsign and click **Deploy**. Click the screen to grab the mouse.
+
+`npm run dev` starts two things: the game server on port 3001 and the Vite dev server on port 5173. Vite forwards the `/ws` WebSocket to the game server.
+
+### In VS Code
+
+Open the folder (**File → Open Folder…**), then run `npm install` once in the terminal (**Terminal → New Terminal**).
+
+- **F5** (Run and Debug → *Play in Edge* or *Play in Chrome*) starts `npm run dev` and opens the game in a browser you can debug: breakpoints in the `.tsx`/`.ts` client files work.
+- **Ctrl+Shift+B** starts the dev servers without opening a browser.
+- **Debug game server** runs the server under the debugger, so you can put breakpoints in `server/`. Stop `npm run dev` first, since both use port 3001, and start the client separately with `npm run dev:client`.
+
+## Play with friends
+
+**Same network (LAN):** run `npm run dev` on one computer. Everyone else opens `http://<that computer's IP>:5173`. The server prints the address when it starts. If friends can't connect, allow Node through the firewall.
+
+**One port, production build:**
+
+```bash
+npm run build
+npm start          # serves the game + WebSocket on http://localhost:3001
+```
+
+Over the internet, forward port 3001 on your router, or expose it with a tunnel such as ngrok or Cloudflare Tunnel. Friends open that URL.
+
+On the menu, **Connect to another server…** lets a client join a game server at a different address (for example `192.168.1.20:3001`).
+
+### Server settings (environment variables)
+
+| Variable    | Default  | Meaning                                  |
+|-------------|----------|------------------------------------------|
+| `PORT`      | `3001`   | Port for the game server                 |
+| `BOTS`      | `on`     | `off` = no bots, humans only             |
+| `BOT_SKILL` | `normal` | Bot difficulty: `easy`, `normal` or `hard` |
+
+Examples: `BOT_SKILL=hard npm start` (macOS/Linux) or `set BOT_SKILL=hard && npm start` (Windows cmd).
+
+## Controls
+
+| Key         | Action           |
+|-------------|------------------|
+| W A S D     | Move             |
+| Mouse       | Aim              |
+| Left click  | Fire             |
+| Right click | Aim down sights  |
+| Shift       | Sprint           |
+| Space       | Jump             |
+| R           | Reload           |
+| Tab         | Scoreboard       |
+| Esc         | Release mouse    |
+
+## Gameplay
+
+- One weapon: an M4 carbine with a red-dot sight. 30-round magazine, 600 rpm, 25 damage per body hit, 50 per headshot (100 HP).
+- Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
+- Each kill gives you +30 reserve ammo.
+- You respawn 3 s after dying, at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
+- The map is symmetric: shipping containers, sandbags, jersey barriers and crates, with a walled compound in the middle. Crate "stairs" next to the middle containers let you climb on top of them.
+
+## Project layout
+
+```
+shared/            code used by both client and server
+  constants.ts     all gameplay numbers (speeds, damage, kill limit...)
+  map.ts           level layout (boxes) and spawn points
+  physics.ts       collision, raycasts, hitboxes
+  protocol.ts      network message types
+server/
+  index.ts         HTTP + WebSocket server, game loop
+  game.ts          FFA match logic, hit detection, respawns
+  bot.ts           bot AI (roam, hunt, fight)
+  nav.ts           grid path finding (A*) for bots
+src/
+  App.tsx          menu <-> game screens
+  components/      MainMenu, GameView, Hud, Scoreboard (.tsx)
+  game/
+    Engine.ts      renderer, input, movement, shooting, net handling
+    World.ts       builds the level, lights, sky
+    Soldier.ts     other players' models
+    Weapon.ts      first-person rifle
+    Effects.ts     tracers, impacts, bullet holes
+    Audio.ts       synthesized sounds
+    textures.ts    procedural textures
+```
+
+## How the networking works
+
+Each client simulates its own movement and sends its position 30 times a second. The server owns everything else: health, hit detection (it raycasts every shot against the level and the player hitboxes), kills, respawns, the match timer and the bots. It sends a snapshot of all players 30 times a second.
+
+This keeps the game simple and responsive for a small game among friends. It is not cheat-proof.
+
+## Tweaking
+
+- Change the rules (kill limit, match time, damage, speeds) in `shared/constants.ts`.
+- Edit the map in `shared/map.ts`. Everything is axis-aligned boxes, and one quadrant is rotated four times so the map stays fair. Bots path-find on whatever boxes you add.

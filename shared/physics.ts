@@ -1,0 +1,192 @@
+import type { Box } from './map';
+import type { Vec3 } from './math';
+import {
+  BODY_HALF_WIDTH,
+  BODY_HEIGHT,
+  GRAVITY,
+  HEAD_CENTER_Y,
+  HEAD_RADIUS,
+  PLAYER_HEIGHT,
+  PLAYER_RADIUS,
+  STEP_HEIGHT,
+} from './constants';
+
+export interface Body {
+  pos: Vec3; // feet position
+  vel: Vec3;
+  onGround: boolean;
+}
+
+const EPS = 1e-4;
+
+function overlaps(p: Vec3, b: Box, r: number, h: number): boolean {
+  return (
+    p[0] - r < b.max[0] &&
+    p[0] + r > b.min[0] &&
+    p[1] < b.max[1] - EPS &&
+    p[1] + h > b.min[1] &&
+    p[2] - r < b.max[2] &&
+    p[2] + r > b.min[2]
+  );
+}
+
+function freeAt(p: Vec3, boxes: Box[], r: number, h: number): boolean {
+  for (const b of boxes) if (overlaps(p, b, r, h)) return false;
+  return true;
+}
+
+function resolveHorizontal(body: Body, axis: 0 | 2, boxes: Box[], r: number, h: number, canStep: boolean) {
+  const p = body.pos;
+  for (const b of boxes) {
+    if (!overlaps(p, b, r, h)) continue;
+    // Small ledges (stairs, a crate on top of another) are stepped onto automatically
+    const rise = b.max[1] - p[1];
+    if (canStep && rise > 0 && rise <= STEP_HEIGHT) {
+      const lifted: Vec3 = [p[0], b.max[1], p[2]];
+      if (freeAt(lifted, boxes, r, h)) {
+        p[1] = b.max[1];
+        continue;
+      }
+    }
+    const v = body.vel[axis];
+    if (v > 0) p[axis] = b.min[axis] - r - EPS;
+    else if (v < 0) p[axis] = b.max[axis] + r + EPS;
+    else {
+      // Not moving on this axis but overlapping: push out the shortest way
+      const pushNeg = p[axis] + r - b.min[axis];
+      const pushPos = b.max[axis] - (p[axis] - r);
+      p[axis] = pushNeg < pushPos ? b.min[axis] - r - EPS : b.max[axis] + r + EPS;
+    }
+  }
+}
+
+/**
+ * Moves a player-sized body through the world with gravity, sliding along walls,
+ * stepping up small ledges and landing on top of boxes.
+ */
+export function stepBody(body: Body, dt: number, boxes: Box[], r = PLAYER_RADIUS, h = PLAYER_HEIGHT) {
+  // Sub-step to avoid tunnelling through thin walls on slow frames
+  const steps = Math.max(1, Math.ceil(dt / (1 / 60)));
+  const sdt = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    const canStep = body.onGround;
+    body.vel[1] -= GRAVITY * sdt;
+
+    body.pos[0] += body.vel[0] * sdt;
+    resolveHorizontal(body, 0, boxes, r, h, canStep);
+    body.pos[2] += body.vel[2] * sdt;
+    resolveHorizontal(body, 2, boxes, r, h, canStep);
+
+    body.pos[1] += body.vel[1] * sdt;
+    body.onGround = false;
+    for (const b of boxes) {
+      if (!overlaps(body.pos, b, r, h)) continue;
+      if (body.vel[1] <= 0) {
+        body.pos[1] = b.max[1];
+        body.onGround = true;
+      } else {
+        body.pos[1] = b.min[1] - h - EPS;
+      }
+      body.vel[1] = 0;
+    }
+    if (body.pos[1] <= 0) {
+      body.pos[1] = 0;
+      if (body.vel[1] < 0) body.vel[1] = 0;
+      body.onGround = true;
+    }
+  }
+}
+
+export interface RayHit {
+  t: number;
+  normal: Vec3;
+}
+
+/** Ray vs axis-aligned box (slab method). `dir` must be normalized. */
+export function rayBox(o: Vec3, d: Vec3, min: Vec3, max: Vec3, maxT: number): RayHit | null {
+  let tmin = 0;
+  let tmax = maxT;
+  let axis = -1;
+  let sign = 0;
+  for (let a = 0; a < 3; a++) {
+    if (Math.abs(d[a]) < 1e-9) {
+      if (o[a] < min[a] || o[a] > max[a]) return null;
+      continue;
+    }
+    const inv = 1 / d[a];
+    let t1 = (min[a] - o[a]) * inv;
+    let t2 = (max[a] - o[a]) * inv;
+    let s = -1;
+    if (t1 > t2) {
+      const tmp = t1; t1 = t2; t2 = tmp;
+      s = 1;
+    }
+    if (t1 > tmin) {
+      tmin = t1;
+      axis = a;
+      sign = s;
+    }
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  const normal: Vec3 = [0, 0, 0];
+  if (axis >= 0) normal[axis] = sign;
+  return { t: tmin, normal };
+}
+
+export function raySphere(o: Vec3, d: Vec3, c: Vec3, r: number, maxT: number): number | null {
+  const ox = o[0] - c[0], oy = o[1] - c[1], oz = o[2] - c[2];
+  const b = ox * d[0] + oy * d[1] + oz * d[2];
+  const cc = ox * ox + oy * oy + oz * oz - r * r;
+  const disc = b * b - cc;
+  if (disc < 0) return null;
+  const sq = Math.sqrt(disc);
+  let t = -b - sq;
+  if (t < 0) t = -b + sq;
+  if (t < 0 || t > maxT) return null;
+  return t;
+}
+
+/** Nearest hit of a ray against the level geometry (and the ground plane). */
+export function raycastWorld(o: Vec3, d: Vec3, maxT: number, boxes: Box[]): RayHit | null {
+  let best: RayHit | null = null;
+  let bestT = maxT;
+  for (const b of boxes) {
+    const hit = rayBox(o, d, b.min, b.max, bestT);
+    if (hit && hit.t < bestT) {
+      bestT = hit.t;
+      best = hit;
+    }
+  }
+  // Ground plane y = 0
+  if (d[1] < -1e-6) {
+    const t = -o[1] / d[1];
+    if (t >= 0 && t < bestT) best = { t, normal: [0, 1, 0] };
+  }
+  return best;
+}
+
+/** Ray vs a soldier's hitboxes. Returns the distance and whether it was a headshot. */
+export function rayPlayer(o: Vec3, d: Vec3, feet: Vec3, maxT: number): { t: number; head: boolean } | null {
+  const headT = raySphere(o, d, [feet[0], feet[1] + HEAD_CENTER_Y, feet[2]], HEAD_RADIUS, maxT);
+  const body = rayBox(
+    o,
+    d,
+    [feet[0] - BODY_HALF_WIDTH, feet[1], feet[2] - BODY_HALF_WIDTH],
+    [feet[0] + BODY_HALF_WIDTH, feet[1] + BODY_HEIGHT, feet[2] + BODY_HALF_WIDTH],
+    maxT,
+  );
+  if (headT !== null && (!body || headT <= body.t)) return { t: headT, head: true };
+  if (body) return { t: body.t, head: false };
+  return null;
+}
+
+/** True if nothing in the level blocks the straight line from a to b. */
+export function lineOfSight(a: Vec3, b: Vec3, boxes: Box[]): boolean {
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 1e-6) return true;
+  const d: Vec3 = [dx / len, dy / len, dz / len];
+  for (const box of boxes) if (rayBox(a, d, box.min, box.max, len)) return false;
+  return true;
+}

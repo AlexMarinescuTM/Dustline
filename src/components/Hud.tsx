@@ -1,0 +1,196 @@
+import type { MouseEvent } from 'react';
+import type { HudState } from '../game/hud';
+import { hex } from './util';
+import { RIFLE } from '../../shared/constants';
+import { Scoreboard } from './Scoreboard';
+
+const fmtTime = (s: number) => {
+  const t = Math.ceil(s);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+};
+
+interface Props {
+  hud: HudState;
+  onLeave: () => void;
+}
+
+export function Hud({ hud, onLeave }: Props) {
+  const me = hud.players.find((p) => p.id === hud.myId);
+  const others = hud.players.filter((p) => p.id !== hud.myId);
+  const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
+  const lowHp = hud.alive && hud.hp < 40 ? ((40 - hud.hp) / 40) * 0.55 : 0;
+  const leave = (e: MouseEvent) => {
+    e.stopPropagation();
+    onLeave();
+  };
+
+  return (
+    <div className="hud">
+      <div className="vignette" style={{ opacity: Math.max(hud.damageFlash * 0.85, lowHp) }} />
+
+      {/* Score / timer */}
+      <div className="topbar">
+        <div className="chip" style={{ borderColor: me ? hex(me.color) : undefined }}>
+          <b>{me?.kills ?? 0}</b>
+          <span>YOU</span>
+        </div>
+        <div className="timer">
+          {fmtTime(hud.timeLeft)}
+          <small>{hud.phase === 'playing' ? `FREE FOR ALL · FIRST TO ${hud.killLimit}` : 'NEXT MATCH'}</small>
+        </div>
+        <div className="chip">
+          <b>{best}</b>
+          <span>BEST RIVAL</span>
+        </div>
+      </div>
+
+      {/* Kill feed */}
+      <div className="killfeed">
+        {hud.killFeed.map((k) => (
+          <div key={k.key} className={`kf ${k.mine ? 'mine' : ''}`}>
+            <span style={{ color: hex(k.killerColor) }}>{k.killer}</span>
+            <span className="kf-gun">
+              ━╾{k.head && <em> ✜</em>}
+            </span>
+            <span style={{ color: hex(k.victimColor) }}>{k.victim}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Crosshair + hit markers */}
+      {hud.alive && !hud.ads && (
+        <div className="crosshair" style={{ ['--gap' as string]: `${Math.min(80, 4 + hud.crosshairGap)}px` }}>
+          <i className="n" />
+          <i className="s" />
+          <i className="e" />
+          <i className="w" />
+          <b />
+        </div>
+      )}
+      {hud.hitMarker && (
+        <div key={hud.hitMarker.key} className={`hitmarker ${hud.hitMarker.head ? 'head' : ''} ${hud.hitMarker.kill ? 'kill' : ''}`}>
+          <i /><i /><i /><i />
+        </div>
+      )}
+      {hud.killPopup && (
+        <div key={hud.killPopup.key} className="kill-popup">
+          {hud.killPopup.head ? 'HEADSHOT' : 'ELIMINATED'} <b>{hud.killPopup.name}</b> <span>+1</span>
+        </div>
+      )}
+
+      {/* Damage direction */}
+      <div className="dmg-ring">
+        {hud.damage.map((d) => (
+          <div key={d.key} className="dmg" style={{ transform: `rotate(${d.angle}deg)`, opacity: d.opacity }}>
+            <i />
+          </div>
+        ))}
+      </div>
+
+      {/* Health + ammo */}
+      {hud.alive && (
+        <>
+          <div className="health">
+            <div className="label">HEALTH</div>
+            <div className="bar">
+              <div className={`fill ${hud.hp <= 30 ? 'low' : ''}`} style={{ width: `${hud.hp}%` }} />
+            </div>
+            <div className="hp-num">{Math.ceil(hud.hp)}</div>
+          </div>
+          <div className="ammo">
+            <div className="gun-name">{RIFLE.name}</div>
+            <div className={`count ${hud.ammo <= 8 ? 'low' : ''}`}>
+              {hud.ammo}
+              <small> / {hud.reserve}</small>
+            </div>
+            {hud.reloading ? (
+              <div className="reload">
+                <div style={{ width: `${hud.reloadProgress * 100}%` }} />
+                <span>RELOADING</span>
+              </div>
+            ) : hud.ammo === 0 && hud.reserve === 0 ? (
+              <div className="hint">NO AMMO – GET A KILL TO SCAVENGE</div>
+            ) : hud.ammo <= 8 ? (
+              <div className="hint">PRESS R TO RELOAD</div>
+            ) : null}
+          </div>
+        </>
+      )}
+      {hud.shielded && <div className="shield-note">SPAWN PROTECTION</div>}
+
+      {/* Death */}
+      {!hud.alive && hud.phase === 'playing' && !hud.matchEnd && (
+        <div className="death">
+          {hud.killedBy ? (
+            <div className="death-title">
+              ELIMINATED BY <b style={{ color: hex(hud.killedBy.color) }}>{hud.killedBy.name}</b>
+            </div>
+          ) : (
+            <div className="death-title">DEPLOYING…</div>
+          )}
+          {hud.killedBy && <div className="death-sub">Respawning in {hud.respawnIn.toFixed(1)}s</div>}
+        </div>
+      )}
+
+      {(hud.showScores || (!hud.alive && hud.killedBy) || (hud.phase === 'ended' && !hud.matchEnd)) && !hud.matchEnd && (
+        <Scoreboard players={hud.players} myId={hud.myId} />
+      )}
+
+      {hud.matchEnd && (
+        <div className="overlay match-end">
+          <div className="panel">
+            <div className="eyebrow">MATCH OVER</div>
+            <h1>
+              {hud.matchEnd.winner === hud.myId
+                ? 'VICTORY'
+                : hud.matchEnd.winner
+                  ? `${hud.matchEnd.standings.find((s) => s.id === hud.matchEnd!.winner)?.name ?? '?'} WINS`
+                  : 'DRAW'}
+            </h1>
+            <Scoreboard players={hud.matchEnd.standings} myId={hud.myId} embedded />
+            <div className="next">Next match in {Math.ceil(hud.matchEnd.restartIn)}s</div>
+            <button className="btn ghost" onClick={leave}>
+              Leave match
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!hud.locked && !hud.matchEnd && (
+        <div className="overlay pause">
+          <div className="panel">
+            <h2>{hud.alive ? 'CLICK TO PLAY' : 'CLICK TO RESUME'}</h2>
+            <Controls />
+            <button className="btn ghost" onClick={leave}>
+              Leave match
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Controls() {
+  const rows: [string, string][] = [
+    ['W A S D', 'Move'],
+    ['Mouse', 'Aim'],
+    ['Left click', 'Fire'],
+    ['Right click', 'Aim down sights'],
+    ['Shift', 'Sprint'],
+    ['Space', 'Jump'],
+    ['R', 'Reload'],
+    ['Tab', 'Scoreboard'],
+    ['Esc', 'Release mouse'],
+  ];
+  return (
+    <div className="controls">
+      {rows.map(([k, v]) => (
+        <div key={k}>
+          <kbd>{k}</kbd>
+          <span>{v}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
