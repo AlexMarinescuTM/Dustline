@@ -1,6 +1,6 @@
 # DUSTLINE – Free For All
 
-A simple browser military FPS. There is one mode: **free-for-all for up to 4 players**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. Bots fill the empty slots, so you can play alone or with 1–3 friends.
+A simple browser military FPS. There is one mode: **free-for-all against 1–8 bots**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. You choose how many bots there are and how hard each one is. Friends who join take a bot's place, so you can play alone or with friends.
 
 Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image or sound files: the textures are drawn on canvases and the sounds are made with the Web Audio API.
 
@@ -45,16 +45,18 @@ On the menu, **Play Online** lets a client join a game server at a different add
 | Variable    | Default  | Meaning                                  |
 |-------------|----------|------------------------------------------|
 | `PORT`      | `3001`   | Port for the game server                 |
-| `BOTS`      | `on`     | `off` = no bots, humans only             |
-| `BOT_SKILL` | `normal` | Bot difficulty: `easy`, `normal` or `hard` |
+| `BOTS`      | `on`     | Number of bots, `1`–`8`. `on` = 3. `off` = no bots, up to 4 humans. |
+| `BOT_SKILL` | `medium` | Bot difficulty: `easy`, `medium` or `hard` (`normal` also works and means `medium`) |
 
-Examples: `BOT_SKILL=hard npm start` (macOS/Linux) or `set BOT_SKILL=hard && npm start` (Windows cmd).
+These are the defaults for a lobby whose first player doesn't choose bots, for example a player who joins with **Play Online**. A player who starts a match with **Play Offline** picks their own bots instead.
+
+Examples: `BOTS=6 BOT_SKILL=hard npm start` (macOS/Linux) or `set BOTS=6&& set BOT_SKILL=hard&& npm start` (Windows cmd).
 
 ## Menu
 
 | Entry        | What it does |
 |--------------|--------------|
-| Play Offline | Joins the game server on this computer or your local network |
+| Play Offline | Joins the game server on this computer or your local network. Choose 1–8 bots and each bot's difficulty. |
 | Play Online  | Joins a game server at an address you type in |
 | Options      | Controls, Mouse Sensitivity and Volume. Changes are saved automatically. |
 | Exit         | Closes the tab if the browser allows it; otherwise asks you to close it |
@@ -81,6 +83,11 @@ Use the mouse, or the Up and Down arrows and Enter.
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
 - Each kill gives you +30 reserve ammo.
 - You respawn 3 s after dying, at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
+- Bots fight everyone, each other included. Difficulty is set per bot:
+  - **Easy** isn't meant to be a challenge: poor aim, slow reactions, and it doesn't dodge or chase you.
+  - **Medium** is a fair fight.
+  - **Hard** aims fast and well, dodges, and hunts down whoever shot it.
+- The lobby holds the number of bots + 1. Each friend who joins takes a bot's place, and the bot comes back when they leave.
 - The map is symmetric: shipping containers, sandbags, jersey barriers and crates, with a walled compound in the middle. Crate "stairs" next to the middle containers let you climb on top of them.
 
 ## Project layout

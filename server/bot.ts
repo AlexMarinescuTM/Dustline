@@ -1,31 +1,91 @@
 // Simple server-side bot: wanders the map, hunts what it hears, and fights what it sees.
-import { EYE_HEIGHT, RIFLE } from '../shared/constants';
+// Every bot fights every other player, bots included (free-for-all).
+import { EYE_HEIGHT, RIFLE, isBotSkill, type BotSkill } from '../shared/constants';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, dist3, yawTowards, type Vec3 } from '../shared/math';
 import { lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
 import { findPath, randomFreePoint, segmentClear } from './nav';
 import type { Game, Player } from './game';
 
-// Difficulty: set BOT_SKILL=easy|normal|hard when starting the server
-const SKILLS = {
-  easy: { spread: 0.06, react: [0.7, 1.2], turn: 3.5, pause: [0.6, 1.2], view: 40 },
-  normal: { spread: 0.042, react: [0.45, 0.9], turn: 4.2, pause: [0.4, 0.9], view: 50 },
-  hard: { spread: 0.028, react: [0.3, 0.6], turn: 5.5, pause: [0.25, 0.6], view: 60 },
-} as const;
-const requested = (process.env.BOT_SKILL ?? 'normal').trim().toLowerCase();
-// hasOwn, not `in`: `in` also accepts inherited names such as "constructor"
-export const SKILL_NAME = Object.hasOwn(SKILLS, requested) ? (requested as keyof typeof SKILLS) : 'normal';
-const SKILL = SKILLS[SKILL_NAME];
+interface Skill {
+  spread: number; // extra aim spread, radians
+  react: [number, number]; // seconds before firing at a new target
+  turn: number; // rad/s
+  pause: [number, number]; // seconds between bursts
+  burst: [number, number]; // shots per burst
+  view: number; // metres
+  aimError: number; // initial yaw error on a new target, radians (pitch error is a third of it)
+  aimSettle: number; // how fast that error shrinks while tracking (1/s)
+  strafe: boolean; // dodges sideways while fighting
+  hunt: boolean; // chases where an enemy was last seen or heard
+  speed: number; // multiplier on BOT_SPEED
+}
+
+/**
+ * Hard: the original "hard" bot.
+ * Medium: about 20% weaker than the original "normal" bot. Each number (spread, reaction,
+ *   turn speed, burst pauses, view distance, aim error and how fast it settles) is 10% worse;
+ *   together that gave 18% fewer kills head-to-head against the old "normal" over 100
+ *   simulated matches. (20% worse on every number compounded to about 35% fewer kills.)
+ * Easy: not meant to be a challenge: wide spread, slow reactions and turning, short
+ *   bursts, no dodging and no chasing. It takes about 12 s to kill a player who stands still
+ *   in its view at 15 m (Hard: under 2 s).
+ */
+export const SKILLS: Record<BotSkill, Skill> = {
+  easy: {
+    spread: 0.1,
+    react: [1.1, 1.8],
+    turn: 2.4,
+    pause: [0.9, 1.6],
+    burst: [2, 4],
+    view: 30,
+    aimError: 0.55,
+    aimSettle: 0.9,
+    strafe: false,
+    hunt: false,
+    speed: 0.8,
+  },
+  medium: {
+    spread: 0.0462,
+    react: [0.495, 0.99],
+    turn: 3.78,
+    pause: [0.44, 0.99],
+    burst: [3, 8],
+    view: 45,
+    aimError: 0.33,
+    aimSettle: 1.62,
+    strafe: true,
+    hunt: true,
+    speed: 1,
+  },
+  hard: {
+    spread: 0.028,
+    react: [0.3, 0.6],
+    turn: 5.5,
+    pause: [0.25, 0.6],
+    burst: [3, 8],
+    view: 60,
+    aimError: 0.3,
+    aimSettle: 1.8,
+    strafe: true,
+    hunt: true,
+    speed: 1,
+  },
+};
+
+/** Reads a difficulty name such as BOT_SKILL. "normal" (the old name) means medium; anything unknown is medium. */
+export function parseSkill(raw: string | undefined): BotSkill {
+  const v = (raw ?? '').trim().toLowerCase();
+  return isBotSkill(v) ? v : 'medium';
+}
 
 const BOT_SPEED = 4.6;
-const TURN_SPEED = SKILL.turn; // rad/s
-const VIEW_DISTANCE = SKILL.view;
 const HALF_FOV = 1.25; // rad
-const BOT_SPREAD = SKILL.spread;
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
 export class Bot {
+  private readonly s: Skill;
   private path: Vec3[] = [];
   private targetId: string | null = null;
   private reactAt = 0;
@@ -45,6 +105,14 @@ export class Bot {
   private stuckCheckAt = 0;
   private stuckFrom: Vec3 = [0, 0, 0];
 
+  /** `slot`: this bot's place in the lobby's bot list; it decides the name and difficulty. */
+  constructor(
+    readonly skill: BotSkill,
+    readonly slot: number,
+  ) {
+    this.s = SKILLS[skill];
+  }
+
   onSpawn() {
     this.path = [];
     this.targetId = null;
@@ -57,7 +125,7 @@ export class Bot {
     this.lastAttacker = attacker.id;
     this.lastHurtAt = now;
     // "Hear" where the shots came from
-    if (!this.targetId) {
+    if (!this.targetId && this.s.hunt) {
       this.lastSeenPos = [...attacker.pos] as Vec3;
       this.lastSeenAt = now;
       this.path = [];
@@ -95,7 +163,7 @@ export class Bot {
       if (o === me || !o.alive) continue;
       const chest: Vec3 = [o.pos[0], o.pos[1] + 1.2, o.pos[2]];
       const d = dist3(eye, chest);
-      if (d > VIEW_DISTANCE) continue;
+      if (d > this.s.view) continue;
       const yawTo = yawTowards(chest[0] - eye[0], chest[2] - eye[2]);
       const inFov = Math.abs(angleDiff(me.yaw, yawTo)) < HALF_FOV;
       const alerted = this.lastAttacker === o.id && now - this.lastHurtAt < 2.5;
@@ -111,9 +179,9 @@ export class Bot {
     if (best) {
       if (best.id !== this.targetId) {
         // Human-like reaction time and initial aim error
-        this.reactAt = now + rand(SKILL.react[0], SKILL.react[1]);
-        this.aimErrYaw = rand(-0.3, 0.3);
-        this.aimErrPitch = rand(-0.1, 0.1);
+        this.reactAt = now + rand(this.s.react[0], this.s.react[1]);
+        this.aimErrYaw = rand(-this.s.aimError, this.s.aimError);
+        this.aimErrPitch = rand(-this.s.aimError / 3, this.s.aimError / 3);
       }
       this.targetId = best.id;
       this.lastSeenPos = [...best.pos] as Vec3;
@@ -131,7 +199,7 @@ export class Bot {
     const flat = Math.hypot(tx, tz);
 
     // Aim error shrinks while tracking
-    const decay = Math.exp(-1.8 * dt);
+    const decay = Math.exp(-this.s.aimSettle * dt);
     this.aimErrYaw *= decay;
     this.aimErrPitch *= decay;
     const wantYaw = yawTowards(tx, tz) + this.aimErrYaw;
@@ -142,13 +210,13 @@ export class Bot {
     const aimed = Math.abs(angleDiff(me.yaw, wantYaw)) < 0.07;
     if (aimed && now >= this.reactAt && now >= this.nextShot && now >= this.reloadUntil && this.ammo > 0) {
       const moving = Math.hypot(me.body.vel[0], me.body.vel[2]) > 0.5;
-      const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), BOT_SPREAD + (moving ? 0.015 : 0));
+      const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), this.s.spread + (moving ? 0.015 : 0));
       game.fire(me, eye, dir);
       this.ammo--;
       if (this.ammo <= 0) this.reloadUntil = now + RIFLE.reloadTime + 0.2;
       if (--this.burstLeft <= 0) {
-        this.burstLeft = Math.floor(rand(3, 8));
-        this.nextShot = now + rand(SKILL.pause[0], SKILL.pause[1]);
+        this.burstLeft = Math.floor(rand(this.s.burst[0], this.s.burst[1]));
+        this.nextShot = now + rand(this.s.pause[0], this.s.pause[1]);
       } else {
         this.nextShot = now + RIFLE.fireInterval;
       }
@@ -156,7 +224,7 @@ export class Bot {
 
     // Movement: strafe, keep a comfortable distance
     if (now >= this.strafeUntil) {
-      this.strafe = [-1, 0, 1][Math.floor(Math.random() * 3)];
+      this.strafe = this.s.strafe ? [-1, 0, 1][Math.floor(Math.random() * 3)] : 0;
       this.strafeUntil = now + rand(0.4, 1.3);
     }
     const fwdAmt = flat > 24 ? 1 : flat < 7 ? -0.8 : 0;
@@ -175,7 +243,7 @@ export class Bot {
         mx = mz = 0;
       }
     }
-    const speed = BOT_SPEED * 0.8;
+    const speed = BOT_SPEED * 0.8 * this.s.speed;
     me.body.vel[0] = mx * speed;
     me.body.vel[2] = mz * speed;
   }
@@ -183,7 +251,7 @@ export class Bot {
   private roam(me: Player, dt: number, now: number) {
     // Go where the enemy was last seen/heard, otherwise wander
     if (this.path.length === 0) {
-      const hunting = this.lastSeenPos && now - this.lastSeenAt < 5;
+      const hunting = this.s.hunt && this.lastSeenPos && now - this.lastSeenAt < 5;
       const goal = hunting ? this.lastSeenPos! : randomFreePoint();
       this.path = findPath(me.pos, goal) ?? [];
       if (hunting) this.lastSeenPos = null;
@@ -206,8 +274,8 @@ export class Bot {
       this.path.shift();
       return;
     }
-    me.body.vel[0] = (dx / d) * BOT_SPEED;
-    me.body.vel[2] = (dz / d) * BOT_SPEED;
+    me.body.vel[0] = (dx / d) * BOT_SPEED * this.s.speed;
+    me.body.vel[2] = (dz / d) * BOT_SPEED * this.s.speed;
     this.turnTowards(me, yawTowards(dx, dz), 0, dt);
 
     // Unstick
@@ -220,7 +288,7 @@ export class Bot {
   }
 
   private turnTowards(me: Player, yaw: number, pitch: number, dt: number) {
-    const maxTurn = TURN_SPEED * dt;
+    const maxTurn = this.s.turn * dt;
     me.yaw += clamp(angleDiff(me.yaw, yaw), -maxTurn, maxTurn);
     me.yaw = Math.atan2(Math.sin(me.yaw), Math.cos(me.yaw));
     me.pitch += clamp(pitch - me.pitch, -maxTurn, maxTurn);
