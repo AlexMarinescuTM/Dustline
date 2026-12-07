@@ -422,7 +422,11 @@ export class Engine {
     this.crouching =
       this.alive && this.phase === 'playing' && (this.locked || this.opts.toggles.crouch) && this.isOn('crouch');
     if (this.alive) this.crouchT += ((this.crouching ? 1 : 0) - this.crouchT) * (1 - Math.exp(-dt * 14));
+    const wasSprinting = this.sprinting;
     this.sprinting = canMove && f > 0 && this.isOn('sprint') && !this.adsHeld && !this.fireHeld && !this.crouching;
+    // A toggled sprint ends with the sprint itself (stopping, aiming, firing, crouching, pausing, dying),
+    // so the next sprint needs a new press. A press while standing still waits until you move forward.
+    if (wasSprinting && !this.sprinting) this.toggled.delete('sprint');
     const speed =
       this.crouchT > 0.5 ? CROUCH_SPEED : this.adsT > 0.5 ? ADS_SPEED : this.sprinting ? SPRINT_SPEED : WALK_SPEED;
 
