@@ -126,7 +126,7 @@ src/
     Engine.ts      renderer, input, movement, shooting, net handling
     controls.ts    actions, default keys, remapping, hold/toggle (sprint, crouch, aim), key names
     World.ts       builds the level, lights, sky
-    Soldier.ts     other players' models
+    Soldier.ts     other players' models and animation
     Weapon.ts      first-person rifle and pistol
     Effects.ts     tracers, impacts, bullet holes
     Audio.ts       synthesized sounds

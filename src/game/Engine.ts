@@ -160,7 +160,7 @@ export class Engine {
 
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
-    this.sky = buildWorld(this.scene).sky;
+    this.sky = buildWorld(this.scene, this.renderer).sky;
     this.scene.add(this.muzzleLight);
     this.baseFov = verticalFov(parseFov(opts.fov));
     this.adsFov = zoomedFov(this.baseFov, ADS_ZOOM);

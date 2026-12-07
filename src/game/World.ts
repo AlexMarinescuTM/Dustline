@@ -14,6 +14,9 @@ import {
 export const SKY_HORIZON = 0xd9cbb0;
 const SKY_TOP = 0x5b8fc7;
 export const SUN_DIR = new THREE.Vector3(0.55, 0.75, 0.35).normalize();
+const GROUND_BOUNCE = 0x8f7a58; // the colour of sunlight bounced off the sand
+const AO_EXTENT = 34; // metres either side of the centre covered by the ground contact shadows
+const AO_REACH = 2.5; // how far from a box its contact shadow can reach
 
 /** Box geometry whose UVs are scaled so textures tile at `tile` metres (null = one texture per face). */
 function tiledBox(w: number, h: number, d: number, tile: number | null) {
@@ -31,68 +34,159 @@ function tiledBox(w: number, h: number, d: number, tile: number | null) {
   return g;
 }
 
-export function buildWorld(scene: THREE.Scene) {
+/** The sky shader. `forEnvironment`: also draws sunlit sand below the horizon, for lighting. */
+function skyMaterial(forEnvironment: boolean) {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      top: { value: new THREE.Color(SKY_TOP) },
+      horizon: { value: new THREE.Color(SKY_HORIZON) },
+      ground: { value: new THREE.Color(GROUND_BOUNCE) },
+      sunDir: { value: SUN_DIR },
+    },
+    defines: forEnvironment ? { ENVIRONMENT: '' } : {},
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 top;
+      uniform vec3 horizon;
+      uniform vec3 ground;
+      uniform vec3 sunDir;
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        float h = clamp(d.y, 0.0, 1.0);
+        vec3 col = mix(horizon, top, pow(h, 0.55));
+        float s = max(dot(d, sunDir), 0.0);
+        #ifdef ENVIRONMENT
+          // Light bounced off the sand fills shadows from below; the sun disc itself is left out
+          // (the directional light already is the sun), only its glow
+          col = d.y < 0.0 ? mix(horizon, ground, smoothstep(0.0, -0.25, d.y)) : col;
+          col += vec3(1.0, 0.85, 0.6) * pow(s, 8.0) * 0.5;
+        #else
+          col += vec3(1.0, 0.92, 0.75) * pow(s, 600.0) * 4.0;
+          col += vec3(1.0, 0.85, 0.6) * pow(s, 12.0) * 0.35;
+        #endif
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+/**
+ * Soft contact shadows on the ground around every box that stands on it ("ambient occlusion"),
+ * worked out once from the map. Returns a texture for the ground's aoMap that covers
+ * AO_EXTENT metres either side of the centre; outside it the ground is unoccluded.
+ */
+function groundOcclusion(): THREE.Texture {
+  const N = 512;
+  const data = new Uint8Array(N * N * 4);
+  const cell = (2 * AO_EXTENT) / N;
+  const grounded = MAP_BOXES.filter((b) => b.min[1] < 0.3);
+  for (let j = 0; j < N; j++) {
+    // Row 0 is where the ground's v = 0 is: its far (+z) edge, as the plane is laid down
+    const z = AO_EXTENT - (j + 0.5) * cell;
+    for (let i = 0; i < N; i++) {
+      const x = -AO_EXTENT + (i + 0.5) * cell;
+      let light = 1;
+      for (const b of grounded) {
+        const dx = Math.max(b.min[0] - x, 0, x - b.max[0]);
+        const dz = Math.max(b.min[2] - z, 0, z - b.max[2]);
+        if (dx > AO_REACH || dz > AO_REACH) continue;
+        const d = Math.hypot(dx, dz);
+        // Taller boxes block more sky; the shadow fades over about a metre
+        const height = Math.min(1, (b.max[1] - b.min[1]) / 2);
+        light *= 1 - 0.6 * height * Math.exp(-d / 0.55);
+      }
+      const v = Math.round(255 * light);
+      const k = (j * N + i) * 4;
+      data[k] = data[k + 1] = data[k + 2] = v;
+      data[k + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, N, N);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Darkens the bottom of walls, crates and containers where they meet the ground (less sky
+ * reaches there), so they sit on the sand instead of floating on it.
+ */
+function addBaseShading(m: THREE.MeshStandardMaterial) {
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vWorldY;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldY = (modelMatrix * vec4(transformed, 1.0)).y;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vWorldY;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= mix(0.62, 1.0, smoothstep(0.0, 0.9, vWorldY));');
+  };
+  m.customProgramCacheKey = () => 'base-shading';
+}
+
+/**
+ * `renderer` is needed to prepare the sky lighting (environment map). Returns the sky (it follows
+ * the camera), the sun, and the environment map.
+ */
+export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   scene.background = new THREE.Color(SKY_HORIZON);
   scene.fog = new THREE.Fog(SKY_HORIZON, 45, 230);
 
   // --- Lights ---
-  scene.add(new THREE.HemisphereLight(0xdfeaff, 0x8a7655, 1.25));
-  const sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
+  // Sky light comes from the environment map below; the hemisphere light only adds a little
+  // warm bounce from the sand and a cool tint from the sky.
+  scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x9a8058, 0.3));
+  const sun = new THREE.DirectionalLight(0xffeccc, 3.4);
   sun.position.copy(SUN_DIR).multiplyScalar(80);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  // Sharper shadows on GPUs that allow a 4096 map; soft edges (PCF with a wider filter)
+  const size = renderer.capabilities.maxTextureSize >= 8192 ? 4096 : 2048;
+  sun.shadow.mapSize.set(size, size);
+  sun.shadow.radius = size === 4096 ? 3 : 2;
   const sc = sun.shadow.camera;
-  sc.left = -42; sc.right = 42; sc.top = 42; sc.bottom = -42; sc.near = 10; sc.far = 200;
-  sun.shadow.bias = -0.0004;
-  sun.shadow.normalBias = 0.03;
+  sc.left = -40; sc.right = 40; sc.top = 40; sc.bottom = -40; sc.near = 20; sc.far = 160;
+  sun.shadow.bias = -0.0002;
+  sun.shadow.normalBias = 0.025;
   scene.add(sun);
   scene.add(sun.target);
 
+  // Image-based sky light: every material picks up the sky's colour and the sand's bounce,
+  // and metal (containers, guns) reflects it
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMaterial(true)));
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const environment = pmrem.fromScene(envScene, 0.02).texture;
+  pmrem.dispose();
+  scene.environment = environment;
+  scene.environmentIntensity = 0.5;
+
   // --- Sky dome ---
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(450, 32, 16),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-      uniforms: {
-        top: { value: new THREE.Color(SKY_TOP) },
-        horizon: { value: new THREE.Color(SKY_HORIZON) },
-        sunDir: { value: SUN_DIR },
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: /* glsl */ `
-        uniform vec3 top;
-        uniform vec3 horizon;
-        uniform vec3 sunDir;
-        varying vec3 vDir;
-        void main() {
-          vec3 d = normalize(vDir);
-          float h = clamp(d.y, 0.0, 1.0);
-          vec3 col = mix(horizon, top, pow(h, 0.55));
-          float s = max(dot(d, sunDir), 0.0);
-          col += vec3(1.0, 0.92, 0.75) * pow(s, 600.0) * 4.0;
-          col += vec3(1.0, 0.85, 0.6) * pow(s, 12.0) * 0.35;
-          gl_FragColor = vec4(col, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-    }),
-  );
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(450, 32, 16), skyMaterial(false));
   sky.renderOrder = -1;
   scene.add(sky);
 
   // --- Ground ---
   const sand = sandTexture();
   sand.repeat.set(70, 70);
+  // The contact shadow texture covers only the arena: scale its UVs (the plane's run 0..1 over 500 m)
+  const ao = groundOcclusion();
+  ao.repeat.set(500 / (2 * AO_EXTENT), 500 / (2 * AO_EXTENT));
+  ao.offset.set(-(250 - AO_EXTENT) / (2 * AO_EXTENT), -(250 - AO_EXTENT) / (2 * AO_EXTENT));
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(500, 500),
-    new THREE.MeshStandardMaterial({ map: sand, roughness: 1 }),
+    new THREE.MeshStandardMaterial({ map: sand, roughness: 1, aoMap: ao, aoMapIntensity: 1 }),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -140,8 +234,10 @@ export function buildWorld(scene: THREE.Scene) {
     if (b.kind === 'container') addContainerDoors(scene, b);
   }
 
+  for (const m of [...Object.values(mats), ...containerMats.values()]) addBaseShading(m);
+
   addScenery(scene);
-  return { sky, sun };
+  return { sky, sun, environment };
 }
 
 function addContainerDoors(scene: THREE.Scene, b: Box) {
