@@ -1,0 +1,199 @@
+// Things that fall out of guns: spent casings and dropped magazines. They fly, spin, bounce off
+// the level and come to rest on the ground, where they stay for a while before sinking away.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { MAP_BOXES } from '../../shared/map';
+import { raycastWorld } from '../../shared/physics';
+import type { Vec3 } from '../../shared/math';
+
+export type DebrisKind = 'rifle' | 'pistol' | 'rifleMag' | 'pistolMag';
+
+const GRAVITY = 9.8;
+const RESTITUTION = 0.35; // how much of the speed into a surface comes back out
+const FRICTION = 0.65; // how much of the speed along a surface is kept per bounce
+
+interface KindInfo {
+  cap: number; // how many can exist at once (the oldest is reused)
+  life: number; // seconds on the ground before sinking away
+  rest: number; // height of the centre above the surface when lying down
+  shadows: boolean;
+}
+
+const KINDS: Record<DebrisKind, KindInfo> = {
+  rifle: { cap: 80, life: 20, rest: 0.0048, shadows: false },
+  pistol: { cap: 60, life: 20, rest: 0.0049, shadows: false },
+  rifleMag: { cap: 8, life: 30, rest: 0.014, shadows: true },
+  pistolMag: { cap: 8, life: 30, rest: 0.013, shadows: true },
+};
+
+interface Piece {
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  quat: THREE.Quaternion;
+  spin: THREE.Vector3; // angular velocity (rad/s)
+  age: number;
+  resting: boolean;
+  bounces: number;
+  born: number; // for reusing the oldest
+}
+
+/** Geometry of each kind. Its long axis is local Y, centred on the origin. */
+function geometry(kind: DebrisKind): THREE.BufferGeometry {
+  switch (kind) {
+    case 'rifle': {
+      // 5.56 mm case: body, shoulder, neck
+      const pts = [[0, 0], [0.0047, 0], [0.0048, 0.002], [0.0048, 0.036], [0.0031, 0.04], [0.0031, 0.045], [0, 0.045]];
+      return new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 10).translate(0, -0.0225, 0);
+    }
+    case 'pistol': {
+      const pts = [[0, 0], [0.0049, 0], [0.0049, 0.019], [0, 0.019]];
+      return new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 10).translate(0, -0.0095, 0);
+    }
+    case 'rifleMag': {
+      const a = new THREE.BoxGeometry(0.026, 0.075, 0.068).rotateX(0.1).translate(0, 0.035, 0);
+      const b = new THREE.BoxGeometry(0.026, 0.07, 0.068).rotateX(0.26).translate(0, -0.03, -0.012);
+      const c = new THREE.BoxGeometry(0.032, 0.014, 0.078).rotateX(0.32).translate(0, -0.07, -0.026);
+      const g = mergeGeometries([a, b, c]);
+      a.dispose(); b.dispose(); c.dispose();
+      return g;
+    }
+    case 'pistolMag': {
+      const a = new THREE.BoxGeometry(0.024, 0.1, 0.034);
+      const b = new THREE.BoxGeometry(0.03, 0.012, 0.044).translate(0, -0.054, 0.002);
+      const g = mergeGeometries([a, b]);
+      a.dispose(); b.dispose();
+      return g;
+    }
+  }
+}
+
+const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
+
+class Pool {
+  readonly mesh: THREE.InstancedMesh;
+  readonly pieces: (Piece | null)[];
+  constructor(readonly kind: DebrisKind, material: THREE.Material) {
+    const info = KINDS[kind];
+    this.mesh = new THREE.InstancedMesh(geometry(kind), material, info.cap);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false; // instances move anywhere; the bounds would go stale
+    this.mesh.castShadow = info.shadows;
+    this.mesh.receiveShadow = true;
+    for (let i = 0; i < info.cap; i++) this.mesh.setMatrixAt(i, HIDDEN);
+    this.pieces = new Array(info.cap).fill(null);
+  }
+}
+
+export class Debris {
+  private pools: Record<DebrisKind, Pool>;
+  private clock = 0;
+  private m = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private v = new THREE.Vector3();
+  private s = new THREE.Vector3();
+  private o: Vec3 = [0, 0, 0];
+  private d: Vec3 = [0, 0, 0];
+  /** Called when a piece hits something hard enough to be heard. */
+  onImpact: ((kind: DebrisKind, at: THREE.Vector3, speed: number) => void) | null = null;
+
+  constructor(scene: THREE.Scene) {
+    const brass = new THREE.MeshStandardMaterial({ color: 0xd2a650, roughness: 0.3, metalness: 0.85 });
+    const mag = new THREE.MeshStandardMaterial({ color: 0x34363a, roughness: 0.5, metalness: 0.35 });
+    this.pools = {
+      rifle: new Pool('rifle', brass),
+      pistol: new Pool('pistol', brass),
+      rifleMag: new Pool('rifleMag', mag),
+      pistolMag: new Pool('pistolMag', mag),
+    };
+    for (const p of Object.values(this.pools)) scene.add(p.mesh);
+  }
+
+  spawn(kind: DebrisKind, pos: THREE.Vector3, vel: THREE.Vector3, quat: THREE.Quaternion, spin?: THREE.Vector3) {
+    const pool = this.pools[kind];
+    // A free slot, or else the oldest piece
+    let slot = pool.pieces.indexOf(null);
+    if (slot < 0) {
+      slot = 0;
+      for (let i = 1; i < pool.pieces.length; i++) if (pool.pieces[i]!.born < pool.pieces[slot]!.born) slot = i;
+    }
+    pool.pieces[slot] = {
+      pos: pos.clone(),
+      vel: vel.clone(),
+      quat: quat.clone(),
+      spin: spin ? spin.clone() : new THREE.Vector3((Math.random() - 0.5) * 50, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 50),
+      age: 0,
+      resting: false,
+      bounces: 0,
+      born: this.clock,
+    };
+  }
+
+  update(dt: number) {
+    if (dt <= 0) return;
+    this.clock += dt;
+    for (const pool of Object.values(this.pools)) {
+      const info = KINDS[pool.kind];
+      let changed = false;
+      pool.pieces.forEach((p, i) => {
+        if (!p) return;
+        p.age += dt;
+        const moving = !p.resting;
+        if (moving) this.step(pool.kind, p, Math.min(dt, 0.05));
+        // After a while on the ground it sinks into the sand
+        const sink = p.resting ? Math.max(0, p.age - info.life) : 0;
+        if (sink >= 1) {
+          pool.pieces[i] = null;
+          pool.mesh.setMatrixAt(i, HIDDEN);
+          changed = true;
+          return;
+        }
+        if (moving || sink > 0) {
+          const k = 1 - sink;
+          this.m.compose(this.v.copy(p.pos).setY(p.pos.y - sink * info.rest * 2), p.quat, this.s.set(k, k, k));
+          pool.mesh.setMatrixAt(i, this.m);
+          changed = true;
+        }
+      });
+      if (changed) pool.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private step(kind: DebrisKind, p: Piece, dt: number) {
+    p.vel.y -= GRAVITY * dt;
+    p.vel.multiplyScalar(Math.exp(-dt * 0.3)); // a little air drag
+    const dist = p.vel.length() * dt;
+    const r = KINDS[kind].rest;
+    if (dist > 1e-6) {
+      this.o[0] = p.pos.x; this.o[1] = p.pos.y; this.o[2] = p.pos.z;
+      this.d[0] = p.vel.x * dt / dist; this.d[1] = p.vel.y * dt / dist; this.d[2] = p.vel.z * dt / dist;
+      const hit = raycastWorld(this.o, this.d, dist + r, MAP_BOXES);
+      if (hit) {
+        const n = this.v.set(hit.normal[0], hit.normal[1], hit.normal[2]);
+        // Stop just short of the surface, then bounce: lose most of the speed into it, some along it
+        p.pos.set(this.o[0] + this.d[0] * Math.max(0, hit.t - r), this.o[1] + this.d[1] * Math.max(0, hit.t - r), this.o[2] + this.d[2] * Math.max(0, hit.t - r));
+        const into = p.vel.dot(n);
+        const speed = p.vel.length();
+        p.vel.addScaledVector(n, -into).multiplyScalar(FRICTION).addScaledVector(n, -into * RESTITUTION);
+        p.spin.multiplyScalar(0.55);
+        if (-into > 0.8 && p.bounces < 3) this.onImpact?.(kind, p.pos, speed);
+        p.bounces++;
+        // Settled on a floor: lie down (long axis flat) where it stopped
+        if (n.y > 0.7 && p.vel.length() < 0.5) {
+          p.resting = true;
+          p.vel.set(0, 0, 0);
+          const yaw = Math.atan2(2 * (p.quat.w * p.quat.y + p.quat.x * p.quat.z), 1 - 2 * (p.quat.y * p.quat.y + p.quat.z * p.quat.z));
+          p.quat.setFromEuler(new THREE.Euler(0, yaw, Math.PI / 2, 'YXZ'));
+          p.pos.y = this.o[1] + this.d[1] * hit.t + r;
+          return;
+        }
+      } else {
+        p.pos.addScaledVector(p.vel, dt);
+      }
+    }
+    const w = p.spin.length();
+    if (w > 1e-4) {
+      this.q.setFromAxisAngle(this.v.copy(p.spin).divideScalar(w), w * dt);
+      p.quat.premultiply(this.q);
+    }
+  }
+}

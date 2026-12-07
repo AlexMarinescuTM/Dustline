@@ -185,6 +185,29 @@ export class GameAudio {
     this.noiseBurst(dest, this.ctx!.currentTime, 0.12, 0.22, 'lowpass', 500, 150);
   }
 
+  /** A spent casing hitting the ground: a light metallic clink, quieter further away. */
+  casing(distance: number, pan: number, pistol: boolean) {
+    const dest = this.out(pan);
+    if (!dest) return;
+    const t = this.ctx!.currentTime;
+    const vol = 0.07 * Math.max(0, 1 - distance / 12);
+    if (vol < 0.004) return;
+    const f = (pistol ? 5200 : 4300) * (0.9 + Math.random() * 0.2);
+    this.tone(dest, t, 0.07, vol, 'triangle', f, f * 0.94);
+    this.tone(dest, t, 0.05, vol * 0.5, 'sine', f * 1.52);
+  }
+
+  /** An empty magazine hitting the ground. */
+  magDrop(distance: number) {
+    const dest = this.out();
+    if (!dest) return;
+    const t = this.ctx!.currentTime;
+    const vol = 0.22 * Math.max(0, 1 - distance / 15);
+    if (vol < 0.01) return;
+    this.noiseBurst(dest, t, 0.1, vol, 'lowpass', 900, 250);
+    this.tone(dest, t, 0.06, vol * 0.4, 'triangle', 1400, 1100);
+  }
+
   whiz(pan: number) {
     const dest = this.out(pan);
     if (!dest) return;
