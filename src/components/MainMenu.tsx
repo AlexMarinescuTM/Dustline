@@ -12,14 +12,19 @@ import {
 import {
   ACTIONS,
   DEFAULT_BINDINGS,
+  DEFAULT_TOGGLES,
   RESERVED,
+  TOGGLE_ACTIONS,
+  actionName,
   isDefault,
   keyLabel,
   mouseCode,
   rebind,
+  togglesDefault,
   usesBrowserModifier,
   type Action,
   type Bindings,
+  type Toggles,
 } from '../game/controls';
 
 export interface Settings {
@@ -31,6 +36,8 @@ export interface Settings {
   bots: BotSkill[];
   /** Key or mouse button for each action. */
   bindings: Bindings;
+  /** Sprint and crouch: toggle (true) or hold (false). */
+  toggles: Toggles;
 }
 
 const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
@@ -147,8 +154,6 @@ function BotSetup({ bots, onChange }: { bots: BotSkill[]; onChange: (bots: BotSk
   );
 }
 
-const actionLabel = (a: Action) => ACTIONS.find((x) => x.id === a)?.label ?? a;
-
 /**
  * Calls `onInput` with the next key or mouse button pressed anywhere on the page, or null for Esc.
  * The press, and afterwards its release (plus the click it makes), are kept from reaching the
@@ -201,15 +206,21 @@ function captureInput(onInput: (code: string | null) => void): () => void {
   };
 }
 
+type ControlSettings = Pick<Settings, 'bindings' | 'toggles'>;
+
 /**
  * Click an action, then press a key or mouse button for it. A key that another action uses
- * is swapped between the two, so every action keeps one.
+ * is swapped between the two, so every action keeps one. Sprint and crouch can be held or toggled.
  */
-function ControlsEditor({ bindings, onChange }: { bindings: Bindings; onChange: (b: Bindings) => void }) {
+function ControlsEditor({
+  bindings,
+  toggles,
+  onChange,
+}: ControlSettings & { onChange: (patch: Partial<ControlSettings>) => void }) {
   const [listening, setListening] = useState<Action | null>(null);
   const [notice, setNotice] = useState('');
-  const latest = useRef({ bindings, onChange });
-  latest.current = { bindings, onChange };
+  const latest = useRef({ bindings, toggles, onChange });
+  latest.current = { bindings, toggles, onChange };
 
   useEffect(() => {
     if (!listening) return;
@@ -217,12 +228,12 @@ function ControlsEditor({ bindings, onChange }: { bindings: Bindings; onChange: 
     (document.activeElement as HTMLElement | null)?.blur?.();
     return captureInput((code) => {
       if (code) {
-        const { bindings: before, onChange: change } = latest.current;
+        const { bindings: before, toggles: modes, onChange: change } = latest.current;
         const { bindings: after, swapped } = rebind(before, listening, code);
-        change(after);
+        change({ bindings: after });
         setNotice(
           swapped
-            ? `${keyLabel(code)} was used by ${actionLabel(swapped)}, which now uses ${keyLabel(after[swapped])}.`
+            ? `${keyLabel(code)} was used by ${actionName(swapped, modes)}, which now uses ${keyLabel(after[swapped])}.`
             : '',
         );
       }
@@ -231,38 +242,70 @@ function ControlsEditor({ bindings, onChange }: { bindings: Bindings; onChange: 
   }, [listening]);
 
   const revert = () => {
-    onChange({ ...DEFAULT_BINDINGS });
+    onChange({ bindings: { ...DEFAULT_BINDINGS }, toggles: { ...DEFAULT_TOGGLES } });
     setNotice('All controls are back to their defaults.');
   };
 
   return (
     <>
-      <p className="lead">Click an action, then press a key or mouse button for it. Changes are saved automatically.</p>
+      <p className="lead">
+        Click an action, then press a key or mouse button for it. Sprint and crouch can be held, or toggled: press once
+        to start and again to stop. Changes are saved automatically.
+      </p>
       <div className="bindings" style={{ gridTemplateRows: `repeat(${Math.ceil((ACTIONS.length + 2) / 2)}, auto)` }}>
         <div className="binding fixed">
           <span>Look around</span>
           <kbd>Mouse</kbd>
         </div>
-        {ACTIONS.map(({ id, label }) => (
-          <div className={`binding${listening === id ? ' listening' : ''}`} key={id}>
-            <span>{label}</span>
-            <button
-              type="button"
-              className={`bind-btn${bindings[id] ? '' : ' unbound'}`}
-              aria-label={`${label}: ${keyLabel(bindings[id])}. Click to change`}
-              onClick={() => {
-                setNotice('');
-                setListening(id);
-              }}
-            >
-              {listening === id ? '…' : keyLabel(bindings[id])}
-            </button>
-          </div>
-        ))}
+        {ACTIONS.map(({ id }) => {
+          const label = actionName(id, toggles);
+          return (
+            <div className={`binding${listening === id ? ' listening' : ''}`} key={id}>
+              <span>{label}</span>
+              <button
+                type="button"
+                className={`bind-btn${bindings[id] ? '' : ' unbound'}`}
+                aria-label={`${label}: ${keyLabel(bindings[id])}. Click to change`}
+                onClick={() => {
+                  setNotice('');
+                  setListening(id);
+                }}
+              >
+                {listening === id ? '…' : keyLabel(bindings[id])}
+              </button>
+            </div>
+          );
+        })}
         <div className="binding fixed">
           <span>Release mouse</span>
           <kbd title="The browser always uses Esc to release the mouse">Esc</kbd>
         </div>
+      </div>
+      <div className="modes">
+        {TOGGLE_ACTIONS.map((a) => {
+          const name = actionName(a);
+          return (
+            <div className="mode-row" key={a}>
+              <span>{name}</span>
+              <div className="seg" role="group" aria-label={`${name}: hold or toggle`}>
+                {[false, true].map((toggle) => (
+                  <button
+                    key={String(toggle)}
+                    type="button"
+                    aria-pressed={toggles[a] === toggle}
+                    className={`seg-btn${toggles[a] === toggle ? ' on' : ''}`}
+                    onClick={() => {
+                      setNotice('');
+                      onChange({ toggles: { ...toggles, [a]: toggle } });
+                    }}
+                  >
+                    {toggle ? 'Toggle' : 'Hold'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </div>
       {notice && (
         <p className="note" aria-live="polite">
@@ -275,13 +318,18 @@ function ControlsEditor({ bindings, onChange }: { bindings: Bindings; onChange: 
           forward can close the tab.
         </p>
       )}
-      <button type="button" className="btn ghost revert" disabled={isDefault(bindings)} onClick={revert}>
+      <button
+        type="button"
+        className="btn ghost revert"
+        disabled={isDefault(bindings) && togglesDefault(toggles)}
+        onClick={revert}
+      >
         Revert to default
       </button>
       {listening && (
         <div className="bind-modal" role="dialog" aria-live="assertive">
           <div className="bind-box">
-            <div className="bind-action">{actionLabel(listening)}</div>
+            <div className="bind-action">{actionName(listening, toggles)}</div>
             <div className="bind-title">Press a key or mouse button</div>
             <div className="bind-hint">Esc cancels</div>
           </div>
@@ -366,7 +414,7 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <div className="panel menu-panel">
           <div className="eyebrow">OPTIONS</div>
           <h2>Controls</h2>
-          <ControlsEditor bindings={settings.bindings} onChange={(bindings) => set({ bindings })} />
+          <ControlsEditor bindings={settings.bindings} toggles={settings.toggles} onChange={set} />
         </div>
       );
       break;

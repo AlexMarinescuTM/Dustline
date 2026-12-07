@@ -1,5 +1,5 @@
 import type { MouseEvent } from 'react';
-import { ACTIONS, keyLabel, type Bindings } from '../game/controls';
+import { ACTIONS, actionName, keyLabel, type Bindings, type Toggles } from '../game/controls';
 import type { HudState } from '../game/hud';
 import { hex } from './util';
 import { Scoreboard } from './Scoreboard';
@@ -12,10 +12,11 @@ const fmtTime = (s: number) => {
 interface Props {
   hud: HudState;
   bindings: Bindings;
+  toggles: Toggles;
   onLeave: () => void;
 }
 
-export function Hud({ hud, bindings, onLeave }: Props) {
+export function Hud({ hud, bindings, toggles, onLeave }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
@@ -162,7 +163,7 @@ export function Hud({ hud, bindings, onLeave }: Props) {
         <div className="overlay pause">
           <div className="panel">
             <h2>{hud.alive ? 'CLICK TO PLAY' : 'CLICK TO RESUME'}</h2>
-            <Controls bindings={bindings} />
+            <Controls bindings={bindings} toggles={toggles} />
             <button className="btn ghost" onClick={leave}>
               Leave match
             </button>
@@ -174,10 +175,10 @@ export function Hud({ hud, bindings, onLeave }: Props) {
 }
 
 /** The current key for every action (read-only; they are changed in Options > Controls). */
-export function Controls({ bindings }: { bindings: Bindings }) {
+export function Controls({ bindings, toggles }: { bindings: Bindings; toggles: Toggles }) {
   const rows: [string, string][] = [
     ['Mouse', 'Look around'],
-    ...ACTIONS.map(({ id, label }): [string, string] => [keyLabel(bindings[id]), label]),
+    ...ACTIONS.map(({ id }): [string, string] => [keyLabel(bindings[id]), actionName(id, toggles)]),
     ['Esc', 'Release mouse'],
   ];
   return (
