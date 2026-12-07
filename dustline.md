@@ -155,8 +155,8 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | Body | radius 0.4 m, height 1.8 m, eyes at 1.62 m (1.12 m crouched), steps up to 0.45 m |
 | Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² |
 | Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m |
-| Crouch | hold to crouch · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
-| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). |
+| Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
+| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint and crouch are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
 | Match | 100 HP · respawn 3 s · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
 | M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · 2.1 s reload · 200 m range |
@@ -193,10 +193,10 @@ server/
 data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
-  App.tsx             menu ↔ game screens; settings (including key bindings and FOV) saved to localStorage ("dustline-settings") on every change
+  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices and FOV) saved to localStorage ("dustline-settings") on every change
   components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor / Exit), GameView, Hud, Scoreboard, util
   game/
-    controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), key labels
+    controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint and crouch (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
@@ -249,7 +249,9 @@ Adds a field of view slider to Options, at the owner's request: default 90°, at
   - The first-person gun has its own camera with its own FOV (75° vertical, 50° when aiming), so it looks the same and its sights stay lined up at any setting.
   - The crosshair gap and the size of particle effects follow the real camera FOV.
 
-Files: `src/game/fov.ts` (new), `src/game/Engine.ts`, `src/App.tsx`, `src/components/MainMenu.tsx`, `README.md`, `dustline.md`. Also marks `feat/hard-bot-ai` as merged (PR #7).
+Files: `src/game/fov.ts` (new), `src/game/Engine.ts`, `src/App.tsx`, `src/components/MainMenu.tsx`, `README.md`, `dustline.md`. Also marks `feat/hard-bot-ai` (PR #7) and `feat/toggle-crouch-sprint` (PR #8) as merged.
+
+*Merged with `dev` after `feat/toggle-crouch-sprint` (PR #8):* conflicts in `src/App.tsx` (both new settings kept: `toggles` and `fov`) and this file (both entries kept). `MainMenu.tsx` and `Engine.ts` merged without conflicts.
 
 *Verification:*
 - `npm run build` (type-check and production build) passes on Node 24.23.0.
@@ -265,7 +267,35 @@ Files: `src/game/fov.ts` (new), `src/game/Engine.ts`, `src/App.tsx`, `src/compon
   - Saved values of 999, "wide" and 10 load as 120, 90 and 60.
   - **In a match**, the crosshair gap (which the engine works out from the camera's FOV) at 60° vs 120° and at 90° vs 120° matched the expected ratios exactly: 3.000 and 1.732. The camera really uses the setting.
   - Screenshots at 60° and 120° show the gun the same size while the world view widens.
+- After merging `dev` (hold/toggle, PR #8): `npm run build` passes and the browser test passes, 14/14. That includes two new checks: saving the FOV keeps the `toggles` setting, and a saved Crouch: Toggle and FOV 100 both load.
 - **Not yet play-tested by hand**, in particular how 90° feels compared with the old, wider view.
+
+### 2026-12-07 · `feat/toggle-crouch-sprint`
+**Status:** merged into `dev` (PR #8, merge commit `6c37af1`).
+
+Sprint and crouch can each be set to **Hold** or **Toggle**. With Toggle, one press turns it on and it stays on until the key is pressed again.
+
+- **Setting:** Options → Controls has a Hold / Toggle switch for Sprint and one for Crouch, under the key list. Both default to Hold, so nothing changes unless the player picks Toggle. The choice is saved in the settings as `toggles: { sprint, crouch }`. `parseToggles` treats anything but `true` as Hold, so old or hand-edited saves load safely.
+- **Toggle crouch:** a tap crouches, and you stay crouched, even on the pause screen, until the next tap. A held crouch still ends when the mouse is released, as before.
+- **Toggle sprint:** a tap turns sprint on. You sprint whenever you move forward, and it stays on when you stop, until the next tap. The usual rules still apply on top: no sprinting while aiming, firing or crouched, and sprinting resumes once those end.
+- **Respawning** resets both toggles, so you come back standing and at walking pace.
+- **Labels:** the key list and the pause screen show the mode, for example "Sprint (hold)" and "Crouch (toggle)". The swap note and the "press a key" box use the same names. The crouch action's base name is now "Crouch" instead of "Crouch (hold)".
+- **Revert to default** now also sets both back to Hold, and it is enabled when only a toggle has changed.
+- No server or protocol change: the client still sends whether it is crouching.
+
+Files: `src/game/controls.ts` (`ToggleAction`, `Toggles`, `DEFAULT_TOGGLES`, `parseToggles`, `togglesDefault`, `actionName`), `src/game/Engine.ts`, `src/App.tsx`, `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/styles.css`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Logic checks, 6/6 passing: both default to Hold; missing or junk saved toggles (including `"true"` as a string) mean Hold; saved toggles are kept and unknown keys dropped; a JSON round trip; only sprint and crouch can toggle; names show the mode.
+- The controls checks from `feat/controls` still pass, 21/21.
+- Headless Chrome against the built game (with pointer lock faked), 23/23 passing:
+  - Editor: both switches start on Hold; choosing Toggle is saved straight away and renames the action; Revert to default puts both back on Hold and disables itself; Toggle survives a page reload.
+  - Match: a tap of C crouches, and the server still sees it after the key is let go and on the pause screen; the pause screen lists "Sprint (toggle)" and "Crouch (toggle)"; a second tap stands up.
+  - Sprint: with one tap of Shift, 0.7 s of W covers 6.1 m against 3.9 m walking. It still sprints after stopping with nothing held, and a second tap brings it back to walking pace. The runs go along an open lane by the wall, because sandbags sit 2.2 m in front of some spawns.
+  - Respawn: crouch toggled on, then killed by a second test client; after respawning the player is standing, and one tap crouches again.
+- The `feat/controls` browser test (Hold mode) still passes, 25/25.
+- **Not yet play-tested by hand.**
 
 ### 2026-12-07 · `feat/hard-bot-ai`
 **Status:** merged into `dev` (PR #7, merge commit `848ae94`).
