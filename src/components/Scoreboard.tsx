@@ -1,3 +1,4 @@
+import type { BotSkill } from '../../shared/constants';
 import { hex } from './util';
 
 interface Row {
@@ -7,6 +8,7 @@ interface Row {
   kills: number;
   deaths: number;
   bot: boolean;
+  skill?: BotSkill;
   alive?: boolean;
 }
 
@@ -38,7 +40,7 @@ export function Scoreboard({ players, myId, embedded }: Props) {
               <td className="name">
                 <i className="dot" style={{ background: hex(p.color) }} />
                 {p.name}
-                {p.bot && <span className="tag">BOT</span>}
+                {p.bot && <span className={`tag ${p.skill ?? ''}`}>{p.skill ? `${p.skill.toUpperCase()} BOT` : 'BOT'}</span>}
                 {p.id === myId && <span className="tag you">YOU</span>}
                 {p.alive === false && <span className="tag dead">KIA</span>}
               </td>

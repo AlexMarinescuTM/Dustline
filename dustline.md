@@ -25,7 +25,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | | |
 |---|---|
 | **Name** | DUSTLINE: Free For All (`dustline-ffa` in `package.json`) |
-| **What it is** | A browser military FPS. Free-for-all, up to 4 players. Bots fill the empty slots. |
+| **What it is** | A browser military FPS. Free-for-all against 1–8 bots, each with its own difficulty. Friends who join take a bot's place. |
 | **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends |
 | **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
 | **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
@@ -63,8 +63,10 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `3001` | Game server port |
-| `BOTS` | `on` | `off` / `0` / `false` / `no` turns bots off |
-| `BOT_SKILL` | `normal` | `easy`, `normal` or `hard` |
+| `BOTS` | `on` | Default bot count: `1`–`8` (clamped), `on` = 3. `off` / `0` / `false` / `no` = no bots and a 4-human lobby. |
+| `BOT_SKILL` | `medium` | Default difficulty: `easy`, `medium` or `hard`. `normal` (the old name) and unknown values mean `medium`. |
+
+`BOTS` and `BOT_SKILL` only apply when the first human doesn't send a bot list (for example Play Online). Play Offline sends one.
 
 ---
 
@@ -100,26 +102,31 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name}` · `input {pos, yaw, pitch, seq}` · `shoot {weapon, origin, dir, seq}` |
-| Server → Client | `welcome {id, killLimit}` · `full` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+| Client → Server | `join {name, bots?}` · `input {pos, yaw, pitch, seq}` · `shoot {weapon, origin, dir, seq}` |
+| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
 ### Match flow (`server/game.ts`)
 
-- The first human to join resets the match. Bots are added so that humans + bots = 4 (unless `BOTS=off`). When a human joins a full lobby, a bot is removed to make room.
+- The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`), and it resets the match. Anyone else's bot list is ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`).
+- **Lobby size = bot count + 1** (4 humans with `BOTS=off`). Each bot has a fixed slot (its name and difficulty). Each human who joins takes the place of the highest-numbered bot, and that bot comes back when they leave. A human who would go over the lobby size gets `full {max}`. When the last human leaves, every bot is removed, so the next host's list applies cleanly.
 - Respawn after 3 s. The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires. A protected player still stops bullets, but takes no damage and shows no blood.
 - The match ends at 20 kills or when time runs out. If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
 ### Bots (`server/bot.ts`, `server/nav.ts`)
 
-- Bots run on the server. They roam, react to being shot by heading toward the shooter, and fight anything in view, checking line of sight against the map boxes.
+- Bots run on the server. They roam, react to being shot by heading toward the shooter, and fight anything in view, bots included (free-for-all), checking line of sight against the map boxes.
 - Navigation uses a 1 m grid over the arena with A* path finding. The grid is built at startup from map boxes lower than 1 m, so map edits need no extra work.
-- Skill settings:
+- Each bot has its own difficulty (`SKILLS` in `server/bot.ts`):
 
-| Skill | Spread | Reaction (s) | Turn (rad/s) | View (m) |
-|---|---|---|---|---|
-| easy | 0.06 | 0.7–1.2 | 3.5 | 40 |
-| normal | 0.042 | 0.45–0.9 | 4.2 | 50 |
-| hard | 0.028 | 0.3–0.6 | 5.5 | 60 |
+| Skill | Spread | Reaction (s) | Turn (rad/s) | View (m) | Burst pause (s) | Initial aim error | Dodges / chases |
+|---|---|---|---|---|---|---|---|
+| easy | 0.10 | 1.1–1.8 | 2.4 | 30 | 0.9–1.6 | 0.55 | no / no (and moves at 80%) |
+| medium | 0.0462 | 0.495–0.99 | 3.78 | 45 | 0.44–0.99 | 0.33 | yes / yes |
+| hard | 0.028 | 0.3–0.6 | 5.5 | 60 | 0.25–0.6 | 0.30 | yes / yes |
+
+- **Hard** is the old `hard`. The adaptive, learning AI is planned for Hard in a follow-up PR.
+- **Medium** is the old `normal` with every number 10% worse. Over 100 simulated matches it got **18% fewer kills** head-to-head against the old `normal`, matching the "about 20% weaker" target. Making every number 20% worse compounded to about 35% fewer kills, which was too much.
+- **Easy** is meant to be no real challenge. In simulation it took a median **11–12 s** to kill a player standing still in its view at 15 m (old easy: 3.6 s, medium: 2.6 s, hard: 1.7 s). Its K/D against medium and hard bots was 0.10.
 
 ---
 
@@ -127,7 +134,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Group | Values |
 |---|---|
-| Lobby | 4 players max, 30 Hz tick and input rate |
+| Lobby | 1–8 bots (default 3), bot count + 1 players (9 max), 30 Hz tick and input rate |
 | Body | radius 0.4 m, height 1.8 m, eyes at 1.62 m, steps up to 0.45 m |
 | Movement | walk 5.5 · sprint 8.5 · aiming 3.2 m/s · jump 7.2 m/s · gravity 20 m/s² |
 | Hitboxes | body box half-width 0.36 m, height 1.45 m · head sphere at 1.6 m, radius 0.24 m |
@@ -137,9 +144,9 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · 1.5 s reload · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
 | Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots use only the rifle |
-| Colors | Red, Blue, Green, Yellow (one per player slot) |
+| Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
-**Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 8 spawn points around the edge, each facing the centre.
+**Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
 
 ---
 
@@ -164,7 +171,7 @@ server/
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
   App.tsx             menu ↔ game screens; settings saved to localStorage ("dustline-settings") on every change
-  components/         MainMenu (Play Offline / Play Online / Options / Exit), GameView, Hud, Scoreboard, util
+  components/         MainMenu (Play Offline with bot setup / Play Online / Options / Exit), GameView, Hud, Scoreboard, util
   game/
     Engine.ts         renderer, input, pointer lock, movement, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
@@ -190,7 +197,8 @@ src/
 | 4 | Deliberately held back: `typescript` 7 (a full rewrite of the compiler in Go), `@types/node` 26 (must match the Node version), `concurrently` 10 (optional). | Deferred |
 | 5 | The installed Node is 22.23.2. Security releases 22.23.4 and 22.23.5 are available. This is an update on the local machine, not a code change. | Open |
 | 6 | **Play Online** doesn't accept a full `http://` or `https://` URL, such as a tunnel link. `Network.connect` (`src/game/Network.ts`) turns `https://example.com` into `ws://https://example.com/ws` and fails with "Invalid server address". The README suggests tunnels, so this should map `http(s)://` to `ws(s)://`. | Open |
-| 7 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), the kill feed shows the same gun icon for both weapons, bots never use the pistol, and there is no mouse-wheel switching. | Open |
+| 7 | **Hard bots: adaptive AI (PR 2 of the bot work).** Smarter tactics plus learning saved between matches: where fights are won and lost, where players tend to be, each opponent's habits, tracking by gunfire and last-known position, flanking, cover, leading the aim, backing off when hurt. Still free-for-all: hard bots also fight each other. | Planned |
+| 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), the kill feed shows the same gun icon for both weapons, bots never use the pistol, and there is no mouse-wheel switching. | Open |
 
 ---
 
@@ -221,8 +229,30 @@ Files: `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/game/
 - The first-person models were rendered in headless Chrome (a temporary preview page, since deleted): the rifle is unchanged; the pistol's front post sits on the screen centre when aiming; the switch and reload poses look right.
 - **Not yet play-tested by hand** in a browser (switching, semi-auto feel, the HUD and sounds in a real match).
 
+### 2026-12-07 · `feat/bot-settings`
+**Status:** merged into `dev` (PR #4, merge commit `152d28f`).
+
+First of two PRs for configurable bots: bot count, Easy/Medium/Hard, and a difficulty for each bot. The second PR will give Hard an adaptive AI that learns between matches.
+
+*Decisions (owner):* the lobby size is the bot count + 1 and friends who join take a bot's place; Hard gets an adaptive, learning AI rather than a neural network; the work is split into two PRs.
+
+- **Menu (Play Offline):** a bot count stepper (1–8), an "All bots" Easy/Medium/Hard switch, and a picker for each bot, named as in the game. Choices are saved in the settings (`bots`, one difficulty per bot; default 3 × Medium) and sent in `join` with Play Offline only.
+- **Server lobby:** the host's bot list sets up the lobby. Its size is bots + 1, each human takes the last bot's place, and the bot comes back when they leave. A full lobby answers `full {max}`. Other players' lists are ignored. `BOTS` now takes a number (1–8) and `BOT_SKILL` takes easy/medium/hard; together they are the defaults for a host who sends no list (Play Online). `normal` still works and means medium.
+- **Difficulty:** each bot has its own `Skill` (see §4 Bots). Hard is the old hard. Medium is the old normal with every number 10% worse, about 20% weaker overall. Easy has wide spread and slow reactions and turning, and never dodges or chases.
+- **Room for 9 players:** 5 more player colors (9 in total), 4 more spawn points (12 in total) and an 8th bot name.
+- **Scoreboard:** bots are tagged EASY BOT / MEDIUM BOT / HARD BOT.
+
+Files: `shared/constants.ts` (bot constants, `BOT_NAMES`, `parseBotList`, colors, `MAX_PLAYERS` = 9), `shared/protocol.ts` (`join.bots`, `full.max`, `skill` on snapshots and standings), `shared/map.ts` (spawns), `server/bot.ts` (per-bot `SKILLS`, `parseSkill`), `server/game.ts` (lobby size, bot slots), `server/index.ts` (env defaults, join), `src/App.tsx`, `src/components/MainMenu.tsx`, `src/components/Scoreboard.tsx`, `src/game/Network.ts`, `src/styles.css`, `README.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- Headless simulation of the real server code, all 20 checks passing: host list applied; bots named by slot; lobby size = bots + 1; a friend's list ignored and the last bot replaced; a 5th human refused in a 3-bot lobby; a bot returns when a friend leaves; unique colors; an empty server keeps no bots; defaults without a list; `BOTS=off` lobby of 4; 8 bots + host = 9 players with 9 colors and no shared spawns; `parseBotList` rejects bad input (empty, 9 entries, unknown names, non-arrays); `parseSkill`; all 12 spawns clear of boxes.
+- Difficulty, simulated: mixed free-for-all K/D was easy 0.10, medium 1.04, hard 2.18. Medium got 18% fewer kills than the old normal over 100 head-to-head matches. Median time to kill a player standing still at 15 m was easy 11.4 s, medium 2.6 s, hard 1.7 s.
+- Headless Chrome against `npm start`, all passing: the stepper stops at 1 and 8; the "All bots" switch and per-bot pickers work and are saved; Deploy creates exactly the chosen bots (server log `new lobby: 5 bots (hard, easy, hard, hard, hard)`); a second client's list is ignored and it replaces the last bot; the scoreboard shows the difficulty tags; the 7th human in a 5-bot lobby gets `full (max 6)`; a server started with `BOTS=5 BOT_SKILL=normal` gives 5 medium bots to a client that sends no list.
+- **Not yet play-tested by hand.** In particular, how Easy and Medium *feel* against a real player.
+
 ### 2026-12-07 · `feat/traditional-main-menu`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #3, merge commit `19ded39`).
 
 Replaces the single-form main menu with a traditional game menu: a list of entries on the left and a panel for the selected entry on the right.
 
@@ -242,7 +272,7 @@ Files: `src/components/MainMenu.tsx` (rewritten), `src/App.tsx` (`PlayMode`, `on
 - **Not yet play-tested by hand** in a normal browser window.
 
 ### 2026-12-06 · `fix/code-review-baseline`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #2, merge commit `66059e2`).
 
 Fixes all 14 findings from the first full `/code-review` of `src/`, `shared/` and `server/`, to give the game a solid baseline.
 
