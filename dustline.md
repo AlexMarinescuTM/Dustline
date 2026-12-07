@@ -200,8 +200,8 @@ src/
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
-    World.ts          level meshes, lights, sky
-    Soldier.ts        models for the other players (legs with knees, so they can crouch)
+    World.ts          level meshes, lights (sun with soft shadows, sky environment map), sky, ground contact shadows
+    Soldier.ts        models for the other players: merged parts per body part, procedural gait (two-bone IK legs), crouch, jump, death
     Weapon.ts         first-person rifle and pistol (hip, aiming, sprint, reload and weapon-switch poses)
     Effects.ts        tracers, particles, impacts, blood
     Audio.ts          synthesized sound effects
@@ -232,8 +232,50 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `fix/ads-hud`
+### 2026-12-07 · `feat/graphics`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked for: "1. Improve the shadows 2. Add better lighting 3. Better player and bot models that appear to move more realistically."
+
+**Shadows (`World.ts`)**
+- The sun's shadow map is 4096² where the GPU allows 8192 textures (else 2048²), over an 80 m square fitted to the arena, with softened edges (PCF, `shadow.radius` 3, or 2 on the smaller map). Bias and normal bias are retuned so the more detailed soldiers don't get shadow acne.
+- **Contact shadows on the ground:** a 512² texture baked once at load from the map (about 50 ms), darkening the sand around the foot of every wall, crate, container and sandbag. It is used as the ground's `aoMap`, so it dims sky light only, the way real contact shadows do.
+- The bottom 0.9 m of every level box is shaded darker (a small shader patch), so boxes sit on the sand instead of floating on it.
+- Soldiers now receive shadows as well as cast them.
+
+**Lighting (`World.ts`)**
+- **Sky light from an environment map:** the sky shader is rendered once, with sunlit sand below the horizon, into a PMREM environment map (`scene.environment`, intensity 0.5). Every surface now gets blue sky light from above and warm bounce light from below. Metal surfaces, such as containers and rifles, reflect it.
+- The flat hemisphere light is turned down (0.3, from about twice that) and the sun is slightly warmer and stronger (3.4). Shaded sides are now clearly darker and cooler than lit ones.
+
+**Soldiers (`Soldier.ts`, rewritten; same public API)**
+- **Model:** rounded parts (capsules and spheres instead of boxes): helmet with goggles and a team-coloured band, plate carrier in the team colour with magazine pouches, backpack with bedroll, belt pouches, knee pads, gloves, arms with elbows holding a detailed rifle (optic, magazine, muzzle brake), and a team armband. The parts are merged per body part and material, about 25 draw calls per soldier.
+- The head stays at 1.6 m (1.1 m crouched) and the body inside the 1.45 m (1.0 m) box, matching the server's hitboxes.
+- **Gait:** the legs use two-bone IK towards foot targets from a walk/run cycle.
+  - A planted foot moves back exactly as fast as the body moves forward, so feet don't skate.
+  - The stride gets longer with speed, and the time a foot spends on the ground gets shorter: walking at aim speed, running, then sprinting.
+  - Swing feet lift, kick the heel up behind when running, and roll heel to toe.
+  - The cycle follows the direction of travel: forwards, backwards and strafing. Side steps are shorter, and a foot never crosses over to the other side.
+- **Body:** the hips bob (lowest as each foot takes the weight) and turn with the stride, and the torso turns against the hips. The body leans into a sprint and a crouch. The rifle keeps aiming where the player looks. At rest the soldier breathes and shifts weight. A hit makes the soldier flinch.
+- **Crouch:** as before, with the gait on top (crouch-walking).
+- **Jump:** one knee is drawn up and the other leg trails.
+- **Death:** the knees give way, the rifle drops, then the body falls over its feet in a random direction (more often backwards), speeding up as it falls.
+
+Files: `src/game/World.ts`, `src/game/Soldier.ts`, `src/game/Engine.ts` (passes the renderer to `buildWorld`), `README.md` (file list), `dustline.md`. Also marks `fix/ads-hud` (PR #11) as merged. `feat/toggle-aim` (PR #10) was already marked.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Temporary preview page**, deleted before staging: the real `World` and `Soldier` with scripted snapshots at 30 Hz and fixed cameras. Looked at:
+  - idle, walking, sprinting and aim-speed walking, each at 4 points in the stride;
+  - walking towards the camera, backpedalling, strafing, crouching and crouch-walking, aiming up and down, jumping;
+  - deaths in 6 random directions;
+  - lighting: overviews, crates in shade, a container, the compound.
+  The same views were rendered from `dev` (`cd63cd6`) for a before/after comparison.
+- **Draw calls**, both render passes: +16 per visible soldier (one soldier in view: 126 → 142; four: 241 → 297). The level costs the same.
+- **Real game:** in headless Chrome against the real server, with a second client as the test soldier, the soldier walked, sprinted, crouched, jumped and died in-game with no console errors. A headshot on the new model registered on the head.
+- **Not yet play-tested by hand.** Frame rate was not measured on a real GPU: headless Chrome renders in software.
+
+### 2026-12-07 · `fix/ads-hud`
+**Status:** merged into `dev` (PR #11, merge commit `cd63cd6`).
 
 Fixes the owner's report: "when you aim down sights the hit marker remains". It happened after a **kill**, typically from the hip: once you aimed down sights, the kill's red X stayed over the sight for as long as you aimed.
 
