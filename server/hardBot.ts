@@ -1,0 +1,459 @@
+// Hard bot: the Hard skill's aim and reactions (server/bot.ts), plus tactics and learning.
+//
+// - Hears gunfire, and remembers where each enemy was last seen or heard and how it moved.
+// - Picks targets by threat: whoever is shooting at it, enemies who are hurt or busy fighting
+//   someone else, and the player who killed it last.
+// - Leads its aim, stands still while firing a burst (moving widens the spread) and strafes
+//   between bursts, reloads when nobody is around, backs off to cover when it is losing and
+//   ambushes whoever follows. A pre-aimed angle means a faster, steadier first shot.
+// - Hunts whoever killed it, otherwise the leader: first where they were last noticed (it
+//   stops once it can see that spot and holds the angle), then where they usually are
+//   (learned), which it watches from a vantage point instead of walking into it. It may flank
+//   instead of walking straight in, looks where the hunted player usually is while moving,
+//   and avoids ground where fighters keep dying.
+// - Learns through the shared BotBrain (server/brain.ts): the map, each human's habits, and
+//   which fighting style wins.
+// It is still free-for-all: Hard bots hunt and fight each other too.
+import { CROUCH_HEAD_CENTER_Y, EYE_HEIGHT, HEAD_CENTER_Y, RIFLE, chestHeight, eyeHeight } from '../shared/constants';
+import { angleDiff, dist3, yawTowards, type Vec3 } from '../shared/math';
+import { lineOfSight } from '../shared/physics';
+import { MAP_BOXES } from '../shared/map';
+import { Bot, HALF_FOV, rand } from './bot';
+import type { BotBrain, StyleParams } from './brain';
+import { coverNear, freePointNear, randomFreePoint } from './nav';
+import type { Game, Player } from './game';
+
+const HEAR_RANGE = 45; // m: gunfire this close is heard, through walls too
+const CONTACT_MEMORY = 12; // s: how long a sighting or a heard shot stays worth following
+const LEAD = 0.12; // s: aim this far ahead of a moving target (covers the turning lag)
+const SEARCH_MEMORY = 25; // s: don't search the same heat-map cell again this soon
+const GRUDGE_TIME = 60; // s: how long it hunts the player who killed it
+const OVERLOOK = 20; // m: stops this close to a searched spot once it can see it, and holds the angle
+const VANTAGE_TRIES = 16; // candidate spots tried when looking for one that overlooks likely places
+
+interface Contact {
+  pos: Vec3;
+  vel: Vec3;
+  time: number;
+}
+
+type Mode = 'move' | 'hold' | 'retreat';
+
+export class HardBot extends Bot {
+  private contacts = new Map<string, Contact>();
+  private heardUpTo = -1; // game time of the newest gunshot already processed
+  private grudge: { id: string; until: number } | null = null;
+  private style: StyleParams & { index: number };
+  private life = { kills: 0, dealt: 0, taken: 0, active: false };
+  private mode: Mode = 'move';
+  private holdUntil = 0;
+  private holdYaw = 0;
+  private lookYaw: number | null = null;
+  private lookUntil = 0;
+  private flankGoal: Vec3 | null = null;
+  private watchGoal: Vec3 | null = null; // the spot being searched, to overlook rather than walk into
+  private vantageLook: Vec3 | null = null; // heading to a vantage point: the place it overlooks
+  private searched = new Map<number, number>(); // heat-map cell → when it was searched
+  private nextCoverCheck = 0;
+  private noRetreatUntil = 0;
+  private retreatFrom: Vec3 = [0, 0, 0];
+  private threatEyes: Vec3[] = [];
+  private recentShooters = new Set<string>();
+
+  constructor(
+    slot: number,
+    private readonly brain: BotBrain,
+  ) {
+    super('hard', slot);
+    this.style = { ...brain.styles[0], index: 0 };
+  }
+
+  // ---- Life events ------------------------------------------------------------------
+  onSpawn() {
+    this.endLife(false); // a life cut short by a match restart still counts (without a death)
+    super.onSpawn();
+    this.mode = 'move';
+    this.flankGoal = null;
+    this.watchGoal = this.vantageLook = null;
+    this.noRetreatUntil = 0;
+    const index = this.brain.pickStyle();
+    this.style = { ...this.brain.styles[index], index };
+    this.life = { kills: 0, dealt: 0, taken: 0, active: true };
+  }
+
+  onHurt(attacker: Player, now: number, amount = 0) {
+    super.onHurt(attacker, now, amount);
+    this.life.taken += amount;
+    this.note(attacker.id, attacker.pos, now);
+    if (this.mode === 'hold') this.mode = 'move'; // stop waiting, react
+  }
+
+  onDealt(victim: Player, amount: number, killed: boolean) {
+    this.life.dealt += amount;
+    if (!killed) return;
+    this.life.kills++;
+    this.contacts.delete(victim.id);
+    if (this.grudge?.id === victim.id) this.grudge = null;
+  }
+
+  onDeath(killer: Player, now: number) {
+    this.endLife(true);
+    this.grudge = { id: killer.id, until: now + GRUDGE_TIME };
+  }
+
+  private endLife(died: boolean) {
+    if (!this.life.active) return;
+    const l = this.life;
+    this.brain.reportLife(this.style.index, l.kills + l.dealt / 100 - l.taken / 100 - (died ? 1 : 0));
+    l.active = false;
+  }
+
+  // ---- Every tick -------------------------------------------------------------------
+  update(me: Player, game: Game, dt: number) {
+    const now = game.time;
+    if (!me.alive || game.phase !== 'playing') {
+      me.body.vel[0] = me.body.vel[2] = 0;
+      return;
+    }
+    const eye: Vec3 = [me.pos[0], me.pos[1] + EYE_HEIGHT, me.pos[2]];
+    if (now >= this.nextThink) {
+      this.nextThink = now + 0.1;
+      this.think(me, game, eye, now);
+    }
+    const target = this.targetId ? game.players.get(this.targetId) : undefined;
+    if (target && target.alive) this.engage(me, target, game, eye, dt, now);
+    else {
+      this.targetId = null;
+      this.explore(me, game, dt, now);
+    }
+    this.finishReload(now);
+  }
+
+  /** Remembers where an enemy is, and estimates how it is moving from the previous sighting. */
+  private note(id: string, pos: Vec3, time: number) {
+    const prev = this.contacts.get(id);
+    let vel: Vec3 = [0, 0, 0];
+    if (prev) {
+      const dt = time - prev.time;
+      if (dt > 0.05 && dt < 1) {
+        const vx = (pos[0] - prev.pos[0]) / dt, vz = (pos[2] - prev.pos[2]) / dt;
+        const speed = Math.hypot(vx, vz);
+        const k = speed > 9 ? 9 / speed : 1; // ignore teleports (respawns)
+        vel = [prev.vel[0] * 0.5 + vx * k * 0.5, 0, prev.vel[2] * 0.5 + vz * k * 0.5];
+      } else if (dt <= 0.05) vel = prev.vel;
+    }
+    this.contacts.set(id, { pos: [...pos] as Vec3, vel, time });
+  }
+
+  private think(me: Player, game: Game, eye: Vec3, now: number) {
+    // Hear gunfire
+    this.recentShooters.clear();
+    for (const n of game.noises) {
+      if (n.id === me.id) continue;
+      if (now - n.time < 1.5) this.recentShooters.add(n.id);
+      if (n.time <= this.heardUpTo) continue;
+      if (Math.hypot(n.pos[0] - me.pos[0], n.pos[2] - me.pos[2]) < HEAR_RANGE) this.note(n.id, n.pos, n.time);
+    }
+    if (game.noises.length) this.heardUpTo = game.noises[game.noises.length - 1].time;
+    for (const id of this.contacts.keys()) if (!game.players.has(id)) this.contacts.delete(id);
+
+    // Look around and pick the most pressing target
+    let best: Player | null = null;
+    let bestScore = Infinity;
+    this.threatEyes = [];
+    for (const o of game.players.values()) {
+      if (o === me || !o.alive) continue;
+      const chest: Vec3 = [o.pos[0], o.pos[1] + chestHeight(o.crouching), o.pos[2]];
+      const d = dist3(eye, chest);
+      if (d > this.s.view) continue;
+      const yawTo = yawTowards(chest[0] - eye[0], chest[2] - eye[2]);
+      const alerted = this.lastAttacker === o.id && now - this.lastHurtAt < 2.5;
+      if (Math.abs(angleDiff(me.yaw, yawTo)) >= HALF_FOV && !alerted && d > 5) continue;
+      if (!lineOfSight(eye, chest, MAP_BOXES)) continue;
+      this.note(o.id, o.pos, now);
+      this.threatEyes.push([o.pos[0], o.pos[1] + eyeHeight(o.crouching), o.pos[2]]);
+      // Busy: firing at someone else, looking away from us
+      const busy = this.recentShooters.has(o.id) && Math.abs(angleDiff(o.yaw, yawTowards(me.pos[0] - o.pos[0], me.pos[2] - o.pos[2]))) > 0.6;
+      const score =
+        d -
+        (o.id === this.targetId ? 8 : 0) -
+        (alerted ? 14 : 0) -
+        (o.hp <= 50 ? 6 : 0) -
+        (o.hp <= 25 ? 5 : 0) -
+        (busy ? 6 : 0) -
+        (this.grudge?.id === o.id ? 5 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = o;
+      }
+    }
+    if (!best) {
+      this.targetId = null;
+      // Searching a spot: stop once it is in view and hold the angle on it
+      const g = this.watchGoal;
+      if (g && this.mode === 'move') {
+        const d = Math.hypot(g[0] - me.pos[0], g[2] - me.pos[2]);
+        if (d < OVERLOOK && d > 4 && lineOfSight(eye, [g[0], 1.2, g[2]], MAP_BOXES)) {
+          this.watchGoal = this.flankGoal = this.vantageLook = null;
+          this.path = [];
+          this.holdFacing(me, g, now, 1.5 + this.style.holdTime);
+        }
+      }
+      return;
+    }
+    if (best.id !== this.targetId) {
+      // Already looking that way (holding the angle): a faster, steadier first shot
+      const yawTo = yawTowards(best.pos[0] - me.pos[0], best.pos[2] - me.pos[2]);
+      this.newTarget(now, Math.abs(angleDiff(me.yaw, yawTo)) < 0.3 ? 0.4 : 1);
+      if (this.mode === 'hold') this.mode = 'move';
+      this.flankGoal = this.watchGoal = this.vantageLook = null;
+      this.path = [];
+    }
+    this.targetId = best.id;
+  }
+
+  // ---- Fighting ---------------------------------------------------------------------
+  private engage(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
+    const v = this.contacts.get(target.id)?.vel ?? [0, 0, 0];
+    const aim: Vec3 = [target.pos[0] + v[0] * LEAD, target.pos[1] + this.aimY(target), target.pos[2] + v[2] * LEAD];
+
+    // Losing? Break line of sight, then wait for the chaser around the corner
+    if (this.mode !== 'retreat' && now >= this.nextCoverCheck && now >= this.noRetreatUntil && this.shouldRetreat(me, target, now)) {
+      this.nextCoverCheck = now + 1;
+      const cover = coverNear(me.pos, this.threatEyes, 12);
+      if (cover) {
+        this.mode = 'retreat';
+        this.retreatFrom = [...target.pos] as Vec3;
+        this.setPath(me, cover, now);
+      }
+    }
+
+    // Stand still to shoot (moving widens the spread); strafe while reacting and between bursts
+    const onTarget = Math.abs(angleDiff(me.yaw, yawTowards(aim[0] - eye[0], aim[2] - eye[2]))) < 0.12;
+    const firing =
+      this.mode !== 'retreat' &&
+      onTarget &&
+      now >= this.reactAt - 0.1 &&
+      this.nextShot - now <= RIFLE.fireInterval + 0.01 && // the next shot is part of this burst, not a pause
+      now >= this.reloadUntil &&
+      this.ammo > 0;
+    if (firing) me.body.vel[0] = me.body.vel[2] = 0;
+
+    this.aimAndShoot(me, game, eye, aim, dt, now);
+    if (this.mode === 'retreat') {
+      if (!this.followPath(me, dt, now, false)) this.arriveInCover(me, now);
+      return;
+    }
+    if (firing) return;
+    // A player who keeps beating Hard bots is fought from further away
+    const range = this.style.engageRange + (!target.bot && this.brain.respect(target.name) > 0.6 ? 6 : 0);
+    this.fightMove(me, target.pos, now, Math.max(4, range - 7), range + 7);
+  }
+
+  /**
+   * How high above the feet to aim: the style's aim height (chest to head on a standing
+   * target), moved down onto a crouched target's chest and head.
+   */
+  private aimY(target: Player): number {
+    const h = this.style.aimHeight;
+    if (!target.crouching) return h;
+    const t = (h - chestHeight(false)) / (HEAD_CENTER_Y - chestHeight(false)); // 0 = chest, 1 = head
+    return chestHeight(true) + t * (CROUCH_HEAD_CENTER_Y - chestHeight(true));
+  }
+
+  private shouldRetreat(me: Player, target: Player, now: number): boolean {
+    if (me.hp < this.style.retreatHp) return true;
+    // Outnumbered, and this style doesn't like that
+    if (this.threatEyes.length >= 2 && this.style.aggression < 0.5 && me.hp < 80) return true;
+    // Nearly empty magazine and the enemy isn't close: reload behind cover
+    const far = Math.hypot(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]) > 12;
+    return this.ammo <= 4 && now >= this.reloadUntil && far;
+  }
+
+  private arriveInCover(me: Player, now: number) {
+    this.mode = 'hold';
+    this.holdUntil = now + Math.max(1.5, this.style.holdTime);
+    this.holdYaw = yawTowards(this.retreatFrom[0] - me.pos[0], this.retreatFrom[2] - me.pos[2]);
+    this.noRetreatUntil = this.holdUntil + 6; // after the ambush, commit to the fight
+    if (this.ammo < RIFLE.magSize) this.reload(now);
+  }
+
+  private reload(now: number) {
+    this.ammo = 0;
+    this.reloadUntil = now + RIFLE.reloadTime + 0.2;
+  }
+
+  // ---- No enemy in sight ------------------------------------------------------------
+  private explore(me: Player, game: Game, dt: number, now: number) {
+    if (this.ammo < RIFLE.magSize / 2 && now >= this.reloadUntil && !this.freshContact(game, now, 2)) this.reload(now);
+
+    if (this.mode === 'retreat') {
+      if (!this.followPath(me, dt, now, this.lookAt(me, game, now))) this.arriveInCover(me, now);
+      return;
+    }
+    if (this.mode === 'hold') {
+      if (now < this.holdUntil) {
+        me.body.vel[0] = me.body.vel[2] = 0;
+        this.turnTowards(me, this.holdYaw, 0, dt);
+        return;
+      }
+      this.mode = 'move';
+    }
+    if (this.path.length === 0) this.plan(me, game, now);
+    if (!this.followPath(me, dt, now, this.lookAt(me, game, now))) {
+      if (this.flankGoal) {
+        // Reached the side point of a flank: now go in
+        this.setPath(me, this.flankGoal, now, this.brain.danger);
+        this.flankGoal = null;
+      } else this.startHold(me, game, now);
+    }
+  }
+
+  /** Who to hunt: whoever killed this bot, otherwise the leader. */
+  private huntTarget(me: Player, game: Game, now: number): Player | null {
+    if (this.grudge && now < this.grudge.until) {
+      const g = game.players.get(this.grudge.id);
+      if (g) return g;
+    }
+    let leader: Player | null = null;
+    for (const o of game.players.values()) {
+      if (o !== me && o.kills >= 2 && (!leader || o.kills > leader.kills)) leader = o;
+    }
+    return leader;
+  }
+
+  /** The newest sighting or heard shot of a living enemy, if it is fresher than `maxAge` s. */
+  private freshContact(game: Game, now: number, maxAge: number, preferId?: string): [string, Contact] | null {
+    if (preferId) {
+      const c = this.contacts.get(preferId);
+      if (c && now - c.time <= maxAge && game.players.get(preferId)?.alive) return [preferId, c];
+    }
+    let best: [string, Contact] | null = null;
+    for (const [id, c] of this.contacts) {
+      if (now - c.time > maxAge || !game.players.get(id)?.alive) continue;
+      if (!best || c.time > best[1].time) best = [id, c];
+    }
+    return best;
+  }
+
+  private plan(me: Player, game: Game, now: number) {
+    const hunt = this.huntTarget(me, game, now);
+    let goal: Vec3 | null = null;
+    // 1. A fresh lead: the hunted player first, then anyone recently seen or heard.
+    //    Go where they should be by now, not where they were.
+    this.watchGoal = this.vantageLook = null;
+    const lead = this.freshContact(game, now, CONTACT_MEMORY, hunt?.id);
+    if (lead) {
+      const [id, c] = lead;
+      const age = Math.min(2, now - c.time);
+      goal = freePointNear(c.pos[0] + c.vel[0] * age, c.pos[2] + c.vel[2] * age, 3);
+      this.contacts.delete(id); // followed; a new sighting or shot will bring it back
+      this.watchGoal = goal;
+    } else {
+      // 2. Where the hunted player usually is (learned), or where players usually are:
+      //    watch those places from a spot that overlooks them, instead of walking into them
+      for (const [c, t] of this.searched) if (now - t > SEARCH_MEMORY) this.searched.delete(c);
+      const cells = this.brain.hotCells(hunt && !hunt.bot ? hunt.name : null, new Set(this.searched.keys()), 6);
+      const v = cells.length ? this.vantage(me, cells) : null;
+      if (v) {
+        for (const c of v.covers) this.searched.set(c, now);
+        goal = v.at;
+        this.watchGoal = this.vantageLook = v.look;
+      }
+    }
+    goal ??= randomFreePoint();
+
+    // Flank: come in from the side instead of straight down the line
+    this.flankGoal = null;
+    const dx = goal[0] - me.pos[0], dz = goal[2] - me.pos[2];
+    const d = Math.hypot(dx, dz);
+    if (d > 14 && Math.random() < this.style.flankChance) {
+      const side = Math.random() < 0.5 ? 1 : -1;
+      const fx = goal[0] - (dx / d) * 6 - (dz / d) * side * 10;
+      const fz = goal[2] - (dz / d) * 6 + (dx / d) * side * 10;
+      this.flankGoal = goal;
+      goal = freePointNear(fx, fz, 3);
+    }
+    this.setPath(me, goal, now, this.brain.danger);
+  }
+
+  /**
+   * A free spot 10–28 m from the given cells that sees as many of them (by weight) as possible,
+   * preferring spots nearer to the bot. `look`: the most likely cell it sees; `covers`: every
+   * cell it sees (searched from there). Null if no tried spot sees any of them.
+   */
+  private vantage(me: Player, cells: { cell: number; at: Vec3; w: number }[]) {
+    let best: { at: Vec3; look: Vec3; covers: number[] } | null = null;
+    let bestScore = 0;
+    for (let i = 0; i < VANTAGE_TRIES; i++) {
+      const hub = cells[i % cells.length].at;
+      const a = rand(0, Math.PI * 2), r = rand(10, 28);
+      const at = freePointNear(hub[0] + Math.cos(a) * r, hub[2] + Math.sin(a) * r, 3);
+      const eye: Vec3 = [at[0], EYE_HEIGHT, at[2]];
+      let score = 0, lookW = 0, look: Vec3 | null = null;
+      const covers: number[] = [];
+      for (const c of cells) {
+        const d = Math.hypot(c.at[0] - at[0], c.at[2] - at[2]);
+        if (d < 6 || d > 40 || !lineOfSight(eye, [c.at[0], 1.2, c.at[2]], MAP_BOXES)) continue;
+        score += c.w;
+        covers.push(c.cell);
+        if (c.w > lookW) {
+          lookW = c.w;
+          look = c.at;
+        }
+      }
+      score /= 1 + Math.hypot(at[0] - me.pos[0], at[2] - me.pos[2]) / 60;
+      if (look && score > bestScore) {
+        bestScore = score;
+        best = { at, look, covers };
+      }
+    }
+    return best;
+  }
+
+  private holdFacing(me: Player, spot: Vec3, now: number, seconds: number) {
+    this.mode = 'hold';
+    this.holdUntil = now + seconds;
+    this.holdYaw = yawTowards(spot[0] - me.pos[0], spot[2] - me.pos[2]);
+  }
+
+  /** Arrived somewhere with nobody around: hold the angle for a moment, watching a likely spot. */
+  private startHold(me: Player, game: Game, now: number) {
+    if (this.vantageLook) {
+      // At a vantage point: watch the place it overlooks
+      this.holdFacing(me, this.vantageLook, now, 2 + this.style.holdTime);
+      this.vantageLook = null;
+      return;
+    }
+    const hunt = this.huntTarget(me, game, now);
+    const name = hunt && !hunt.bot ? hunt.name : null;
+    const spot = (name && this.brain.likelySpot(name, me.pos, 35)) || this.brain.watchSpot(me.pos, name);
+    this.mode = 'hold';
+    this.holdUntil = now + this.style.holdTime * rand(0.5, 1);
+    this.holdYaw = spot ? yawTowards(spot[0] - me.pos[0], spot[2] - me.pos[2]) : me.yaw + rand(-1.5, 1.5);
+  }
+
+  /**
+   * Where to look while walking: towards recent noise; otherwise, now and then, where the hunted
+   * player usually is or another spot worth watching, but only within 0.9 rad of the way it is
+   * walking, so it still sees what is ahead.
+   */
+  private lookAt(me: Player, game: Game, now: number): number | null {
+    const c = this.freshContact(game, now, 3);
+    if (c) return yawTowards(c[1].pos[0] - me.pos[0], c[1].pos[2] - me.pos[2]);
+    const v = me.body.vel;
+    if (Math.hypot(v[0], v[2]) < 0.5) return null;
+    const travel = yawTowards(v[0], v[2]);
+    if (now >= this.lookUntil) {
+      this.lookUntil = now + rand(1, 2.5);
+      const hunt = this.huntTarget(me, game, now);
+      const spot =
+        (hunt && !hunt.bot ? this.brain.likelySpot(hunt.name, me.pos, 35) : null) ??
+        (Math.random() < 0.5 ? this.brain.watchSpot(me.pos, null) : null);
+      this.lookYaw = spot ? yawTowards(spot[0] - me.pos[0], spot[2] - me.pos[2]) : null;
+    }
+    // The path turns: drop a look direction that has drifted too far from the way ahead
+    if (this.lookYaw !== null && Math.abs(angleDiff(travel, this.lookYaw)) > 0.9) return null;
+    return this.lookYaw;
+  }
+}

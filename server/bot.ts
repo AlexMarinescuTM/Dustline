@@ -22,7 +22,8 @@ interface Skill {
 }
 
 /**
- * Hard: the original "hard" bot.
+ * Hard: the original "hard" bot's aim and reactions. Hard bots are HardBot (server/hardBot.ts):
+ *   the same numbers, plus tactics and learning.
  * Medium: about 20% weaker than the original "normal" bot. Each number (spread, reaction,
  *   turn speed, burst pauses, view distance, aim error and how fast it settles) is 10% worse;
  *   together that gave 18% fewer kills head-to-head against the old "normal" over 100
@@ -79,31 +80,35 @@ export function parseSkill(raw: string | undefined): BotSkill {
   return isBotSkill(v) ? v : 'medium';
 }
 
-const BOT_SPEED = 4.6;
-const HALF_FOV = 1.25; // rad
+export const BOT_SPEED = 4.6;
+export const HALF_FOV = 1.25; // rad
 
-const rand = (a: number, b: number) => a + Math.random() * (b - a);
+export const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
+/**
+ * The bot used for Easy and Medium. Hard uses HardBot (server/hardBot.ts), which builds on
+ * the aiming, shooting, movement and path-following helpers here.
+ */
 export class Bot {
-  private readonly s: Skill;
-  private path: Vec3[] = [];
-  private targetId: string | null = null;
-  private reactAt = 0;
-  private nextThink = 0;
-  private nextShot = 0;
-  private burstLeft = 4;
-  private ammo: number = RIFLE.magSize;
-  private reloadUntil = 0;
-  private aimErrYaw = 0;
-  private aimErrPitch = 0;
-  private strafe = 0;
-  private strafeUntil = 0;
-  private lastSeenPos: Vec3 | null = null;
-  private lastSeenAt = -99;
-  private lastAttacker: string | null = null;
-  private lastHurtAt = -99;
-  private stuckCheckAt = 0;
-  private stuckFrom: Vec3 = [0, 0, 0];
+  protected readonly s: Skill;
+  protected path: Vec3[] = [];
+  protected targetId: string | null = null;
+  protected reactAt = 0;
+  protected nextThink = 0;
+  protected nextShot = 0;
+  protected burstLeft = 4;
+  protected ammo: number = RIFLE.magSize;
+  protected reloadUntil = 0;
+  protected aimErrYaw = 0;
+  protected aimErrPitch = 0;
+  protected strafe = 0;
+  protected strafeUntil = 0;
+  protected lastSeenPos: Vec3 | null = null;
+  protected lastSeenAt = -99;
+  protected lastAttacker: string | null = null;
+  protected lastHurtAt = -99;
+  protected stuckCheckAt = 0;
+  protected stuckFrom: Vec3 = [0, 0, 0];
 
   /** `slot`: this bot's place in the lobby's bot list; it decides the name and difficulty. */
   constructor(
@@ -121,7 +126,7 @@ export class Bot {
     this.reloadUntil = 0;
   }
 
-  onHurt(attacker: Player, now: number) {
+  onHurt(attacker: Player, now: number, _amount = 0) {
     this.lastAttacker = attacker.id;
     this.lastHurtAt = now;
     // "Hear" where the shots came from
@@ -131,6 +136,12 @@ export class Bot {
       this.path = [];
     }
   }
+
+  /** Called when this bot's shot wounded someone (`killed`: and finished them). */
+  onDealt(_victim: Player, _amount: number, _killed: boolean) {}
+
+  /** Called when this bot dies. */
+  onDeath(_killer: Player, _now: number) {}
 
   update(me: Player, game: Game, dt: number) {
     const now = game.time;
@@ -153,6 +164,10 @@ export class Bot {
       this.targetId = null;
       this.roam(me, dt, now);
     }
+    this.finishReload(now);
+  }
+
+  protected finishReload(now: number) {
     if (now >= this.reloadUntil && this.ammo <= 0) this.ammo = RIFLE.magSize;
   }
 
@@ -177,12 +192,7 @@ export class Bot {
       }
     }
     if (best) {
-      if (best.id !== this.targetId) {
-        // Human-like reaction time and initial aim error
-        this.reactAt = now + rand(this.s.react[0], this.s.react[1]);
-        this.aimErrYaw = rand(-this.s.aimError, this.s.aimError);
-        this.aimErrPitch = rand(-this.s.aimError / 3, this.s.aimError / 3);
-      }
+      if (best.id !== this.targetId) this.newTarget(now);
       this.targetId = best.id;
       this.lastSeenPos = [...best.pos] as Vec3;
       this.lastSeenAt = now;
@@ -192,10 +202,25 @@ export class Bot {
     }
   }
 
+  /** Human-like reaction time and initial aim error on a new target. `scale` < 1 when pre-aimed. */
+  protected newTarget(now: number, scale = 1) {
+    this.reactAt = now + rand(this.s.react[0], this.s.react[1]) * scale;
+    this.aimErrYaw = rand(-this.s.aimError, this.s.aimError) * scale;
+    this.aimErrPitch = rand(-this.s.aimError / 3, this.s.aimError / 3) * scale;
+  }
+
   private fight(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
-    const tx = target.pos[0] - eye[0];
-    const tz = target.pos[2] - eye[2];
-    const ty = target.pos[1] + chestHeight(target.crouching) + 0.05 - eye[1]; // standing: 1.25 as before
+    // Mid-chest, lower when the target crouches (standing: 1.25 as before)
+    const aimY = target.pos[1] + chestHeight(target.crouching) + 0.05;
+    this.aimAndShoot(me, game, eye, [target.pos[0], aimY, target.pos[2]], dt, now);
+    this.fightMove(me, target.pos, now, 7, 24);
+  }
+
+  /** Turns towards `aim` (with the shrinking aim error) and fires in bursts once on target. */
+  protected aimAndShoot(me: Player, game: Game, eye: Vec3, aim: Vec3, dt: number, now: number) {
+    const tx = aim[0] - eye[0];
+    const tz = aim[2] - eye[2];
+    const ty = aim[1] - eye[1];
     const flat = Math.hypot(tx, tz);
 
     // Aim error shrinks while tracking
@@ -221,13 +246,18 @@ export class Bot {
         this.nextShot = now + RIFLE.fireInterval;
       }
     }
+  }
 
-    // Movement: strafe, keep a comfortable distance
+  /** Fight movement: strafe, and move in when further than `far` or back off when closer than `near`. */
+  protected fightMove(me: Player, targetPos: Vec3, now: number, near: number, far: number) {
+    const tx = targetPos[0] - me.pos[0];
+    const tz = targetPos[2] - me.pos[2];
+    const flat = Math.hypot(tx, tz);
     if (now >= this.strafeUntil) {
       this.strafe = this.s.strafe ? [-1, 0, 1][Math.floor(Math.random() * 3)] : 0;
       this.strafeUntil = now + rand(0.4, 1.3);
     }
-    const fwdAmt = flat > 24 ? 1 : flat < 7 ? -0.8 : 0;
+    const fwdAmt = flat > far ? 1 : flat < near ? -0.8 : 0;
     const y = yawTowards(tx, tz);
     const fx = -Math.sin(y), fz = -Math.cos(y);
     const rx = Math.cos(y), rz = -Math.sin(y);
@@ -252,31 +282,42 @@ export class Bot {
     // Go where the enemy was last seen/heard, otherwise wander
     if (this.path.length === 0) {
       const hunting = this.s.hunt && this.lastSeenPos && now - this.lastSeenAt < 5;
-      const goal = hunting ? this.lastSeenPos! : randomFreePoint();
-      this.path = findPath(me.pos, goal) ?? [];
+      this.setPath(me, hunting ? this.lastSeenPos! : randomFreePoint(), now);
       if (hunting) this.lastSeenPos = null;
-      this.stuckCheckAt = now + 1.2;
-      this.stuckFrom = [...me.pos] as Vec3;
     }
+    this.followPath(me, dt, now);
+  }
 
+  protected setPath(me: Player, goal: Vec3, now: number, extraCost?: (x: number, z: number) => number) {
+    this.path = findPath(me.pos, goal, extraCost) ?? [];
+    this.stuckCheckAt = now + 1.2;
+    this.stuckFrom = [...me.pos] as Vec3;
+  }
+
+  /**
+   * Walks along `path`. The bot faces where it walks, unless `lookYaw` is a direction to face
+   * instead (e.g. to watch a corner while moving) or false (don't turn: it is aiming at someone).
+   * Returns false when there is no path left.
+   */
+  protected followPath(me: Player, dt: number, now: number, lookYaw: number | null | false = null): boolean {
     // Drop waypoints we can already walk to in a straight line (smoother paths)
     while (this.path.length > 1 && segmentClear(me.pos, this.path[1])) this.path.shift();
 
     const wp = this.path[0];
     if (!wp) {
       me.body.vel[0] = me.body.vel[2] = 0;
-      return;
+      return false;
     }
     const dx = wp[0] - me.pos[0];
     const dz = wp[2] - me.pos[2];
     const d = Math.hypot(dx, dz);
     if (d < 0.45) {
       this.path.shift();
-      return;
+      return this.path.length > 0;
     }
     me.body.vel[0] = (dx / d) * BOT_SPEED * this.s.speed;
     me.body.vel[2] = (dz / d) * BOT_SPEED * this.s.speed;
-    this.turnTowards(me, yawTowards(dx, dz), 0, dt);
+    if (lookYaw !== false) this.turnTowards(me, lookYaw ?? yawTowards(dx, dz), 0, dt);
 
     // Unstick
     if (now >= this.stuckCheckAt) {
@@ -285,9 +326,10 @@ export class Bot {
       this.stuckCheckAt = now + 1.2;
       this.stuckFrom = [...me.pos] as Vec3;
     }
+    return true;
   }
 
-  private turnTowards(me: Player, yaw: number, pitch: number, dt: number) {
+  protected turnTowards(me: Player, yaw: number, pitch: number, dt: number) {
     const maxTurn = this.s.turn * dt;
     me.yaw += clamp(angleDiff(me.yaw, yaw), -maxTurn, maxTurn);
     me.yaw = Math.atan2(Math.sin(me.yaw), Math.cos(me.yaw));

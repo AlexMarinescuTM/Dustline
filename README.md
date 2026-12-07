@@ -47,8 +47,11 @@ On the menu, **Play Online** lets a client join a game server at a different add
 | `PORT`      | `3001`   | Port for the game server                 |
 | `BOTS`      | `on`     | Number of bots, `1`–`8`. `on` = 3. `off` = no bots, up to 4 humans. |
 | `BOT_SKILL` | `medium` | Bot difficulty: `easy`, `medium` or `hard` (`normal` also works and means `medium`) |
+| `BOT_BRAIN` | `data/bot-brain.json` | Where Hard bots keep what they have learned. Another file path, or `off` to learn only until the server stops. |
 
-These are the defaults for a lobby whose first player doesn't choose bots, for example a player who joins with **Play Online**. A player who starts a match with **Play Offline** picks their own bots instead.
+`BOTS` and `BOT_SKILL` are the defaults for a lobby whose first player doesn't choose bots, for example a player who joins with **Play Online**. A player who starts a match with **Play Offline** picks their own bots instead.
+
+Hard bots save what they learn at the end of every match and when the server is stopped. To make them start over, stop the server and delete `data/bot-brain.json`. The file stays on the computer that runs the server and isn't part of the repository.
 
 Examples: `BOTS=6 BOT_SKILL=hard npm start` (macOS/Linux) or `set BOTS=6&& set BOT_SKILL=hard&& npm start` (Windows cmd).
 
@@ -97,7 +100,7 @@ You can remap every control except Esc in **Options → Controls**. Click an act
 - Bots fight everyone, each other included. Difficulty is set per bot:
   - **Easy** isn't meant to be a challenge: poor aim, slow reactions, and it doesn't dodge or chase you.
   - **Medium** is a fair fight.
-  - **Hard** aims fast and well, dodges, and hunts down whoever shot it.
+  - **Hard** aims fast and well and fights with tactics: it hears gunfire, goes after whoever killed it or whoever is leading, flanks, backs off to cover when it is losing and waits for whoever follows. It also learns between matches: where players tend to be (each player by name), where fights are won and lost, and which fighting style works best. Learning is new, so expect it to be tuned after real games.
 - The lobby holds the number of bots + 1. Each friend who joins takes a bot's place, and the bot comes back when they leave.
 - The map is symmetric: shipping containers, sandbags, jersey barriers and crates, with a walled compound in the middle. Crate "stairs" next to the middle containers let you climb on top of them.
 
@@ -112,8 +115,10 @@ shared/            code used by both client and server
 server/
   index.ts         HTTP + WebSocket server, game loop
   game.ts          FFA match logic, hit detection, respawns
-  bot.ts           bot AI (roam, hunt, fight)
-  nav.ts           grid path finding (A*) for bots
+  bot.ts           bot AI (roam, hunt, fight) for Easy and Medium
+  hardBot.ts       the Hard bot: tactics, and what it learns
+  brain.ts         what Hard bots learn, shared and saved to data/
+  nav.ts           grid path finding (A*), cover and free spots for bots
 src/
   App.tsx          menu <-> game screens, saved settings
   components/      MainMenu, GameView, Hud, Scoreboard (.tsx)

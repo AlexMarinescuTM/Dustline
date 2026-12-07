@@ -65,6 +65,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | `PORT` | `3001` | Game server port |
 | `BOTS` | `on` | Default bot count: `1`–`8` (clamped), `on` = 3. `off` / `0` / `false` / `no` = no bots and a 4-human lobby. |
 | `BOT_SKILL` | `medium` | Default difficulty: `easy`, `medium` or `hard`. `normal` (the old name) and unknown values mean `medium`. |
+| `BOT_BRAIN` | `data/bot-brain.json` | Where Hard bots' learning is saved (a path, relative to the working folder). `off` / `0` / `false` / `no` = kept in memory only, lost when the server stops. |
 
 `BOTS` and `BOT_SKILL` only apply when the first human doesn't send a bot list (for example Play Online). Play Offline sends one.
 
@@ -114,7 +115,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 - Respawn after 3 s. The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires. A protected player still stops bullets, but takes no damage and shows no blood.
 - The match ends at 20 kills or when time runs out. If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
-### Bots (`server/bot.ts`, `server/nav.ts`)
+### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
 
 - Bots run on the server. They roam, react to being shot by heading toward the shooter, and fight anything in view, bots included (free-for-all), checking line of sight against the map boxes.
 - Navigation uses a 1 m grid over the arena with A* path finding. The grid is built at startup from map boxes lower than 1 m, so map edits need no extra work.
@@ -126,9 +127,23 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | medium | 0.0462 | 0.495–0.99 | 3.78 | 45 | 0.44–0.99 | 0.33 | yes / yes |
 | hard | 0.028 | 0.3–0.6 | 5.5 | 60 | 0.25–0.6 | 0.30 | yes / yes |
 
-- **Hard** is the old `hard`. The adaptive, learning AI is planned for Hard in a follow-up PR.
+- **Hard** has the old `hard` numbers above, plus tactics and learning (`HardBot` in `server/hardBot.ts`, which extends `Bot`). Easy and Medium bots are plain `Bot`s and behave as before.
 - **Medium** is the old `normal` with every number 10% worse. Over 100 simulated matches it got **18% fewer kills** head-to-head against the old `normal`, matching the "about 20% weaker" target. Making every number 20% worse compounded to about 35% fewer kills, which was too much.
 - **Easy** is meant to be no real challenge. In simulation it took a median **11–12 s** to kill a player standing still in its view at 15 m (old easy: 3.6 s, medium: 2.6 s, hard: 1.7 s). Its K/D against medium and hard bots was 0.10.
+
+**Hard bot tactics (`server/hardBot.ts`).** It thinks 10 times a second.
+- *Awareness:* hears gunfire within 45 m, through walls (`Game.noises`, kept for 3 s). Remembers each enemy's last sighting or shot for 12 s, with an estimate of how they were moving.
+- *Target choice by threat:* nearest first, but favours whoever just shot it, enemies at 50 HP or less, enemies busy shooting someone else, and the player who killed it last.
+- *Fighting:* leads its aim (lower on a crouched target), stands still while firing a burst and strafes between bursts. A target that appears where it was already looking (within 0.3 rad) gets a faster, steadier first shot (reaction and aim error × 0.4). When it is losing, it backs off to the nearest spot no enemy can see (`coverNear` in `nav.ts`). It reloads there and holds the angle for whoever follows, then commits to the fight. It reloads early when nobody has been seen or heard for 2 s.
+- *Hunting:* goes after whoever killed it (for 60 s), otherwise the leader (2 or more kills). First it goes where they were last noticed, aiming for where they should be by now, and stops to hold the angle once that spot is in view. Without a lead, it picks a **vantage point** 10–28 m from the places they (or anyone) usually are, one that sees as many of them as possible, and watches from there. It does not walk into those places. It may flank, looks towards the hunted player's usual spot while walking, and its paths avoid ground where fighters keep dying.
+- *Free-for-all:* Hard bots hunt and fight each other too.
+
+**What Hard bots learn (`server/brain.ts`).** One `BotBrain` is shared by every Hard bot on the server.
+- *Heat maps* on 4 m cells (15 × 15): where players are (sampled twice a second), where fights are won, and where they are lost.
+- *Each human, by name:* where they tend to be, where they stood when they killed a Hard bot, and how often they beat Hard bots. Against a player who wins more than 60% of the time, Hard bots fight from 6 m further away. At most 64 names are kept; the one unseen for longest is forgotten first.
+- *Fighting styles:* 6 sets of tactics (engage range, health at which to back off, flank chance, how long to hold an angle, aggression, and aim height, chest to head). Each life a bot plays one style, chosen by UCB1. The reward is kills + damage dealt/100 − damage taken/100 − 1 for dying. A new style starts with its parent's score, counted as 8 lives. Every 60 lives, the worst style that has 30 or more lives is replaced by a variation of the best one, but only if it scores at least 0.25 below the best. A single life says very little, so judging is deliberately slow.
+- Old observations fade by 7% after every match (a half-life of about 10 matches).
+- *Saving:* at the end of every match and on SIGINT/SIGTERM, to `BOT_BRAIN` (default `data/bot-brain.json`, ignored by git, about 4 KB). The file is written to a temp file and then renamed. Loading checks every field; a missing or broken file starts a fresh brain (with a warning), and out-of-range style numbers are clamped.
 
 ---
 
@@ -170,8 +185,11 @@ shared/
 server/
   index.ts            HTTP static server for dist/, WebSocket /ws, 30 Hz loop, heartbeat
   game.ts             Player and Game classes: join/leave, bot top-up, combat, respawn, match flow
-  bot.ts              bot AI and skill presets
-  nav.ts              nav grid and A* (MinHeap)
+  bot.ts              bot AI and skill presets (Easy and Medium use Bot as is)
+  hardBot.ts          HardBot: the Hard bot's tactics (extends Bot)
+  brain.ts            BotBrain: what Hard bots learn, shared; saved to and loaded from a JSON file
+  nav.ts              nav grid and A* (MinHeap) with optional extra cost, cover search, free spots
+data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
   App.tsx             menu ↔ game screens; settings (including key bindings) saved to localStorage ("dustline-settings") on every change
@@ -202,7 +220,7 @@ src/
 | 4 | Deliberately held back: `typescript` 7 (a full rewrite of the compiler in Go), `@types/node` 26 (must match the Node version), `concurrently` 10 (optional). | Deferred |
 | 5 | The installed Node is 22.23.2. Security releases 22.23.4 and 22.23.5 are available. This is an update on the local machine, not a code change. | Open |
 | 6 | **Play Online** doesn't accept a full `http://` or `https://` URL, such as a tunnel link. `Network.connect` (`src/game/Network.ts`) turns `https://example.com` into `ws://https://example.com/ws` and fails with "Invalid server address". The README suggests tunnels, so this should map `http(s)://` to `ws(s)://`. | Open |
-| 7 | **Hard bots: adaptive AI (PR 2 of the bot work).** Smarter tactics plus learning saved between matches: where fights are won and lost, where players tend to be, each opponent's habits, tracking by gunfire and last-known position, flanking, cover, leading the aim, backing off when hurt. Still free-for-all: hard bots also fight each other. | Planned |
+| 7 | **Hard bots: adaptive AI (PR 2 of the bot work).** Done in `feat/hard-bot-ai`. The tactics clearly help. The learning works, but in simulation it shows **no measurable gain** over tactics alone (see that change log entry). It needs play-testing against real players, whose habits may be easier to exploit than the scripted test player's, and tuning after that. | Partly done |
 | 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), the kill feed shows the same gun icon for both weapons, bots never use the pistol, and there is no mouse-wheel switching. | Open |
 | 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound); bots never crouch. | Open |
 
@@ -212,8 +230,39 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `feat/controls`
+### 2026-12-07 · `feat/hard-bot-ai`
 **Status:** committed, pushed, PR open into `dev`.
+
+Second of the two bot PRs: Hard bots get tactics and an adaptive AI that learns between matches. The owner chose adaptive AI over a neural network. Easy and Medium are unchanged. See §4 Bots for how it works.
+
+- **`server/hardBot.ts` (new):** `HardBot extends Bot`. Adds hearing, contact memory, threat-based targets, lead aim, standing still to fire bursts, retreating to cover and ambushing, tactical reloads, hunting by grudge or leader, vantage points, flanking, holding angles and pre-aiming. Uses the Hard skill's numbers unchanged.
+- **`server/brain.ts` (new):** `BotBrain`, shared by all Hard bots. Holds heat maps (traffic, won, lost), a model of each human by name, and 6 fighting styles that evolve (UCB1). Old data fades after every match. Saved as JSON.
+- **`server/bot.ts`:** refactored so `HardBot` can build on it. Fields are `protected`; there are hooks (`onHurt` with the damage, `onDealt`, `onDeath`) and helpers (`newTarget(now, scale)`, `aimAndShoot`, `fightMove`, `setPath` with an extra cost, `followPath` with a look direction, `turnTowards`, `finishReload`). `rand`, `BOT_SPEED` and `HALF_FOV` are exported. Easy/Medium behaviour is the same.
+- **`server/nav.ts`:** `findPath` takes an optional extra cost per cell (used to avoid dangerous ground). New: `freePointNear`, and `coverNear` (the nearest spot that no given enemy eye can see).
+- **`server/game.ts`:** Hard slots get a `HardBot`. Gunshots are kept as `noises` for 3 s. Damage and kills are reported to the bots and the brain. The brain observes positions twice a second and is told when a match ends (decay, save). The `Game` constructor takes a brain (default: in memory only).
+- **`server/index.ts`:** loads the brain from `BOT_BRAIN` (default `data/bot-brain.json`, `off` keeps it in memory) and saves it on SIGINT/SIGTERM. The banner shows how many finished matches the brain has learned from, and where it is saved.
+- **`.gitignore`:** `data/`. The brain belongs to each server, not the repository.
+- **README:** Hard description, `BOT_BRAIN`, and how to reset the learning.
+- **Merged with `dev` after `feat/controls` (PR #6):** conflicts in `server/bot.ts` (crouch-aware aim, now passed through `aimAndShoot`) and this file (both entries kept). `HardBot` is crouch-aware too. It checks sight to a crouched enemy's chest (0.8 m) and uses their crouched eye height when looking for cover. Its style's aim height (chest to head) moves down onto a crouched target's chest and head. Without that, a crouching player took Hard bots 30–60% longer to kill.
+
+*Found and fixed while measuring:*
+- **Hunting walked into the player's usual spots.** In 1 Hard bot vs a scripted player, that *raised* the player's K/D (1.03–1.05, against 0.83–0.88 without it) and found them no faster. Hard bots now watch those places from a vantage point instead, which removed the harm.
+- **Style learning stalled.** One unlucky life sank a new style for good, and evolution stopped once fewer than 3 styles had been tried enough. With exploration fixed, trying styles cost about 3 points of kill share. Styles now start from their parent's score, are judged slowly, and are replaced only when clearly worse.
+
+*Verification* (headless simulations that drive the real server code; numbers from the final code):
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Tactics: clear gain.** With 3 new Hard vs 3 old Hard over 40 matches, the new bots took 56–60% of the kills in every 10-match block (K/D 1.13–1.24 against 0.78–0.87). A scripted player that keeps to one corner and shoots back well (60 m sight, 0.35 s reaction) had a K/D of **2.22–2.36 against 3 old Hard bots and 1.15–1.33 against 3 new ones** (3 runs of 24 matches).
+- **Learning: no measurable gain yet.** Against the old Hard bots, the new ones took 57–60% of kills with the learned brain, 56–57% with a brain wiped before every match, and 58–59% with learning switched off. Against the scripted player, the player's K/D was 1.23–1.35 with learning, 1.29–1.52 with a wiped brain, and 1.15–1.33 without learning. Repeat runs of the same setup differ by about ±1.5 points of kill share (±0.1 K/D), so these differences are noise. Keeping the brain between matches does beat wiping it every match. Things learning does do: it settles on a fighting style, learns each player's usual spots, and pre-aims them. Switching off pre-aiming at learned spots made the bots measurably worse.
+- Free-for-all: the new Hard bots killed each other 830 times in 40 matches.
+- Server cost with 8 Hard bots: 0.021 ms per tick (old Hard: 0.018 ms; the budget at 30 Hz is 33 ms).
+- Saving and loading, 7/7 checks passing: a finished match saves (and creates the folder); a loaded brain equals the saved one; players are remembered by name; a corrupt file, negative counts or a missing file start a fresh brain without crashing; out-of-range style numbers are clamped.
+- Easy and Medium after the refactor: median time to kill a player standing still at 15 m was 10.5 s and 2.5 s (PR #4: 11.4 s and 2.6 s; the difference is within run-to-run noise).
+- Real server (`tsx server/index.ts` with `BOT_BRAIN` pointed at a temp file): a client joined with Hard, Hard and Medium bots, and Ctrl+C saved the brain with that player's name and position samples. A restart loaded it. `BOT_BRAIN=off` wrote nothing.
+- After merging `dev` (crouching): every check above still passes with the same results (new Hard 54–56% of kills against old Hard; the scripted player's K/D was 2.16 against old Hard and 1.22–1.39 against new Hard; Easy 11.6 s, Medium 2.6 s). Median time to kill a target standing still at 15 m, standing vs crouched: Medium 2.93 / 2.97 s, Hard 1.63 / 1.57 s, and Hard with a head-height style (1.45 m) 1.73 / 1.47 s. Before the HardBot crouch fix, that last one took 2.53 s on a crouched target.
+- **Not yet play-tested by hand.** Whether Hard *feels* smarter, and whether learning helps against real players, still needs real games.
+
+### 2026-12-07 · `feat/controls`
+**Status:** merged into `dev` (PR #6, merge commit `9640797`).
 
 Adds crouching and lets the player remap every control.
 

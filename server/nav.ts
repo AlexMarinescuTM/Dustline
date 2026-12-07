@@ -1,6 +1,7 @@
 // Grid navigation for bots: a 1 m grid over the arena + A* path finding.
 import { ARENA, MAP_BOXES } from '../shared/map';
 import { PLAYER_RADIUS } from '../shared/constants';
+import { lineOfSight } from '../shared/physics';
 import type { Vec3 } from '../shared/math';
 
 const CELL = 1;
@@ -35,6 +36,51 @@ for (let k = 0; k < N * N; k++) if (!blocked[k]) freeCells.push(k);
 export function randomFreePoint(): Vec3 {
   const k = freeCells[Math.floor(Math.random() * freeCells.length)];
   return [cellX(k % N), 0, cellX(Math.floor(k / N))];
+}
+
+/** A walkable point within `radius` of (x, z), or the nearest walkable cell if none is found. */
+export function freePointNear(x: number, z: number, radius: number): Vec3 {
+  for (let i = 0; i < 12; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * radius;
+    const k = toCell(x + Math.cos(a) * r) + toCell(z + Math.sin(a) * r) * N;
+    if (!blocked[k]) return [cellX(k % N), 0, cellX(Math.floor(k / N))];
+  }
+  const k = nearestFree(toCell(x), toCell(z));
+  return k < 0 ? randomFreePoint() : [cellX(k % N), 0, cellX(Math.floor(k / N))];
+}
+
+/**
+ * The nearest walkable spot (by walking distance, up to `maxDist` steps) where no threat can see
+ * a player's chest, or null. Used by bots to break line of sight when they are losing a fight.
+ */
+export function coverNear(from: Vec3, threatEyes: Vec3[], maxDist: number): Vec3 | null {
+  const start = nearestFree(toCell(from[0]), toCell(from[2]));
+  if (start < 0) return null;
+  const dist = new Map<number, number>([[start, 0]]);
+  const queue = [start];
+  let checks = 0;
+  for (let q = 0; q < queue.length; q++) {
+    const cur = queue[q];
+    const d = dist.get(cur)!;
+    const x = cellX(cur % N), z = cellX(Math.floor(cur / N));
+    if (d >= 2) {
+      const chest: Vec3 = [x, 1.2, z];
+      if (threatEyes.every((e) => !lineOfSight(e, chest, MAP_BOXES))) return [x, 0, z];
+      if (++checks > 250) return null; // keep the cost bounded
+    }
+    if (d >= maxDist) continue;
+    const ci = cur % N, cj = Math.floor(cur / N);
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ni = ci + di, nj = cj + dj;
+      if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
+      const nk = nj * N + ni;
+      if (blocked[nk] || dist.has(nk)) continue;
+      dist.set(nk, d + 1);
+      queue.push(nk);
+    }
+  }
+  return null;
 }
 
 function nearestFree(i: number, j: number): number {
@@ -109,8 +155,12 @@ class MinHeap {
   }
 }
 
-/** Returns a list of waypoints from `from` to `to`, or null if unreachable. */
-export function findPath(from: Vec3, to: Vec3): Vec3[] | null {
+/**
+ * Returns a list of waypoints from `from` to `to`, or null if unreachable.
+ * `extraCost(x, z)` (optional, >= 0) makes some cells more expensive to walk through, e.g.
+ * places where bots keep dying; the path then bends around them when that is cheap.
+ */
+export function findPath(from: Vec3, to: Vec3, extraCost?: (x: number, z: number) => number): Vec3[] | null {
   const start = nearestFree(toCell(from[0]), toCell(from[2]));
   const goal = nearestFree(toCell(to[0]), toCell(to[2]));
   if (start < 0 || goal < 0) return null;
@@ -142,7 +192,7 @@ export function findPath(from: Vec3, to: Vec3): Vec3[] | null {
         if (blocked[nk] || closed[nk]) continue;
         // No cutting corners
         if (di && dj && (blocked[cj * N + ni] || blocked[nj * N + ci])) continue;
-        const g = gScore[cur] + (di && dj ? SQRT2 : 1);
+        const g = gScore[cur] + (di && dj ? SQRT2 : 1) + (extraCost ? extraCost(cellX(ni), cellX(nj)) : 0);
         if (g < gScore[nk]) {
           gScore[nk] = g;
           came[nk] = cur;

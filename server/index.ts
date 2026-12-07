@@ -18,9 +18,16 @@ import { clamp } from '../shared/math';
 import type { ClientMsg, ServerMsg } from '../shared/protocol';
 import { Game, type Player } from './game';
 import { parseSkill } from './bot';
+import { BotBrain } from './brain';
 
 const PORT = Number(process.env.PORT) || 3001;
 const DIST = fileURLToPath(new URL('../dist', import.meta.url));
+/** What Hard bots have learned. BOT_BRAIN: another file path, or "off" to keep it in memory only. */
+const BRAIN_FILE = (() => {
+  const raw = (process.env.BOT_BRAIN ?? '').trim();
+  if (['off', '0', 'false', 'no'].includes(raw.toLowerCase())) return null;
+  return raw ? path.resolve(raw) : fileURLToPath(new URL('../data/bot-brain.json', import.meta.url));
+})();
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -88,7 +95,17 @@ function defaultBots(): BotSkill[] {
 }
 const DEFAULT_BOT_LIST = defaultBots();
 
-const game = new Game(DEFAULT_BOT_LIST);
+const brain = BotBrain.load(BRAIN_FILE);
+const game = new Game(DEFAULT_BOT_LIST, brain);
+
+// Keep what Hard bots learned in the current match when the server is stopped (Ctrl+C, or
+// `tsx watch` restarting it). Finished matches are saved as they end.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    brain.save();
+    process.exit(0);
+  });
+}
 const wss = new WebSocketServer({ server, path: '/ws' });
 const alive = new WeakMap<WebSocket, boolean>();
 
@@ -176,6 +193,10 @@ server.listen(PORT, () => {
     .map((i) => i!.address);
   const bots = DEFAULT_BOT_LIST.length ? `${DEFAULT_BOT_LIST.length} ${DEFAULT_BOT_LIST[0]} bots` : 'no bots';
   console.log(`\n  DUSTLINE server on port ${PORT}  (default: ${bots}; the first player can choose others)`);
+  const learned = brain.matches ? `learned from ${brain.matches} finished matches` : 'no finished matches yet';
+  const rel = BRAIN_FILE && path.relative(process.cwd(), BRAIN_FILE);
+  const where = !BRAIN_FILE ? 'BOT_BRAIN=off, not saved' : rel && !rel.startsWith('..') ? rel : BRAIN_FILE;
+  console.log(`  Hard bots: ${learned} (${where})`);
   if (process.argv.includes('--dev')) {
     console.log('  Play:  http://localhost:5173   (Vite dev server)');
     for (const ip of lan) console.log(`  LAN:   http://${ip}:5173`);
