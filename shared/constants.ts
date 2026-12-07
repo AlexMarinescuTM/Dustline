@@ -83,7 +83,10 @@ export interface WeaponStats {
   readonly fireInterval: number; // seconds between shots
   readonly magSize: number;
   readonly reserveAmmo: number;
+  /** Tactical reload (rounds left): the round in the chamber stays, so the gun ends up with magSize + 1. */
   readonly reloadTime: number;
+  /** Reload from empty: slower, because the bolt or slide has to be racked. */
+  readonly emptyReloadTime: number;
   readonly range: number;
   readonly hipSpread: number; // radians
   readonly adsSpread: number;
@@ -102,7 +105,8 @@ export const RIFLE = {
   fireInterval: 0.1, // 600 rpm
   magSize: 30,
   reserveAmmo: 120,
-  reloadTime: 2.1,
+  reloadTime: 1.9,
+  emptyReloadTime: 2.6,
   range: 200,
   hipSpread: 0.014,
   adsSpread: 0.003,
@@ -123,7 +127,8 @@ export const PISTOL = {
   fireInterval: 0.2, // fastest possible clicking: 300 rpm
   magSize: 12,
   reserveAmmo: 48,
-  reloadTime: 1.5,
+  reloadTime: 1.3,
+  emptyReloadTime: 1.8,
   range: 100,
   hipSpread: 0.012,
   adsSpread: 0.004,
@@ -136,6 +141,15 @@ export const PISTOL = {
 
 export const WEAPONS: Record<WeaponId, WeaponStats> = { rifle: RIFLE, pistol: PISTOL };
 export const WEAPON_SWITCH_TIME = 0.35; // seconds to raise the other weapon (no firing meanwhile)
+
+/**
+ * A reload started with `ammo` rounds in the gun. With rounds left it is a tactical reload: faster,
+ * and the chambered round stays, so the gun holds magSize + 1. From empty it is slower (rack the bolt).
+ */
+export function reloadPlan(w: WeaponStats, ammo: number) {
+  const tactical = ammo > 0;
+  return { tactical, time: tactical ? w.reloadTime : w.emptyReloadTime, capacity: w.magSize + (tactical ? 1 : 0) };
+}
 
 /** True only for a real weapon id (not an inherited name such as "constructor"). */
 export const isWeaponId = (v: unknown): v is WeaponId => typeof v === 'string' && Object.hasOwn(WEAPONS, v);

@@ -92,6 +92,7 @@ You can remap every control except Esc in **Options → Controls**. Click an act
 - Two weapons, and you spawn with the rifle:
   - **M4 carbine** (1) with a red-dot sight. Full auto, 30-round magazine, 600 rpm, 25 damage per body hit, 50 per headshot (100 HP).
   - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 30 damage per body hit, 60 per headshot.
+- Reload before you run dry. With rounds left, a reload is quicker (rifle 1.9 s, pistol 1.3 s) and you keep the round in the chamber, so you end up with 30 + 1 or 12 + 1. From empty it is slower (rifle 2.6 s, pistol 1.8 s), because you have to work the bolt or slide. Bots play by the same rules.
 - Switching weapons takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it.
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
 - Press C to crouch: hold it, or set crouch to Toggle and tap it. Your view drops by half a metre, you move at about half walking speed, you can't sprint, and your shots spread 20% less. Your hitbox shrinks too, so behind sandbags only your head shows. Other players see you crouch.
