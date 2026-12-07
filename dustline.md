@@ -141,7 +141,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 **What Hard bots learn (`server/brain.ts`).** One `BotBrain` is shared by every Hard bot on the server.
 - *Heat maps* on 4 m cells (15 × 15): where players are (sampled twice a second), where fights are won, and where they are lost.
 - *Each human, by name:* where they tend to be, where they stood when they killed a Hard bot, and how often they beat Hard bots. Against a player who wins more than 60% of the time, Hard bots fight from 6 m further away. At most 64 names are kept; the one unseen for longest is forgotten first.
-- *Fighting styles:* 6 sets of tactics (engage range, health at which to back off, flank chance, how long to hold an angle, aggression, and aim height, chest to head). Each life a bot plays one style, chosen by UCB1. The reward is kills + damage dealt/100 − damage taken/100 − 1 for dying. A new style starts with its parent's score, counted as 8 lives. Every 60 lives, the worst style that has 30 or more lives is replaced by a variation of the best one, but only if it scores at least 0.25 below the best. A single life says very little, so judging is deliberately slow.
+- *Fighting styles:* 6 sets of tactics (engage range, health at which to back off, flank chance, how long to hold an angle, aggression, and aim height, chest to head). Each life a bot plays one style, chosen by UCB1. The reward is kills + damage dealt/100 − damage taken/100 − 1 for dying, where damage is the health actually taken (no credit for overkill). A life cut short by a match restart, or by the bot leaving the lobby, still counts, without the −1. A life whose style was replaced while it was being played counts for nothing. A new style starts with its parent's score, counted as 8 lives. Every 60 lives, the worst style that has 30 or more lives is replaced by a variation of the best one, but only if it scores at least 0.25 below the best. A single life says very little, so judging is deliberately slow.
 - Old observations fade by 7% after every match (a half-life of about 10 matches).
 - *Saving:* at the end of every match and on SIGINT/SIGTERM, to `BOT_BRAIN` (default `data/bot-brain.json`, ignored by git, about 4 KB). The file is written to a temp file and then renamed. Loading checks every field; a missing or broken file starts a fresh brain (with a warning), and out-of-range style numbers are clamped.
 
@@ -238,8 +238,42 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `feat/ragdolls`
+### 2026-12-07 · `fix/code-review-findings`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner ran `/code-review` over the whole project (on `dev` at `f9d725c`) and asked to "fix all" 7 findings. Each one was confirmed by reading the code and reproduced by a check that fails on `dev` and passes after the fix (see *Verification*).
+
+**Hard bots (`server/hardBot.ts`)**
+1. **A reload with nobody around never finished.** `ammo = 0` doubles as "reload in progress". On the tick a reload was due to finish, exploring saw an empty gun and started another one before `finishReload` ran, every 2.8 s for as long as nobody was in sight. The bot then met its next enemy unable to fire for up to 2.8 s more. *Fix:* `finishReload` now runs first in `update()`. This also stops a just-finished reload from triggering a "low ammo, retreat" decision. The bug dates from PR #7, not the tactical reload.
+2. **A retreat could end halfway, in the open.** Picking up a different target always cleared the path, retreats included. The next tick took the empty path to mean "arrived in cover", so the bot stopped where it was and reloaded in view. *Fix:* a retreat keeps its path.
+3. **Some gunshots went unheard.** Heard shots were tracked by game time, and shots fired between two ticks share one game time, so one heard shot hid the others from that tick. *Fix:* each noise has a number (`seq` in `Game.noises`), and the bot remembers the last number it processed.
+
+**Hard bot learning (`server/game.ts`, `server/brain.ts`, `server/bot.ts`)**
+4. **Overkill counted as damage.** `damage()` passed the full hit (50 for a headshot on a 10 HP player) to `onHurt` and `onDealt`, which feed the style rewards. *Fix:* they get the health actually taken. The `hit` message to clients is unchanged.
+5. **A bot taken out of the lobby lost its life's result.** When a human takes a bot's slot, or the last human leaves, the bot was deleted without reporting. *Fix:* a new `Bot.onRemove()` hook, called before the bot is deleted. A Hard bot reports the life there, without the death penalty, as a match restart already did.
+6. **A reward could go to the wrong style.** `evolve()` replaces the worst style in place, but a bot already playing it reported its life by array index, so the new style got the old one's result. *Fix:* a bot keeps the brain's own style entry and reports with it. `reportLife` ignores a style that is no longer in the list. The saved file format is unchanged.
+
+**Client (`src/game/Engine.ts`)**
+7. **Reload clicks played after death or respawn.** Only switching weapons silenced the rest of a reload's sounds. *Fix:* dying and respawning silence them too (`audio.cancelReload()`).
+
+Files: `server/hardBot.ts`, `server/bot.ts`, `server/game.ts`, `server/brain.ts`, `src/game/Engine.ts`, `dustline.md` (§4 learning rules, this entry). Also marks `feat/ragdolls` (PR #16) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Server checks** run against the real server code, from outside the project. Each failed on `dev` and passes now:
+  - a Hard bot topping up with nobody around: on `dev` it restarted the reload 4 times in 8 s and still had 0 rounds; now it reloads once and has 31 rounds after 2.17 s;
+  - a new target mid-retreat: the path to cover is kept (2 points; on `dev`, 0);
+  - a second shot at the same game time is heard;
+  - a 50-damage hit on 10 HP counts as 10 dealt and 10 taken (on `dev`, 50 and 50);
+  - a Hard bot removed when a human joins reports its life (on `dev`, nothing was reported);
+  - a report for a replaced style is ignored (on `dev`, the new style's score dropped from 1.00 to 0.72), while a report for a current style still counts.
+- **Bot simulation suite** (the one from `feat/hard-bot-ai`): all checks pass, including saving and loading the brain, server cost (0.022 ms per tick for 8 Hard bots), and Easy and Medium kill times (11.5 s and 2.7 s median, as before).
+  - Full runs on `dev` and on this branch: Hard bots score about the same against the plain hard bot and against the scripted player (for example K/D 1.12–1.24 vs 1.16–1.24 over 40 matches), within the run-to-run noise. In those busy 8-bot matches a bot is seldom alone for long, so the reload bug rarely showed. **Its effect in real play is not measured.**
+- The client fix (7) was checked by the build and by reading the code: it calls the same `cancelReload()` that weapon switching already uses. It was not run in the game, because that needs another player to kill you mid-reload.
+- **Not play-tested by hand.**
+
+### 2026-12-07 · `feat/ragdolls`
+**Status:** merged into `dev` (PR #16, merge commit `f9d725c`).
 
 The owner asked: "would it be possible to add ragdolls to the enemies ?" Asked how long a body should stay, the owner answered: "I would like for the bodies to stay 5 seconds after death and then respawn".
 

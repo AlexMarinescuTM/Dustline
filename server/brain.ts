@@ -252,9 +252,9 @@ export class BotBrain {
   }
 
   /** How one life went: kills + damage dealt / 100 − damage taken / 100 − 1 if it died. */
-  reportLife(index: number, reward: number) {
-    const s = this.styles[index];
-    if (!s || !Number.isFinite(reward)) return;
+  reportLife(s: Style, reward: number) {
+    // A style replaced by evolve() during that life: its result belongs to no current style
+    if (!this.styles.includes(s) || !Number.isFinite(reward)) return;
     s.lives++;
     // An average (with the starting score as PRIOR_LIVES lives), then a moving average over
     // roughly the last 50 lives
