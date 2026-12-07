@@ -60,9 +60,31 @@ export const KILL_LIMIT = 20;
 export const MATCH_TIME = 5 * 60; // seconds
 export const INTERMISSION = 10; // seconds between matches
 
-// The only weapon: an assault rifle
+// Weapons. Every player carries both; bots use only the rifle.
+export type WeaponId = 'rifle' | 'pistol';
+
+export interface WeaponStats {
+  readonly name: string;
+  readonly auto: boolean; // true: keeps firing while the trigger is held
+  readonly damage: number;
+  readonly headshotMultiplier: number;
+  readonly fireInterval: number; // seconds between shots
+  readonly magSize: number;
+  readonly reserveAmmo: number;
+  readonly reloadTime: number;
+  readonly range: number;
+  readonly hipSpread: number; // radians
+  readonly adsSpread: number;
+  readonly moveSpread: number;
+  readonly airSpread: number;
+  readonly recoil: number; // camera kick upwards per shot (radians)...
+  readonly recoilRandom: number; // ...plus a random extra of up to this much
+  readonly bloom: number; // extra spread per shot (radians), fades when you stop firing
+}
+
 export const RIFLE = {
   name: 'M4 Carbine',
+  auto: true,
   damage: 25,
   headshotMultiplier: 2,
   fireInterval: 0.1, // 600 rpm
@@ -70,11 +92,41 @@ export const RIFLE = {
   reserveAmmo: 120,
   reloadTime: 2.1,
   range: 200,
-  hipSpread: 0.014, // radians
+  hipSpread: 0.014,
   adsSpread: 0.003,
   moveSpread: 0.022,
   airSpread: 0.05,
-} as const;
+  recoil: 0.011,
+  recoilRandom: 0.006,
+  bloom: 0.004,
+} as const satisfies WeaponStats;
+
+// Sidearm: semi-automatic, one shot per click. Kills in 4 body shots (or 2 headshots).
+// Placeholder numbers, to be tuned in the gunplay update.
+export const PISTOL = {
+  name: 'M9 Pistol',
+  auto: false,
+  damage: 30,
+  headshotMultiplier: 2,
+  fireInterval: 0.2, // fastest possible clicking: 300 rpm
+  magSize: 12,
+  reserveAmmo: 48,
+  reloadTime: 1.5,
+  range: 100,
+  hipSpread: 0.012,
+  adsSpread: 0.004,
+  moveSpread: 0.018,
+  airSpread: 0.045,
+  recoil: 0.02,
+  recoilRandom: 0.01,
+  bloom: 0.006,
+} as const satisfies WeaponStats;
+
+export const WEAPONS: Record<WeaponId, WeaponStats> = { rifle: RIFLE, pistol: PISTOL };
+export const WEAPON_SWITCH_TIME = 0.35; // seconds to raise the other weapon (no firing meanwhile)
+
+/** True only for a real weapon id (not an inherited name such as "constructor"). */
+export const isWeaponId = (v: unknown): v is WeaponId => typeof v === 'string' && Object.hasOwn(WEAPONS, v);
 
 // One per player slot (MAX_PLAYERS)
 export const PLAYER_COLORS = [
