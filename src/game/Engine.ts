@@ -23,7 +23,7 @@ import { angleDiff, applySpread, clamp, dirFromYawPitch, lerp, yawTowards, type 
 import { raycastWorld, rayPlayer, stepBody, type Body } from '../../shared/physics';
 import type { Phase, PlayerSnapshot, ServerMsg, Standing } from '../../shared/protocol';
 import { GameAudio } from './Audio';
-import { mouseCode, type Action, type Bindings } from './controls';
+import { isToggleAction, mouseCode, type Action, type Bindings, type ToggleAction, type Toggles } from './controls';
 import { Effects } from './Effects';
 import type { Network } from './Network';
 import { Soldier } from './Soldier';
@@ -48,6 +48,8 @@ export interface EngineOptions {
   sensitivity: number;
   volume: number;
   bindings: Bindings;
+  /** Sprint and crouch: toggle (true) or hold (false). */
+  toggles: Toggles;
 }
 
 export class Engine {
@@ -83,10 +85,11 @@ export class Engine {
   private triggerFresh = true;
   private adsT = 0;
   private sprinting = false;
-  private crouching = false; // crouch key held (what the server uses for the hitbox)
+  private crouching = false; // crouched right now (what the server uses for the hitbox)
   private crouchT = 0; // 0 standing .. 1 crouched, smoothed for the camera
   private actionFor = new Map<string, Action>(); // key or mouse button -> action
   private held = new Set<Action>();
+  private toggled = new Set<ToggleAction>(); // sprint / crouch switched on, for those set to toggle
   private locked = false;
   private showScores = false;
   private lookDX = 0;
@@ -247,6 +250,7 @@ export class Engine {
   private press(action: Action, repeat: boolean) {
     if (repeat) return; // held keys auto-repeat
     this.held.add(action);
+    if (isToggleAction(action) && this.opts.toggles[action] && !this.toggled.delete(action)) this.toggled.add(action);
     switch (action) {
       case 'fire':
         this.triggerFresh = true; // a new press is a new trigger pull, even if we missed the last release
@@ -284,6 +288,10 @@ export class Engine {
   }
   private get adsHeld() {
     return this.held.has('aim');
+  }
+  /** Sprint or crouch is on: its key is held, or it was toggled on. */
+  private isOn(a: ToggleAction) {
+    return this.opts.toggles[a] ? this.toggled.has(a) : this.held.has(a);
   }
   /** Eye height above the feet, lowered smoothly while crouching. */
   private get eye() {
@@ -389,9 +397,11 @@ export class Engine {
       if (this.held.has('right')) s += 1;
       if (this.held.has('left')) s -= 1;
     }
-    this.crouching = canMove && this.held.has('crouch');
+    // A held crouch ends on the pause screen (its key is let go); a toggled one stays until pressed again
+    this.crouching =
+      this.alive && this.phase === 'playing' && (this.locked || this.opts.toggles.crouch) && this.isOn('crouch');
     if (this.alive) this.crouchT += ((this.crouching ? 1 : 0) - this.crouchT) * (1 - Math.exp(-dt * 14));
-    this.sprinting = canMove && f > 0 && this.held.has('sprint') && !this.adsHeld && !this.fireHeld && !this.crouching;
+    this.sprinting = canMove && f > 0 && this.isOn('sprint') && !this.adsHeld && !this.fireHeld && !this.crouching;
     const speed =
       this.crouchT > 0.5 ? CROUCH_SPEED : this.adsT > 0.5 ? ADS_SPEED : this.sprinting ? SPRINT_SPEED : WALK_SPEED;
 
@@ -605,6 +615,7 @@ export class Engine {
         this.switchedAt = -99;
         this.crouching = false;
         this.crouchT = 0;
+        this.toggled.clear(); // respawn standing, at walking pace
         this.reloading = false;
         this.killedBy = null;
         this.killerId = null;

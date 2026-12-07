@@ -576,6 +576,32 @@ kbd {
   }
 }
 
+/* Hold / Toggle for sprint and crouch, lined up with the bindings above */
+.modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.mode-row .seg-btn {
+  min-width: 55px;
+}
+
+.mode-row .seg-btn.on {
+  background: var(--sand);
+}
+
 .menu-panel .note {
   margin: 0;
   font-size: 13px;
