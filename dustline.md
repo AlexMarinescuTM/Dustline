@@ -276,7 +276,7 @@ Before, a hit on a soldier threw 9 red dots in random directions. They were gone
 - An older client ignores the field. A new client with an older server shows every hit as a body hit.
 - Your own shots use the local prediction, which already knew whether it hit the head (`rayPlayer`).
 
-Files: `src/game/Effects.ts`, `src/game/textures.ts`, `src/game/Engine.ts`, `shared/protocol.ts`, `server/game.ts`, `README.md` (file list), `dustline.md` (§4 protocol, §6 file map, §7 item 12, this entry). Also marks `feat/weapon-detail` (PR #20) as merged.
+Files: `src/game/Effects.ts`, `src/game/textures.ts`, `src/game/Engine.ts`, `shared/protocol.ts`, `server/game.ts`, `README.md` (file list), `dustline.md` (§4 protocol, §6 file map, §7 item 12, this entry). Also marks `feat/weapon-detail` (PR #20) and `fix/red-dot-hip-visibility` (PR #21) as merged.
 
 *Cost:*
 - Two more particle systems: 2 draw calls, and 900 more particle slots updated per frame, like the existing dust and sparks.
@@ -300,6 +300,33 @@ Files: `src/game/Effects.ts`, `src/game/textures.ts`, `src/game/Engine.ts`, `sha
 - **Not checked:**
   - The engine wiring (which hit counts as a headshot or as near the camera) is type-checked but was not run in the real game: no browser automation library was available this time.
   - **Not play-tested by hand**, and not checked on a real GPU (headless Chrome renders in software).
+
+*Merged with `dev` after `fix/red-dot-hip-visibility` (PR #21):* the only conflict was in this file (both change log entries kept). `Engine.ts` and `Weapon.ts` merged without conflicts. `npm run build` passes after the merge.
+
+### 2026-12-07 · `fix/red-dot-hip-visibility`
+**Status:** merged into `dev` (PR #21, merge commit `0c41db4`).
+
+The owner reported: "the red dot sight is visible when the gun is not aimed down sight."
+
+- **Cause:** the rifle's red dot (`Weapon.ts`, in `buildRifle`) used a material with `depthTest: false`, so it was drawn on top of everything in the gun scene. That included the sight's own housing. At the hip you look at the sight from behind, to the side and above, and the dot at the front of the tube should be hidden by the tube wall. Instead it showed through as a red speck floating on the sight. The setting dates back to the first commit.
+- **Fix (`src/game/Weapon.ts`, `src/game/Engine.ts`):**
+  - The dot is **depth-tested** again, so the sight's housing hides it whenever you aren't looking through the tube. The lens doesn't write depth, so the dot still shows through the glass.
+  - The dot is shown **only while aiming down sights** (`gun.reticle.visible = ads > SIGHTS_UP`). The new `reticle` field on `GunModel` is the rifle's dot, and `null` for the pistol (iron sights).
+  - `SIGHTS_UP = 0.6` is now one shared constant. The HUD crosshair hides at the same point (`Engine.ts`, it was a literal `0.6`), so the crosshair goes away exactly as the red dot appears.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Geometry check:** at the hip pose (gun at `(0.2, -0.16, -0.44)` from the camera), the line from the eye to the dot crosses the sight tube's outside wall (about 30 mm from the axis, against an outer radius of 30–32 mm). The housing alone now hides the dot at the hip.
+- **Headless Chrome, old build (`dev` at `2310b9a`) against the fixed build**, each against its own real server: offline match with 1 easy bot, pointer lock faked, looking up at the sky so nothing else red is in view. The red dot's pixels (`#ff2a1a`, unlit) were counted in each screenshot, ignoring the top HUD band:
+
+  | Shot | Old build | Fixed build |
+  |---|---|---|
+  | Hip fire | **3 px** on the sight housing, at (794, 442) | **0 px** |
+  | Aiming (right click held) | 16 px at screen centre (632, 312) | 16 px at screen centre (632, 312) |
+  | After releasing | **3 px** on the housing again | **0 px** |
+
+  The screenshots match the counts. At the hip the old build shows the red speck on the sight and the fixed build shows a clean sight. When aimed, both show the dot centred in the tube with the crosshair hidden. No console errors.
+- **Not yet play-tested by hand**, and not checked on a real GPU (headless Chrome renders in software).
 
 ### 2026-12-07 · `feat/weapon-detail`
 **Status:** merged into `dev` (PR #20, merge commit `2310b9a`).

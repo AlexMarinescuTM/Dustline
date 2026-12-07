@@ -31,7 +31,7 @@ import { MuzzleLight } from './muzzleFlash';
 import { parseFov, verticalFov, zoomedFov } from './fov';
 import type { Network } from './Network';
 import { Soldier } from './Soldier';
-import { Weapon } from './Weapon';
+import { SIGHTS_UP, Weapon } from './Weapon';
 import { buildWorld } from './World';
 import type { DamageIndicator, HudState, KillFeedItem } from './hud';
 
@@ -891,7 +891,7 @@ export class Engine {
       reloading: this.reloading,
       reloadProgress: this.reloading ? clamp((now - this.reloadStart) / this.reloadJob.time, 0, 1) : 0,
       crosshairGap: gap,
-      ads: this.adsT > 0.6,
+      ads: this.adsT > SIGHTS_UP, // crosshair hides as the red dot appears
       timeLeft: this.timeLeft,
       phase: this.phase,
       killLimit: this.killLimit,

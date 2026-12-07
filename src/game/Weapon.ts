@@ -6,6 +6,8 @@ import { PartBuilder, type V3 } from './parts';
 import { along, lathe, picatinny, projectUVs, rbox, side, slottedPanel, withSurface } from './gunParts';
 
 const SIGHT_H = 0.05; // how far the rifle's rail sits below the sight line
+/** Aim-down-sights progress (0-1) past which the sights count as up: the red dot appears and the HUD crosshair hides. */
+export const SIGHTS_UP = 0.6;
 const SPRINT_ROT = new THREE.Euler(-0.25, 0.75, 0.35);
 
 export interface WeaponFrame {
@@ -105,6 +107,7 @@ interface GunModel {
   ejectDir: THREE.Vector3; // which way casings fly (gun space)
   muzzle: THREE.Object3D;
   flash: MuzzleFlash;
+  reticle: THREE.Object3D | null; // the red dot (rifle only); shown only while aiming down sights
   kick: number; // how much the gun flips up when it fires
   plan: ReloadPlan; // the reload from empty
   // Worked out from the plan
@@ -404,9 +407,11 @@ function buildRifle(mats: Materials): GunModel {
   );
   lens.position.set(0, 0, sz - 0.03);
   lens.renderOrder = 1;
+  // Depth-tested, so the sight's housing hides the dot whenever you aren't looking through the tube
+  // (with depthTest off it was drawn on top of everything, floating over the sight at the hip)
   const dot = new THREE.Mesh(
     new THREE.CircleGeometry(0.0016, 16),
-    new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false, depthTest: false }),
+    new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false }),
   );
   dot.position.set(0, 0, sz - 0.0305);
   dot.renderOrder = 2;
@@ -478,6 +483,7 @@ function buildRifle(mats: Materials): GunModel {
     ejectDir: new THREE.Vector3(1, 0.3, -0.1).normalize(),
     muzzle,
     flash,
+    reticle: dot,
     kick: 1,
     plan,
   });
@@ -643,6 +649,7 @@ function buildPistol(mats: Materials): GunModel {
     ejectDir: new THREE.Vector3(0.6, 1, 0.1).normalize(),
     muzzle,
     flash,
+    reticle: null, // iron sights
     kick: 2,
     plan,
   });
@@ -897,6 +904,8 @@ export class Weapon {
 
   update(dt: number, f: WeaponFrame) {
     const gun = this.gun;
+    // A red dot is only seen when looking through the sight
+    if (gun.reticle) gun.reticle.visible = f.ads > SIGHTS_UP;
     // Kick recovery
     this.kick *= Math.exp(-dt * 20);
     gun.flash.update(dt);
