@@ -55,7 +55,7 @@ export interface EngineOptions {
   /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
   fov: number;
   bindings: Bindings;
-  /** Sprint and crouch: toggle (true) or hold (false). */
+  /** Sprint, crouch and aim: toggle (true) or hold (false). */
   toggles: Toggles;
 }
 
@@ -99,7 +99,7 @@ export class Engine {
   private crouchT = 0; // 0 standing .. 1 crouched, smoothed for the camera
   private actionFor = new Map<string, Action>(); // key or mouse button -> action
   private held = new Set<Action>();
-  private toggled = new Set<ToggleAction>(); // sprint / crouch switched on, for those set to toggle
+  private toggled = new Set<ToggleAction>(); // sprint / crouch / aim switched on, for those set to toggle
   private locked = false;
   private showScores = false;
   private lookDX = 0;
@@ -306,10 +306,11 @@ export class Engine {
   private get fireHeld() {
     return this.held.has('fire');
   }
+  /** Aiming down sights is wanted (it still waits out sprinting, reloads and weapon switches). */
   private get adsHeld() {
-    return this.held.has('aim');
+    return this.isOn('aim');
   }
-  /** Sprint or crouch is on: its key is held, or it was toggled on. */
+  /** Sprint, crouch or aim is on: its key is held, or it was toggled on. */
   private isOn(a: ToggleAction) {
     return this.opts.toggles[a] ? this.toggled.has(a) : this.held.has(a);
   }
@@ -635,7 +636,7 @@ export class Engine {
         this.switchedAt = -99;
         this.crouching = false;
         this.crouchT = 0;
-        this.toggled.clear(); // respawn standing, at walking pace
+        this.toggled.clear(); // respawn standing, at walking pace, not aiming
         this.reloading = false;
         this.killedBy = null;
         this.killerId = null;

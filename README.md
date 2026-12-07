@@ -85,7 +85,7 @@ Default keys:
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
 
-You can remap every control except Esc in **Options → Controls**. Click an action, then press a key or a mouse button (Esc cancels). Each action has one key. If you pick a key that another action already uses, the two actions swap keys. Sprint and crouch can each be set to **Hold** (the default: only while the key is down) or **Toggle** (press once to start, press again to stop). **Revert to default** puts every key back and sets both to Hold. Your choices are saved with the other settings, and the pause screen in a match lists them.
+You can remap every control except Esc in **Options → Controls**. Click an action, then press a key or a mouse button (Esc cancels). Each action has one key. If you pick a key that another action already uses, the two actions swap keys. Sprint, crouch and aim down sights can each be set to **Hold** (the default: only while the key is down) or **Toggle** (press once to start, press again to stop). **Revert to default** puts every key back and sets all three to Hold. Your choices are saved with the other settings, and the pause screen in a match lists them.
 
 ## Gameplay
 
@@ -124,7 +124,7 @@ src/
   components/      MainMenu, GameView, Hud, Scoreboard (.tsx)
   game/
     Engine.ts      renderer, input, movement, shooting, net handling
-    controls.ts    actions, default keys, remapping, hold/toggle, key names
+    controls.ts    actions, default keys, remapping, hold/toggle (sprint, crouch, aim), key names
     World.ts       builds the level, lights, sky
     Soldier.ts     other players' models
     Weapon.ts      first-person rifle and pistol
