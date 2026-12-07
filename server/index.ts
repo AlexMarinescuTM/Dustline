@@ -5,13 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { MAX_PLAYERS, TICK_RATE, KILL_LIMIT } from '../shared/constants';
+import {
+  DEFAULT_BOTS,
+  KILL_LIMIT,
+  MAX_BOTS,
+  MIN_BOTS,
+  TICK_RATE,
+  parseBotList,
+  type BotSkill,
+} from '../shared/constants';
+import { clamp } from '../shared/math';
 import type { ClientMsg, ServerMsg } from '../shared/protocol';
 import { Game, type Player } from './game';
-import { SKILL_NAME } from './bot';
+import { parseSkill } from './bot';
 
 const PORT = Number(process.env.PORT) || 3001;
-const BOTS = !['0', 'off', 'false', 'no'].includes(String(process.env.BOTS ?? 'on').trim().toLowerCase());
 const DIST = fileURLToPath(new URL('../dist', import.meta.url));
 
 const MIME: Record<string, string> = {
@@ -66,7 +74,21 @@ const server = http.createServer((req, res) => {
   });
 });
 
-const game = new Game(BOTS);
+/**
+ * The bots a lobby gets when its first player doesn't choose any (e.g. joining with Play Online).
+ * BOTS: off/0/false/no, on (DEFAULT_BOTS), or a number from MIN_BOTS to MAX_BOTS.
+ * BOT_SKILL: easy, medium or hard ("normal" still works and means medium).
+ */
+function defaultBots(): BotSkill[] {
+  const raw = String(process.env.BOTS ?? 'on').trim().toLowerCase();
+  if (['0', 'off', 'false', 'no'].includes(raw)) return [];
+  const n = Number(raw);
+  const count = Number.isFinite(n) && raw !== '' ? clamp(Math.round(n), MIN_BOTS, MAX_BOTS) : DEFAULT_BOTS;
+  return Array<BotSkill>(count).fill(parseSkill(process.env.BOT_SKILL));
+}
+const DEFAULT_BOT_LIST = defaultBots();
+
+const game = new Game(DEFAULT_BOT_LIST);
 const wss = new WebSocketServer({ server, path: '/ws' });
 const alive = new WeakMap<WebSocket, boolean>();
 
@@ -102,9 +124,9 @@ wss.on('connection', (ws) => {
     try {
       if (!player) {
         if (msg.t !== 'join') return;
-        player = game.addHuman(ws, String(msg.name ?? ''));
+        player = game.addHuman(ws, String(msg.name ?? ''), parseBotList(msg.bots));
         if (!player) {
-          const full: ServerMsg = { t: 'full' };
+          const full: ServerMsg = { t: 'full', max: game.capacity };
           ws.send(JSON.stringify(full));
           ws.close();
           return;
@@ -152,7 +174,8 @@ server.listen(PORT, () => {
     .flat()
     .filter((i) => i && i.family === 'IPv4' && !i.internal)
     .map((i) => i!.address);
-  console.log(`\n  DUSTLINE server on port ${PORT}  (max ${MAX_PLAYERS} players, bots ${BOTS ? `on, ${SKILL_NAME}` : 'off'})`);
+  const bots = DEFAULT_BOT_LIST.length ? `${DEFAULT_BOT_LIST.length} ${DEFAULT_BOT_LIST[0]} bots` : 'no bots';
+  console.log(`\n  DUSTLINE server on port ${PORT}  (default: ${bots}; the first player can choose others)`);
   if (process.argv.includes('--dev')) {
     console.log('  Play:  http://localhost:5173   (Vite dev server)');
     for (const ip of lan) console.log(`  LAN:   http://${ip}:5173`);

@@ -1,5 +1,14 @@
 import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { MAX_PLAYERS, KILL_LIMIT, MATCH_TIME } from '../../shared/constants';
+import {
+  BOT_NAMES,
+  BOT_SKILLS,
+  KILL_LIMIT,
+  MATCH_TIME,
+  MAX_BOTS,
+  MAX_PLAYERS,
+  MIN_BOTS,
+  type BotSkill,
+} from '../../shared/constants';
 import { Controls } from './Hud';
 
 export interface Settings {
@@ -7,7 +16,11 @@ export interface Settings {
   sensitivity: number;
   volume: number;
   server: string;
+  /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
+  bots: BotSkill[];
 }
+
+const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 
 /**
  * offline: the game server on this computer or the local network (the page's own host).
@@ -55,6 +68,72 @@ function Callsign({ value, onChange }: { value: string; onChange: (name: string)
   );
 }
 
+/** Easy / Medium / Hard buttons. `value` null: no button is lit (e.g. "All" when the bots differ). */
+function SkillPicker({ value, label, onChange }: { value: BotSkill | null; label: string; onChange: (s: BotSkill) => void }) {
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      {BOT_SKILLS.map((k) => (
+        <button
+          key={k}
+          type="button"
+          aria-pressed={value === k}
+          className={`seg-btn ${k}${value === k ? ' on' : ''}`}
+          onClick={() => onChange(k)}
+        >
+          {SKILL_LABELS[k]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function BotSetup({ bots, onChange }: { bots: BotSkill[]; onChange: (bots: BotSkill[]) => void }) {
+  const all = bots.every((b) => b === bots[0]) ? bots[0] : null;
+  const setCount = (n: number) => {
+    const count = Math.min(MAX_BOTS, Math.max(MIN_BOTS, n));
+    // A new bot gets the same difficulty as the last one
+    const extra = Array<BotSkill>(Math.max(0, count - bots.length)).fill(bots[bots.length - 1]);
+    onChange([...bots.slice(0, count), ...extra]);
+  };
+  return (
+    <div className="bots">
+      <div className="bots-head">
+        <div className="bots-field">
+          <span className="field-label">Bots</span>
+          <div className="stepper">
+            <button type="button" aria-label="Fewer bots" disabled={bots.length <= MIN_BOTS} onClick={() => setCount(bots.length - 1)}>
+              −
+            </button>
+            <b aria-live="polite">{bots.length}</b>
+            <button type="button" aria-label="More bots" disabled={bots.length >= MAX_BOTS} onClick={() => setCount(bots.length + 1)}>
+              +
+            </button>
+          </div>
+        </div>
+        <div className="bots-field">
+          <span className="field-label">All bots</span>
+          <SkillPicker value={all} label="Difficulty for all bots" onChange={(s) => onChange(bots.map(() => s))} />
+        </div>
+      </div>
+      <div className="bot-list">
+        {bots.map((skill, i) => (
+          <div className="bot-row" key={i}>
+            <span className="bot-name">{BOT_NAMES[i]}</span>
+            <SkillPicker
+              value={skill}
+              label={`Difficulty for ${BOT_NAMES[i]}`}
+              onChange={(s) => onChange(bots.map((b, j) => (j === i ? s : b)))}
+            />
+          </div>
+        ))}
+      </div>
+      <p className="note">
+        Friends who join take a bot's place. Your bot choices apply when you start a match on an empty server.
+      </p>
+    </div>
+  );
+}
+
 export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy }: Props) {
   const [view, setView] = useState<View>(mode);
   const set = (patch: Partial<Settings>) => onChange({ ...settings, ...patch });
@@ -81,10 +160,10 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <form className="panel menu-panel" onSubmit={play('offline')}>
           <h2>Play Offline</h2>
           <p className="lead">
-            Play on the game server running on this computer or your local network. No internet needed. Bots fill
-            the empty slots, so you can play solo.
+            Play on the game server running on this computer or your local network. No internet needed.
           </p>
           <Callsign value={settings.name} onChange={(name) => set({ name })} />
+          <BotSetup bots={settings.bots} onChange={(bots) => set({ bots })} />
           {errorBox}
           <button className="btn" type="submit" disabled={connecting}>
             {connecting ? 'Connecting…' : 'Deploy'}

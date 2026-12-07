@@ -2,24 +2,24 @@
 // clients own their own movement (simple and responsive for a small game).
 import type { WebSocket } from 'ws';
 import {
+  BOT_NAMES,
   EYE_HEIGHT,
   INTERMISSION,
   KILL_LIMIT,
   MATCH_TIME,
   MAX_HP,
-  MAX_PLAYERS,
+  NO_BOTS_LOBBY,
   PLAYER_COLORS,
   RESPAWN_TIME,
   RIFLE,
   SPAWN_PROTECTION,
+  type BotSkill,
 } from '../shared/constants';
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
 import { clamp, dist2D, dist3, isVec3, normalize, type Vec3 } from '../shared/math';
 import { raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
 import type { ClientMsg, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
 import { Bot } from './bot';
-
-const BOT_NAMES = ['Pvt. Kowalski', 'Sgt. Reyes', 'Cpl. Novak', 'Lt. Okafor', 'Pvt. Ivanov', 'Sgt. Haddad', 'Cpl. Lindqvist'];
 
 let nextId = 1;
 
@@ -62,8 +62,19 @@ export class Game {
   time = 0;
   private matchEndsAt = MATCH_TIME;
   private restartAt = 0;
+  /** Difficulty per bot slot for the current lobby. Empty means no bots. */
+  private botSkills: BotSkill[] = [];
 
-  constructor(private botsEnabled: boolean) {}
+  /** `defaultBots`: the bot list used when the first human doesn't send one (from BOTS / BOT_SKILL). */
+  constructor(private defaultBots: BotSkill[]) {}
+
+  /**
+   * Lobby size: the bot count + 1, so each human who joins takes a bot's place.
+   * Without bots it is NO_BOTS_LOBBY humans.
+   */
+  get capacity() {
+    return this.botSkills.length > 0 ? this.botSkills.length + 1 : NO_BOTS_LOBBY;
+  }
 
   private humans() {
     return [...this.players.values()].filter((p) => !p.bot);
@@ -73,20 +84,23 @@ export class Game {
   }
 
   // ---- Joining / leaving --------------------------------------------------
-  addHuman(ws: WebSocket, rawName: string): Player | null {
+  /** `bots` is the joining player's bot list. It only applies when they are the first human (the host). */
+  addHuman(ws: WebSocket, rawName: string, bots: BotSkill[] | null = null): Player | null {
     const humans = this.humans();
-    if (humans.length >= MAX_PLAYERS) return null;
-    if (humans.length === 0) this.resetMatch(false);
-    // Make room by kicking a bot
-    if (this.players.size >= MAX_PLAYERS) {
-      const bot = this.bots().pop();
-      if (bot) this.players.delete(bot.id);
+    if (humans.length === 0) {
+      // Empty server: this player sets up the lobby. (The last human leaving removed every bot.)
+      this.botSkills = bots ?? [...this.defaultBots];
+      console.log(`[game] new lobby: ${this.botSkills.length ? `${this.botSkills.length} bots (${this.botSkills.join(', ')})` : 'no bots'}`);
     }
+    if (humans.length >= this.capacity) return null;
+    if (humans.length === 0) this.resetMatch(false);
     const name = (rawName || 'Soldier').replace(/[^\w .\-']/g, '').trim().slice(0, 16) || 'Soldier';
-    const p = new Player(name, this.freeColor(), ws, null);
+    // Make room first: the human takes the last bot's place (and could otherwise get no free color)
+    const p = new Player(name, 0, ws, null);
     p.respawnAt = this.time; // spawns on the next tick
     this.players.set(p.id, p);
     this.syncBots();
+    p.color = this.freeColor(p);
     console.log(`[game] ${name} joined (${this.humans().length} human, ${this.bots().length} bots)`);
     return p;
   }
@@ -97,25 +111,25 @@ export class Game {
     console.log(`[game] ${p.name} left (${this.humans().length} human, ${this.bots().length} bots)`);
   }
 
+  /** Keeps bot slots 0..n-1 filled, where n = capacity - humans. The highest slots leave first. */
   private syncBots() {
     const humans = this.humans().length;
-    const want = this.botsEnabled && humans > 0 ? MAX_PLAYERS - humans : 0;
-    let bots = this.bots();
-    while (bots.length > want) {
-      this.players.delete(bots.pop()!.id);
+    const want = humans > 0 ? Math.max(0, Math.min(this.botSkills.length, this.capacity - humans)) : 0;
+    for (const b of this.bots()) {
+      if (b.bot!.slot >= want) this.players.delete(b.id);
     }
-    while (bots.length < want) {
-      const used = new Set(bots.map((b) => b.name));
-      const name = BOT_NAMES.find((n) => !used.has(n)) ?? `Bot ${bots.length + 1}`;
-      const b = new Player(name, this.freeColor(), null, new Bot());
+    const have = new Set(this.bots().map((b) => b.bot!.slot));
+    for (let slot = 0; slot < want; slot++) {
+      if (have.has(slot)) continue;
+      const b = new Player(BOT_NAMES[slot] ?? `Bot ${slot + 1}`, 0, null, new Bot(this.botSkills[slot], slot));
+      b.color = this.freeColor(b);
       b.respawnAt = this.time + 0.5;
       this.players.set(b.id, b);
-      bots = this.bots();
     }
   }
 
-  private freeColor(): number {
-    const used = new Set([...this.players.values()].map((p) => p.color));
+  private freeColor(self?: Player): number {
+    const used = new Set([...this.players.values()].filter((p) => p !== self).map((p) => p.color));
     return PLAYER_COLORS.find((c) => !used.has(c)) ?? PLAYER_COLORS[0];
   }
 
@@ -220,7 +234,15 @@ export class Game {
   // ---- Match flow -----------------------------------------------------------
   private standings(): Standing[] {
     return [...this.players.values()]
-      .map((p) => ({ id: p.id, name: p.name, color: p.color, kills: p.kills, deaths: p.deaths, bot: !!p.bot }))
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        color: p.color,
+        kills: p.kills,
+        deaths: p.deaths,
+        bot: !!p.bot,
+        skill: p.bot?.skill,
+      }))
       .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
   }
 
@@ -281,6 +303,7 @@ export class Game {
       kills: p.kills,
       deaths: p.deaths,
       bot: !!p.bot,
+      skill: p.bot?.skill,
       shielded: this.time < p.shieldUntil,
     }));
     const timeLeft = this.phase === 'playing' ? this.matchEndsAt - this.time : this.restartAt - this.time;

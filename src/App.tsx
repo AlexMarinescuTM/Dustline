@@ -2,13 +2,22 @@ import { useCallback, useState } from 'react';
 import { GameView } from './components/GameView';
 import { MainMenu, type PlayMode, type Settings } from './components/MainMenu';
 import { Network, type Welcome } from './game/Network';
+import { DEFAULT_BOTS, parseBotList, type BotSkill } from '../shared/constants';
 
 const STORAGE_KEY = 'dustline-settings';
-const DEFAULTS: Settings = { name: '', sensitivity: 1, volume: 0.7, server: '' };
+const DEFAULTS: Settings = {
+  name: '',
+  sensitivity: 1,
+  volume: 0.7,
+  server: '',
+  bots: Array<BotSkill>(DEFAULT_BOTS).fill('medium'),
+};
 
 function loadSettings(): Settings {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') };
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+    // Older saves have no bot list, and a hand-edited one may be invalid
+    return { ...DEFAULTS, ...saved, bots: parseBotList(saved?.bots) ?? DEFAULTS.bots };
   } catch {
     return DEFAULTS;
   }
@@ -41,7 +50,9 @@ export default function App() {
     setConnecting(true);
     try {
       // Offline always uses the page's own host; the saved address is only for Play Online.
-      const { net, welcome } = await Network.connect(s.name, m === 'online' ? s.server : '');
+      // Bot choices go with Play Offline only; an online server keeps its own bot setup.
+      const { net, welcome } =
+        m === 'online' ? await Network.connect(s.name, s.server) : await Network.connect(s.name, '', s.bots);
       setScreen({ kind: 'game', net, welcome });
     } catch (e) {
       setScreen({ kind: 'menu', error: e instanceof Error ? e.message : String(e) });
