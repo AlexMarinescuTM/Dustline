@@ -58,12 +58,14 @@ Examples: `BOTS=6 BOT_SKILL=hard npm start` (macOS/Linux) or `set BOTS=6&& set B
 |--------------|--------------|
 | Play Offline | Joins the game server on this computer or your local network. Choose 1–8 bots and each bot's difficulty. |
 | Play Online  | Joins a game server at an address you type in |
-| Options      | Controls, Mouse Sensitivity and Volume. Changes are saved automatically. |
+| Options      | Controls (remap any key or mouse button), Mouse Sensitivity and Volume. Changes are saved automatically. |
 | Exit         | Closes the tab if the browser allows it; otherwise asks you to close it |
 
 Use the mouse, or the Up and Down arrows and Enter.
 
 ## Controls
+
+Default keys:
 
 | Key         | Action           |
 |-------------|------------------|
@@ -71,13 +73,16 @@ Use the mouse, or the Up and Down arrows and Enter.
 | Mouse       | Aim              |
 | Left click  | Fire             |
 | Right click | Aim down sights  |
-| Shift       | Sprint           |
+| Left Shift  | Sprint           |
 | Space       | Jump             |
+| C           | Crouch (hold)    |
 | R           | Reload           |
 | 1 / 2       | Rifle / Pistol   |
 | Q           | Switch weapon    |
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
+
+You can remap every control except Esc in **Options → Controls**. Click an action, then press a key or a mouse button (Esc cancels). Each action has one key. If you pick a key that another action already uses, the two actions swap keys. **Revert to default** puts every key back. Your keys are saved with the other settings, and the pause screen in a match lists them.
 
 ## Gameplay
 
@@ -86,6 +91,7 @@ Use the mouse, or the Up and Down arrows and Enter.
   - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 30 damage per body hit, 60 per headshot.
 - Switching weapons takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it.
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
+- Hold C to crouch. Your view drops by half a metre, you move at about half walking speed, you can't sprint, and your shots spread 20% less. Your hitbox shrinks too, so behind sandbags only your head shows. Other players see you crouch.
 - Each kill gives you a spare magazine for each gun.
 - You respawn 3 s after dying, at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
 - Bots fight everyone, each other included. Difficulty is set per bot:
@@ -109,10 +115,11 @@ server/
   bot.ts           bot AI (roam, hunt, fight)
   nav.ts           grid path finding (A*) for bots
 src/
-  App.tsx          menu <-> game screens
+  App.tsx          menu <-> game screens, saved settings
   components/      MainMenu, GameView, Hud, Scoreboard (.tsx)
   game/
     Engine.ts      renderer, input, movement, shooting, net handling
+    controls.ts    actions, default keys, remapping, key names
     World.ts       builds the level, lights, sky
     Soldier.ts     other players' models
     Weapon.ts      first-person rifle and pistol

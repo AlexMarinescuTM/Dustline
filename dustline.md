@@ -86,7 +86,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 ### Networking model
 
-- **The client owns its own movement.** It runs the shared physics locally and sends `input` (position, yaw, pitch) 30 times a second.
+- **The client owns its own movement.** It runs the shared physics locally and sends `input` (position, yaw, pitch, crouch) 30 times a second. The server uses the crouch flag for that player's hitbox and eye height.
 - **The server owns everything else**: HP, hit detection, kills, respawns, the match clock and the bots. It runs a fixed 30 Hz tick and broadcasts a `state` snapshot every tick.
 - **Shots:** the client sends `shoot` (weapon, origin, direction) and draws a predicted impact right away. The server raycasts the shot against the level boxes and the player hitboxes with that weapon's range and damage, then broadcasts `shot` (which names the weapon, so other clients play the right sound), `hit` and `kill`.
 - **Server-side checks:**
@@ -102,8 +102,10 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name, bots?}` · `input {pos, yaw, pitch, seq}` · `shoot {weapon, origin, dir, seq}` |
+| Client → Server | `join {name, bots?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
 | Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+
+Each player in a `state` snapshot carries `crouching` (false while dead), so other clients can show the pose and predict hits on the smaller hitbox.
 
 ### Match flow (`server/game.ts`)
 
@@ -135,9 +137,11 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | Group | Values |
 |---|---|
 | Lobby | 1–8 bots (default 3), bot count + 1 players (9 max), 30 Hz tick and input rate |
-| Body | radius 0.4 m, height 1.8 m, eyes at 1.62 m, steps up to 0.45 m |
-| Movement | walk 5.5 · sprint 8.5 · aiming 3.2 m/s · jump 7.2 m/s · gravity 20 m/s² |
-| Hitboxes | body box half-width 0.36 m, height 1.45 m · head sphere at 1.6 m, radius 0.24 m |
+| Body | radius 0.4 m, height 1.8 m, eyes at 1.62 m (1.12 m crouched), steps up to 0.45 m |
+| Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² |
+| Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m |
+| Crouch | hold to crouch · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
+| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). |
 | Match | 100 HP · respawn 3 s · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
 | M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · 2.1 s reload · 200 m range |
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
@@ -170,13 +174,14 @@ server/
   nav.ts              nav grid and A* (MinHeap)
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
-  App.tsx             menu ↔ game screens; settings saved to localStorage ("dustline-settings") on every change
-  components/         MainMenu (Play Offline with bot setup / Play Online / Options / Exit), GameView, Hud, Scoreboard, util
+  App.tsx             menu ↔ game screens; settings (including key bindings) saved to localStorage ("dustline-settings") on every change
+  components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor / Exit), GameView, Hud, Scoreboard, util
   game/
-    Engine.ts         renderer, input, pointer lock, movement, shooting, recoil, network handling, HUD output
+    controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), key labels
+    Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes, lights, sky
-    Soldier.ts        models for the other players
+    Soldier.ts        models for the other players (legs with knees, so they can crouch)
     Weapon.ts         first-person rifle and pistol (hip, aiming, sprint, reload and weapon-switch poses)
     Effects.ts        tracers, particles, impacts, blood
     Audio.ts          synthesized sound effects
@@ -199,6 +204,7 @@ src/
 | 6 | **Play Online** doesn't accept a full `http://` or `https://` URL, such as a tunnel link. `Network.connect` (`src/game/Network.ts`) turns `https://example.com` into `ws://https://example.com/ws` and fails with "Invalid server address". The README suggests tunnels, so this should map `http(s)://` to `ws(s)://`. | Open |
 | 7 | **Hard bots: adaptive AI (PR 2 of the bot work).** Smarter tactics plus learning saved between matches: where fights are won and lost, where players tend to be, each opponent's habits, tracking by gunfire and last-known position, flanking, cover, leading the aim, backing off when hurt. Still free-for-all: hard bots also fight each other. | Planned |
 | 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), the kill feed shows the same gun icon for both weapons, bots never use the pistol, and there is no mouse-wheel switching. | Open |
+| 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound); bots never crouch. | Open |
 
 ---
 
@@ -206,8 +212,35 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `feat/pistol`
+### 2026-12-07 · `feat/controls`
 **Status:** committed, pushed, PR open into `dev`.
+
+Adds crouching and lets the player remap every control.
+
+- **Crouch:** hold C (the default) to crouch. The view eases down from 1.62 m to 1.12 m, speed drops to 2.6 m/s, sprinting is blocked, and spread is ×0.8. The hitbox shrinks: the body box goes from 1.45 m to 1.0 m and the head sphere from 1.6 m to 1.1 m, so behind the 1 m sandbags only the head shows. All the numbers are in `shared/constants.ts` (`CROUCH_*`, `eyeHeight`, `chestHeight`).
+- **Network:** `input` carries `crouch`, and each snapshot player carries `crouching`. The server uses them for the shooter's eye height, the target's hitbox and the hit direction. It resets them on respawn, and only `crouch: true` counts. Bots aim at a crouched target's chest (0.8 m instead of 1.2 m). Collision height is unchanged, because the map has no overhangs.
+- **Soldier model:** the legs now have knees. Two-bone IK keeps each foot under its hip while the upper body sinks 0.5 m, so other players see a real crouch that matches the hitbox, with a shorter walk swing.
+- **Remapping:** Options → Controls is now an editor. Click an action, then press any key or mouse button; Esc cancels and can't be bound. Each action has one binding. Picking a key that another action uses swaps the two, and a note says what moved. The press and its release (or the click) are swallowed, so binding Space, Enter or a click can't also press a menu button. A warning shows when Ctrl or Cmd is bound, because a page can't block shortcuts like Ctrl+W.
+- **Revert to default:** a button under the list puts every binding back. It is disabled when nothing has changed.
+- **Saved and checked:** bindings are saved with the other settings. On load, `parseBindings` keeps valid, unique saved keys; anything missing gets its default, or stays unbound if another action already took that key. Junk, Escape and unknown action names are ignored.
+- **Engine input:** keys and mouse buttons go through the bindings (`held` actions instead of raw key codes). The pause screen's key list and the HUD's reload hint show the player's own keys. The key list now reads down each column.
+
+Files: `src/game/controls.ts` (new), `shared/constants.ts`, `shared/physics.ts`, `shared/protocol.ts`, `server/game.ts`, `server/bot.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `src/App.tsx`, `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/styles.css`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Logic checks, 21/21 passing:
+  - Bindings: crouch defaults to C; the defaults are unique; junk saved data gives the defaults; saved keys are kept; a clashing default is unbound, not duplicated; Escape, bad codes and unknown names are ignored; a rebind swaps or moves; mouse buttons can be bound; the Ctrl warning; a JSON round trip.
+  - Server: the standing hitbox is unchanged; crouched, a shot at standing head height misses and the head is at 1.1 m; the snapshot reports crouching; only `crouch: true` counts; respawning stands you up; a crouched shooter fires from 1.12 m; a hard bot still lands hits on a crouched player.
+- The pistol checks from `feat/pistol` still pass, 13/13.
+- Headless Chrome against the dev servers (with pointer lock faked, since headless Chrome has none), 25/25 passing:
+  - Editor: Crouch shows C; rebinding is saved to localStorage straight away; the swap note; Esc cancels; binding a click doesn't also press a menu entry; Revert to default restores everything and then disables itself.
+  - Match (with Crouch moved to V): holding V crouches, which the server sees, and releasing stands you up; C does nothing; W walks 4.8 m and crouch-walking covers 2.4 m in the same time; 2 and Q still switch weapons; Tab shows the scoreboard; the pause screen lists V for Crouch.
+- The crouching soldier was rendered and checked against the hitboxes. The editor, the "press a key" box and the pause list were checked in screenshots.
+- **Not yet play-tested by hand** in a browser (how crouching feels, and rebinding with a real mouse and keyboard).
+
+### 2026-12-07 · `feat/pistol`
+**Status:** merged into `dev` (PR #5, merge commit `23ebc23`).
 
 Adds a pistol as a second weapon. It is deliberately simple, because gunplay will be reworked soon.
 
