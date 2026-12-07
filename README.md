@@ -127,6 +127,8 @@ src/
     Engine.ts      renderer, input, movement, shooting, net handling
     controls.ts    actions, default keys, remapping, hold/toggle (sprint, crouch, aim), key names
     World.ts       builds the level, lights, sky
+    softShadows.ts soft sun shadows: sharp where things touch the ground, softer further out
+    sunlight.ts    shade on your own gun and hands when you stand in a shadow
     Soldier.ts     other players' models and animation
     ragdoll.ts     dead bodies: ragdoll physics against the level
     Weapon.ts      first-person rifle and pistol
