@@ -42,6 +42,8 @@ const VIEWMODEL_ADS_FOV = 50;
 /** How much aiming down sights magnifies the view: as much as 75° → 50° vertical always did. */
 const ADS_ZOOM = Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((VIEWMODEL_ADS_FOV * Math.PI) / 360);
 const MOUSE_BASE = 0.0022; // radians per pixel at sensitivity 1
+/** Blood closer than this to the camera (m) is only a few drops: you being hit, or point-blank. */
+const BLOOD_NEAR = 1.5;
 
 interface GunAmmo {
   ammo: number; // rounds in the magazine
@@ -612,12 +614,14 @@ export class Engine {
     let t = world ? world.t : w.range;
     let hitSoldier = false;
     let hitShielded = false;
+    let hitHead = false;
     for (const [id, s] of this.soldiers) {
       if (!s.alive) continue;
       const h = rayPlayer(origin, dir, s.position, t, !!this.players.get(id)?.crouching);
       if (h) {
         t = h.t;
         hitSoldier = true;
+        hitHead = h.head;
         hitShielded = !!this.players.get(id)?.shielded; // protected: no damage, so no blood
       }
     }
@@ -625,7 +629,7 @@ export class Engine {
     const muzzle = this.muzzleWorld();
     this.effects.tracer(muzzle, new THREE.Vector3(...end));
     if (hitSoldier) {
-      if (!hitShielded) this.effects.blood(end);
+      if (!hitShielded) this.effects.blood(end, dir, hitHead, t < BLOOD_NEAR);
     } else if (world) this.effects.impact(end, world.normal);
     const fireDir = new THREE.Vector3(...dir);
     this.muzzleLight.flash(muzzle, fireDir);
@@ -770,7 +774,11 @@ export class Engine {
       if (this.now >= this.ownFlashUntil && from.distanceTo(this.camera.position) < 40) this.muzzleLight.flash(from, dir, 0.85);
     }
     if (m.normal) this.effects.impact(m.end, m.normal);
-    else if (m.hitPlayer) this.effects.blood(m.end);
+    else if (m.hitPlayer) {
+      // Right by the camera means you were hit (or it was point-blank): keep the view clear
+      const shotDir: Vec3 = [m.end[0] - m.origin[0], m.end[1] - m.origin[1], m.end[2] - m.origin[2]];
+      this.effects.blood(m.end, shotDir, !!m.head, end.distanceTo(this.camera.position) < BLOOD_NEAR);
+    }
 
     const cam = this.camera.position;
     const dx = m.origin[0] - cam.x;

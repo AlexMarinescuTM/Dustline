@@ -134,7 +134,7 @@ src/
     parts.ts       builds models from simple shapes (merged per material)
     gunParts.ts    shapes and surface textures for the first-person guns
     debris.ts      spent casings and dropped magazines that bounce and settle
-    Effects.ts     tracers, impacts, bullet holes, gun smoke
+    Effects.ts     tracers, impacts, bullet holes, gun smoke, blood (spray, mist, wall and floor splatters)
     Audio.ts       synthesized sounds
     textures.ts    procedural textures
 ```

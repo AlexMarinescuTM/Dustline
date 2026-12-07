@@ -104,7 +104,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | Direction | Messages |
 |---|---|
 | Client → Server | `join {name, bots?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
-| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
 Each player in a `state` snapshot carries `crouching` (false while dead), so other clients can show the pose and predict hits on the smaller hitbox.
 
@@ -208,9 +208,9 @@ src/
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness)
     debris.ts         spent casings and dropped magazines: instanced, with bounce physics against the level
-    Effects.ts        tracers, particles, impacts, blood, gun smoke; owns the debris
+    Effects.ts        tracers, particles, impacts, gun smoke; blood (drops, soft mist, wall and floor splatters that fade after 30 s); owns the debris
     Audio.ts          synthesized sound effects
-    textures.ts       canvas-drawn textures
+    textures.ts       canvas-drawn textures (including 3 blood splatter shapes)
     hud.ts            HudState types
   styles.css
 ```
@@ -232,6 +232,7 @@ src/
 | 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound); bots never crouch. | Open |
 | 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
 | 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own body (your death camera still drops to the ground and turns to the killer, as before); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
+| 12 | Blood leftovers from `feat/blood-effects`: each client places its splatters with its own randomness, so they differ a little between screens; splatters are unlit like the bullet holes, so they don't darken in shade; a splatter that lands where two boxes meet is shrunk to fit one box's face; a dead body leaves no pool of its own beyond the splatters of its hits; there are no wound marks on the soldier models. | Open |
 
 ---
 
@@ -239,8 +240,69 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `feat/weapon-detail`
+### 2026-12-07 · `feat/blood-effects`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked, in two messages:
+1. "[Enemies and Effects] 1. A little bit more blood efects on bullet impacts. Some blood smoke effects. 2. Regarding point 1, i would headshot to feel a bit more significant. More blood effects on the headshot."
+2. "[Blood Effects] 1. add blood splat effects. Blood on the floor and also blood on the walls"
+
+Before, a hit on a soldier threw 9 red dots in random directions. They were gone in half a second, nothing was left behind, and a headshot looked the same as a body shot.
+
+**In the air (`Effects.blood`)**
+- Blood now follows the bullet. A few drops splash back towards the shooter, and a larger spray comes out of the far side. The drops fall under gravity.
+- **Blood mist ("blood smoke"):** every hit leaves a puff of fine, dark-red mist that spreads, thins out and slowly sinks over about a second. It uses its own soft particles that fade all the way from the centre, so it reads as a cloud, not a disc.
+- **Headshots** are much bigger: about 3 times the drops (50 against 15), a fast fine jet out of the exit side, and two mist clouds (one at the head, a larger one drifting out behind it) that last up to 1.4 s.
+- Blood particles have their own pools (600 drops, 300 mist), so heavy gunfire can't cut a burst short by reusing them. They are never drawn smaller than a few pixels, so a hit still shows at long range.
+- **Hits right by the camera** (closer than 1.5 m: you being hit, or point-blank) only throw a few drops in the air, so mist never fills the screen. Their blood still lands on the level.
+
+**On the level (splatters)**
+- Every hit leaves blood:
+  - **on the floor**, a little way past the soldier's feet (short of any wall), when the drops would have fallen there (about 0.5 s);
+  - **on a wall, crate or container** close behind the soldier (within 2 m, or 3 m for a headshot), when the spray would have got there (at 6 m/s, so about 0.2 s for a wall 1.2 m behind).
+- If the bullet was going down and the floor is what is behind, that one splatter is the floor's blood.
+- Sizes:
+  - body hits: wall 0.45–0.77 m, floor 0.38–0.56 m;
+  - headshots: wall 0.8–1.4 m, floor 0.65–0.95 m.
+  - A wall further behind the soldier gets a wider splatter.
+- A splatter stays on the face of the box it lands on: it is moved in and shrunk if needed, so it never hangs over an edge into the air. The ground has no edge.
+- 3 splatter shapes (`bloodSplatTexture` in `textures.ts`): a dark pool with streaks and drops thrown out from it, turned at random.
+- Up to 64 splatters at once, the oldest reused first. Each stays 30 s and fades out over the last 5 s.
+- Drawn like the bullet holes (unlit, depth-tested, polygon offset) and just under them, so a bullet hole in the blood still shows. They use the same kind of material as the bullet holes, so they add no new shader to compile.
+
+**Network (`shared/protocol.ts`, `server/game.ts`)**
+- The `shot` message has a new field, `head`: the bullet wounded someone in the head. Other players' headshots now show the headshot burst on your screen too.
+- A spawn-protected target still shows no blood (`hitPlayer` and `head` are both false).
+- An older client ignores the field. A new client with an older server shows every hit as a body hit.
+- Your own shots use the local prediction, which already knew whether it hit the head (`rayPlayer`).
+
+Files: `src/game/Effects.ts`, `src/game/textures.ts`, `src/game/Engine.ts`, `shared/protocol.ts`, `server/game.ts`, `README.md` (file list), `dustline.md` (§4 protocol, §6 file map, §7 item 12, this entry). Also marks `feat/weapon-detail` (PR #20) as merged.
+
+*Cost:*
+- Two more particle systems: 2 draw calls, and 900 more particle slots updated per frame, like the existing dust and sparks.
+- Splatters: one mesh each, so at most 64 more draw calls in a long fight, usually far fewer.
+- At start: 3 small canvas textures (128²).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Renders, before and after:** a preview page outside the project, using the real `World`, `Soldier`, `Effects` and `rayPlayer`. It builds once against this branch and once against `dev`, and renders 12 views in headless Chrome, with the same random seed for both:
+  - a body shot and a headshot on a soldier 1.2 m in front of the compound wall, at 0.08, 0.25 and 0.6 s from the shooter's side, and at 3 s from the side;
+  - 4 body shots and a headshot on open ground, at 3 s, from behind;
+  - a headshot seen from 15 m, at 0.12 and 0.4 s.
+- **What the renders show:**
+  - *`dev`:* a few red dots that are gone by 0.6 s, with nothing on the wall or floor. The headshot looks like the body shot.
+  - *This branch:* a spray and a dark-red mist cloud; the headshot cloud is clearly bigger and redder. By 3 s the air is clear, and the splatters remain on the wall behind (large for the headshot, with streaks) and on the floor at the feet. The 15 m headshot shows as a red puff at the head.
+  - *Timing:* splatters are counted at each moment. At 0.08 s there are none. At 0.25 s the headshot's wall splatter has appeared, while the body shot's (1.56 m away, due at 0.26 s) has not. From 0.6 s both wall and floor show.
+- **Server check:** run against the real `Game` with two fake clients on open ground, 3/3 passing:
+  - headshot: `hitPlayer` true, `head` true, 50 damage;
+  - body shot: `hitPlayer` true, `head` false, 25 damage;
+  - headshot on a spawn-protected player: `hitPlayer` false, `head` false, no damage.
+- **Not checked:**
+  - The engine wiring (which hit counts as a headshot or as near the camera) is type-checked but was not run in the real game: no browser automation library was available this time.
+  - **Not play-tested by hand**, and not checked on a real GPU (headless Chrome renders in software).
+
+### 2026-12-07 · `feat/weapon-detail`
+**Status:** merged into `dev` (PR #20, merge commit `2310b9a`).
 
 The owner asked: "i need the weapon details to look even better." This reworks the first-person rifle and pistol (`Weapon.ts`): shapes, surfaces and light. Poses, animations and reloads are unchanged, and so is every anchor: hands, magazine, muzzle, casing ejection and sights.
 

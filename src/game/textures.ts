@@ -256,6 +256,61 @@ export function bulletHoleTexture() {
   return t;
 }
 
+/**
+ * A blood splatter for walls and floors: a dark, uneven pool with drops and streaks thrown out
+ * from it. Transparent around the edge. Each `seed` gives a different shape.
+ */
+export function bloodSplatTexture(seed: number) {
+  const s = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const g = c.getContext('2d')!;
+  const r = rng(seed);
+  const mid = s / 2;
+  const red = (a: number) => `rgba(${100 + Math.floor(r() * 45)},${6 + Math.floor(r() * 8)},${6 + Math.floor(r() * 6)},${a})`;
+  // Pool: overlapping blobs around the centre, wide enough to read from a distance
+  for (let i = 0; i < 14; i++) {
+    const a = r() * Math.PI * 2;
+    const d = r() * s * 0.17;
+    g.fillStyle = red(0.8 + r() * 0.18);
+    g.beginPath();
+    g.arc(mid + Math.cos(a) * d, mid + Math.sin(a) * d, s * (0.08 + r() * 0.09), 0, Math.PI * 2);
+    g.fill();
+  }
+  // Streaks thrown outwards, thinning to a point, often with a drop at the end
+  for (let i = 0; i < 12; i++) {
+    const a = r() * Math.PI * 2;
+    const from = s * (0.14 + r() * 0.08);
+    const to = s * (0.3 + r() * 0.14); // with its end drop, stays inside the canvas
+    const w = s * (0.016 + r() * 0.022);
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    g.fillStyle = red(0.6 + r() * 0.3);
+    g.beginPath();
+    g.moveTo(mid + cos * from - sin * w, mid + sin * from + cos * w);
+    g.lineTo(mid + cos * to, mid + sin * to);
+    g.lineTo(mid + cos * from + sin * w, mid + sin * from - cos * w);
+    g.fill();
+    if (r() < 0.7) {
+      g.beginPath();
+      g.arc(mid + cos * to, mid + sin * to, w * (0.6 + r() * 0.6), 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  // Loose drops
+  for (let i = 0; i < 30; i++) {
+    const a = r() * Math.PI * 2;
+    const d = s * (0.18 + r() * 0.27);
+    g.fillStyle = red(0.6 + r() * 0.35);
+    g.beginPath();
+    g.arc(mid + Math.cos(a) * d, mid + Math.sin(a) * d, s * (0.006 + r() * 0.016), 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 export function nameTagTexture(name: string, color: number) {
   const c = document.createElement('canvas');
   c.width = 256;
