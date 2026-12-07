@@ -256,31 +256,6 @@ export function bulletHoleTexture() {
   return t;
 }
 
-export function flashTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d')!;
-  g.translate(64, 64);
-  // star-shaped muzzle flash
-  for (let i = 0; i < 7; i++) {
-    g.rotate((Math.PI * 2) / 7);
-    const grd = g.createLinearGradient(0, 0, 0, -60);
-    grd.addColorStop(0, 'rgba(255,240,200,1)');
-    grd.addColorStop(0.4, 'rgba(255,170,60,0.8)');
-    grd.addColorStop(1, 'rgba(255,120,20,0)');
-    g.fillStyle = grd;
-    g.beginPath(); g.moveTo(-9, 0); g.lineTo(0, -60 + Math.random() * 15); g.lineTo(9, 0); g.fill();
-  }
-  const core = g.createRadialGradient(0, 0, 0, 0, 0, 30);
-  core.addColorStop(0, 'rgba(255,255,230,1)');
-  core.addColorStop(1, 'rgba(255,180,80,0)');
-  g.fillStyle = core;
-  g.fillRect(-64, -64, 128, 128);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
 export function nameTagTexture(name: string, color: number) {
   const c = document.createElement('canvas');
   c.width = 256;

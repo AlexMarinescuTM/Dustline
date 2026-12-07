@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../shared/math';
 import { bulletHoleTexture } from './textures';
+import { Debris } from './debris';
 
 const TRACER_SPEED = 380;
 const TRACER_LENGTH = 4;
@@ -27,6 +28,7 @@ class Particles {
   private baseSize: Float32Array;
   private grow: Float32Array;
   private gravity: Float32Array;
+  private opacity: Float32Array;
   private next = 0;
   readonly material: THREE.ShaderMaterial;
 
@@ -41,6 +43,7 @@ class Particles {
     this.baseSize = new Float32Array(cap);
     this.grow = new Float32Array(cap);
     this.gravity = new Float32Array(cap);
+    this.opacity = new Float32Array(cap);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('color', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
@@ -80,7 +83,7 @@ class Particles {
     this.points.frustumCulled = false;
   }
 
-  emit(p: THREE.Vector3, v: THREE.Vector3, color: THREE.Color, life: number, size: number, grow: number, gravity: number) {
+  emit(p: THREE.Vector3, v: THREE.Vector3, color: THREE.Color, life: number, size: number, grow: number, gravity: number, opacity = 1) {
     const i = this.next;
     this.next = (this.next + 1) % this.cap;
     this.pos.set([p.x, p.y, p.z], i * 3);
@@ -91,6 +94,7 @@ class Particles {
     this.baseSize[i] = size;
     this.grow[i] = grow;
     this.gravity[i] = gravity;
+    this.opacity[i] = opacity;
   }
 
   update(dt: number) {
@@ -108,7 +112,7 @@ class Particles {
       this.pos[i * 3] += this.vel[i * 3] * dt;
       this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt;
       this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
-      this.alpha[i] = 1 - t;
+      this.alpha[i] = (1 - t) * this.opacity[i];
       this.size[i] = this.baseSize[i] * (1 + this.grow[i] * t);
     }
     const g = this.points.geometry;
@@ -142,11 +146,14 @@ export class Effects {
     polygonOffsetFactor: -4,
   });
   private decalIndex = 0;
+  /** Spent casings and dropped magazines. */
+  readonly debris: Debris;
   private tmp = new THREE.Vector3();
   private tmpColor = new THREE.Color();
 
   constructor(private scene: THREE.Scene) {
     scene.add(this.sparks.points, this.dust.points);
+    this.debris = new Debris(scene);
   }
 
   setPointScale(scale: number) {
@@ -198,6 +205,30 @@ export class Effects {
     d.rotateZ(Math.random() * Math.PI * 2);
   }
 
+  /**
+   * Gun smoke drifting from a muzzle, and a few sparks of burning powder. `own`: your own gun,
+   * close to the camera, so less of it to keep the view clear.
+   */
+  muzzleSmoke(at: THREE.Vector3, dir: THREE.Vector3, own: boolean) {
+    const smoke = own ? 2 : 3;
+    for (let i = 0; i < smoke; i++) {
+      const v = this.tmp.copy(dir).multiplyScalar(0.6 + Math.random() * 1.2);
+      v.x += (Math.random() - 0.5) * 0.3;
+      v.y += 0.15 + Math.random() * 0.25;
+      v.z += (Math.random() - 0.5) * 0.3;
+      const shade = 0.62 + Math.random() * 0.12;
+      const p = at.clone().addScaledVector(dir, own ? 0.25 : 0.05);
+      this.dust.emit(p, v, this.tmpColor.setRGB(shade, shade * 0.97, shade * 0.92), 0.7 + Math.random() * 0.5, own ? 0.05 : 0.1, 4, -0.25, own ? 0.22 : 0.35);
+    }
+    for (let i = 0; i < 3; i++) {
+      const v = this.tmp.copy(dir).multiplyScalar(8 + Math.random() * 8);
+      v.x += (Math.random() - 0.5) * 3;
+      v.y += (Math.random() - 0.5) * 3;
+      v.z += (Math.random() - 0.5) * 3;
+      this.sparks.emit(at, v, this.tmpColor.setRGB(1, 0.7, 0.3), 0.05 + Math.random() * 0.06, 0.012, 0, 4);
+    }
+  }
+
   /** Bullet hitting a soldier. */
   blood(at: Vec3) {
     const p = new THREE.Vector3(...at);
@@ -214,6 +245,7 @@ export class Effects {
   }
 
   update(dt: number) {
+    this.debris.update(dt);
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
       t.traveled += TRACER_SPEED * dt;

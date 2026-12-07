@@ -128,7 +128,10 @@ src/
     World.ts       builds the level, lights, sky
     Soldier.ts     other players' models and animation
     Weapon.ts      first-person rifle and pistol
-    Effects.ts     tracers, impacts, bullet holes
+    muzzleFlash.ts muzzle flash flame and its shadow-casting light
+    parts.ts       builds models from simple shapes (merged per material)
+    debris.ts      spent casings and dropped magazines that bounce and settle
+    Effects.ts     tracers, impacts, bullet holes, gun smoke
     Audio.ts       synthesized sounds
     textures.ts    procedural textures
 ```

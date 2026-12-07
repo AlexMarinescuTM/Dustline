@@ -6,12 +6,11 @@
 // so they don't skate, and the cycle follows the direction of travel (forwards, backwards,
 // strafing). The upper body keeps aiming where the player looks.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PlayerSnapshot } from '../../shared/protocol';
 import { angleDiff, type Vec3 } from '../../shared/math';
-import { flashTexture, nameTagTexture } from './textures';
-
-const flashTex = flashTexture();
+import { nameTagTexture } from './textures';
+import { MuzzleFlash } from './muzzleFlash';
+import { PartBuilder } from './parts';
 
 // Proportions (metres). The head centre stays at 1.6 m standing and 1.1 m crouched, where the
 // server's hitboxes are (HEAD_CENTER_Y / CROUCH_HEAD_CENTER_Y).
@@ -31,59 +30,6 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/** Collects shapes per material and merges them into one mesh per material. */
-class PartBuilder {
-  private byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  private m = new THREE.Matrix4();
-  private q = new THREE.Quaternion();
-  private e = new THREE.Euler();
-
-  add(
-    geo: THREE.BufferGeometry,
-    mat: THREE.Material,
-    pos: [number, number, number],
-    rot: [number, number, number] = [0, 0, 0],
-    scale: [number, number, number] = [1, 1, 1],
-  ) {
-    this.q.setFromEuler(this.e.set(rot[0], rot[1], rot[2]));
-    this.m.compose(new THREE.Vector3(...pos), this.q, new THREE.Vector3(...scale));
-    this.push(geo.applyMatrix4(this.m), mat);
-  }
-
-  /** A capsule from point a to point b (a limb segment). */
-  limb(a: [number, number, number], b: [number, number, number], r: number, mat: THREE.Material, from = 0, to = 1) {
-    const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
-    const pa = va.clone().lerp(vb, from), pb = va.lerp(vb, to);
-    const dir = pb.clone().sub(pa);
-    const len = dir.length();
-    const geo = new THREE.CapsuleGeometry(r, Math.max(0.001, len - r), 3, 10);
-    this.q.setFromUnitVectors(UP, dir.normalize());
-    this.m.compose(pa.add(pb).multiplyScalar(0.5), this.q, new THREE.Vector3(1, 1, 1));
-    this.push(geo.applyMatrix4(this.m), mat);
-  }
-
-  private push(geo: THREE.BufferGeometry, mat: THREE.Material) {
-    // mergeGeometries needs the same attributes everywhere, and all indexed
-    for (const name of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geo.deleteAttribute(name);
-    if (!geo.index) geo.setIndex([...Array(geo.attributes.position.count).keys()]);
-    const list = this.byMat.get(mat) ?? [];
-    list.push(geo);
-    this.byMat.set(mat, list);
-  }
-
-  build(parent: THREE.Object3D) {
-    for (const [mat, list] of this.byMat) {
-      const geo = mergeGeometries(list);
-      for (const g of list) g.dispose();
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      parent.add(mesh);
-    }
-    this.byMat.clear();
-  }
-}
-
 interface Leg {
   side: number; // -1 left, +1 right
   hip: THREE.Group; // thigh: rolls sideways, then swings forwards/backwards
@@ -102,7 +48,8 @@ export class Soldier {
   private upper = new THREE.Group(); // head, arms and rifle; pitches with aim
   private legs: Leg[] = [];
   private muzzle = new THREE.Object3D();
-  private flashMesh: THREE.Mesh;
+  private eject = new THREE.Object3D(); // the rifle's ejection port; +Y is the casing's bullet end
+  private muzzleFlash: MuzzleFlash;
   private shield: THREE.Mesh;
   private tag: THREE.Sprite;
   private mats: THREE.MeshStandardMaterial[] = [];
@@ -125,7 +72,6 @@ export class Soldier {
   private dyingT = 0; // seconds since death
   private fallAxis = new THREE.Vector3(1, 0, 0);
   private hitT = 0;
-  private flashT = 0;
   private tmp = new THREE.Vector3();
 
   constructor(name: string, color: number) {
@@ -240,20 +186,15 @@ export class Soldier {
     up.build(this.upper);
     this.muzzle.position.set(gx, -0.085, -0.86);
     this.upper.add(this.muzzle);
+    this.eject.position.set(gx + 0.03, -0.09, -0.29);
+    this.eject.rotation.x = -Math.PI / 2;
+    this.upper.add(this.eject);
 
     this.body.add(this.pelvis, this.trunk);
 
     // Muzzle flash
-    this.flashMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.45, 0.45),
-      new THREE.MeshBasicMaterial({ map: flashTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-    );
-    this.flashMesh.visible = false;
-    const cross = new THREE.Mesh(this.flashMesh.geometry, this.flashMesh.material);
-    cross.rotation.y = Math.PI / 2;
-    cross.scale.set(1.6, 0.7, 1);
-    this.flashMesh.add(cross);
-    this.muzzle.add(this.flashMesh);
+    this.muzzleFlash = new MuzzleFlash(0.6);
+    this.muzzle.add(this.muzzleFlash.group);
 
     // Spawn-protection bubble
     this.shield = new THREE.Mesh(
@@ -305,8 +246,7 @@ export class Soldier {
   }
 
   flash() {
-    this.flashT = 0.05;
-    this.flashMesh.rotation.z = Math.random() * Math.PI;
+    this.muzzleFlash.fire();
   }
 
   hit() {
@@ -315,6 +255,14 @@ export class Soldier {
 
   getMuzzleWorld(out = new THREE.Vector3()) {
     return this.muzzle.getWorldPosition(out);
+  }
+
+  /** Where a spent casing leaves the rifle, how it is turned and which way it flies (world space). */
+  getEjection() {
+    const quat = this.eject.getWorldQuaternion(new THREE.Quaternion());
+    const up = this.upper.getWorldQuaternion(new THREE.Quaternion());
+    const dir = new THREE.Vector3(1 + (Math.random() - 0.5) * 0.3, 0.3 + (Math.random() - 0.5) * 0.3, -0.1).normalize().applyQuaternion(up);
+    return { pos: this.eject.getWorldPosition(new THREE.Vector3()), quat, dir };
   }
 
   update(dt: number) {
@@ -443,8 +391,7 @@ export class Soldier {
         m.emissiveIntensity = v * 0.8;
       }
     }
-    this.flashT -= dt;
-    this.flashMesh.visible = this.flashT > 0;
+    this.muzzleFlash.update(dt);
   }
 
   /** Points the leg at an ankle target given in body space, keeping the boot level (plus `toe`). */
@@ -468,11 +415,13 @@ export class Soldier {
   }
 
   dispose() {
+    this.muzzleFlash.group.removeFromParent(); // its shapes and textures are shared
+    this.muzzleFlash.dispose();
     this.root.traverse((o) => {
       if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
         if (o instanceof THREE.Mesh) o.geometry.dispose(); // sprites share one geometry
         const m = o.material as THREE.Material & { map?: THREE.Texture | null };
-        if (m.map && m.map !== flashTex) m.map.dispose();
+        m.map?.dispose(); // the name tag
         m.dispose();
       }
     });

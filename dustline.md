@@ -202,8 +202,11 @@ src/
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes, lights (sun with soft shadows, sky environment map), sky, ground contact shadows
     Soldier.ts        models for the other players: merged parts per body part, procedural gait (two-bone IK legs), crouch, jump, death
-    Weapon.ts         first-person rifle and pistol (hip, aiming, sprint, reload and weapon-switch poses)
-    Effects.ts        tracers, particles, impacts, blood
+    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses); keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
+    muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light)
+    parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material
+    debris.ts         spent casings and dropped magazines: instanced, with bounce physics against the level
+    Effects.ts        tracers, particles, impacts, blood, gun smoke; owns the debris
     Audio.ts          synthesized sound effects
     textures.ts       canvas-drawn textures
     hud.ts            HudState types
@@ -225,6 +228,7 @@ src/
 | 7 | **Hard bots: adaptive AI (PR 2 of the bot work).** Done in `feat/hard-bot-ai`. The tactics clearly help. The learning works, but in simulation it shows **no measurable gain** over tactics alone (see that change log entry). It needs play-testing against real players, whose habits may be easier to exploit than the scripted test player's, and tuning after that. | Partly done |
 | 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), the kill feed shows the same gun icon for both weapons, bots never use the pistol, and there is no mouse-wheel switching. | Open |
 | 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound); bots never crouch. | Open |
+| 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
 
 ---
 
@@ -232,8 +236,112 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `fix/sprint-toggle-reset`
+### 2026-12-07 · `feat/weapon-models`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked for two rounds of graphics work on the same branch:
+1. "1. Create better weapon models. 2. A bit more realistic muzzle flash with shadows".
+2. "1. Show bullet casing ejecting. 2. Real reload animation". The owner chose to add this to `feat/weapon-models`, so one PR covers both rounds.
+
+**First-person weapons (`Weapon.ts`, models rewritten)**
+- **Rifle (M4-style):**
+  - Receivers and rails: upper receiver with a full-length toothed top rail, ejection port, brass deflector, forward assist, charging handle; lower receiver with magazine well, trigger guard and trigger, selector, magazine release.
+  - Furniture: tan eight-sided free-float handguard with mounting slots, tan pistol grip, collapsible stock on a buffer tube with a rubber butt pad.
+  - Barrel, gas block, slotted flash hider, and a curved two-part magazine.
+  - The open box sight is replaced by a **tube red-dot sight**: rings, turrets, and a mount clamped to the rail. The sight is still centred on the sight line, so aiming lines up exactly as before.
+- **Pistol:**
+  - Black slide with front and rear cocking serrations, ejection port, and a barrel with a visible bore.
+  - Frame with an accessory rail, a proper trigger guard, textured grip panels, beavertail and slide stop.
+  - The iron sights (rear notch, orange front post) are unchanged, so they line up as before.
+- **Hands:** gloved hands with separate, bent fingers. The rifle has a finger on the trigger and the other hand wrapped round the handguard. The pistol has a two-handed grip with both thumbs forward. Sleeves are round with a rolled cuff.
+- **Materials and light:**
+  - Black anodised metal, steel for the barrel and small parts, tan polymer, black polymer and rubber.
+  - The guns get the level's sky environment map (`Weapon.setEnvironment`), so metal reflects the sky.
+  - A small light at the muzzle lights the gun and hands for a moment when it fires.
+- Each gun's parts are merged per material (`parts.ts`, the builder `Soldier.ts` already used, moved out to share it), so a gun is about a dozen draw calls.
+
+**Muzzle flash (`muzzleFlash.ts`, new; used by your guns and by every soldier)**
+- **The flame:**
+  - A star-shaped burst seen from the front, plus two crossed planes along the barrel. From the side, these show the plume of burning gas: brightest at the muzzle, with a bulge a little way out.
+  - Each shot picks one of 4 star and 4 plume shapes (drawn at random at load), with a random size and spin.
+  - It burns out over 40–60 ms, spreading a little as it fades.
+  - Seen from behind your own gun, it's more than a dot; from the side, another soldier's flash is a real plume, not a flat star.
+- **The light, with shadows:** one point light that casts shadows (`MuzzleLight`, 512² cube shadow map), placed in the fireball 0.3 m ahead of the muzzle.
+  - Your shots and other soldiers' shots within 40 m light up walls, crates and the ground, and the people and cover in front of the flash throw shadows (a soldier firing beside a wall throws their shadow on it).
+  - Your own shot keeps the light for its 60 ms. Others' shots use it otherwise.
+  - The shadow map is redrawn only while the light is lit, so it costs nothing between shots. The light always stays in the scene, so shooting never makes the browser recompile shaders.
+  - It's dimmer than the old light at the muzzle itself (peak 4–6, falling off more slowly), so the shooter isn't washed out.
+- **Smoke and sparks (`Effects.muzzleSmoke`):** each shot leaves a faint puff of grey smoke that drifts and rises, and a few sparks of burning powder. Your own gun makes less smoke, to keep the view clear.
+- The old single star texture (`flashTexture` in `textures.ts`) is removed.
+- Your tracers now start at the muzzle as drawn on screen. Before, they started where the muzzle would be at the viewmodel's own FOV (75°), which is off the drawn gun at any other FOV setting (`Weapon.getMuzzleWorld`).
+
+**Spent casings (`debris.ts`, new)**
+- Every shot throws a brass casing out of the ejection port:
+  - rifle: a bottlenecked 5.56 mm case, out to the right and slightly back;
+  - pistol: a straight 9 mm case, up and to the right.
+- Casings spin, carry your own movement, bounce off the ground, walls and crates (losing most of their speed into the surface), then lie flat where they stop.
+- They stay on the ground for 20 s, then sink into the sand.
+- Up to 80 rifle and 60 pistol casings exist at once; past that, the oldest is reused. Each kind is one instanced mesh (one draw call), and casings cast no shadows.
+- Other soldiers' casings are thrown from their guns too, when they fire within 30 m of you.
+- Casings landing within 12 m make a quiet metallic clink, panned to where they land (`Audio.casing`).
+
+**Reload animation (`Weapon.ts`; replaces the old dip-and-tilt)**
+- The left hand lets go of the gun and does the reload with the magazine in view. It moves through keyframes timed to the existing reload sounds, and its forearm turns with it.
+- **Rifle (2.1 s):**
+  1. The gun tilts muzzle-up and turns so the magazine well faces you.
+  2. The hand takes the magazine by its base, pulls it out and lets it fall.
+  3. It fetches a new one from the vest, pushes it up into the well, and gives it a second tap to seat it.
+  4. Last, the gun turns back and the palm slaps the bolt catch on the left of the receiver, and the gun jolts as the bolt slams home.
+- **Pistol (1.5 s):**
+  1. The right thumb drops the magazine and it falls out of the grip.
+  2. The left hand fetches a new one and pushes it up into the grip.
+  3. The hand comes over the top of the slide from the left, pulls it back and lets it fly forward.
+- The dropped magazine falls out of view, then lands on the ground at your feet, where you can see it if you look down. It stays 30 s, casts a shadow and makes a thud when it lands (`Audio.magDrop`).
+- **Pistol slide:**
+  - It now moves back with every shot.
+  - It locks back when the pistol is empty, and stays back until the reload racks it.
+- Other soldiers don't show the reload (see §7, item 10).
+
+Files:
+- New: `src/game/muzzleFlash.ts`, `src/game/parts.ts`, `src/game/debris.ts`.
+- Changed:
+  - `src/game/Weapon.ts`;
+  - `src/game/Soldier.ts` (uses `MuzzleFlash`, builder moved to `parts.ts`, casing ejection point);
+  - `src/game/Engine.ts` (muzzle light and smoke, gun environment, casings, dropped magazine, impact sounds, tracer origin);
+  - `src/game/Effects.ts` (gun smoke, per-particle opacity, owns the debris);
+  - `src/game/Audio.ts` (casing and magazine sounds);
+  - `src/game/textures.ts`;
+  - `README.md` (file list);
+  - `dustline.md`.
+- Also marks `feat/graphics` (PR #13) and `fix/sprint-toggle-reset` (PR #12) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Temporary preview page**, deleted before staging: the real `World`, `Soldier`, `Weapon` and `MuzzleLight`, rendered from fixed cameras. The same views were rendered from `dev` (`4dd1f92`) for a before/after comparison.
+  - Both guns, from the hip and aimed, with and without a shot, reloading, in sun and in shade by a wall.
+  - Another soldier firing beside a wall, from the side and the front.
+  - Checked:
+    - the pistol's front post sits in the rear notch;
+    - the red dot is centred in the tube;
+    - the flash lights the wall in front of the gun;
+    - a firing soldier's shadow falls on the wall behind them.
+- **Casings and reloads on the preview page:**
+  - casings in flight from both guns, from the hip and aimed, and lying on the ground after a burst;
+  - both reloads at 13 points from start to finish;
+  - an empty pistol, with its slide locked back.
+  - The views were checked numerically first (where the magazine well, hand and slide land on screen), so the magazine change happens in view and the stock and forearm stay out of the way.
+- **Real game:** in headless Chrome against the real server, with no console errors:
+  - The player shot and killed a test soldier, and the new rifle shows correctly in the game view.
+  - The test soldier fired a burst, showing its flash, smoke and casings.
+  - The player reloaded the rifle (18 → 30 rounds), switched to the pistol, fired three shots and reloaded it (9 → 12). The animations played and the dropped pistol magazine showed falling.
+- **Cost:**
+  - every material now has one more shadow-casting light to account for in its shading (constant, small);
+  - each shot redraws the 6 faces of a 512² shadow cube while the flash is lit (about 3 frames);
+  - casings and magazines are 4 instanced meshes, with their physics only for pieces still moving.
+  **Not measured on a real GPU** (headless Chrome renders in software), and **not yet play-tested by hand.**
+
+### 2026-12-07 · `fix/sprint-toggle-reset`
+**Status:** merged into `dev` (PR #12, merge commit `4dd1f92`).
 
 **Bug (owner report):** with sprint set to Toggle, the toggle stayed on after the sprint was cancelled. Stopping, aiming, firing or crouching only paused it, and the next forward step sprinted again without a press. It should reset.
 

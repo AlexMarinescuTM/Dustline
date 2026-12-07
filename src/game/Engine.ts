@@ -25,6 +25,8 @@ import type { Phase, PlayerSnapshot, ServerMsg, Standing } from '../../shared/pr
 import { GameAudio } from './Audio';
 import { isToggleAction, mouseCode, type Action, type Bindings, type ToggleAction, type Toggles } from './controls';
 import { Effects } from './Effects';
+import type { DebrisKind } from './debris';
+import { MuzzleLight } from './muzzleFlash';
 import { parseFov, verticalFov, zoomedFov } from './fov';
 import type { Network } from './Network';
 import { Soldier } from './Soldier';
@@ -70,7 +72,8 @@ export class Engine {
   private weapon: Weapon;
   private effects: Effects;
   private audio: GameAudio;
-  private muzzleLight = new THREE.PointLight(0xffb060, 0, 9, 2);
+  private muzzleLight: MuzzleLight; // one shadow-casting light, shared by every shot near you
+  private ownFlashUntil = 0; // your own shot's flash has the light until then
   private soldiers = new Map<string, Soldier>();
   private players = new Map<string, PlayerSnapshot>();
 
@@ -160,14 +163,17 @@ export class Engine {
 
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
-    this.sky = buildWorld(this.scene, this.renderer).sky;
-    this.scene.add(this.muzzleLight);
+    const world = buildWorld(this.scene, this.renderer);
+    this.sky = world.sky;
+    this.muzzleLight = new MuzzleLight(this.scene);
     this.baseFov = verticalFov(parseFov(opts.fov));
     this.adsFov = zoomedFov(this.baseFov, ADS_ZOOM);
     this.camera.fov = this.baseFov;
     this.weapon = new Weapon(VIEWMODEL_FOV, 1);
     this.weapon.visible = false;
+    this.weapon.setEnvironment(world.environment);
     this.effects = new Effects(this.scene);
+    this.effects.debris.onImpact = this.onDebrisImpact;
     this.audio = new GameAudio(opts.volume);
     this.resize();
 
@@ -368,7 +374,7 @@ export class Engine {
     this.updateGun(dt);
     for (const s of this.soldiers.values()) s.update(dt);
     this.effects.update(dt);
-    this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - dt * 150);
+    this.muzzleLight.update(dt);
     const b = this.body;
     this.weapon.update(dt, {
       ads: this.adsT,
@@ -376,11 +382,14 @@ export class Engine {
       onGround: b.onGround,
       sprinting: this.sprinting,
       reload: this.reloading ? (now - this.reloadStart) / this.stats.reloadTime : null,
+      empty: this.gun.ammo === 0,
       draw: (now - this.switchedAt) / WEAPON_SWITCH_TIME,
       lookDX: this.lookDX,
       lookDY: this.lookDY,
     });
     this.lookDX = this.lookDY = 0;
+    const dropped = this.weapon.takeMagDrop();
+    if (dropped) this.dropMagazine(dropped);
 
     const inputInterval = 1 / INPUT_RATE;
     if (this.alive && this.phase === 'playing' && now - this.lastInput >= inputInterval) {
@@ -543,8 +552,42 @@ export class Engine {
 
   private muzzleWorld() {
     this.camera.updateMatrixWorld();
-    return this.weapon.getMuzzleCameraSpace(new THREE.Vector3()).applyMatrix4(this.camera.matrixWorld);
+    return this.weapon.getMuzzleWorld(this.camera);
   }
+
+  /** A spent casing flies out of your gun, carried along with your own movement. */
+  private ejectCasing() {
+    this.camera.updateMatrixWorld();
+    const e = this.weapon.getEjection(this.camera);
+    const speed = this.weaponId === 'rifle' ? 3 + Math.random() * 1.2 : 2.4 + Math.random() * 1;
+    const vel = e.dir.multiplyScalar(speed).add(new THREE.Vector3(this.body.vel[0], this.body.vel[1], this.body.vel[2]));
+    this.effects.debris.spawn(this.weaponId, e.pos, vel, e.quat);
+  }
+
+  /** The old magazine of a reload falls to the ground by your feet (out of view unless you look down). */
+  private dropMagazine(id: WeaponId) {
+    const yaw = this.yaw;
+    const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const pos = this.camera.position.clone().addScaledVector(fwd, 0.3).addScaledVector(right, -0.08);
+    pos.y -= 0.6;
+    const vel = new THREE.Vector3(this.body.vel[0], Math.min(0, this.body.vel[1]) - 0.4, this.body.vel[2]).addScaledVector(fwd, 0.3);
+    const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, yaw, 0.2, 'YXZ'));
+    const spin = new THREE.Vector3((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 6);
+    this.effects.debris.spawn(id === 'rifle' ? 'rifleMag' : 'pistolMag', pos, vel, quat, spin);
+  }
+
+  /** Clinks and thuds of casings and magazines hitting the ground nearby. */
+  private onDebrisImpact = (kind: DebrisKind, at: THREE.Vector3) => {
+    const cam = this.camera.position;
+    const dist = at.distanceTo(cam);
+    if (kind === 'rifleMag' || kind === 'pistolMag') {
+      this.audio.magDrop(dist);
+      return;
+    }
+    const pan = -Math.sin(angleDiff(this.yaw, yawTowards(at.x - cam.x, at.z - cam.z))) * 0.8;
+    this.audio.casing(dist, pan, kind === 'pistol');
+  };
 
   private shoot(now: number) {
     const w = this.stats;
@@ -578,9 +621,12 @@ export class Engine {
     if (hitSoldier) {
       if (!hitShielded) this.effects.blood(end);
     } else if (world) this.effects.impact(end, world.normal);
-    this.muzzleLight.position.copy(muzzle);
-    this.muzzleLight.intensity = 6;
+    const fireDir = new THREE.Vector3(...dir);
+    this.muzzleLight.flash(muzzle, fireDir);
+    this.ownFlashUntil = this.now + 0.06;
+    this.effects.muzzleSmoke(muzzle, fireDir, true);
     this.weapon.fire();
+    this.ejectCasing();
     this.audio.shot(true, 0, 0, this.weaponId);
 
     const ads = this.adsT > 0.5 ? 0.6 : 1;
@@ -704,7 +750,18 @@ export class Engine {
     const from = s ? s.getMuzzleWorld() : new THREE.Vector3(...m.origin);
     const end = new THREE.Vector3(...m.end);
     this.effects.tracer(from, end);
-    s?.flash();
+    if (s) {
+      s.flash();
+      const dir = end.clone().sub(from).normalize();
+      this.effects.muzzleSmoke(from, dir, false);
+      if (from.distanceTo(this.camera.position) < 30) {
+        const e = s.getEjection();
+        const speed = m.weapon === 'rifle' ? 3 + Math.random() * 1.2 : 2.4 + Math.random() * 1;
+        this.effects.debris.spawn(m.weapon, e.pos, e.dir.multiplyScalar(speed), e.quat);
+      }
+      // The flash lights up the area around the shooter, unless your own shot has the light
+      if (this.now >= this.ownFlashUntil && from.distanceTo(this.camera.position) < 40) this.muzzleLight.flash(from, dir, 0.85);
+    }
     if (m.normal) this.effects.impact(m.end, m.normal);
     else if (m.hitPlayer) this.effects.blood(m.end);
 
