@@ -1,7 +1,9 @@
 // Simple server-side bot: wanders the map, hunts what it hears, and fights what it sees.
 // Every bot fights every other player, bots included (free-for-all).
 import {
-  EYE_HEIGHT,
+  CROUCH_EYE_HEIGHT,
+  CROUCH_SPEED,
+  CROUCH_SPREAD,
   PISTOL,
   RIFLE,
   SPRINT_SPEED,
@@ -9,6 +11,7 @@ import {
   WEAPONS,
   WEAPON_SWITCH_TIME,
   chestHeight,
+  eyeHeight,
   isBotSkill,
   reloadPlan,
   type BotSkill,
@@ -34,6 +37,9 @@ interface Skill {
   speed: number; // multiplier on BOT_SPEED (and on BOT_SPRINT_SPEED)
   sprint: boolean; // sprints when travelling far with no enemy in sight
   sidearm: boolean; // draws the pistol when the rifle runs dry in a fight (or it is shot while reloading)
+  posture: number; // seconds it keeps a posture (crouched or standing) before it changes again
+  coverFight: boolean; // fights crouched from behind low cover (sandbags, crates, barriers)
+  kneel: number; // 0..1: chance to kneel for a long fight in the open (steadier aim)
 }
 
 /**
@@ -62,6 +68,9 @@ export const SKILLS: Record<BotSkill, Skill> = {
     speed: 0.8,
     sprint: true,
     sidearm: false,
+    posture: 0.7,
+    coverFight: false,
+    kneel: 0,
   },
   medium: {
     spread: 0.0462,
@@ -77,6 +86,9 @@ export const SKILLS: Record<BotSkill, Skill> = {
     speed: 1,
     sprint: true,
     sidearm: true,
+    posture: 0.4,
+    coverFight: true,
+    kneel: 0.35,
   },
   hard: {
     spread: 0.028,
@@ -92,6 +104,9 @@ export const SKILLS: Record<BotSkill, Skill> = {
     speed: 1,
     sprint: true,
     sidearm: true,
+    posture: 0.25,
+    coverFight: true,
+    kneel: 0.6,
   },
 };
 
@@ -112,6 +127,20 @@ const SPRINT_ROAM = 15;
 export const COMBAT_MEMORY = 2.5;
 /** Hit this recently (s): under fire. Caught reloading the rifle, it draws the pistol instead. */
 const UNDER_FIRE = 1.5;
+/** Crouched, bots move as much slower as players do (5.5 → 2.6 m/s), so about 2.2 m/s. */
+export const BOT_CROUCH_SPEED = BOT_SPEED * (CROUCH_SPEED / WALK_SPEED);
+/**
+ * Heights on a soldier tested for cover: the top of the crouched body, just under its 1.0 m
+ * hitbox (sandbags are 1.0 m, crates and barriers 1.1 m), and the standing chest.
+ */
+export const COVER_Y_CROUCHED = 0.9;
+const COVER_Y_STANDING = chestHeight(false);
+/** A fight further away than this (m), in the open, is one a bot may kneel for (once down, it stays down to 4 m closer). */
+export const KNEEL_RANGE = 25;
+/** Once down, a bot stays crouched at least this long (s): it doesn't pop up the moment a fight ends. */
+const MIN_CROUCH = 0.8;
+/** An enemy seen this recently (s) still counts as a threat to hide from, out of sight. */
+const THREAT_MEMORY = 3;
 
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -145,6 +174,9 @@ export class Bot {
   protected lastHurtAt = -99;
   protected stuckCheckAt = 0;
   protected stuckFrom: Vec3 = [0, 0, 0];
+  protected postureAt = 0; // can't crouch or stand up again before this
+  protected kneels = false; // kneels if this fight stays long-range (decided for each new target)
+  protected inCover = false; // crouched behind low cover: stays put instead of strafing or walking
 
   /** `slot`: this bot's place in the lobby's bot list; it decides the name and difficulty. */
   constructor(
@@ -162,6 +194,8 @@ export class Bot {
     this.mags = { rifle: RIFLE.magSize, pistol: PISTOL.magSize };
     this.reloading = null;
     this.reloadUntil = this.switchUntil = 0;
+    this.postureAt = 0;
+    this.inCover = false;
   }
 
   onHurt(attacker: Player, now: number, _amount = 0) {
@@ -191,11 +225,14 @@ export class Bot {
       vel[0] = vel[2] = 0;
       return;
     }
-    const eye: Vec3 = [me.pos[0], me.pos[1] + EYE_HEIGHT, me.pos[2]];
+    let eye = this.eyeOf(me);
 
     if (now >= this.nextThink) {
       this.nextThink = now + 0.12;
       this.pickTarget(me, game, eye, now);
+      const t = this.targetId ? game.players.get(this.targetId) : undefined;
+      this.choosePosture(me, game, t?.alive ? t : null, now);
+      eye = this.eyeOf(me);
     }
     const target = this.targetId ? game.players.get(this.targetId) : undefined;
 
@@ -204,7 +241,8 @@ export class Bot {
       this.fight(me, target, game, eye, dt, now);
     } else {
       this.targetId = null;
-      this.roam(me, dt, now);
+      if (this.inCover) this.holdCover(me, game, dt);
+      else this.roam(me, dt, now);
     }
     this.finishReload(now);
     const inCombat = fighting || now - this.lastHurtAt < COMBAT_MEMORY;
@@ -245,6 +283,94 @@ export class Bot {
   /** Hit within the last UNDER_FIRE seconds. */
   protected underFire(now: number) {
     return now - this.lastHurtAt < UNDER_FIRE;
+  }
+
+  // ---- Crouching ---------------------------------------------------------------
+  /** Where a soldier's eyes are: lower when crouched. */
+  protected eyeOf(p: Player): Vec3 {
+    return [p.pos[0], p.pos[1] + eyeHeight(p.crouching), p.pos[2]];
+  }
+
+  /**
+   * Low cover against `eyes` (the enemies to hide from): standing, someone can see the chest;
+   * crouched, the body is hidden from all of them. The head may still show over the top, as it
+   * does for a player crouched behind sandbags, so the bot can still see and shoot over it.
+   */
+  protected lowCover(me: Player, eyes: readonly Vec3[]): boolean {
+    if (eyes.length === 0) return false;
+    const body: Vec3 = [me.pos[0], me.pos[1] + COVER_Y_CROUCHED, me.pos[2]];
+    if (eyes.some((e) => lineOfSight(e, body, MAP_BOXES))) return false;
+    const chest: Vec3 = [me.pos[0], me.pos[1] + COVER_Y_STANDING, me.pos[2]];
+    return eyes.some((e) => lineOfSight(e, chest, MAP_BOXES));
+  }
+
+  /** Crouched here, the bot could still see `target`'s chest (over the cover in front of it). */
+  protected seesFromCrouch(me: Player, target: Player): boolean {
+    const eye: Vec3 = [me.pos[0], me.pos[1] + CROUCH_EYE_HEIGHT, me.pos[2]];
+    return lineOfSight(eye, [target.pos[0], target.pos[1] + chestHeight(target.crouching), target.pos[2]], MAP_BOXES);
+  }
+
+  /**
+   * Crouches or stands up. Like a player, a bot doesn't bob up and down: it keeps a posture for
+   * at least `posture` seconds (shorter for better bots) before changing it again, and stays
+   * down at least MIN_CROUCH seconds.
+   */
+  protected setCrouch(me: Player, crouch: boolean, now: number) {
+    if (me.crouching === crouch || now < this.postureAt) return;
+    me.crouching = crouch;
+    this.postureAt = now + (crouch ? Math.max(this.s.posture, MIN_CROUCH) : this.s.posture);
+  }
+
+  /**
+   * The enemies to hide from: the target, whoever shot this bot lately, and an enemy seen in the
+   * last few seconds (out of sight now, perhaps because the bot ducked).
+   */
+  private dangerEyes(me: Player, game: Game, target: Player | null, now: number): Vec3[] {
+    const eyes: Vec3[] = [];
+    if (target) eyes.push(this.eyeOf(target));
+    const attacker = this.lastAttacker ? game.players.get(this.lastAttacker) : undefined;
+    if (attacker?.alive && attacker !== target && now - this.lastHurtAt < COMBAT_MEMORY) eyes.push(this.eyeOf(attacker));
+    if (!target && this.lastSeenPos && now - this.lastSeenAt < THREAT_MEMORY) {
+      eyes.push([this.lastSeenPos[0], this.lastSeenPos[1] + eyeHeight(false), this.lastSeenPos[2]]);
+    }
+    return eyes;
+  }
+
+  /**
+   * When to crouch (Easy and Medium; Hard has its own rules in HardBot, built on the same helpers):
+   * - Every bot ducks behind low cover while it can't shoot (reloading, raising the other gun).
+   * - Medium also fights from behind low cover, crouched, while it can still see the enemy over
+   *   it: only its head shows.
+   * - Medium sometimes kneels for a long fight in the open (steadier aim), unless it is being hit.
+   * Otherwise it stands, and it always stands to walk somewhere.
+   */
+  private choosePosture(me: Player, game: Game, target: Player | null, now: number) {
+    this.postureFor(me, this.dangerEyes(me, game, target, now), target, now);
+  }
+
+  /** The rules above, against the enemy eyes given (`target`: the enemy it is fighting, if any). */
+  protected postureFor(me: Player, eyes: readonly Vec3[], target: Player | null, now: number) {
+    const cover = this.lowCover(me, eyes);
+    const canFire = this.canFire(now);
+    const coverFight = cover && canFire && this.s.coverFight && !!target && this.seesFromCrouch(me, target);
+    this.inCover = cover && (!canFire || coverFight);
+    const range = target ? Math.hypot(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]) : 0;
+    const kneel =
+      !!target &&
+      !cover &&
+      canFire &&
+      this.kneels &&
+      range > (me.crouching ? KNEEL_RANGE - 4 : KNEEL_RANGE) &&
+      !this.underFire(now) &&
+      this.seesFromCrouch(me, target); // kneeling mustn't lose sight of the enemy
+    this.setCrouch(me, this.inCover || kneel, now);
+  }
+
+  /** Crouched behind cover with nobody in sight (reloading): stay put, facing the danger. */
+  protected holdCover(me: Player, game: Game, dt: number) {
+    me.body.vel[0] = me.body.vel[2] = 0;
+    const from = (this.lastAttacker ? game.players.get(this.lastAttacker)?.pos : undefined) ?? this.lastSeenPos;
+    if (from) this.turnTowards(me, yawTowards(from[0] - me.pos[0], from[2] - me.pos[2]), 0, dt);
   }
 
   /**
@@ -331,13 +457,16 @@ export class Bot {
     this.reactAt = now + rand(this.s.react[0], this.s.react[1]) * scale;
     this.aimErrYaw = rand(-this.s.aimError, this.s.aimError) * scale;
     this.aimErrPitch = rand(-this.s.aimError / 3, this.s.aimError / 3) * scale;
+    this.kneels = Math.random() < this.s.kneel;
   }
 
   private fight(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
     // Mid-chest, lower when the target crouches (standing: 1.25 as before)
     const aimY = target.pos[1] + chestHeight(target.crouching) + 0.05;
     this.aimAndShoot(me, game, eye, [target.pos[0], aimY, target.pos[2]], dt, now);
-    this.fightMove(me, target.pos, now, 7, 24);
+    // Crouched in cover or kneeling: hold the spot instead of strafing
+    if (me.crouching) me.body.vel[0] = me.body.vel[2] = 0;
+    else this.fightMove(me, target.pos, now, 7, 24);
   }
 
   /** Turns towards `aim` (with the shrinking aim error) and fires in bursts once on target. */
@@ -359,7 +488,9 @@ export class Bot {
     const aimed = Math.abs(angleDiff(me.yaw, wantYaw)) < 0.07;
     if (aimed && now >= this.reactAt && now >= this.nextShot && this.canFire(now)) {
       const moving = Math.hypot(me.body.vel[0], me.body.vel[2]) > 0.5;
-      const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), this.s.spread + (moving ? 0.015 : 0));
+      // Crouched, the aim is steadier, as it is for players
+      const spread = (this.s.spread + (moving ? 0.015 : 0)) * (me.crouching ? CROUCH_SPREAD : 1);
+      const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), spread);
       game.fire(me, eye, dir, this.weapon);
       this.mags[this.weapon]--;
       if (--this.burstLeft <= 0) {
@@ -397,7 +528,7 @@ export class Bot {
         mx = mz = 0;
       }
     }
-    const speed = BOT_SPEED * 0.8 * this.s.speed;
+    const speed = (me.crouching ? BOT_CROUCH_SPEED : BOT_SPEED * 0.8) * this.s.speed;
     me.body.vel[0] = mx * speed;
     me.body.vel[2] = mz * speed;
   }
@@ -454,10 +585,12 @@ export class Bot {
       this.path.shift();
       return this.path.length > 0;
     }
-    const speed = (sprint ? BOT_SPRINT_SPEED : BOT_SPEED) * this.s.speed;
+    // Walking somewhere: stand up first (crouched it creeps; it can't sprint until it is up)
+    this.setCrouch(me, false, now);
+    const speed = (me.crouching ? BOT_CROUCH_SPEED : sprint ? BOT_SPRINT_SPEED : BOT_SPEED) * this.s.speed;
     me.body.vel[0] = (dx / d) * speed;
     me.body.vel[2] = (dz / d) * speed;
-    if (sprint) this.turnTowards(me, yawTowards(dx, dz), 0, dt);
+    if (sprint && !me.crouching) this.turnTowards(me, yawTowards(dx, dz), 0, dt);
     else if (lookYaw !== false) this.turnTowards(me, lookYaw ?? yawTowards(dx, dz), 0, dt);
 
     // Unstick
