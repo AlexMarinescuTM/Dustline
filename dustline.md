@@ -232,8 +232,29 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `feat/fov-slider`
+### 2026-12-07 · `fix/ads-hud`
 **Status:** committed, pushed, PR open into `dev`.
+
+Fixes the owner's report: "when you aim down sights the hit marker remains". It happened after a **kill**, typically from the hip: once you aimed down sights, the kill's red X stayed over the sight for as long as you aimed.
+
+- **Cause:** on a kill, the engine gave the hit marker and the "ELIMINATED" popup the same React key (`this.uid`). They are siblings in the HUD, so React couldn't tell them apart. Every time the HUD's layout changed (aiming removes the crosshair) and then re-rendered (every 50 ms), it added another copy of the hit marker, and each copy replayed its fade. In headless Chrome, more than 20 copies piled up within 1.6 s of aiming, with the newest always fully visible.
+- **Fix:** the popup gets its own key (`++this.uid`).
+- **Also:** the hit marker and the kill popup are now removed from the HUD once their fade is over (0.3 s for a hit, 0.6 s for a kill, 1.8 s for the popup). Before, they stayed on the page faded to invisible and were never removed, so anything that replayed or skipped the fade could bring them back.
+- Hit markers still show while aiming; they now just disappear on time.
+
+Files: `src/game/Engine.ts`, `dustline.md`. Also marks `feat/fov-slider` as merged (PR #9).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- Headless Chrome against the real server, with pointer lock faked and a second test client standing in front of the player as a target:
+  - **The reported case, kill from the hip and then aim**, on the old build (`dev` at `122c00c`): after 0.4 s of aiming there were 7 hit marker copies, after 1.6 s more than 20, and the newest was always at full opacity. The screenshot shows the red X over the sight. On the fixed build there were none, and the screenshot shows only the sight's red dot.
+  - A hit from the hip shows one marker, which is gone 0.8 s later. Aiming afterwards shows nothing.
+  - A kill while aiming shows exactly one marker, which is gone 0.7 s later.
+  - The crosshair still hides while aiming and comes back on release.
+- **Not yet play-tested by hand.**
+
+### 2026-12-07 · `feat/fov-slider`
+**Status:** merged into `dev` (PR #9, merge commit `122c00c`).
 
 Adds a field of view slider to Options, at the owner's request: default 90°, at most 120°.
 
