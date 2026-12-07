@@ -260,7 +260,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-07 · `feat/realism-pack`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #25).
 
 The owner asked, while away for a few hours, for the recommended choice on any open question, then commit, push, a PR and a merge into `dev`:
 
