@@ -108,23 +108,23 @@ export function rebind(b: Bindings, action: Action, code: string): { bindings: B
 export const isDefault = (b: Bindings) => ACTIONS.every(({ id }) => b[id] === DEFAULT_BINDINGS[id]);
 
 /** Actions that work either while their key is held, or as a toggle: press once to start, again to stop. */
-export type ToggleAction = 'sprint' | 'crouch';
-export const TOGGLE_ACTIONS: ToggleAction[] = ['sprint', 'crouch'];
-export const isToggleAction = (a: Action): a is ToggleAction => a === 'sprint' || a === 'crouch';
+export type ToggleAction = 'sprint' | 'crouch' | 'aim';
+export const TOGGLE_ACTIONS: ToggleAction[] = ['sprint', 'crouch', 'aim'];
+export const isToggleAction = (a: Action): a is ToggleAction => (TOGGLE_ACTIONS as Action[]).includes(a);
 
 /** true: toggle, false: hold. */
 export type Toggles = Record<ToggleAction, boolean>;
-export const DEFAULT_TOGGLES: Readonly<Toggles> = { sprint: false, crouch: false };
+export const DEFAULT_TOGGLES: Readonly<Toggles> = { sprint: false, crouch: false, aim: false };
 
 /** Toggles from saved settings; anything but `true` means hold. */
 export function parseToggles(v: unknown): Toggles {
   const saved = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
-  return { sprint: saved.sprint === true, crouch: saved.crouch === true };
+  return { sprint: saved.sprint === true, crouch: saved.crouch === true, aim: saved.aim === true };
 }
 
 export const togglesDefault = (t: Toggles) => TOGGLE_ACTIONS.every((a) => t[a] === DEFAULT_TOGGLES[a]);
 
-/** An action's name, with the mode for sprint and crouch: "Reload", "Crouch (toggle)"... */
+/** An action's name, with the mode for sprint, crouch and aim: "Reload", "Crouch (toggle)"... */
 export function actionName(a: Action, toggles?: Toggles): string {
   const label = ACTIONS.find((x) => x.id === a)?.label ?? a;
   if (!toggles || !isToggleAction(a)) return label;

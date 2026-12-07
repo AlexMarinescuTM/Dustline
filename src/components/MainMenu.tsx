@@ -39,7 +39,7 @@ export interface Settings {
   bots: BotSkill[];
   /** Key or mouse button for each action. */
   bindings: Bindings;
-  /** Sprint and crouch: toggle (true) or hold (false). */
+  /** Sprint, crouch and aim: toggle (true) or hold (false). */
   toggles: Toggles;
 }
 
@@ -214,7 +214,7 @@ type ControlSettings = Pick<Settings, 'bindings' | 'toggles'>;
 
 /**
  * Click an action, then press a key or mouse button for it. A key that another action uses
- * is swapped between the two, so every action keeps one. Sprint and crouch can be held or toggled.
+ * is swapped between the two, so every action keeps one. Sprint, crouch and aim can be held or toggled.
  */
 function ControlsEditor({
   bindings,
@@ -253,7 +253,7 @@ function ControlsEditor({
   return (
     <>
       <p className="lead">
-        Click an action, then press a key or mouse button for it. Sprint and crouch can be held, or toggled: press once
+        Click an action, then press a key or mouse button for it. Sprint, crouch and aim can be held, or toggled: press once
         to start and again to stop. Changes are saved automatically.
       </p>
       <div className="bindings" style={{ gridTemplateRows: `repeat(${Math.ceil((ACTIONS.length + 2) / 2)}, auto)` }}>
