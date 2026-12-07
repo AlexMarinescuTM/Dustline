@@ -156,7 +156,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² |
 | Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m |
 | Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
-| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. |
+| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
 | Match | 100 HP · respawn 3 s · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
 | M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · 2.1 s reload · 200 m range |
@@ -232,8 +232,27 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `fix/ads-hud`
+### 2026-12-07 · `fix/sprint-toggle-reset`
 **Status:** committed, pushed, PR open into `dev`.
+
+**Bug (owner report):** with sprint set to Toggle, the toggle stayed on after the sprint was cancelled. Stopping, aiming, firing or crouching only paused it, and the next forward step sprinted again without a press. It should reset.
+
+- **Fix (`src/game/Engine.ts`):** when a toggled sprint ends for any reason (you stop moving forward, aim, fire, crouch, pause or die), the toggle turns off. The next sprint needs a new press. A press while standing still still waits and starts the sprint once you move forward. Pressing sprint again while sprinting still turns it off. Hold mode is unchanged.
+- Docs: README and the §5 Controls row describe the reset. Also marks `fix/ads-hud` (PR #11) as merged.
+
+Files: `src/game/Engine.ts`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Headless Chrome against the built game (with pointer lock faked), 25/25 passing. This is the `feat/toggle-crouch-sprint` test with its sprint part rewritten for the new behaviour:
+  - A tap of Shift while standing still, then W: sprints (5.2 m in 0.7 s).
+  - After stopping, the next run walks (3.9 m) with no key pressed.
+  - Sprinting at 8.8 m/s, then a crouch and stand-up mid-run with W still held: 5.7 m/s afterwards, which is walking pace. The run after that still walks.
+- Still passing: the aim toggle test, 12/12, and the Hold-mode controls test, 25/25. The Hold-mode test's first run failed only because that spawn has sandbags 2.2 m ahead, which left no room for the crouch-walk check. It passed on a re-run from another spawn.
+- **Not yet play-tested by hand.**
+
+### 2026-12-07 · `fix/ads-hud`
+**Status:** merged into `dev` (PR #11, merge commit `cd63cd6`).
 
 Fixes the owner's report: "when you aim down sights the hit marker remains". It happened after a **kill**, typically from the hip: once you aimed down sights, the kill's red X stayed over the sight for as long as you aimed.
 

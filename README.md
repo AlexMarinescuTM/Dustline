@@ -85,7 +85,7 @@ Default keys:
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
 
-You can remap every control except Esc in **Options → Controls**. Click an action, then press a key or a mouse button (Esc cancels). Each action has one key. If you pick a key that another action already uses, the two actions swap keys. Sprint, crouch and aim down sights can each be set to **Hold** (the default: only while the key is down) or **Toggle** (press once to start, press again to stop). **Revert to default** puts every key back and sets all three to Hold. Your choices are saved with the other settings, and the pause screen in a match lists them.
+You can remap every control except Esc in **Options → Controls**. Click an action, then press a key or a mouse button (Esc cancels). Each action has one key. If you pick a key that another action already uses, the two actions swap keys. Sprint, crouch and aim down sights can each be set to **Hold** (the default: only while the key is down) or **Toggle** (press once to start, press again to stop). A toggled sprint also ends when you stop, aim, fire or crouch, and the next sprint needs a new press. **Revert to default** puts every key back and sets all three to Hold. Your choices are saved with the other settings, and the pause screen in a match lists them.
 
 ## Gameplay
 
