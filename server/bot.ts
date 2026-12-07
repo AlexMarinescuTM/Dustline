@@ -144,6 +144,9 @@ export class Bot {
   /** Called when this bot dies. */
   onDeath(_killer: Player, _now: number) {}
 
+  /** Called when this bot is taken out of the lobby (its slot is no longer wanted). */
+  onRemove() {}
+
   update(me: Player, game: Game, dt: number) {
     const now = game.time;
     const vel = me.body.vel;
