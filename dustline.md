@@ -159,11 +159,11 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
 | Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
-| M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · 2.1 s reload · 200 m range |
+| M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
-| M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · 1.5 s reload · 100 m range. Placeholder numbers until the gunplay update. |
+| M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
-| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots use only the rifle |
+| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots use only the rifle, with the same tactical and empty reload rules (`reloadPlan`) |
 | Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
 **Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
@@ -278,7 +278,7 @@ Files:
   - `shared/constants.ts` (`RESPAWN_TIME` 3 → 5);
   - `README.md` (respawn time, file list);
   - `dustline.md` (§4 match flow, §5, §6, §7 item 11).
-- Also marks `feat/weapon-models` (PR #14) as merged.
+- Also marks `feat/weapon-models` (PR #14) and `feat/tactical-reload` (PR #15) as merged.
 
 *Verification:*
 - `npm run build` (type-check and production build) passes on Node 24.23.0.
@@ -294,6 +294,35 @@ Files:
   - after respawning, it was back in its normal pose holding the rifle;
   - reloads and the HUD still work.
 - **Not play-tested by hand**, and not measured on a real GPU (headless Chrome renders in software).
+
+*Merged with `dev` after `feat/tactical-reload` (PR #15):* the only conflict was in this file (both change log entries kept; the §5 table keeps the 5 s respawn and the new reload times). `Engine.ts`, `shared/constants.ts` and `README.md` merged without conflicts. `npm run build` passes after the merge, and the game was run again in headless Chrome.
+
+### 2026-12-07 · `feat/tactical-reload`
+**Status:** merged into `dev` (PR #15, merge commit `9e14359`).
+
+Makes reloads more tactical: reloading before the gun runs dry pays off. *Decision (owner):* of the options offered (tactical vs empty, real magazines, reloading takes focus, cancel to fire), only **tactical vs empty**.
+
+- **Rules (`reloadPlan` in `shared/constants.ts`):** a reload with rounds left is a *tactical* reload. It is quicker, and the chambered round stays, so the gun holds a full magazine + 1. A reload from empty is slower, because the bolt or slide has to be worked, and the gun holds a full magazine.
+  - Rifle: 1.9 s with rounds left (30 + 1), 2.6 s from empty (30). Before: always 2.1 s.
+  - Pistol: 1.3 s with rounds left (12 + 1), 1.8 s from empty (12). Before: always 1.5 s.
+  - R with a full magazine (30) still reloads, for the extra chambered round; with 31 it does nothing.
+- **Weapon stats:** `reloadTime` is now the tactical time, and there is a new `emptyReloadTime`.
+- **Animation (`src/game/Weapon.ts`):** the reload animation from `feat/weapon-models` is now the reload from empty: magazine change, then the hand slaps the bolt catch (rifle) or racks the slide (pistol). The tactical reload is worked out from it (`tacticalPlan`): the same magazine change, stretched so the magazine seats at 68% of the reload, then the hand goes straight back to the gun, with no bolt or slide and no slam jolt. The falling magazine's timing uses the real reload length.
+- **Sound (`src/game/Audio.ts`):** an empty reload keeps all four sounds (magazine out, in, bolt back, bolt forward). A tactical reload has magazine out, in and a palm tap, with no bolt.
+- **Bots:** they follow the same rules. Easy and Medium reload when empty, so they now take 2.6 s instead of 2.1 s. Hard bots top up early, in cover or when nothing is in sight, so theirs take 1.9 s and give 31 rounds. Hard bots no longer restart a reload that is already running when they reach cover. (Bots fire only the rifle.)
+
+Files: `shared/constants.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Audio.ts`, `server/bot.ts`, `server/hardBot.ts`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Logic checks, 13/13 passing: the times and capacities for both guns; one round left counts as tactical; the refill arithmetic (10 left gives 31 and takes 21 from the reserve; empty gives 30; 30 gives 31; 31 is refused; a short reserve gives what is left); a bot's empty reload takes 2.6 + 0.2 s, it can't fire before then, and it ends with 30; a bot's tactical reload takes 1.9 + 0.2 s and ends with 31.
+- Headless Chrome against the built game, 10/10 passing. Reload lengths are measured from how fast the HUD's reload bar fills, because headless Chrome renders at only 4–7 frames a second there.
+  - Rifle: a tactical reload took 1.90 s and left 31 (reserve down by exactly the rounds added); R at 31 does nothing; firing it dry started an empty reload that took 2.60 s and left 30.
+  - Pistol: tactical 1.30 s and 13 rounds; empty 1.80 s and 12.
+- Screenshots at 85% of a rifle reload: tactical shows the hand on its way back to the handguard; empty shows the hand on the bolt catch.
+- The pistol and controls server checks still pass (13/13 and 21/21), including "bots fire" and "a hard bot lands hits on a crouched player".
+- Not measured: how much the reload change shifts bot difficulty (Easy and Medium reload 0.5 s slower; Hard a bit faster).
+- **Not yet play-tested by hand.**
 
 ### 2026-12-07 · `feat/weapon-models`
 **Status:** merged into `dev` (PR #14, merge commit `298c5e3`).

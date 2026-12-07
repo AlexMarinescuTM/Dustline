@@ -16,6 +16,7 @@ import {
   WALK_SPEED,
   WEAPON_SWITCH_TIME,
   WEAPONS,
+  reloadPlan,
   type WeaponId,
 } from '../../shared/constants';
 import { MAP_BOXES } from '../../shared/map';
@@ -93,6 +94,7 @@ export class Engine {
   private switchedAt = -99; // when the current weapon was drawn
   private reloading = false;
   private reloadStart = 0;
+  private reloadJob = reloadPlan(WEAPONS.rifle, 1); // the reload in progress: its length and the gun's capacity after it
   private nextFireAt = 0;
   private lastShotAt = -1;
   private triggerFresh = true;
@@ -381,7 +383,9 @@ export class Engine {
       speed: Math.hypot(b.vel[0], b.vel[2]),
       onGround: b.onGround,
       sprinting: this.sprinting,
-      reload: this.reloading ? (now - this.reloadStart) / this.stats.reloadTime : null,
+      reload: this.reloading ? (now - this.reloadStart) / this.reloadJob.time : null,
+      reloadEmpty: this.reloading && !this.reloadJob.tactical,
+      reloadTime: this.reloadJob.time,
       empty: this.gun.ammo === 0,
       draw: (now - this.switchedAt) / WEAPON_SWITCH_TIME,
       lookDX: this.lookDX,
@@ -501,8 +505,8 @@ export class Engine {
     const now = this.now;
     const w = this.stats;
     const gun = this.gun;
-    if (this.reloading && now - this.reloadStart >= w.reloadTime) {
-      const take = Math.min(w.magSize - gun.ammo, gun.reserve);
+    if (this.reloading && now - this.reloadStart >= this.reloadJob.time) {
+      const take = Math.min(this.reloadJob.capacity - gun.ammo, gun.reserve);
       gun.ammo += take;
       gun.reserve -= take;
       this.reloading = false;
@@ -531,12 +535,14 @@ export class Engine {
   }
 
   private startReload() {
-    const w = this.stats;
     const gun = this.gun;
-    if (!this.alive || this.reloading || this.switching || gun.ammo >= w.magSize || gun.reserve <= 0) return;
+    const plan = reloadPlan(this.stats, gun.ammo);
+    // A full magazine plus the chambered round can't take more
+    if (!this.alive || this.reloading || this.switching || gun.ammo >= plan.capacity || gun.reserve <= 0) return;
     this.reloading = true;
     this.reloadStart = this.now;
-    this.audio.reload(w.reloadTime);
+    this.reloadJob = plan;
+    this.audio.reload(plan.time, !plan.tactical);
   }
 
   private currentSpread() {
@@ -873,7 +879,7 @@ export class Engine {
       ammo: this.gun.ammo,
       reserve: this.gun.reserve,
       reloading: this.reloading,
-      reloadProgress: this.reloading ? clamp((now - this.reloadStart) / this.stats.reloadTime, 0, 1) : 0,
+      reloadProgress: this.reloading ? clamp((now - this.reloadStart) / this.reloadJob.time, 0, 1) : 0,
       crosshairGap: gap,
       ads: this.adsT > 0.6,
       timeLeft: this.timeLeft,
