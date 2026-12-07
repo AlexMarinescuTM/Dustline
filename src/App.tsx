@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { GameView } from './components/GameView';
 import { MainMenu, type PlayMode, type Settings } from './components/MainMenu';
 import { DEFAULT_BINDINGS, DEFAULT_TOGGLES, parseBindings, parseToggles } from './game/controls';
+import { FOV_DEFAULT, parseFov } from './game/fov';
 import { Network, type Welcome } from './game/Network';
 import { DEFAULT_BOTS, parseBotList, type BotSkill } from '../shared/constants';
 
@@ -10,6 +11,7 @@ const DEFAULTS: Settings = {
   name: '',
   sensitivity: 1,
   volume: 0.7,
+  fov: FOV_DEFAULT,
   server: '',
   bots: Array<BotSkill>(DEFAULT_BOTS).fill('medium'),
   bindings: { ...DEFAULT_BINDINGS },
@@ -19,13 +21,14 @@ const DEFAULTS: Settings = {
 function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    // Older saves have no bot list, key bindings or toggles, and a hand-edited one may be invalid
+    // Older saves have no bot list, key bindings, toggles or FOV, and a hand-edited one may be invalid
     return {
       ...DEFAULTS,
       ...saved,
       bots: parseBotList(saved?.bots) ?? DEFAULTS.bots,
       bindings: parseBindings(saved?.bindings),
       toggles: parseToggles(saved?.toggles),
+      fov: parseFov(saved?.fov),
     };
   } catch {
     return DEFAULTS;
@@ -86,6 +89,7 @@ export default function App() {
         options={{
           sensitivity: settings.sensitivity,
           volume: settings.volume,
+          fov: settings.fov,
           bindings: settings.bindings,
           toggles: settings.toggles,
         }}

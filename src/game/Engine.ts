@@ -25,14 +25,19 @@ import type { Phase, PlayerSnapshot, ServerMsg, Standing } from '../../shared/pr
 import { GameAudio } from './Audio';
 import { isToggleAction, mouseCode, type Action, type Bindings, type ToggleAction, type Toggles } from './controls';
 import { Effects } from './Effects';
+import { parseFov, verticalFov, zoomedFov } from './fov';
 import type { Network } from './Network';
 import { Soldier } from './Soldier';
 import { Weapon } from './Weapon';
 import { buildWorld } from './World';
 import type { DamageIndicator, HudState, KillFeedItem } from './hud';
 
-const BASE_FOV = 75;
-const ADS_FOV = 50;
+// The first-person gun is drawn with its own camera, always at these (vertical) FOVs, so it
+// looks the same and its sights stay lined up whatever field of view the player picks.
+const VIEWMODEL_FOV = 75;
+const VIEWMODEL_ADS_FOV = 50;
+/** How much aiming down sights magnifies the view: as much as 75° → 50° vertical always did. */
+const ADS_ZOOM = Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((VIEWMODEL_ADS_FOV * Math.PI) / 360);
 const MOUSE_BASE = 0.0022; // radians per pixel at sensitivity 1
 
 interface GunAmmo {
@@ -47,6 +52,8 @@ const fullLoadout = (): Record<WeaponId, GunAmmo> => ({
 export interface EngineOptions {
   sensitivity: number;
   volume: number;
+  /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
+  fov: number;
   bindings: Bindings;
   /** Sprint and crouch: toggle (true) or hold (false). */
   toggles: Toggles;
@@ -55,7 +62,10 @@ export interface EngineOptions {
 export class Engine {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.05, 1200);
+  private camera = new THREE.PerspectiveCamera(60, 1, 0.05, 1200); // FOV set from the player's setting below
+  /** Vertical FOVs of the world camera: hip fire (the player's setting) and aiming down sights. */
+  private baseFov: number;
+  private adsFov: number;
   private sky: THREE.Mesh;
   private weapon: Weapon;
   private effects: Effects;
@@ -147,7 +157,10 @@ export class Engine {
     this.scene.add(this.camera);
     this.sky = buildWorld(this.scene).sky;
     this.scene.add(this.muzzleLight);
-    this.weapon = new Weapon(BASE_FOV, 1);
+    this.baseFov = verticalFov(parseFov(opts.fov));
+    this.adsFov = zoomedFov(this.baseFov, ADS_ZOOM);
+    this.camera.fov = this.baseFov;
+    this.weapon = new Weapon(VIEWMODEL_FOV, 1);
     this.weapon.visible = false;
     this.effects = new Effects(this.scene);
     this.audio = new GameAudio(opts.volume);
@@ -224,7 +237,9 @@ export class Engine {
     if (!this.locked) return;
     const dx = clamp(e.movementX, -250, 250);
     const dy = clamp(e.movementY, -250, 250);
-    const sens = MOUSE_BASE * this.opts.sensitivity * (this.camera.fov / BASE_FOV);
+    // Hip-fire turning speed doesn't depend on the FOV setting; aiming down sights slows it
+    // down as much as the view zooms in
+    const sens = MOUSE_BASE * this.opts.sensitivity * (this.camera.fov / this.baseFov);
     this.yaw -= dx * sens;
     this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
     this.pitch = clamp(this.pitch - dy * sens, -1.45, 1.45);
@@ -322,7 +337,7 @@ export class Engine {
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.weapon.setFov(this.camera.fov, w / h);
+    this.weapon.setFov(lerp(VIEWMODEL_FOV, VIEWMODEL_ADS_FOV, this.adsT), w / h);
     this.updatePointScale();
   }
 
@@ -566,11 +581,11 @@ export class Engine {
   }
 
   private updateCamera(dt: number) {
-    const fov = lerp(BASE_FOV, ADS_FOV, this.adsT);
+    const fov = lerp(this.baseFov, this.adsFov, this.adsT);
     if (Math.abs(fov - this.camera.fov) > 0.01) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
-      this.weapon.setFov(fov, this.camera.aspect);
+      this.weapon.setFov(lerp(VIEWMODEL_FOV, VIEWMODEL_ADS_FOV, this.adsT), this.camera.aspect);
       this.updatePointScale();
     }
     const p = this.body.pos;

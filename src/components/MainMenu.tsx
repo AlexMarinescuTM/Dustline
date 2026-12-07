@@ -26,11 +26,14 @@ import {
   type Bindings,
   type Toggles,
 } from '../game/controls';
+import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
 
 export interface Settings {
   name: string;
   sensitivity: number;
   volume: number;
+  /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
+  fov: number;
   server: string;
   /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
   bots: BotSkill[];
@@ -48,12 +51,13 @@ const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium',
  */
 export type PlayMode = 'offline' | 'online';
 
-type OptionView = 'controls' | 'sensitivity' | 'volume';
+type OptionView = 'controls' | 'sensitivity' | 'fov' | 'volume';
 type View = PlayMode | OptionView | 'exit';
 
 const OPTIONS: { view: OptionView; label: string }[] = [
   { view: 'controls', label: 'Controls' },
   { view: 'sensitivity', label: 'Mouse Sensitivity' },
+  { view: 'fov', label: 'Field of View' },
   { view: 'volume', label: 'Volume' },
 ];
 
@@ -435,6 +439,30 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             />
           </label>
           <p className="lead">Higher values turn faster. Changes are saved automatically.</p>
+        </div>
+      );
+      break;
+    case 'fov':
+      panel = (
+        <div className="panel menu-panel">
+          <div className="eyebrow">OPTIONS</div>
+          <h2>Field of View</h2>
+          <label>
+            Field of view <em>{settings.fov}°</em>
+            <input
+              type="range"
+              min={FOV_MIN}
+              max={FOV_MAX}
+              step={1}
+              value={settings.fov}
+              onChange={(e) => set({ fov: parseFov(Number(e.target.value)) })}
+            />
+          </label>
+          <p className="lead">
+            How wide you see, measured across a 16:9 screen ({FOV_MIN}°–{FOV_MAX}°, default {FOV_DEFAULT}°).
+            Wider shows more around you; narrower makes distant targets bigger. Changes are saved automatically
+            and apply from the next match.
+          </p>
         </div>
       );
       break;
