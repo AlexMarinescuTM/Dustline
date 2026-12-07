@@ -132,6 +132,7 @@ src/
     Weapon.ts      first-person rifle and pistol
     muzzleFlash.ts muzzle flash flame and its shadow-casting light
     parts.ts       builds models from simple shapes (merged per material)
+    gunParts.ts    shapes and surface textures for the first-person guns
     debris.ts      spent casings and dropped magazines that bounce and settle
     Effects.ts     tracers, impacts, bullet holes, gun smoke
     Audio.ts       synthesized sounds

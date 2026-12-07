@@ -203,9 +203,10 @@ src/
     World.ts          level meshes, lights (sun with soft shadows, sky environment map), sky, ground contact shadows
     Soldier.ts        models for the other players: merged parts per body part, procedural gait (two-bone IK legs), crouch, jump; on death hands the body parts to a ragdoll, and puts them back on respawn
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes); places the body parts from the points
-    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses); keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
+    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light; keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material
+    gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness)
     debris.ts         spent casings and dropped magazines: instanced, with bounce physics against the level
     Effects.ts        tracers, particles, impacts, blood, gun smoke; owns the debris
     Audio.ts          synthesized sound effects
@@ -238,8 +239,64 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `fix/code-review-findings`
+### 2026-12-07 · `feat/weapon-detail`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked: "i need the weapon details to look even better." This reworks the first-person rifle and pistol (`Weapon.ts`): shapes, surfaces and light. Poses, animations and reloads are unchanged, and so is every anchor: hands, magazine, muzzle, casing ejection and sights.
+
+**Shapes (`gunParts.ts`, new)**
+
+Most parts used to be plain boxes and cylinders. They are now built from profiles:
+- side outlines extruded with small rounded edges (`side`, `along`), with holes cut right through (trigger guards, the stock's sling slot, handguard slots);
+- turned parts (`lathe`): barrel, flash hider, buffer tube, castle nut, sight tube and turrets;
+- rounded boxes (`rbox`) for small parts;
+- a Picatinny rail with real teeth (`picatinny`) and handguard sides with M-LOK slots cut through (`slottedPanel`).
+
+Sharp edges stay sharp and curved faces stay smooth (normals creased at 40°).
+
+**Rifle**
+- **Upper receiver:** toothed top rail; ejection port with the bolt showing; brass deflector; forward assist; shaped charging handle.
+- **Lower receiver:** flared magwell with a dark opening; cut-out trigger guard; curved trigger; pins; selector levers on both sides; magazine release; bolt catch.
+- **Furniture:** stippled pistol grip; stock with a sling slot and a rubber butt pad; buffer tube with castle nut.
+- **Front end:** octagonal handguard with M-LOK slots, with the barrel visible through them; low-profile gas block and gas tube; folded front sight; three-prong flash hider with a bore.
+- **Magazine:** curved, with ribs and a base plate.
+- **Red dot:** hollow tube, turrets, and a mount with a throw lever.
+
+**Pistol**
+- **Slide:** chamfered top; slanted serrations front and rear; ejection port; striker cover plate; narrower nose with a bore.
+- **Sights:** rear sight with two white dots. The front post is unchanged, so the aim point is the same.
+- **Frame:** cut-out trigger guard and undercut; stippled grip; rail slots; slide stop; takedown lever.
+- **Magazine:** has a base plate.
+
+**Surfaces and light**
+- **Surface maps:** each material gets a fine procedural normal and roughness map: anodised aluminium, steel, polymer, grip stippling, and fabric for gloves and sleeves. The maps are 256 px, generated once at start (`withSurface`). UVs are projected in metres, so the grain is the same size on every part.
+- **Shadows:** the viewmodel's key light now casts shadows on the gun and hands, for example fingers on the handguard and the sight on the rail.
+- **Colours:** metal and the dark parts are a little lighter, so detail still reads in shadow.
+
+**Cost**
+- **Rifle:** 21 → 20 meshes, 6.6k → 24.4k triangles.
+- **Pistol:** 19 → 20 meshes, 4.4k → 9.1k triangles.
+- Only one gun is drawn at a time.
+- Added: one 1024² shadow map for the viewmodel, and 10 small textures (5 surfaces × 2 maps, 256²).
+
+Files: `src/game/gunParts.ts` (new), `src/game/Weapon.ts`, `README.md`, `dustline.md` (§6 file map, this entry). Also marks `fix/code-review-findings` (PR #18) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Renders**, before and after, from a preview page outside the project:
+  - **Close-ups:** both guns from several sides.
+  - **First person:** hip and aiming.
+  - **Reloads:** rifle at 17, 40, 60 and 87% of the reload; pistol at 45 and 78%.
+- **Aiming:** the rifle's red dot sits at the screen centre, and the pistol's front post sits in the rear notch between the white dots.
+- **Reloads:** the hands and magazines still meet the new magwell and grips.
+- **In-game showcase** (built client against the real server):
+  - no errors in the console;
+  - rifle and pistol reloads complete (18 → 31 rounds);
+  - the pistol fires.
+- **Not play-tested by hand.**
+
+### 2026-12-07 · `fix/code-review-findings`
+**Status:** merged into `dev` (PR #18, merge commit `cb6425f`).
 
 The owner ran `/code-review` over the whole project (on `dev` at `f9d725c`) and asked to "fix all" 7 findings. Each one was confirmed by reading the code and reproduced by a check that fails on `dev` and passes after the fix (see *Verification*).
 
