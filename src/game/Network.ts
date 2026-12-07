@@ -1,4 +1,5 @@
 // Thin WebSocket wrapper. Messages that arrive before the game view attaches are queued.
+import type { BotSkill } from '../../shared/constants';
 import type { ClientMsg, ServerMsg } from '../../shared/protocol';
 
 export interface Welcome {
@@ -9,7 +10,8 @@ export interface Welcome {
 export class Network {
   private handler: ((m: ServerMsg) => void) | null = null;
   private queue: ServerMsg[] = [];
-  onClose: (() => void) | null = null;
+  private closeHandler: (() => void) | null = null;
+  private closed = false;
   private closedByUs = false;
 
   private constructor(private ws: WebSocket) {
@@ -24,12 +26,29 @@ export class Network {
       else if (this.queue.length < 2000) this.queue.push(msg);
     });
     ws.addEventListener('close', () => {
-      if (!this.closedByUs) this.onClose?.();
+      this.closed = true;
+      if (!this.closedByUs) this.closeHandler?.();
     });
   }
 
-  /** Connects and joins. `server` is an optional "host:port"; default is the page's own host. */
-  static connect(name: string, server?: string): Promise<{ net: Network; welcome: Welcome }> {
+  /**
+   * Called when the server drops the connection. If it already dropped before a handler was
+   * attached (e.g. between joining and the game view mounting), the handler runs right away,
+   * so the player is never left on a dead game screen.
+   */
+  get onClose() {
+    return this.closeHandler;
+  }
+  set onClose(h: (() => void) | null) {
+    this.closeHandler = h;
+    if (h && this.closed && !this.closedByUs) h();
+  }
+
+  /**
+   * Connects and joins. `server` is an optional "host:port"; default is the page's own host.
+   * `bots` is the bot list to ask for; the server uses it only if nobody else is playing yet.
+   */
+  static connect(name: string, server?: string, bots?: BotSkill[]): Promise<{ net: Network; welcome: Welcome }> {
     const secure = location.protocol === 'https:';
     let url: string;
     if (server && server.trim()) {
@@ -58,7 +77,7 @@ export class Network {
         reject(new Error(`Could not connect to ${url}. Make sure the server is running ("npm run dev").`));
       };
       ws.addEventListener('error', onError);
-      ws.addEventListener('open', () => ws.send(JSON.stringify({ t: 'join', name } satisfies ClientMsg)));
+      ws.addEventListener('open', () => ws.send(JSON.stringify({ t: 'join', name, bots } satisfies ClientMsg)));
       net.handler = (m) => {
         if (m.t === 'welcome') {
           clearTimeout(timer);
@@ -67,7 +86,7 @@ export class Network {
           resolve({ net, welcome: { id: m.id, killLimit: m.killLimit } });
         } else if (m.t === 'full') {
           clearTimeout(timer);
-          reject(new Error('Server is full (4 players max).'));
+          reject(new Error(m.max ? `Server is full (${m.max} players max).` : 'Server is full.'));
         }
       };
     });

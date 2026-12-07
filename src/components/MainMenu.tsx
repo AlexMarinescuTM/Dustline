@@ -1,28 +1,502 @@
-import { useState, type FormEvent } from 'react';
-import { MAX_PLAYERS, KILL_LIMIT, MATCH_TIME } from '../../shared/constants';
-import { Controls } from './Hud';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  BOT_NAMES,
+  BOT_SKILLS,
+  KILL_LIMIT,
+  MATCH_TIME,
+  MAX_BOTS,
+  MAX_PLAYERS,
+  MIN_BOTS,
+  type BotSkill,
+} from '../../shared/constants';
+import {
+  ACTIONS,
+  DEFAULT_BINDINGS,
+  DEFAULT_TOGGLES,
+  RESERVED,
+  TOGGLE_ACTIONS,
+  actionName,
+  isDefault,
+  keyLabel,
+  mouseCode,
+  rebind,
+  togglesDefault,
+  usesBrowserModifier,
+  type Action,
+  type Bindings,
+  type Toggles,
+} from '../game/controls';
+import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
 
 export interface Settings {
   name: string;
   sensitivity: number;
   volume: number;
+  /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
+  fov: number;
   server: string;
+  /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
+  bots: BotSkill[];
+  /** Key or mouse button for each action. */
+  bindings: Bindings;
+  /** Sprint, crouch and aim: toggle (true) or hold (false). */
+  toggles: Toggles;
 }
+
+const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+
+/**
+ * offline: the game server on this computer or the local network (the page's own host).
+ * online: a server at an address the player types in.
+ */
+export type PlayMode = 'offline' | 'online';
+
+type OptionView = 'controls' | 'sensitivity' | 'fov' | 'volume';
+type View = PlayMode | OptionView | 'exit';
+
+const OPTIONS: { view: OptionView; label: string }[] = [
+  { view: 'controls', label: 'Controls' },
+  { view: 'sensitivity', label: 'Mouse Sensitivity' },
+  { view: 'fov', label: 'Field of View' },
+  { view: 'volume', label: 'Volume' },
+];
 
 interface Props {
   settings: Settings;
+  /** The play mode used last. The menu opens on it, and `error` is shown there. */
+  mode: PlayMode;
   connecting: boolean;
   error?: string;
-  onDeploy: (s: Settings) => void;
+  /** Called on every settings change, so options are saved straight away. */
+  onChange: (s: Settings) => void;
+  onDeploy: (s: Settings, mode: PlayMode) => void;
 }
 
-export function MainMenu({ settings, connecting, error, onDeploy }: Props) {
-  const [s, setS] = useState(settings);
-  const [advanced, setAdvanced] = useState(!!settings.server);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    onDeploy({ ...s, name: s.name.trim() || 'Soldier' });
+/** The Up and Down arrows move between menu entries, like a console game menu. */
+function arrowNav(e: KeyboardEvent<HTMLElement>) {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
+  const i = items.indexOf(document.activeElement as HTMLButtonElement);
+  const step = e.key === 'ArrowDown' ? 1 : -1;
+  const next = i < 0 ? (step > 0 ? 0 : items.length - 1) : (i + step + items.length) % items.length;
+  items[next]?.focus();
+}
+
+function Callsign({ value, onChange }: { value: string; onChange: (name: string) => void }) {
+  return (
+    <label>
+      Callsign
+      <input autoFocus maxLength={16} value={value} onChange={(e) => onChange(e.target.value)} placeholder="Soldier" />
+    </label>
+  );
+}
+
+/** Easy / Medium / Hard buttons. `value` null: no button is lit (e.g. "All" when the bots differ). */
+function SkillPicker({ value, label, onChange }: { value: BotSkill | null; label: string; onChange: (s: BotSkill) => void }) {
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      {BOT_SKILLS.map((k) => (
+        <button
+          key={k}
+          type="button"
+          aria-pressed={value === k}
+          className={`seg-btn ${k}${value === k ? ' on' : ''}`}
+          onClick={() => onChange(k)}
+        >
+          {SKILL_LABELS[k]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function BotSetup({ bots, onChange }: { bots: BotSkill[]; onChange: (bots: BotSkill[]) => void }) {
+  const all = bots.every((b) => b === bots[0]) ? bots[0] : null;
+  const setCount = (n: number) => {
+    const count = Math.min(MAX_BOTS, Math.max(MIN_BOTS, n));
+    // A new bot gets the same difficulty as the last one
+    const extra = Array<BotSkill>(Math.max(0, count - bots.length)).fill(bots[bots.length - 1]);
+    onChange([...bots.slice(0, count), ...extra]);
   };
+  return (
+    <div className="bots">
+      <div className="bots-head">
+        <div className="bots-field">
+          <span className="field-label">Bots</span>
+          <div className="stepper">
+            <button type="button" aria-label="Fewer bots" disabled={bots.length <= MIN_BOTS} onClick={() => setCount(bots.length - 1)}>
+              −
+            </button>
+            <b aria-live="polite">{bots.length}</b>
+            <button type="button" aria-label="More bots" disabled={bots.length >= MAX_BOTS} onClick={() => setCount(bots.length + 1)}>
+              +
+            </button>
+          </div>
+        </div>
+        <div className="bots-field">
+          <span className="field-label">All bots</span>
+          <SkillPicker value={all} label="Difficulty for all bots" onChange={(s) => onChange(bots.map(() => s))} />
+        </div>
+      </div>
+      <div className="bot-list">
+        {bots.map((skill, i) => (
+          <div className="bot-row" key={i}>
+            <span className="bot-name">{BOT_NAMES[i]}</span>
+            <SkillPicker
+              value={skill}
+              label={`Difficulty for ${BOT_NAMES[i]}`}
+              onChange={(s) => onChange(bots.map((b, j) => (j === i ? s : b)))}
+            />
+          </div>
+        ))}
+      </div>
+      <p className="note">
+        Friends who join take a bot's place. Your bot choices apply when you start a match on an empty server.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Calls `onInput` with the next key or mouse button pressed anywhere on the page, or null for Esc.
+ * The press, and afterwards its release (plus the click it makes), are kept from reaching the
+ * page, so binding a key or a click can't also press a menu button. Returns a cancel function.
+ */
+function captureInput(onInput: (code: string | null) => void): () => void {
+  const stop = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  let done = false;
+  const stopListening = () => {
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('mousedown', onMouse, true);
+    window.removeEventListener('contextmenu', stop, true);
+  };
+  /** Eats the events that belong to the captured press, and nothing else. */
+  const eatRelease = (types: string[], same: (e: Event) => boolean) => {
+    const remove = () => types.forEach((t) => window.removeEventListener(t, eat, true));
+    const eat = (e: Event) => {
+      if (!same(e)) return;
+      stop(e);
+      if (e.type === 'keyup' || e.type === 'mouseup') setTimeout(remove, 0); // a click follows mouseup in the same task
+    };
+    types.forEach((t) => window.addEventListener(t, eat, true));
+    setTimeout(remove, 3000); // in case the release never comes (e.g. the window lost focus)
+  };
+  const onKey = (e: globalThis.KeyboardEvent) => {
+    stop(e);
+    if (e.repeat || done) return;
+    done = true;
+    stopListening();
+    eatRelease(['keyup'], (ev) => (ev as globalThis.KeyboardEvent).code === e.code);
+    onInput(e.code === RESERVED ? null : e.code);
+  };
+  const onMouse = (e: MouseEvent) => {
+    stop(e);
+    if (done) return;
+    done = true;
+    stopListening();
+    eatRelease(['mouseup', 'click', 'auxclick', 'contextmenu'], (ev) => (ev as MouseEvent).button === e.button);
+    onInput(mouseCode(e.button));
+  };
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('mousedown', onMouse, true);
+  window.addEventListener('contextmenu', stop, true);
+  return () => {
+    done = true;
+    stopListening();
+  };
+}
+
+type ControlSettings = Pick<Settings, 'bindings' | 'toggles'>;
+
+/**
+ * Click an action, then press a key or mouse button for it. A key that another action uses
+ * is swapped between the two, so every action keeps one. Sprint, crouch and aim can be held or toggled.
+ */
+function ControlsEditor({
+  bindings,
+  toggles,
+  onChange,
+}: ControlSettings & { onChange: (patch: Partial<ControlSettings>) => void }) {
+  const [listening, setListening] = useState<Action | null>(null);
+  const [notice, setNotice] = useState('');
+  const latest = useRef({ bindings, toggles, onChange });
+  latest.current = { bindings, toggles, onChange };
+
+  useEffect(() => {
+    if (!listening) return;
+    // Nothing keeps focus, so Space or Enter can't also press a button
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    return captureInput((code) => {
+      if (code) {
+        const { bindings: before, toggles: modes, onChange: change } = latest.current;
+        const { bindings: after, swapped } = rebind(before, listening, code);
+        change({ bindings: after });
+        setNotice(
+          swapped
+            ? `${keyLabel(code)} was used by ${actionName(swapped, modes)}, which now uses ${keyLabel(after[swapped])}.`
+            : '',
+        );
+      }
+      setListening(null);
+    });
+  }, [listening]);
+
+  const revert = () => {
+    onChange({ bindings: { ...DEFAULT_BINDINGS }, toggles: { ...DEFAULT_TOGGLES } });
+    setNotice('All controls are back to their defaults.');
+  };
+
+  return (
+    <>
+      <p className="lead">
+        Click an action, then press a key or mouse button for it. Sprint, crouch and aim can be held, or toggled: press once
+        to start and again to stop. Changes are saved automatically.
+      </p>
+      <div className="bindings" style={{ gridTemplateRows: `repeat(${Math.ceil((ACTIONS.length + 2) / 2)}, auto)` }}>
+        <div className="binding fixed">
+          <span>Look around</span>
+          <kbd>Mouse</kbd>
+        </div>
+        {ACTIONS.map(({ id }) => {
+          const label = actionName(id, toggles);
+          return (
+            <div className={`binding${listening === id ? ' listening' : ''}`} key={id}>
+              <span>{label}</span>
+              <button
+                type="button"
+                className={`bind-btn${bindings[id] ? '' : ' unbound'}`}
+                aria-label={`${label}: ${keyLabel(bindings[id])}. Click to change`}
+                onClick={() => {
+                  setNotice('');
+                  setListening(id);
+                }}
+              >
+                {listening === id ? '…' : keyLabel(bindings[id])}
+              </button>
+            </div>
+          );
+        })}
+        <div className="binding fixed">
+          <span>Release mouse</span>
+          <kbd title="The browser always uses Esc to release the mouse">Esc</kbd>
+        </div>
+      </div>
+      <div className="modes">
+        {TOGGLE_ACTIONS.map((a) => {
+          const name = actionName(a);
+          return (
+            <div className="mode-row" key={a}>
+              <span>{name}</span>
+              <div className="seg" role="group" aria-label={`${name}: hold or toggle`}>
+                {[false, true].map((toggle) => (
+                  <button
+                    key={String(toggle)}
+                    type="button"
+                    aria-pressed={toggles[a] === toggle}
+                    className={`seg-btn${toggles[a] === toggle ? ' on' : ''}`}
+                    onClick={() => {
+                      setNotice('');
+                      onChange({ toggles: { ...toggles, [a]: toggle } });
+                    }}
+                  >
+                    {toggle ? 'Toggle' : 'Hold'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {notice && (
+        <p className="note" aria-live="polite">
+          {notice}
+        </p>
+      )}
+      {usesBrowserModifier(bindings) && (
+        <p className="note warn">
+          Careful with Ctrl and Cmd: a web page can't block browser shortcuts, so for example Ctrl + W while moving
+          forward can close the tab.
+        </p>
+      )}
+      <button
+        type="button"
+        className="btn ghost revert"
+        disabled={isDefault(bindings) && togglesDefault(toggles)}
+        onClick={revert}
+      >
+        Revert to default
+      </button>
+      {listening && (
+        <div className="bind-modal" role="dialog" aria-live="assertive">
+          <div className="bind-box">
+            <div className="bind-action">{actionName(listening, toggles)}</div>
+            <div className="bind-title">Press a key or mouse button</div>
+            <div className="bind-hint">Esc cancels</div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy }: Props) {
+  const [view, setView] = useState<View>(mode);
+  const set = (patch: Partial<Settings>) => onChange({ ...settings, ...patch });
+  const optionsOpen = OPTIONS.some((o) => o.view === view);
+  const errorBox = view === mode && error ? <div className="error">{error}</div> : null;
+
+  const play = (m: PlayMode) => (e: FormEvent) => {
+    e.preventDefault();
+    onDeploy({ ...settings, name: settings.name.trim() || 'Soldier' }, m);
+  };
+
+  const exit = () => {
+    setView('exit');
+    // Browsers only allow this for windows a script opened; otherwise the Exit panel explains.
+    window.close();
+  };
+
+  const itemClass = (v: View, extra = '') => `menu-item${extra}${view === v ? ' active' : ''}`;
+
+  let panel: ReactNode;
+  switch (view) {
+    case 'offline':
+      panel = (
+        <form className="panel menu-panel" onSubmit={play('offline')}>
+          <h2>Play Offline</h2>
+          <p className="lead">
+            Play on the game server running on this computer or your local network. No internet needed.
+          </p>
+          <Callsign value={settings.name} onChange={(name) => set({ name })} />
+          <BotSetup bots={settings.bots} onChange={(bots) => set({ bots })} />
+          {errorBox}
+          <button className="btn" type="submit" disabled={connecting}>
+            {connecting ? 'Connecting…' : 'Deploy'}
+          </button>
+        </form>
+      );
+      break;
+    case 'online':
+      panel = (
+        <form className="panel menu-panel" onSubmit={play('online')}>
+          <h2>Play Online</h2>
+          <p className="lead">Join a game server on another computer, for example a friend's server over the internet.</p>
+          <Callsign value={settings.name} onChange={(name) => set({ name })} />
+          <label>
+            Server address
+            <input
+              value={settings.server}
+              onChange={(e) => set({ server: e.target.value })}
+              placeholder="host:port, e.g. 203.0.113.5:3001"
+            />
+          </label>
+          {errorBox}
+          <button className="btn" type="submit" disabled={connecting || !settings.server.trim()}>
+            {connecting ? 'Connecting…' : 'Connect'}
+          </button>
+          <div className="info">
+            <h3>Playing with friends</h3>
+            <p>
+              Everyone opens the same address the host uses – on a LAN that's the host's IP, e.g.{' '}
+              <code>http://192.168.1.20:5173</code>. Empty slots are filled with bots, so you can also play solo.
+            </p>
+            <h3>Hosting a game online</h3>
+            <p>
+              The host runs <code>npm run build</code> and <code>npm start</code>, then forwards port 3001 on their
+              router or exposes it with a tunnel such as ngrok or Cloudflare Tunnel.
+            </p>
+          </div>
+        </form>
+      );
+      break;
+    case 'controls':
+      panel = (
+        <div className="panel menu-panel">
+          <div className="eyebrow">OPTIONS</div>
+          <h2>Controls</h2>
+          <ControlsEditor bindings={settings.bindings} toggles={settings.toggles} onChange={set} />
+        </div>
+      );
+      break;
+    case 'sensitivity':
+      panel = (
+        <div className="panel menu-panel">
+          <div className="eyebrow">OPTIONS</div>
+          <h2>Mouse Sensitivity</h2>
+          <label>
+            Sensitivity <em>{settings.sensitivity.toFixed(2)}</em>
+            <input
+              type="range"
+              min={0.2}
+              max={3}
+              step={0.05}
+              value={settings.sensitivity}
+              onChange={(e) => set({ sensitivity: Number(e.target.value) })}
+            />
+          </label>
+          <p className="lead">Higher values turn faster. Changes are saved automatically.</p>
+        </div>
+      );
+      break;
+    case 'fov':
+      panel = (
+        <div className="panel menu-panel">
+          <div className="eyebrow">OPTIONS</div>
+          <h2>Field of View</h2>
+          <label>
+            Field of view <em>{settings.fov}°</em>
+            <input
+              type="range"
+              min={FOV_MIN}
+              max={FOV_MAX}
+              step={1}
+              value={settings.fov}
+              onChange={(e) => set({ fov: parseFov(Number(e.target.value)) })}
+            />
+          </label>
+          <p className="lead">
+            How wide you see, measured across a 16:9 screen ({FOV_MIN}°–{FOV_MAX}°, default {FOV_DEFAULT}°).
+            Wider shows more around you; narrower makes distant targets bigger. Changes are saved automatically
+            and apply from the next match.
+          </p>
+        </div>
+      );
+      break;
+    case 'volume':
+      panel = (
+        <div className="panel menu-panel">
+          <div className="eyebrow">OPTIONS</div>
+          <h2>Volume</h2>
+          <label>
+            Volume <em>{Math.round(settings.volume * 100)}%</em>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={settings.volume}
+              onChange={(e) => set({ volume: Number(e.target.value) })}
+            />
+          </label>
+          <p className="lead">Changes are saved automatically.</p>
+        </div>
+      );
+      break;
+    case 'exit':
+      panel = (
+        <div className="panel menu-panel">
+          <h2>Exit</h2>
+          <p className="lead">
+            Browsers only let a page close windows it opened itself, so close this tab to leave the game.
+          </p>
+        </div>
+      );
+      break;
+  }
 
   return (
     <div className="menu">
@@ -37,68 +511,37 @@ export function MainMenu({ settings, connecting, error, onDeploy }: Props) {
           </div>
         </header>
 
-        <div className="menu-grid">
-          <form className="panel" onSubmit={submit}>
-            <label>
-              Callsign
-              <input
-                autoFocus
-                maxLength={16}
-                value={s.name}
-                onChange={(e) => setS({ ...s, name: e.target.value })}
-                placeholder="Soldier"
-              />
-            </label>
-            <label>
-              Mouse sensitivity <em>{s.sensitivity.toFixed(2)}</em>
-              <input
-                type="range"
-                min={0.2}
-                max={3}
-                step={0.05}
-                value={s.sensitivity}
-                onChange={(e) => setS({ ...s, sensitivity: Number(e.target.value) })}
-              />
-            </label>
-            <label>
-              Volume <em>{Math.round(s.volume * 100)}%</em>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={s.volume}
-                onChange={(e) => setS({ ...s, volume: Number(e.target.value) })}
-              />
-            </label>
-            {advanced ? (
-              <label>
-                Server address <em>optional</em>
-                <input
-                  value={s.server}
-                  onChange={(e) => setS({ ...s, server: e.target.value })}
-                  placeholder="same as this page (e.g. 192.168.1.20:3001)"
-                />
-              </label>
-            ) : (
-              <button type="button" className="link" onClick={() => setAdvanced(true)}>
-                Connect to another server…
-              </button>
-            )}
-            {error && <div className="error">{error}</div>}
-            <button className="btn" type="submit" disabled={connecting}>
-              {connecting ? 'Connecting…' : 'Deploy'}
+        <div className="menu-main">
+          <nav className="menu-nav" aria-label="Main menu" onKeyDown={arrowNav}>
+            <button type="button" className={itemClass('offline')} onClick={() => setView('offline')}>
+              Play Offline
             </button>
-          </form>
+            <button type="button" className={itemClass('online')} onClick={() => setView('online')}>
+              Play Online
+            </button>
+            <button
+              type="button"
+              className={`menu-item${optionsOpen ? ' open' : ''}`}
+              aria-expanded={optionsOpen}
+              onClick={() => setView('controls')}
+            >
+              Options
+            </button>
+            {optionsOpen &&
+              OPTIONS.map((o) => (
+                <button key={o.view} type="button" className={itemClass(o.view, ' sub')} onClick={() => setView(o.view)}>
+                  {o.label}
+                </button>
+              ))}
+            <button type="button" className={itemClass('exit', ' exit')} onClick={exit}>
+              Exit
+            </button>
+            <div className="menu-hint">↑ ↓ move · Enter select</div>
+          </nav>
 
-          <div className="panel info">
-            <h3>Controls</h3>
-            <Controls />
-            <h3>Playing with friends</h3>
-            <p>
-              Everyone opens the same address the host uses – on a LAN that's the host's IP, e.g.{' '}
-              <code>http://192.168.1.20:5173</code>. Empty slots are filled with bots, so you can also play solo.
-            </p>
+          {/* key: remount on every switch, so the panel animates in and the callsign gets focus */}
+          <div key={view} className="menu-panel-host">
+            {panel}
           </div>
         </div>
       </div>

@@ -34,7 +34,7 @@ export function GameView({ net, welcome, options, onExit }: Props) {
   return (
     <div className="game" onClick={() => engineRef.current?.lock()}>
       <div ref={hostRef} className="canvas-host" />
-      {hud && <Hud hud={hud} onLeave={() => exitRef.current()} />}
+      {hud && <Hud hud={hud} bindings={options.bindings} toggles={options.toggles} onLeave={() => exitRef.current()} />}
     </div>
   );
 }

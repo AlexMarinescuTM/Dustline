@@ -1,0 +1,774 @@
+# DUSTLINE: Project Record
+
+This file is the project's running record. It covers how we work, what the project is, how it is built, and what changed when. Update it with every change. Add a new entry at the top of the [Change log](#change-log) each time.
+
+For how to install, run and play the game, see [README.md](README.md).
+
+---
+
+## 1. Workflow rules
+
+1. `dev` is the main development branch.
+2. Every code change goes on a **new branch based on `dev`**.
+3. When the work is done, the files are **staged only** for review. Nothing is committed.
+4. Committing, pushing and opening the PR happen only when the owner says so.
+5. Pull requests **always target `dev`**.
+6. The `/code-review` skill runs only when the owner asks for it.
+7. Every change is recorded in this file (`dustline.md`) so it can be traced.
+
+Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `fix/respawn-timer` or `chore/node-engines`.
+
+---
+
+## 2. Project summary
+
+| | |
+|---|---|
+| **Name** | DUSTLINE: Free For All (`dustline-ffa` in `package.json`) |
+| **What it is** | A browser military FPS. Free-for-all against 1–8 bots, each with its own difficulty. Friends who join take a bot's place. |
+| **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends |
+| **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
+| **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
+| **Assets** | None. Textures are drawn on canvases and sounds are made with the Web Audio API. |
+
+---
+
+## 3. Tech stack
+
+| Area | Technology | Version (as installed) |
+|---|---|---|
+| Runtime | Node.js | 22.23.x (requires `>=22.12`, see `engines` in `package.json`) |
+| Package manager | npm | 12.1.0 |
+| Language | TypeScript (strict) | ~5.9.3 |
+| UI | React + React DOM | ^19.2.0 |
+| 3D | Three.js | ^0.187.0 |
+| Bundler / dev server | Vite + `@vitejs/plugin-react` | ^8.0.0 / ^6.0.0 |
+| Server transport | `ws` (WebSocket) | ^8.18.0 |
+| Server runner | `tsx` (runs TypeScript directly, no build step) | ^4.20.0 |
+| Dev orchestration | `concurrently` | ^9.2.0 |
+
+### npm scripts
+
+| Script | What it does |
+|---|---|
+| `npm run dev` | Starts the game server (`tsx watch`, port 3001) and the Vite dev server (port 5173) together |
+| `npm run dev:server` | Game server only, with file watching |
+| `npm run dev:client` | Vite only |
+| `npm run build` | Type-checks, then builds the client into `dist/` |
+| `npm start` | Production: one server on port 3001 serves `dist/` and the WebSocket |
+| `npm run typecheck` | `tsc --noEmit` |
+
+### Server environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `3001` | Game server port |
+| `BOTS` | `on` | Default bot count: `1`–`8` (clamped), `on` = 3. `off` / `0` / `false` / `no` = no bots and a 4-human lobby. |
+| `BOT_SKILL` | `medium` | Default difficulty: `easy`, `medium` or `hard`. `normal` (the old name) and unknown values mean `medium`. |
+| `BOT_BRAIN` | `data/bot-brain.json` | Where Hard bots' learning is saved (a path, relative to the working folder). `off` / `0` / `false` / `no` = kept in memory only, lost when the server stops. |
+
+`BOTS` and `BOT_SKILL` only apply when the first human doesn't send a bot list (for example Play Online). Play Offline sends one.
+
+---
+
+## 4. Architecture
+
+```
+┌──────────── Browser (src/) ────────────┐        ┌──────── Node server (server/) ────────┐
+│ React UI: menu, HUD, scoreboard        │        │ HTTP: serves dist/ (production)       │
+│ Engine: Three.js render, input,        │  /ws   │ WebSocket /ws                         │
+│   local movement and physics,          │◄──────►│ Game: health, hit detection, kills,   │
+│   shot prediction, effects, audio      │  JSON  │   respawns, match timer, bots (A*)    │
+└────────────────────────────────────────┘        └───────────────────────────────────────┘
+                      ▲                                            ▲
+                      └───────────── shared/ (both sides) ─────────┘
+                       constants · map · physics · math · protocol
+```
+
+### Networking model
+
+- **The client owns its own movement.** It runs the shared physics locally and sends `input` (position, yaw, pitch, crouch) 30 times a second. The server uses the crouch flag for that player's hitbox and eye height.
+- **The server owns everything else**: HP, hit detection, kills, respawns, the match clock and the bots. It runs a fixed 30 Hz tick and broadcasts a `state` snapshot every tick.
+- **Shots:** the client sends `shoot` (weapon, origin, direction) and draws a predicted impact right away. The server raycasts the shot against the level boxes and the player hitboxes with that weapon's range and damage, then broadcasts `shot` (which names the weapon, so other clients play the right sound), `hit` and `kill`.
+- **Server-side checks:**
+  - **Message shape.** Anything that isn't a JSON object is ignored. `pos`, `origin` and `dir` must each be exactly 3 finite numbers (`isVec3` in `shared/math.ts`), and `dir` can't be zero. `weapon` must be a real weapon id (`isWeaponId` in `shared/constants.ts`, which uses `Object.hasOwn`). Message handling is wrapped in try/catch, and every socket has an `error` listener, so one bad client can't crash the server.
+  - **Fire rate.** Each player has a budget of seconds that refills on the wall clock. Every shot costs its weapon's `fireInterval` (rifle 0.1 s, pistol 0.2 s), and the budget holds up to 3 shots of the weapon being fired to absorb network jitter. A full magazine of legitimate fire always gets through, while firing faster than the weapon's rate is capped on average, even when switching back and forth between weapons.
+  - **Other checks.** The shot origin must be within 1.5 m of the eye (otherwise the eye position is used), positions are clamped to the arena, a `seq` check ignores messages from before a respawn, and player names are stripped of unusual characters and cut to 16 characters.
+- **HTTP server hardening.** Bad `%` encoding gets a 400. Requests must resolve inside `dist/` (checked with `path.relative`, not a string prefix). A file that disappears mid-request (for example during a rebuild) fails only that request. A port that's already in use prints a clear message and exits.
+- **Not cheat-proof.** This is deliberate: the game is meant for friends.
+- Connections that stop answering are dropped by a ping/pong check every 10 s.
+- In development, Vite forwards `/ws` to `ws://localhost:3001`. That is how LAN play works without extra setup.
+
+### Protocol (`shared/protocol.ts`)
+
+| Direction | Messages |
+|---|---|
+| Client → Server | `join {name, bots?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
+| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+
+Each player in a `state` snapshot carries `crouching` (false while dead), so other clients can show the pose and predict hits on the smaller hitbox.
+
+### Match flow (`server/game.ts`)
+
+- The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`), and it resets the match. Anyone else's bot list is ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`).
+- **Lobby size = bot count + 1** (4 humans with `BOTS=off`). Each bot has a fixed slot (its name and difficulty). Each human who joins takes the place of the highest-numbered bot, and that bot comes back when they leave. A human who would go over the lobby size gets `full {max}`. When the last human leaves, every bot is removed, so the next host's list applies cleanly.
+- Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires. A protected player still stops bullets, but takes no damage and shows no blood.
+- The match ends at 20 kills or when time runs out. If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
+
+### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
+
+- Bots run on the server. They roam, react to being shot by heading toward the shooter, and fight anything in view, bots included (free-for-all), checking line of sight against the map boxes.
+- Navigation uses a 1 m grid over the arena with A* path finding. The grid is built at startup from map boxes lower than 1 m, so map edits need no extra work.
+- Each bot has its own difficulty (`SKILLS` in `server/bot.ts`):
+
+| Skill | Spread | Reaction (s) | Turn (rad/s) | View (m) | Burst pause (s) | Initial aim error | Dodges / chases |
+|---|---|---|---|---|---|---|---|
+| easy | 0.10 | 1.1–1.8 | 2.4 | 30 | 0.9–1.6 | 0.55 | no / no (and moves at 80%) |
+| medium | 0.0462 | 0.495–0.99 | 3.78 | 45 | 0.44–0.99 | 0.33 | yes / yes |
+| hard | 0.028 | 0.3–0.6 | 5.5 | 60 | 0.25–0.6 | 0.30 | yes / yes |
+
+- **Hard** has the old `hard` numbers above, plus tactics and learning (`HardBot` in `server/hardBot.ts`, which extends `Bot`). Easy and Medium bots are plain `Bot`s and behave as before.
+- **Medium** is the old `normal` with every number 10% worse. Over 100 simulated matches it got **18% fewer kills** head-to-head against the old `normal`, matching the "about 20% weaker" target. Making every number 20% worse compounded to about 35% fewer kills, which was too much.
+- **Easy** is meant to be no real challenge. In simulation it took a median **11–12 s** to kill a player standing still in its view at 15 m (old easy: 3.6 s, medium: 2.6 s, hard: 1.7 s). Its K/D against medium and hard bots was 0.10.
+
+**Hard bot tactics (`server/hardBot.ts`).** It thinks 10 times a second.
+- *Awareness:* hears gunfire within 45 m, through walls (`Game.noises`, kept for 3 s). Remembers each enemy's last sighting or shot for 12 s, with an estimate of how they were moving.
+- *Target choice by threat:* nearest first, but favours whoever just shot it, enemies at 50 HP or less, enemies busy shooting someone else, and the player who killed it last.
+- *Fighting:* leads its aim (lower on a crouched target), stands still while firing a burst and strafes between bursts. A target that appears where it was already looking (within 0.3 rad) gets a faster, steadier first shot (reaction and aim error × 0.4). When it is losing, it backs off to the nearest spot no enemy can see (`coverNear` in `nav.ts`). It reloads there and holds the angle for whoever follows, then commits to the fight. It reloads early when nobody has been seen or heard for 2 s.
+- *Hunting:* goes after whoever killed it (for 60 s), otherwise the leader (2 or more kills). First it goes where they were last noticed, aiming for where they should be by now, and stops to hold the angle once that spot is in view. Without a lead, it picks a **vantage point** 10–28 m from the places they (or anyone) usually are, one that sees as many of them as possible, and watches from there. It does not walk into those places. It may flank, looks towards the hunted player's usual spot while walking, and its paths avoid ground where fighters keep dying.
+- *Free-for-all:* Hard bots hunt and fight each other too.
+
+**What Hard bots learn (`server/brain.ts`).** One `BotBrain` is shared by every Hard bot on the server.
+- *Heat maps* on 4 m cells (15 × 15): where players are (sampled twice a second), where fights are won, and where they are lost.
+- *Each human, by name:* where they tend to be, where they stood when they killed a Hard bot, and how often they beat Hard bots. Against a player who wins more than 60% of the time, Hard bots fight from 6 m further away. At most 64 names are kept; the one unseen for longest is forgotten first.
+- *Fighting styles:* 6 sets of tactics (engage range, health at which to back off, flank chance, how long to hold an angle, aggression, and aim height, chest to head). Each life a bot plays one style, chosen by UCB1. The reward is kills + damage dealt/100 − damage taken/100 − 1 for dying. A new style starts with its parent's score, counted as 8 lives. Every 60 lives, the worst style that has 30 or more lives is replaced by a variation of the best one, but only if it scores at least 0.25 below the best. A single life says very little, so judging is deliberately slow.
+- Old observations fade by 7% after every match (a half-life of about 10 matches).
+- *Saving:* at the end of every match and on SIGINT/SIGTERM, to `BOT_BRAIN` (default `data/bot-brain.json`, ignored by git, about 4 KB). The file is written to a temp file and then renamed. Loading checks every field; a missing or broken file starts a fresh brain (with a warning), and out-of-range style numbers are clamped.
+
+---
+
+## 5. Gameplay numbers (`shared/constants.ts`)
+
+| Group | Values |
+|---|---|
+| Lobby | 1–8 bots (default 3), bot count + 1 players (9 max), 30 Hz tick and input rate |
+| Body | radius 0.4 m, height 1.8 m, eyes at 1.62 m (1.12 m crouched), steps up to 0.45 m |
+| Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² |
+| Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m |
+| Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
+| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
+| View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
+| Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
+| M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
+| M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
+| M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
+| M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
+| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots use only the rifle, with the same tactical and empty reload rules (`reloadPlan`) |
+| Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
+
+**Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
+
+---
+
+## 6. File map
+
+```
+index.html            Vite entry HTML
+vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001
+tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server
+public/favicon.svg
+shared/
+  constants.ts        every gameplay number
+  map.ts              level boxes, quadrant rotation, spawn points
+  physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player; line of sight
+  math.ts             Vec3, angles, yaw/pitch → direction, spread cone
+  protocol.ts         ClientMsg and ServerMsg types
+server/
+  index.ts            HTTP static server for dist/, WebSocket /ws, 30 Hz loop, heartbeat
+  game.ts             Player and Game classes: join/leave, bot top-up, combat, respawn, match flow
+  bot.ts              bot AI and skill presets (Easy and Medium use Bot as is)
+  hardBot.ts          HardBot: the Hard bot's tactics (extends Bot)
+  brain.ts            BotBrain: what Hard bots learn, shared; saved to and loaded from a JSON file
+  nav.ts              nav grid and A* (MinHeap) with optional extra cost, cover search, free spots
+data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
+src/
+  main.tsx            React root (StrictMode left out on purpose: it would create two engines)
+  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices and FOV) saved to localStorage ("dustline-settings") on every change
+  components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor / Exit), GameView, Hud, Scoreboard, util
+  game/
+    controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
+    fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
+    Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
+    Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
+    World.ts          level meshes, lights (sun with soft shadows, sky environment map), sky, ground contact shadows
+    Soldier.ts        models for the other players: merged parts per body part, procedural gait (two-bone IK legs), crouch, jump; on death hands the body parts to a ragdoll, and puts them back on respawn
+    ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes); places the body parts from the points
+    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses); keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
+    muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light)
+    parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material
+    debris.ts         spent casings and dropped magazines: instanced, with bounce physics against the level
+    Effects.ts        tracers, particles, impacts, blood, gun smoke; owns the debris
+    Audio.ts          synthesized sound effects
+    textures.ts       canvas-drawn textures
+    hud.ts            HudState types
+  styles.css
+```
+
+---
+
+## 7. Known issues and open items
+
+| # | Item | Status |
+|---|---|---|
+| 1 | The README's "In VS Code" section mentions F5 launch configs (*Play in Edge/Chrome*, *Debug game server*) and a Ctrl+Shift+B task, but the repo has no `.vscode/` folder. | Open |
+| 2 | `dev` existed only locally. It was pushed to `origin` on 2026-12-06 so PRs can target it. | Resolved |
+| 3 | Node 22 stops getting updates at the end of April 2027. Plan a move to Node 24 LTS, and bump `@types/node` to `^24` at the same time. | Planned |
+| 4 | Deliberately held back: `typescript` 7 (a full rewrite of the compiler in Go), `@types/node` 26 (must match the Node version), `concurrently` 10 (optional). | Deferred |
+| 5 | The installed Node is 22.23.2. Security releases 22.23.4 and 22.23.5 are available. This is an update on the local machine, not a code change. | Open |
+| 6 | **Play Online** doesn't accept a full `http://` or `https://` URL, such as a tunnel link. `Network.connect` (`src/game/Network.ts`) turns `https://example.com` into `ws://https://example.com/ws` and fails with "Invalid server address". The README suggests tunnels, so this should map `http(s)://` to `ws(s)://`. | Open |
+| 7 | **Hard bots: adaptive AI (PR 2 of the bot work).** Done in `feat/hard-bot-ai`. The tactics clearly help. The learning works, but in simulation it shows **no measurable gain** over tactics alone (see that change log entry). It needs play-testing against real players, whose habits may be easier to exploit than the scripted test player's, and tuning after that. | Partly done |
+| 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), the kill feed shows the same gun icon for both weapons, bots never use the pistol, and there is no mouse-wheel switching. | Open |
+| 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound); bots never crouch. | Open |
+| 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
+| 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own body (your death camera still drops to the ground and turns to the killer, as before); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
+
+---
+
+## Change log
+
+Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-07 · `feat/ragdolls`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked: "would it be possible to add ragdolls to the enemies ?" Asked how long a body should stay, the owner answered: "I would like for the bodies to stay 5 seconds after death and then respawn".
+
+**Ragdoll (`ragdoll.ts`, new)**
+- Another player's soldier now goes limp when they die, starting from whatever pose they were in (running, crouching, aiming), and falls under gravity. It replaces the canned fall.
+- The body is 20 points: head, shoulders, elbows, hands, hips, knees, ankles, toes, the backpack and chest, and 3 on the rifle. The body parts follow the points.
+- **Joints:**
+  - The points move with Verlet integration at 120 steps a second, with 10 solver passes per step. Rigid links hold the bones and the torso.
+  - Range limits keep the head nodding within about 35°, the hips from folding past about 100° and the knees past about 130°.
+  - Knees and elbows bend only one way, with some joint friction. A thigh can't swing far behind the torso. The hands, elbows and rifle stay out of the torso.
+- **Collision:**
+  - The points collide with the ground and the level's boxes, with friction, so a body slumps against a crate or wall instead of sliding along it.
+  - A point that starts inside a wall (a rifle poking into it) is first pulled back towards the body. A point is pushed out of a box through the face it came in by, so nothing is pushed through to the far side of a thin wall.
+- The rifle drops from the hands and falls as its own piece.
+- A body stops simulating once it comes to rest (most within 2–3 s), or after 8 s at most.
+
+**The killing shot**
+- The server's `hit` message already said where the shot came from and whether it was a headshot. The body is now pushed away from the shooter: around the head for a headshot, otherwise around the chest. The push is stronger higher up, so the body topples rather than buckling.
+- The body keeps the speed it was moving at, so a soldier shot while sprinting falls forwards.
+- With no hit in the last 0.5 s (rare), it falls a random way, mostly backwards.
+
+**Respawn after 5 s (`shared/constants.ts`)**
+- `RESPAWN_TIME` is now 5 s instead of 3 s, for everyone, bots included. Your own death-screen countdown shows 5 s too.
+- The body lies there until the player respawns. It then disappears, and the soldier comes back at the spawn point in its normal pose, holding the rifle.
+
+**`Soldier.ts`**
+- The head, the 4 arm segments and the rifle are now separate pieces, so the ragdoll can move them. This adds 6 meshes per soldier (35 instead of 29), so about 6 more draw calls per visible soldier.
+- `hit()` takes where the shot came from and whether it was a headshot; `Engine.ts` passes them on.
+- A player who is already dead when first seen (for example, you join while they wait to respawn) is shown lying still: their ragdoll is run 3 s ahead at once.
+
+Files:
+- New: `src/game/ragdoll.ts`.
+- Changed:
+  - `src/game/Soldier.ts`;
+  - `src/game/Engine.ts` (passes the shot's origin and the headshot flag to the soldier);
+  - `shared/constants.ts` (`RESPAWN_TIME` 3 → 5);
+  - `README.md` (respawn time, file list);
+  - `dustline.md` (§4 match flow, §5, §6, §7 item 11).
+- Also marks `feat/weapon-models` (PR #14) and `feat/tactical-reload` (PR #15) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Simulation tests**, run in Node from outside the project:
+  - 200 random deaths: no invalid numbers; 199 of 200 bodies at rest within 5 s; about 4 ms of CPU per body over its whole fall.
+  - 450 deaths facing the 0.5 m thick cover wall from 0.35–0.55 m away, pushed into it: no point ended inside or behind the wall.
+- **Temporary preview page**, deleted before staging: the real `World` and `Soldier`, rendered from fixed cameras.
+  - Deaths shot from the front, side and back, a headshot, while running, while crouching, with no hit, beside a crate, beside the cover wall and facing it.
+  - Each at 6 moments from 0.08 s to 2.5 s after death, plus a view from above at 3 s, and a soldier already dead when first seen.
+  - The bodies end lying on their backs or fronts with the knees bent, or slumped against the crate or wall, with the rifle on the ground beside them.
+- **Real game:** in headless Chrome against the real server, with no console errors:
+  - the player killed a test soldier with a headshot; it fell as a ragdoll and lay there;
+  - after respawning, it was back in its normal pose holding the rifle;
+  - reloads and the HUD still work.
+- **Not play-tested by hand**, and not measured on a real GPU (headless Chrome renders in software).
+
+*Merged with `dev` after `feat/tactical-reload` (PR #15):* the only conflict was in this file (both change log entries kept; the §5 table keeps the 5 s respawn and the new reload times). `Engine.ts`, `shared/constants.ts` and `README.md` merged without conflicts. `npm run build` passes after the merge, and the game was run again in headless Chrome.
+
+### 2026-12-07 · `feat/tactical-reload`
+**Status:** merged into `dev` (PR #15, merge commit `9e14359`).
+
+Makes reloads more tactical: reloading before the gun runs dry pays off. *Decision (owner):* of the options offered (tactical vs empty, real magazines, reloading takes focus, cancel to fire), only **tactical vs empty**.
+
+- **Rules (`reloadPlan` in `shared/constants.ts`):** a reload with rounds left is a *tactical* reload. It is quicker, and the chambered round stays, so the gun holds a full magazine + 1. A reload from empty is slower, because the bolt or slide has to be worked, and the gun holds a full magazine.
+  - Rifle: 1.9 s with rounds left (30 + 1), 2.6 s from empty (30). Before: always 2.1 s.
+  - Pistol: 1.3 s with rounds left (12 + 1), 1.8 s from empty (12). Before: always 1.5 s.
+  - R with a full magazine (30) still reloads, for the extra chambered round; with 31 it does nothing.
+- **Weapon stats:** `reloadTime` is now the tactical time, and there is a new `emptyReloadTime`.
+- **Animation (`src/game/Weapon.ts`):** the reload animation from `feat/weapon-models` is now the reload from empty: magazine change, then the hand slaps the bolt catch (rifle) or racks the slide (pistol). The tactical reload is worked out from it (`tacticalPlan`): the same magazine change, stretched so the magazine seats at 68% of the reload, then the hand goes straight back to the gun, with no bolt or slide and no slam jolt. The falling magazine's timing uses the real reload length.
+- **Sound (`src/game/Audio.ts`):** an empty reload keeps all four sounds (magazine out, in, bolt back, bolt forward). A tactical reload has magazine out, in and a palm tap, with no bolt.
+- **Bots:** they follow the same rules. Easy and Medium reload when empty, so they now take 2.6 s instead of 2.1 s. Hard bots top up early, in cover or when nothing is in sight, so theirs take 1.9 s and give 31 rounds. Hard bots no longer restart a reload that is already running when they reach cover. (Bots fire only the rifle.)
+
+Files: `shared/constants.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Audio.ts`, `server/bot.ts`, `server/hardBot.ts`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Logic checks, 13/13 passing: the times and capacities for both guns; one round left counts as tactical; the refill arithmetic (10 left gives 31 and takes 21 from the reserve; empty gives 30; 30 gives 31; 31 is refused; a short reserve gives what is left); a bot's empty reload takes 2.6 + 0.2 s, it can't fire before then, and it ends with 30; a bot's tactical reload takes 1.9 + 0.2 s and ends with 31.
+- Headless Chrome against the built game, 10/10 passing. Reload lengths are measured from how fast the HUD's reload bar fills, because headless Chrome renders at only 4–7 frames a second there.
+  - Rifle: a tactical reload took 1.90 s and left 31 (reserve down by exactly the rounds added); R at 31 does nothing; firing it dry started an empty reload that took 2.60 s and left 30.
+  - Pistol: tactical 1.30 s and 13 rounds; empty 1.80 s and 12.
+- Screenshots at 85% of a rifle reload: tactical shows the hand on its way back to the handguard; empty shows the hand on the bolt catch.
+- The pistol and controls server checks still pass (13/13 and 21/21), including "bots fire" and "a hard bot lands hits on a crouched player".
+- Not measured: how much the reload change shifts bot difficulty (Easy and Medium reload 0.5 s slower; Hard a bit faster).
+- **Not yet play-tested by hand.**
+
+### 2026-12-07 · `feat/weapon-models`
+**Status:** merged into `dev` (PR #14, merge commit `298c5e3`).
+
+The owner asked for two rounds of graphics work on the same branch:
+1. "1. Create better weapon models. 2. A bit more realistic muzzle flash with shadows".
+2. "1. Show bullet casing ejecting. 2. Real reload animation". The owner chose to add this to `feat/weapon-models`, so one PR covers both rounds.
+
+**First-person weapons (`Weapon.ts`, models rewritten)**
+- **Rifle (M4-style):**
+  - Receivers and rails: upper receiver with a full-length toothed top rail, ejection port, brass deflector, forward assist, charging handle; lower receiver with magazine well, trigger guard and trigger, selector, magazine release.
+  - Furniture: tan eight-sided free-float handguard with mounting slots, tan pistol grip, collapsible stock on a buffer tube with a rubber butt pad.
+  - Barrel, gas block, slotted flash hider, and a curved two-part magazine.
+  - The open box sight is replaced by a **tube red-dot sight**: rings, turrets, and a mount clamped to the rail. The sight is still centred on the sight line, so aiming lines up exactly as before.
+- **Pistol:**
+  - Black slide with front and rear cocking serrations, ejection port, and a barrel with a visible bore.
+  - Frame with an accessory rail, a proper trigger guard, textured grip panels, beavertail and slide stop.
+  - The iron sights (rear notch, orange front post) are unchanged, so they line up as before.
+- **Hands:** gloved hands with separate, bent fingers. The rifle has a finger on the trigger and the other hand wrapped round the handguard. The pistol has a two-handed grip with both thumbs forward. Sleeves are round with a rolled cuff.
+- **Materials and light:**
+  - Black anodised metal, steel for the barrel and small parts, tan polymer, black polymer and rubber.
+  - The guns get the level's sky environment map (`Weapon.setEnvironment`), so metal reflects the sky.
+  - A small light at the muzzle lights the gun and hands for a moment when it fires.
+- Each gun's parts are merged per material (`parts.ts`, the builder `Soldier.ts` already used, moved out to share it), so a gun is about a dozen draw calls.
+
+**Muzzle flash (`muzzleFlash.ts`, new; used by your guns and by every soldier)**
+- **The flame:**
+  - A star-shaped burst seen from the front, plus two crossed planes along the barrel. From the side, these show the plume of burning gas: brightest at the muzzle, with a bulge a little way out.
+  - Each shot picks one of 4 star and 4 plume shapes (drawn at random at load), with a random size and spin.
+  - It burns out over 40–60 ms, spreading a little as it fades.
+  - Seen from behind your own gun, it's more than a dot; from the side, another soldier's flash is a real plume, not a flat star.
+- **The light, with shadows:** one point light that casts shadows (`MuzzleLight`, 512² cube shadow map), placed in the fireball 0.3 m ahead of the muzzle.
+  - Your shots and other soldiers' shots within 40 m light up walls, crates and the ground, and the people and cover in front of the flash throw shadows (a soldier firing beside a wall throws their shadow on it).
+  - Your own shot keeps the light for its 60 ms. Others' shots use it otherwise.
+  - The shadow map is redrawn only while the light is lit, so it costs nothing between shots. The light always stays in the scene, so shooting never makes the browser recompile shaders.
+  - It's dimmer than the old light at the muzzle itself (peak 4–6, falling off more slowly), so the shooter isn't washed out.
+- **Smoke and sparks (`Effects.muzzleSmoke`):** each shot leaves a faint puff of grey smoke that drifts and rises, and a few sparks of burning powder. Your own gun makes less smoke, to keep the view clear.
+- The old single star texture (`flashTexture` in `textures.ts`) is removed.
+- Your tracers now start at the muzzle as drawn on screen. Before, they started where the muzzle would be at the viewmodel's own FOV (75°), which is off the drawn gun at any other FOV setting (`Weapon.getMuzzleWorld`).
+
+**Spent casings (`debris.ts`, new)**
+- Every shot throws a brass casing out of the ejection port:
+  - rifle: a bottlenecked 5.56 mm case, out to the right and slightly back;
+  - pistol: a straight 9 mm case, up and to the right.
+- Casings spin, carry your own movement, bounce off the ground, walls and crates (losing most of their speed into the surface), then lie flat where they stop.
+- They stay on the ground for 20 s, then sink into the sand.
+- Up to 80 rifle and 60 pistol casings exist at once; past that, the oldest is reused. Each kind is one instanced mesh (one draw call), and casings cast no shadows.
+- Other soldiers' casings are thrown from their guns too, when they fire within 30 m of you.
+- Casings landing within 12 m make a quiet metallic clink, panned to where they land (`Audio.casing`).
+
+**Reload animation (`Weapon.ts`; replaces the old dip-and-tilt)**
+- The left hand lets go of the gun and does the reload with the magazine in view. It moves through keyframes timed to the existing reload sounds, and its forearm turns with it.
+- **Rifle (2.1 s):**
+  1. The gun tilts muzzle-up and turns so the magazine well faces you.
+  2. The hand takes the magazine by its base, pulls it out and lets it fall.
+  3. It fetches a new one from the vest, pushes it up into the well, and gives it a second tap to seat it.
+  4. Last, the gun turns back and the palm slaps the bolt catch on the left of the receiver, and the gun jolts as the bolt slams home.
+- **Pistol (1.5 s):**
+  1. The right thumb drops the magazine and it falls out of the grip.
+  2. The left hand fetches a new one and pushes it up into the grip.
+  3. The hand comes over the top of the slide from the left, pulls it back and lets it fly forward.
+- The dropped magazine falls out of view, then lands on the ground at your feet, where you can see it if you look down. It stays 30 s, casts a shadow and makes a thud when it lands (`Audio.magDrop`).
+- **Pistol slide:**
+  - It now moves back with every shot.
+  - It locks back when the pistol is empty, and stays back until the reload racks it.
+- Other soldiers don't show the reload (see §7, item 10).
+
+Files:
+- New: `src/game/muzzleFlash.ts`, `src/game/parts.ts`, `src/game/debris.ts`.
+- Changed:
+  - `src/game/Weapon.ts`;
+  - `src/game/Soldier.ts` (uses `MuzzleFlash`, builder moved to `parts.ts`, casing ejection point);
+  - `src/game/Engine.ts` (muzzle light and smoke, gun environment, casings, dropped magazine, impact sounds, tracer origin);
+  - `src/game/Effects.ts` (gun smoke, per-particle opacity, owns the debris);
+  - `src/game/Audio.ts` (casing and magazine sounds);
+  - `src/game/textures.ts`;
+  - `README.md` (file list);
+  - `dustline.md`.
+- Also marks `feat/graphics` (PR #13) and `fix/sprint-toggle-reset` (PR #12) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Temporary preview page**, deleted before staging: the real `World`, `Soldier`, `Weapon` and `MuzzleLight`, rendered from fixed cameras. The same views were rendered from `dev` (`4dd1f92`) for a before/after comparison.
+  - Both guns, from the hip and aimed, with and without a shot, reloading, in sun and in shade by a wall.
+  - Another soldier firing beside a wall, from the side and the front.
+  - Checked:
+    - the pistol's front post sits in the rear notch;
+    - the red dot is centred in the tube;
+    - the flash lights the wall in front of the gun;
+    - a firing soldier's shadow falls on the wall behind them.
+- **Casings and reloads on the preview page:**
+  - casings in flight from both guns, from the hip and aimed, and lying on the ground after a burst;
+  - both reloads at 13 points from start to finish;
+  - an empty pistol, with its slide locked back.
+  - The views were checked numerically first (where the magazine well, hand and slide land on screen), so the magazine change happens in view and the stock and forearm stay out of the way.
+- **Real game:** in headless Chrome against the real server, with no console errors:
+  - The player shot and killed a test soldier, and the new rifle shows correctly in the game view.
+  - The test soldier fired a burst, showing its flash, smoke and casings.
+  - The player reloaded the rifle (18 → 30 rounds), switched to the pistol, fired three shots and reloaded it (9 → 12). The animations played and the dropped pistol magazine showed falling.
+- **Cost:**
+  - every material now has one more shadow-casting light to account for in its shading (constant, small);
+  - each shot redraws the 6 faces of a 512² shadow cube while the flash is lit (about 3 frames);
+  - casings and magazines are 4 instanced meshes, with their physics only for pieces still moving.
+  **Not measured on a real GPU** (headless Chrome renders in software), and **not yet play-tested by hand.**
+
+### 2026-12-07 · `fix/sprint-toggle-reset`
+**Status:** merged into `dev` (PR #12, merge commit `4dd1f92`).
+
+**Bug (owner report):** with sprint set to Toggle, the toggle stayed on after the sprint was cancelled. Stopping, aiming, firing or crouching only paused it, and the next forward step sprinted again without a press. It should reset.
+
+- **Fix (`src/game/Engine.ts`):** when a toggled sprint ends for any reason (you stop moving forward, aim, fire, crouch, pause or die), the toggle turns off. The next sprint needs a new press. A press while standing still still waits and starts the sprint once you move forward. Pressing sprint again while sprinting still turns it off. Hold mode is unchanged.
+- Docs: README and the §5 Controls row describe the reset. Also marks `fix/ads-hud` (PR #11) and `feat/graphics` (PR #13) as merged.
+
+Files: `src/game/Engine.ts`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Headless Chrome against the built game (with pointer lock faked), 25/25 passing. This is the `feat/toggle-crouch-sprint` test with its sprint part rewritten for the new behaviour:
+  - A tap of Shift while standing still, then W: sprints (5.2 m in 0.7 s).
+  - After stopping, the next run walks (3.9 m) with no key pressed.
+  - Sprinting at 8.8 m/s, then a crouch and stand-up mid-run with W still held: 5.7 m/s afterwards, which is walking pace. The run after that still walks.
+- Still passing: the aim toggle test, 12/12, and the Hold-mode controls test, 25/25. The Hold-mode test's first run failed only because that spawn has sandbags 2.2 m ahead, which left no room for the crouch-walk check. It passed on a re-run from another spawn.
+- **Not yet play-tested by hand.**
+
+*Merged with `dev` after `feat/graphics` (PR #13):* the only conflict was in this file (both entries kept). `Engine.ts` and `README.md` merged without conflicts.
+
+### 2026-12-07 · `feat/graphics`
+**Status:** merged into `dev` (PR #13, merge commit `a175fdb`).
+
+The owner asked for: "1. Improve the shadows 2. Add better lighting 3. Better player and bot models that appear to move more realistically."
+
+**Shadows (`World.ts`)**
+- The sun's shadow map is 4096² where the GPU allows 8192 textures (else 2048²), over an 80 m square fitted to the arena, with softened edges (PCF, `shadow.radius` 3, or 2 on the smaller map). Bias and normal bias are retuned so the more detailed soldiers don't get shadow acne.
+- **Contact shadows on the ground:** a 512² texture baked once at load from the map (about 50 ms), darkening the sand around the foot of every wall, crate, container and sandbag. It is used as the ground's `aoMap`, so it dims sky light only, the way real contact shadows do.
+- The bottom 0.9 m of every level box is shaded darker (a small shader patch), so boxes sit on the sand instead of floating on it.
+- Soldiers now receive shadows as well as cast them.
+
+**Lighting (`World.ts`)**
+- **Sky light from an environment map:** the sky shader is rendered once, with sunlit sand below the horizon, into a PMREM environment map (`scene.environment`, intensity 0.5). Every surface now gets blue sky light from above and warm bounce light from below. Metal surfaces, such as containers and rifles, reflect it.
+- The flat hemisphere light is turned down (0.3, from about twice that) and the sun is slightly warmer and stronger (3.4). Shaded sides are now clearly darker and cooler than lit ones.
+
+**Soldiers (`Soldier.ts`, rewritten; same public API)**
+- **Model:** rounded parts (capsules and spheres instead of boxes): helmet with goggles and a team-coloured band, plate carrier in the team colour with magazine pouches, backpack with bedroll, belt pouches, knee pads, gloves, arms with elbows holding a detailed rifle (optic, magazine, muzzle brake), and a team armband. The parts are merged per body part and material, about 25 draw calls per soldier.
+- The head stays at 1.6 m (1.1 m crouched) and the body inside the 1.45 m (1.0 m) box, matching the server's hitboxes.
+- **Gait:** the legs use two-bone IK towards foot targets from a walk/run cycle.
+  - A planted foot moves back exactly as fast as the body moves forward, so feet don't skate.
+  - The stride gets longer with speed, and the time a foot spends on the ground gets shorter: walking at aim speed, running, then sprinting.
+  - Swing feet lift, kick the heel up behind when running, and roll heel to toe.
+  - The cycle follows the direction of travel: forwards, backwards and strafing. Side steps are shorter, and a foot never crosses over to the other side.
+- **Body:** the hips bob (lowest as each foot takes the weight) and turn with the stride, and the torso turns against the hips. The body leans into a sprint and a crouch. The rifle keeps aiming where the player looks. At rest the soldier breathes and shifts weight. A hit makes the soldier flinch.
+- **Crouch:** as before, with the gait on top (crouch-walking).
+- **Jump:** one knee is drawn up and the other leg trails.
+- **Death:** the knees give way, the rifle drops, then the body falls over its feet in a random direction (more often backwards), speeding up as it falls.
+
+Files: `src/game/World.ts`, `src/game/Soldier.ts`, `src/game/Engine.ts` (passes the renderer to `buildWorld`), `README.md` (file list), `dustline.md`. Also marks `fix/ads-hud` (PR #11) as merged. `feat/toggle-aim` (PR #10) was already marked.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Temporary preview page**, deleted before staging: the real `World` and `Soldier` with scripted snapshots at 30 Hz and fixed cameras. Looked at:
+  - idle, walking, sprinting and aim-speed walking, each at 4 points in the stride;
+  - walking towards the camera, backpedalling, strafing, crouching and crouch-walking, aiming up and down, jumping;
+  - deaths in 6 random directions;
+  - lighting: overviews, crates in shade, a container, the compound.
+  The same views were rendered from `dev` (`cd63cd6`) for a before/after comparison.
+- **Draw calls**, both render passes: +16 per visible soldier (one soldier in view: 126 → 142; four: 241 → 297). The level costs the same.
+- **Real game:** in headless Chrome against the real server, with a second client as the test soldier, the soldier walked, sprinted, crouched, jumped and died in-game with no console errors. A headshot on the new model registered on the head.
+- **Not yet play-tested by hand.** Frame rate was not measured on a real GPU: headless Chrome renders in software.
+
+### 2026-12-07 · `fix/ads-hud`
+**Status:** merged into `dev` (PR #11, merge commit `cd63cd6`).
+
+Fixes the owner's report: "when you aim down sights the hit marker remains". It happened after a **kill**, typically from the hip: once you aimed down sights, the kill's red X stayed over the sight for as long as you aimed.
+
+- **Cause:** on a kill, the engine gave the hit marker and the "ELIMINATED" popup the same React key (`this.uid`). They are siblings in the HUD, so React couldn't tell them apart. Every time the HUD's layout changed (aiming removes the crosshair) and then re-rendered (every 50 ms), it added another copy of the hit marker, and each copy replayed its fade. In headless Chrome, more than 20 copies piled up within 1.6 s of aiming, with the newest always fully visible.
+- **Fix:** the popup gets its own key (`++this.uid`).
+- **Also:** the hit marker and the kill popup are now removed from the HUD once their fade is over (0.3 s for a hit, 0.6 s for a kill, 1.8 s for the popup). Before, they stayed on the page faded to invisible and were never removed, so anything that replayed or skipped the fade could bring them back.
+- Hit markers still show while aiming; they now just disappear on time.
+
+Files: `src/game/Engine.ts`, `dustline.md`. Also marks `feat/fov-slider` (PR #9) and `feat/toggle-aim` (PR #10) as merged.
+
+*Merged with `dev` after `feat/toggle-aim` (PR #10):* the only conflict was in this file (both entries kept). `Engine.ts` merged without conflicts, and the fix works the same with Toggle aim.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- Headless Chrome against the real server, with pointer lock faked and a second test client standing in front of the player as a target:
+  - **The reported case, kill from the hip and then aim**, on the old build (`dev` at `122c00c`): after 0.4 s of aiming there were 7 hit marker copies, after 1.6 s more than 20, and the newest was always at full opacity. The screenshot shows the red X over the sight. On the fixed build there were none, and the screenshot shows only the sight's red dot.
+  - A hit from the hip shows one marker, which is gone 0.8 s later. Aiming afterwards shows nothing.
+  - A kill while aiming shows exactly one marker, which is gone 0.7 s later.
+  - The crosshair still hides while aiming and comes back on release.
+- **Not yet play-tested by hand.**
+
+### 2026-12-07 · `feat/toggle-aim`
+**Status:** merged into `dev` (PR #10, merge commit `d404082`).
+
+Aiming down sights gets the same Hold / Toggle setting as sprint and crouch.
+
+- **Setting:** a third switch, "Aim down sights", under the key list in Options → Controls. It defaults to Hold. It is saved as `toggles.aim`, and old saves without it load as Hold.
+- **Toggle aim:** one press of the aim button (right click by default) aims, and you stay aimed until the next press. Sprinting, reloading and switching weapons still lower the sights for a moment, and the sights come back up afterwards. While aim is toggled on you can't sprint, the same as holding aim.
+- **Respawning** turns it off, like the other toggles.
+- **Labels:** "Aim down sights (hold)" / "(toggle)" in the key list and on the pause screen. **Revert to default** also sets aim back to Hold.
+- `ToggleAction` now includes `aim`, and `isToggleAction` reads `TOGGLE_ACTIONS`, so the editor, saving and labels pick it up without extra code.
+- Also marks `feat/fov-slider` (PR #9) as merged.
+
+Files: `src/game/controls.ts`, `src/game/Engine.ts`, `src/components/MainMenu.tsx`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Logic checks, 7/7 passing, including: only sprint, crouch and aim can toggle; `aim` is saved and read back, and missing means Hold; the label shows the mode.
+- Headless Chrome against the built game (with pointer lock faked), 12/12 passing:
+  - Editor: there are 3 switches; aim starts on Hold; choosing Toggle is saved and leaves the others on Hold; Revert to default sets it back.
+  - Match: one right click aims (the crosshair hides), you stay aimed with nothing held, and a second click stops aiming. After the player is killed by a second test client and respawns, they are not aiming, and one click aims again.
+- The earlier browser tests still pass: sprint/crouch toggles 23/23 (with its switch count updated from 2 to 3) and the Hold-mode controls test 25/25.
+- **Not yet play-tested by hand.**
+
+### 2026-12-07 · `feat/fov-slider`
+**Status:** merged into `dev` (PR #9, merge commit `122c00c`).
+
+Adds a field of view slider to Options, at the owner's request: default 90°, at most 120°.
+
+- **What the number means:** the horizontal FOV on a 16:9 screen, the usual convention in shooters. Read as vertical, 120° would be about 144° across a 16:9 screen, which is fisheye. The vertical FOV is derived from it and kept for other screen shapes ("Hor+"): a 21:9 screen shows more at the sides (105° at the default) and 4:3 less (74°).
+- **Range:** 60°–120°, in whole degrees; the minimum was not specified, and 60° is a common lower limit. Default 90°.
+- **The default is narrower than before.** Until now the view was fixed at 75° vertical, which is 107.5° horizontal on 16:9. At 90° things look about 1.36× bigger on screen. Players who want the old view can pick about 107°.
+- **Menu:** Options → **Field of View**, between Mouse Sensitivity and Volume, with a slider showing the value in degrees. It is saved straight away like the other options, and applies from the next match (the engine reads it at the start of a match).
+- **Saved and checked:** `fov` in the settings. `parseFov` rounds and clamps a saved value to 60–120, and anything that isn't a number gives the default.
+- **Engine:**
+  - The world camera uses the setting.
+  - Aiming down sights zooms by the same factor as before (×1.65) whatever the FOV.
+  - Hip-fire mouse turning speed doesn't change with the FOV; aiming slows it down by as much as the view zooms, as before.
+  - The first-person gun has its own camera with its own FOV (75° vertical, 50° when aiming), so it looks the same and its sights stay lined up at any setting.
+  - The crosshair gap and the size of particle effects follow the real camera FOV.
+
+Files: `src/game/fov.ts` (new), `src/game/Engine.ts`, `src/App.tsx`, `src/components/MainMenu.tsx`, `README.md`, `dustline.md`. Also marks `feat/hard-bot-ai` (PR #7) and `feat/toggle-crouch-sprint` (PR #8) as merged.
+
+*Merged with `dev` after `feat/toggle-crouch-sprint` (PR #8):* conflicts in `src/App.tsx` (both new settings kept: `toggles` and `fov`) and this file (both entries kept). `MainMenu.tsx` and `Engine.ts` merged without conflicts.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- FOV logic, 10/10 checks passing:
+  - The default is 90.
+  - `parseFov` keeps 60/90/120, clamps 30 → 60 and 200 → 120, rounds 89.6 → 90, and gives 90 for junk (`undefined`, `null`, `"100"`, `NaN`, `Infinity`, objects).
+  - 60°, 90° and 120° on 16:9 convert to vertical and back exactly.
+  - Aiming zooms 75° → 50° exactly as before.
+- Headless Chrome against the real server, 12/12 checks passing:
+  - The entry sits between Mouse Sensitivity and Volume, and the slider runs 60–120 in steps of 1 with 90 as the default.
+  - Moving it updates the label and saves straight away. It can't go past 120, and the value survives a reload.
+  - ↓ ↓ ↑ moves through the entry, and Enter opens it.
+  - Saved values of 999, "wide" and 10 load as 120, 90 and 60.
+  - **In a match**, the crosshair gap (which the engine works out from the camera's FOV) at 60° vs 120° and at 90° vs 120° matched the expected ratios exactly: 3.000 and 1.732. The camera really uses the setting.
+  - Screenshots at 60° and 120° show the gun the same size while the world view widens.
+- After merging `dev` (hold/toggle, PR #8): `npm run build` passes and the browser test passes, 14/14. That includes two new checks: saving the FOV keeps the `toggles` setting, and a saved Crouch: Toggle and FOV 100 both load.
+- **Not yet play-tested by hand**, in particular how 90° feels compared with the old, wider view.
+
+### 2026-12-07 · `feat/toggle-crouch-sprint`
+**Status:** merged into `dev` (PR #8, merge commit `6c37af1`).
+
+Sprint and crouch can each be set to **Hold** or **Toggle**. With Toggle, one press turns it on and it stays on until the key is pressed again.
+
+- **Setting:** Options → Controls has a Hold / Toggle switch for Sprint and one for Crouch, under the key list. Both default to Hold, so nothing changes unless the player picks Toggle. The choice is saved in the settings as `toggles: { sprint, crouch }`. `parseToggles` treats anything but `true` as Hold, so old or hand-edited saves load safely.
+- **Toggle crouch:** a tap crouches, and you stay crouched, even on the pause screen, until the next tap. A held crouch still ends when the mouse is released, as before.
+- **Toggle sprint:** a tap turns sprint on. You sprint whenever you move forward, and it stays on when you stop, until the next tap. The usual rules still apply on top: no sprinting while aiming, firing or crouched, and sprinting resumes once those end.
+- **Respawning** resets both toggles, so you come back standing and at walking pace.
+- **Labels:** the key list and the pause screen show the mode, for example "Sprint (hold)" and "Crouch (toggle)". The swap note and the "press a key" box use the same names. The crouch action's base name is now "Crouch" instead of "Crouch (hold)".
+- **Revert to default** now also sets both back to Hold, and it is enabled when only a toggle has changed.
+- No server or protocol change: the client still sends whether it is crouching.
+
+Files: `src/game/controls.ts` (`ToggleAction`, `Toggles`, `DEFAULT_TOGGLES`, `parseToggles`, `togglesDefault`, `actionName`), `src/game/Engine.ts`, `src/App.tsx`, `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/styles.css`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Logic checks, 6/6 passing: both default to Hold; missing or junk saved toggles (including `"true"` as a string) mean Hold; saved toggles are kept and unknown keys dropped; a JSON round trip; only sprint and crouch can toggle; names show the mode.
+- The controls checks from `feat/controls` still pass, 21/21.
+- Headless Chrome against the built game (with pointer lock faked), 23/23 passing:
+  - Editor: both switches start on Hold; choosing Toggle is saved straight away and renames the action; Revert to default puts both back on Hold and disables itself; Toggle survives a page reload.
+  - Match: a tap of C crouches, and the server still sees it after the key is let go and on the pause screen; the pause screen lists "Sprint (toggle)" and "Crouch (toggle)"; a second tap stands up.
+  - Sprint: with one tap of Shift, 0.7 s of W covers 6.1 m against 3.9 m walking. It still sprints after stopping with nothing held, and a second tap brings it back to walking pace. The runs go along an open lane by the wall, because sandbags sit 2.2 m in front of some spawns.
+  - Respawn: crouch toggled on, then killed by a second test client; after respawning the player is standing, and one tap crouches again.
+- The `feat/controls` browser test (Hold mode) still passes, 25/25.
+- **Not yet play-tested by hand.**
+
+### 2026-12-07 · `feat/hard-bot-ai`
+**Status:** merged into `dev` (PR #7, merge commit `848ae94`).
+
+Second of the two bot PRs: Hard bots get tactics and an adaptive AI that learns between matches. The owner chose adaptive AI over a neural network. Easy and Medium are unchanged. See §4 Bots for how it works.
+
+- **`server/hardBot.ts` (new):** `HardBot extends Bot`. Adds hearing, contact memory, threat-based targets, lead aim, standing still to fire bursts, retreating to cover and ambushing, tactical reloads, hunting by grudge or leader, vantage points, flanking, holding angles and pre-aiming. Uses the Hard skill's numbers unchanged.
+- **`server/brain.ts` (new):** `BotBrain`, shared by all Hard bots. Holds heat maps (traffic, won, lost), a model of each human by name, and 6 fighting styles that evolve (UCB1). Old data fades after every match. Saved as JSON.
+- **`server/bot.ts`:** refactored so `HardBot` can build on it. Fields are `protected`; there are hooks (`onHurt` with the damage, `onDealt`, `onDeath`) and helpers (`newTarget(now, scale)`, `aimAndShoot`, `fightMove`, `setPath` with an extra cost, `followPath` with a look direction, `turnTowards`, `finishReload`). `rand`, `BOT_SPEED` and `HALF_FOV` are exported. Easy/Medium behaviour is the same.
+- **`server/nav.ts`:** `findPath` takes an optional extra cost per cell (used to avoid dangerous ground). New: `freePointNear`, and `coverNear` (the nearest spot that no given enemy eye can see).
+- **`server/game.ts`:** Hard slots get a `HardBot`. Gunshots are kept as `noises` for 3 s. Damage and kills are reported to the bots and the brain. The brain observes positions twice a second and is told when a match ends (decay, save). The `Game` constructor takes a brain (default: in memory only).
+- **`server/index.ts`:** loads the brain from `BOT_BRAIN` (default `data/bot-brain.json`, `off` keeps it in memory) and saves it on SIGINT/SIGTERM. The banner shows how many finished matches the brain has learned from, and where it is saved.
+- **`.gitignore`:** `data/`. The brain belongs to each server, not the repository.
+- **README:** Hard description, `BOT_BRAIN`, and how to reset the learning.
+- **Merged with `dev` after `feat/controls` (PR #6):** conflicts in `server/bot.ts` (crouch-aware aim, now passed through `aimAndShoot`) and this file (both entries kept). `HardBot` is crouch-aware too. It checks sight to a crouched enemy's chest (0.8 m) and uses their crouched eye height when looking for cover. Its style's aim height (chest to head) moves down onto a crouched target's chest and head. Without that, a crouching player took Hard bots 30–60% longer to kill.
+
+*Found and fixed while measuring:*
+- **Hunting walked into the player's usual spots.** In 1 Hard bot vs a scripted player, that *raised* the player's K/D (1.03–1.05, against 0.83–0.88 without it) and found them no faster. Hard bots now watch those places from a vantage point instead, which removed the harm.
+- **Style learning stalled.** One unlucky life sank a new style for good, and evolution stopped once fewer than 3 styles had been tried enough. With exploration fixed, trying styles cost about 3 points of kill share. Styles now start from their parent's score, are judged slowly, and are replaced only when clearly worse.
+
+*Verification* (headless simulations that drive the real server code; numbers from the final code):
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Tactics: clear gain.** With 3 new Hard vs 3 old Hard over 40 matches, the new bots took 56–60% of the kills in every 10-match block (K/D 1.13–1.24 against 0.78–0.87). A scripted player that keeps to one corner and shoots back well (60 m sight, 0.35 s reaction) had a K/D of **2.22–2.36 against 3 old Hard bots and 1.15–1.33 against 3 new ones** (3 runs of 24 matches).
+- **Learning: no measurable gain yet.** Against the old Hard bots, the new ones took 57–60% of kills with the learned brain, 56–57% with a brain wiped before every match, and 58–59% with learning switched off. Against the scripted player, the player's K/D was 1.23–1.35 with learning, 1.29–1.52 with a wiped brain, and 1.15–1.33 without learning. Repeat runs of the same setup differ by about ±1.5 points of kill share (±0.1 K/D), so these differences are noise. Keeping the brain between matches does beat wiping it every match. Things learning does do: it settles on a fighting style, learns each player's usual spots, and pre-aims them. Switching off pre-aiming at learned spots made the bots measurably worse.
+- Free-for-all: the new Hard bots killed each other 830 times in 40 matches.
+- Server cost with 8 Hard bots: 0.021 ms per tick (old Hard: 0.018 ms; the budget at 30 Hz is 33 ms).
+- Saving and loading, 7/7 checks passing: a finished match saves (and creates the folder); a loaded brain equals the saved one; players are remembered by name; a corrupt file, negative counts or a missing file start a fresh brain without crashing; out-of-range style numbers are clamped.
+- Easy and Medium after the refactor: median time to kill a player standing still at 15 m was 10.5 s and 2.5 s (PR #4: 11.4 s and 2.6 s; the difference is within run-to-run noise).
+- Real server (`tsx server/index.ts` with `BOT_BRAIN` pointed at a temp file): a client joined with Hard, Hard and Medium bots, and Ctrl+C saved the brain with that player's name and position samples. A restart loaded it. `BOT_BRAIN=off` wrote nothing.
+- After merging `dev` (crouching): every check above still passes with the same results (new Hard 54–56% of kills against old Hard; the scripted player's K/D was 2.16 against old Hard and 1.22–1.39 against new Hard; Easy 11.6 s, Medium 2.6 s). Median time to kill a target standing still at 15 m, standing vs crouched: Medium 2.93 / 2.97 s, Hard 1.63 / 1.57 s, and Hard with a head-height style (1.45 m) 1.73 / 1.47 s. Before the HardBot crouch fix, that last one took 2.53 s on a crouched target.
+- **Not yet play-tested by hand.** Whether Hard *feels* smarter, and whether learning helps against real players, still needs real games.
+
+### 2026-12-07 · `feat/controls`
+**Status:** merged into `dev` (PR #6, merge commit `9640797`).
+
+Adds crouching and lets the player remap every control.
+
+- **Crouch:** hold C (the default) to crouch. The view eases down from 1.62 m to 1.12 m, speed drops to 2.6 m/s, sprinting is blocked, and spread is ×0.8. The hitbox shrinks: the body box goes from 1.45 m to 1.0 m and the head sphere from 1.6 m to 1.1 m, so behind the 1 m sandbags only the head shows. All the numbers are in `shared/constants.ts` (`CROUCH_*`, `eyeHeight`, `chestHeight`).
+- **Network:** `input` carries `crouch`, and each snapshot player carries `crouching`. The server uses them for the shooter's eye height, the target's hitbox and the hit direction. It resets them on respawn, and only `crouch: true` counts. Bots aim at a crouched target's chest (0.8 m instead of 1.2 m). Collision height is unchanged, because the map has no overhangs.
+- **Soldier model:** the legs now have knees. Two-bone IK keeps each foot under its hip while the upper body sinks 0.5 m, so other players see a real crouch that matches the hitbox, with a shorter walk swing.
+- **Remapping:** Options → Controls is now an editor. Click an action, then press any key or mouse button; Esc cancels and can't be bound. Each action has one binding. Picking a key that another action uses swaps the two, and a note says what moved. The press and its release (or the click) are swallowed, so binding Space, Enter or a click can't also press a menu button. A warning shows when Ctrl or Cmd is bound, because a page can't block shortcuts like Ctrl+W.
+- **Revert to default:** a button under the list puts every binding back. It is disabled when nothing has changed.
+- **Saved and checked:** bindings are saved with the other settings. On load, `parseBindings` keeps valid, unique saved keys; anything missing gets its default, or stays unbound if another action already took that key. Junk, Escape and unknown action names are ignored.
+- **Engine input:** keys and mouse buttons go through the bindings (`held` actions instead of raw key codes). The pause screen's key list and the HUD's reload hint show the player's own keys. The key list now reads down each column.
+
+Files: `src/game/controls.ts` (new), `shared/constants.ts`, `shared/physics.ts`, `shared/protocol.ts`, `server/game.ts`, `server/bot.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `src/App.tsx`, `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/styles.css`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Logic checks, 21/21 passing:
+  - Bindings: crouch defaults to C; the defaults are unique; junk saved data gives the defaults; saved keys are kept; a clashing default is unbound, not duplicated; Escape, bad codes and unknown names are ignored; a rebind swaps or moves; mouse buttons can be bound; the Ctrl warning; a JSON round trip.
+  - Server: the standing hitbox is unchanged; crouched, a shot at standing head height misses and the head is at 1.1 m; the snapshot reports crouching; only `crouch: true` counts; respawning stands you up; a crouched shooter fires from 1.12 m; a hard bot still lands hits on a crouched player.
+- The pistol checks from `feat/pistol` still pass, 13/13.
+- Headless Chrome against the dev servers (with pointer lock faked, since headless Chrome has none), 25/25 passing:
+  - Editor: Crouch shows C; rebinding is saved to localStorage straight away; the swap note; Esc cancels; binding a click doesn't also press a menu entry; Revert to default restores everything and then disables itself.
+  - Match (with Crouch moved to V): holding V crouches, which the server sees, and releasing stands you up; C does nothing; W walks 4.8 m and crouch-walking covers 2.4 m in the same time; 2 and Q still switch weapons; Tab shows the scoreboard; the pause screen lists V for Crouch.
+- The crouching soldier was rendered and checked against the hitboxes. The editor, the "press a key" box and the pause list were checked in screenshots.
+- **Not yet play-tested by hand** in a browser (how crouching feels, and rebinding with a real mouse and keyboard).
+
+### 2026-12-07 · `feat/pistol`
+**Status:** merged into `dev` (PR #5, merge commit `23ebc23`).
+
+Adds a pistol as a second weapon. It is deliberately simple, because gunplay will be reworked soon.
+
+- **Pistol:** "M9 Pistol", semi-automatic (one shot per click), 30 damage per body hit and 60 per headshot, so 4 body shots or 2 headshots kill. 12-round magazine, 48 reserve, 1.5 s reload, 100 m range. All its numbers live in `PISTOL` in `shared/constants.ts`.
+- **Switching:** 1 = rifle, 2 = pistol, Q = the other one. The new gun rises from below the screen over 0.35 s, with a short sound. You can't fire, aim or reload until it is up, and switching mid-reload cancels the reload (and its remaining sounds). Everyone spawns with the rifle and full ammo for both guns.
+- **Weapon stats:** `shared/constants.ts` now has a `WeaponStats` type, `RIFLE` and `PISTOL`, a `WEAPONS` table and `isWeaponId`. Recoil and bloom per shot moved from hard-coded numbers in `Engine.ts` into the stats, with the rifle's values unchanged.
+- **Network:** `shoot` and `shot` carry a `weapon` field. The server ignores a `shoot` without a valid weapon id and applies that weapon's range and damage. `Game.fire` defaults to the rifle, so bots are unchanged.
+- **Fire-rate limit:** the per-player token bucket became a budget of seconds, where each shot costs its weapon's `fireInterval`. The rifle behaves exactly as before (3 spare shots at 0.1 s). Alternating weapons can't beat the average rate.
+- **First-person model:** `Weapon.ts` now builds one model per gun: the rifle (unchanged) and a pistol held in both hands, with iron sights whose bright front post sits on the screen centre when aiming. There is also a weapon-switch pose.
+- **Sound:** a sharper, shorter pistol shot, also for other players' pistol shots. Reload sounds follow each weapon's reload time.
+- **HUD:** shows the held weapon's name and ammo. The low-ammo warning starts at a quarter of the magazine (8 for the rifle, as before; 3 for the pistol). The Controls list has the new keys.
+- **Scavenging:** a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve (for the rifle that is +30 up to 210, as before).
+
+Files: `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Audio.ts`, `src/game/hud.ts`, `src/components/Hud.tsx`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Server logic checks, 13/13 passing: pistol body shot 30 and headshot 60; rifle still 25; 4 pistol body shots kill; `shot` names the weapon; a missing or invalid weapon id (`constructor`, `__proto__`, a number, null…) is ignored without throwing; pistol: 3 shots at once allowed and the 4th dropped, 40 shots at its top rate with network jitter all register, spamming at twice the rate is capped to about one per 0.2 s; rifle: a 30-round magazine with jitter registers fully and 1200 rpm spam is capped near 600 rpm; alternating weapons stays within the time budget; bots still fire rifle shots.
+- The first-person models were rendered in headless Chrome (a temporary preview page, since deleted): the rifle is unchanged; the pistol's front post sits on the screen centre when aiming; the switch and reload poses look right.
+- **Not yet play-tested by hand** in a browser (switching, semi-auto feel, the HUD and sounds in a real match).
+
+### 2026-12-07 · `feat/bot-settings`
+**Status:** merged into `dev` (PR #4, merge commit `152d28f`).
+
+First of two PRs for configurable bots: bot count, Easy/Medium/Hard, and a difficulty for each bot. The second PR will give Hard an adaptive AI that learns between matches.
+
+*Decisions (owner):* the lobby size is the bot count + 1 and friends who join take a bot's place; Hard gets an adaptive, learning AI rather than a neural network; the work is split into two PRs.
+
+- **Menu (Play Offline):** a bot count stepper (1–8), an "All bots" Easy/Medium/Hard switch, and a picker for each bot, named as in the game. Choices are saved in the settings (`bots`, one difficulty per bot; default 3 × Medium) and sent in `join` with Play Offline only.
+- **Server lobby:** the host's bot list sets up the lobby. Its size is bots + 1, each human takes the last bot's place, and the bot comes back when they leave. A full lobby answers `full {max}`. Other players' lists are ignored. `BOTS` now takes a number (1–8) and `BOT_SKILL` takes easy/medium/hard; together they are the defaults for a host who sends no list (Play Online). `normal` still works and means medium.
+- **Difficulty:** each bot has its own `Skill` (see §4 Bots). Hard is the old hard. Medium is the old normal with every number 10% worse, about 20% weaker overall. Easy has wide spread and slow reactions and turning, and never dodges or chases.
+- **Room for 9 players:** 5 more player colors (9 in total), 4 more spawn points (12 in total) and an 8th bot name.
+- **Scoreboard:** bots are tagged EASY BOT / MEDIUM BOT / HARD BOT.
+
+Files: `shared/constants.ts` (bot constants, `BOT_NAMES`, `parseBotList`, colors, `MAX_PLAYERS` = 9), `shared/protocol.ts` (`join.bots`, `full.max`, `skill` on snapshots and standings), `shared/map.ts` (spawns), `server/bot.ts` (per-bot `SKILLS`, `parseSkill`), `server/game.ts` (lobby size, bot slots), `server/index.ts` (env defaults, join), `src/App.tsx`, `src/components/MainMenu.tsx`, `src/components/Scoreboard.tsx`, `src/game/Network.ts`, `src/styles.css`, `README.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- Headless simulation of the real server code, all 20 checks passing: host list applied; bots named by slot; lobby size = bots + 1; a friend's list ignored and the last bot replaced; a 5th human refused in a 3-bot lobby; a bot returns when a friend leaves; unique colors; an empty server keeps no bots; defaults without a list; `BOTS=off` lobby of 4; 8 bots + host = 9 players with 9 colors and no shared spawns; `parseBotList` rejects bad input (empty, 9 entries, unknown names, non-arrays); `parseSkill`; all 12 spawns clear of boxes.
+- Difficulty, simulated: mixed free-for-all K/D was easy 0.10, medium 1.04, hard 2.18. Medium got 18% fewer kills than the old normal over 100 head-to-head matches. Median time to kill a player standing still at 15 m was easy 11.4 s, medium 2.6 s, hard 1.7 s.
+- Headless Chrome against `npm start`, all passing: the stepper stops at 1 and 8; the "All bots" switch and per-bot pickers work and are saved; Deploy creates exactly the chosen bots (server log `new lobby: 5 bots (hard, easy, hard, hard, hard)`); a second client's list is ignored and it replaces the last bot; the scoreboard shows the difficulty tags; the 7th human in a 5-bot lobby gets `full (max 6)`; a server started with `BOTS=5 BOT_SKILL=normal` gives 5 medium bots to a client that sends no list.
+- **Not yet play-tested by hand.** In particular, how Easy and Medium *feel* against a real player.
+
+### 2026-12-07 · `feat/traditional-main-menu`
+**Status:** merged into `dev` (PR #3, merge commit `19ded39`).
+
+Replaces the single-form main menu with a traditional game menu: a list of entries on the left and a panel for the selected entry on the right.
+
+- **Play Offline:** callsign and **Deploy**. Connects to the page's own host (this computer or the LAN), which is what Deploy did before. A one-line note says bots fill the empty slots.
+- **Play Online:** callsign, server address and **Connect**, which stays disabled until an address is entered. Replaces the "Connect to another server…" link. Below it are the "Playing with friends" text from the old menu (moved here at the owner's request) and a short note on hosting over the internet.
+- **Options:** opens three sub-entries: **Controls** (the key list), **Mouse Sensitivity** and **Volume**. Volume was kept from the old menu so the setting isn't lost.
+- **Exit:** calls `window.close()`. Browsers allow that only for some tabs, so otherwise the panel asks the player to close the tab.
+- The Up and Down arrows move between entries and Enter selects. The menu opens on the play mode used last, and connection errors show in that panel.
+- Settings are now saved to localStorage on every change, not only on Deploy, because Options sits outside the play forms. A saved server address is now used only by Play Online; Play Offline always uses the page's own host.
+- The menu is anchored to the top of the screen, so switching to a taller panel doesn't move the logo and entries.
+
+Files: `src/components/MainMenu.tsx` (rewritten), `src/App.tsx` (`PlayMode`, `onChange`, last-used mode), `src/styles.css` (menu list and panel styles; removed the now-unused `.menu-grid` and `.link`), `README.md` (new Menu section, Deploy and Play Online wording).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0 / npm 12.2.3.
+- Headless Chrome against `npm start`, all passing: every entry opens its panel; Options shows its 3 sub-entries; Connect stays disabled with an empty address; the sensitivity slider is saved to localStorage straight away; the arrow keys walk Play Offline → Play Online → Options → Controls → Mouse Sensitivity → Volume → Exit and back; Play Offline → Deploy enters a match with bots; Exit shows its message when the tab can't be closed.
+- **Not yet play-tested by hand** in a normal browser window.
+
+### 2026-12-06 · `fix/code-review-baseline`
+**Status:** merged into `dev` (PR #2, merge commit `66059e2`).
+
+Fixes all 14 findings from the first full `/code-review` of `src/`, `shared/` and `server/`, to give the game a solid baseline.
+
+*The server could be crashed by any client (all 3 reproduced before the fix):*
+1. **Malformed WebSocket messages** (`null`, `pos: 1`, `origin: {}`, wrong-length arrays) threw inside the message handler and killed the process. Fix: object check, `isVec3` validation, try/catch (`server/index.ts`, `server/game.ts`, `shared/math.ts`).
+2. **No `error` listener on sockets**, so one invalid frame (bad UTF-8, protocol violation) crashed the server. Fix: per-socket listener that drops just that connection, plus `server`/`wss` error handlers (`server/index.ts`).
+3. **Bad `%` encoding in a URL** (`GET /%`) crashed the server. Fix: try/catch, answer 400 (`server/index.ts`).
+4. **Static files:** a file vanishing mid-request (stat race, stream with no error listener) could crash the server, and the `startsWith(DIST)` check allowed sibling folders such as `dist-old/`. Fix: safe `isFile`, stream error handling, `path.relative` containment check (`server/index.ts`).
+
+*Gameplay:*
+
+5. **The server dropped legitimate full-auto shots.** The fire-rate check used the 33 ms tick clock, so a normal 100 ms gap could look like 67 ms and fail the 70 ms limit. Fix: wall-clock token bucket (`server/game.ts`).
+6. **Every player heard a death sound at match restart**, because the reset marked everyone dead. Fix: the reset respawns everyone immediately (`server/game.ts`).
+7. **A timer-end tie named the first-joined player the winner.** Fix: equal kills and deaths is a draw (`server/game.ts`).
+8. **Shooting a spawn-protected player drew blood** even though no damage was done. Fix: the server sends `hitPlayer: false` for protected targets, and the client's local prediction skips blood for them (`server/game.ts`, `src/game/Engine.ts`).
+9. **The client sent its position about 20–25 times a second instead of 30** on 60 Hz screens (the timer reset caused frame-jitter misses). Fix: fixed-step schedule (`src/game/Engine.ts`).
+
+*Polish:*
+
+10. Your tracers started at last frame's muzzle position. Fix: update the camera before the gun each frame (`src/game/Engine.ts`).
+11. The scoreboard stuck open after switching windows while holding Tab. Fix: close it on blur (`src/game/Engine.ts`).
+12. The first-person magazine was drawn 3 cm too high. Fix: keep its shifted resting height (`src/game/Weapon.ts`).
+13. A connection drop just before the game view mounted left a frozen screen. Fix: `Network.onClose` runs right away if the socket already closed (`src/game/Network.ts`).
+14. `BOT_SKILL=constructor` (or any other inherited object property name) broke the bots. Fix: `Object.hasOwn` (`server/bot.ts`).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes.
+- Logic checks on the server game code, 17/17 passing: draw/winner rules; restart respawns with no kill messages; a 30-round magazine with realistic timing jitter fully registers; burst and sustained rate caps; spawn protection blocks damage and blood; malformed fields are ignored without throwing.
+- End-to-end against a running server, all passing: `null`, invalid UTF-8 and malformed-field messages keep the server up; `GET /%` gets a 400; `/..%2fdist-<sibling>/…` gets a 403; normal pages get a 200; a port already in use prints a clear message; `BOT_SKILL=constructor` falls back to `normal` with 3 working bots.
+- The client-side fixes (#8 local blood, #9–#13) were type-checked and built, but **not yet play-tested in a browser**.
+
+### 2026-12-06 · `chore/node-engines-and-dustline-md`
+**Status:** merged into `dev` (PR #1, merge commit `c6636f6`).
+
+- **`package.json`:** added `"engines": { "node": ">=22.12" }`. Vite 8 needs Node `^20.19 || >=22.12`, and the project targets the Node 22 line. npm now warns when someone installs on an older Node.
+- **`package-lock.json`:** updated to record the new `engines` field.
+- **`README.md`:** the Node requirement now says 22.12 or newer instead of 18, to match `engines`.
+- **`dustline.md`:** created. This file holds the workflow rules, the project summary and the change log.
+- **Repository:** pushed `dev` to `origin` (same commit as `main`, `9e07a1b`) so this PR can target it.
+- **Dependency check (no change):** `npm audit` found 0 vulnerabilities. Every dependency is at the newest version its range allows.
+
+### 2026-12-06 · `main` @ `9e07a1b`
+**Status:** committed.
+
+- First commit: the full game (client, server, shared code, README).

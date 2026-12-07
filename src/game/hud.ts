@@ -22,6 +22,8 @@ export interface HudState {
   hp: number;
   alive: boolean;
   shielded: boolean;
+  weaponName: string;
+  magSize: number;
   ammo: number;
   reserve: number;
   reloading: boolean;

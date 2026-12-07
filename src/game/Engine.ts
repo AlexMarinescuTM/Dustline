@@ -2,45 +2,79 @@
 import * as THREE from 'three';
 import {
   ADS_SPEED,
+  CROUCH_EYE_HEIGHT,
+  CROUCH_SPEED,
+  CROUCH_SPREAD,
   EYE_HEIGHT,
   INPUT_RATE,
   JUMP_SPEED,
   MAX_HP,
+  PISTOL,
   RESPAWN_TIME,
   RIFLE,
   SPRINT_SPEED,
   WALK_SPEED,
+  WEAPON_SWITCH_TIME,
+  WEAPONS,
+  reloadPlan,
+  type WeaponId,
 } from '../../shared/constants';
 import { MAP_BOXES } from '../../shared/map';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, lerp, yawTowards, type Vec3 } from '../../shared/math';
 import { raycastWorld, rayPlayer, stepBody, type Body } from '../../shared/physics';
 import type { Phase, PlayerSnapshot, ServerMsg, Standing } from '../../shared/protocol';
 import { GameAudio } from './Audio';
+import { isToggleAction, mouseCode, type Action, type Bindings, type ToggleAction, type Toggles } from './controls';
 import { Effects } from './Effects';
+import type { DebrisKind } from './debris';
+import { MuzzleLight } from './muzzleFlash';
+import { parseFov, verticalFov, zoomedFov } from './fov';
 import type { Network } from './Network';
 import { Soldier } from './Soldier';
 import { Weapon } from './Weapon';
 import { buildWorld } from './World';
 import type { DamageIndicator, HudState, KillFeedItem } from './hud';
 
-const BASE_FOV = 75;
-const ADS_FOV = 50;
+// The first-person gun is drawn with its own camera, always at these (vertical) FOVs, so it
+// looks the same and its sights stay lined up whatever field of view the player picks.
+const VIEWMODEL_FOV = 75;
+const VIEWMODEL_ADS_FOV = 50;
+/** How much aiming down sights magnifies the view: as much as 75° → 50° vertical always did. */
+const ADS_ZOOM = Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((VIEWMODEL_ADS_FOV * Math.PI) / 360);
 const MOUSE_BASE = 0.0022; // radians per pixel at sensitivity 1
+
+interface GunAmmo {
+  ammo: number; // rounds in the magazine
+  reserve: number;
+}
+const fullLoadout = (): Record<WeaponId, GunAmmo> => ({
+  rifle: { ammo: RIFLE.magSize, reserve: RIFLE.reserveAmmo },
+  pistol: { ammo: PISTOL.magSize, reserve: PISTOL.reserveAmmo },
+});
 
 export interface EngineOptions {
   sensitivity: number;
   volume: number;
+  /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
+  fov: number;
+  bindings: Bindings;
+  /** Sprint, crouch and aim: toggle (true) or hold (false). */
+  toggles: Toggles;
 }
 
 export class Engine {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.05, 1200);
+  private camera = new THREE.PerspectiveCamera(60, 1, 0.05, 1200); // FOV set from the player's setting below
+  /** Vertical FOVs of the world camera: hip fire (the player's setting) and aiming down sights. */
+  private baseFov: number;
+  private adsFov: number;
   private sky: THREE.Mesh;
   private weapon: Weapon;
   private effects: Effects;
   private audio: GameAudio;
-  private muzzleLight = new THREE.PointLight(0xffb060, 0, 9, 2);
+  private muzzleLight: MuzzleLight; // one shadow-casting light, shared by every shot near you
+  private ownFlashUntil = 0; // your own shot's flash has the light until then
   private soldiers = new Map<string, Soldier>();
   private players = new Map<string, PlayerSnapshot>();
 
@@ -55,18 +89,22 @@ export class Engine {
   private hp = MAX_HP;
   private shielded = false;
   private spawnSeq = 0;
-  private ammo: number = RIFLE.magSize;
-  private reserve: number = RIFLE.reserveAmmo;
+  private weaponId: WeaponId = 'rifle';
+  private guns = fullLoadout();
+  private switchedAt = -99; // when the current weapon was drawn
   private reloading = false;
   private reloadStart = 0;
+  private reloadJob = reloadPlan(WEAPONS.rifle, 1); // the reload in progress: its length and the gun's capacity after it
   private nextFireAt = 0;
   private lastShotAt = -1;
   private triggerFresh = true;
   private adsT = 0;
   private sprinting = false;
-  private keys = new Set<string>();
-  private fireHeld = false;
-  private adsHeld = false;
+  private crouching = false; // crouched right now (what the server uses for the hitbox)
+  private crouchT = 0; // 0 standing .. 1 crouched, smoothed for the camera
+  private actionFor = new Map<string, Action>(); // key or mouse button -> action
+  private held = new Set<Action>();
+  private toggled = new Set<ToggleAction>(); // sprint / crouch / aim switched on, for those set to toggle
   private locked = false;
   private showScores = false;
   private lookDX = 0;
@@ -82,6 +120,11 @@ export class Engine {
   private uid = 0;
   private hitMarker: HudState['hitMarker'] = null;
   private killPopup: HudState['killPopup'] = null;
+  // When the hit marker and kill popup are taken off the screen (their CSS fade-outs last 0.3 s,
+  // 0.6 s for a kill, and 1.8 s). Removing them, rather than leaving them faded out, means a
+  // browser that replays or skips the fade can't leave them showing.
+  private hitMarkerUntil = 0;
+  private killPopupUntil = 0;
   private damageSources: { key: number; from: Vec3; time: number }[] = [];
   private lastDamageAt = -99;
   private deathAt = 0;
@@ -116,13 +159,23 @@ export class Engine {
     this.renderer.domElement.className = 'game-canvas';
     container.appendChild(this.renderer.domElement);
 
+    for (const [action, code] of Object.entries(opts.bindings) as [Action, string][]) {
+      if (code) this.actionFor.set(code, action);
+    }
+
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
-    this.sky = buildWorld(this.scene).sky;
-    this.scene.add(this.muzzleLight);
-    this.weapon = new Weapon(BASE_FOV, 1);
+    const world = buildWorld(this.scene, this.renderer);
+    this.sky = world.sky;
+    this.muzzleLight = new MuzzleLight(this.scene);
+    this.baseFov = verticalFov(parseFov(opts.fov));
+    this.adsFov = zoomedFov(this.baseFov, ADS_ZOOM);
+    this.camera.fov = this.baseFov;
+    this.weapon = new Weapon(VIEWMODEL_FOV, 1);
     this.weapon.visible = false;
+    this.weapon.setEnvironment(world.environment);
     this.effects = new Effects(this.scene);
+    this.effects.debris.onImpact = this.onDebrisImpact;
     this.audio = new GameAudio(opts.volume);
     this.resize();
 
@@ -175,31 +228,31 @@ export class Engine {
 
   // ---- Input ------------------------------------------------------------------
   private onKeyDown = (e: KeyboardEvent) => {
-    if (e.code === 'Tab') {
+    const action = this.actionFor.get(e.code);
+    if (action === 'scoreboard') {
+      // The scoreboard also works on the pause screen
       e.preventDefault();
-      this.showScores = true;
-      this.emitHud();
+      this.press(action, e.repeat);
       return;
     }
     if (!this.locked) return;
-    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-    this.keys.add(e.code);
-    if (e.code === 'KeyR') this.startReload();
+    // Keep the page from scrolling or moving focus while playing
+    if (action || e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (action) this.press(action, e.repeat);
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
-    if (e.code === 'Tab') {
-      this.showScores = false;
-      this.emitHud();
-    }
-    this.keys.delete(e.code);
+    const action = this.actionFor.get(e.code);
+    if (action) this.release(action);
   };
 
   private onMouseMove = (e: MouseEvent) => {
     if (!this.locked) return;
     const dx = clamp(e.movementX, -250, 250);
     const dy = clamp(e.movementY, -250, 250);
-    const sens = MOUSE_BASE * this.opts.sensitivity * (this.camera.fov / BASE_FOV);
+    // Hip-fire turning speed doesn't depend on the FOV setting; aiming down sights slows it
+    // down as much as the view zooms in
+    const sens = MOUSE_BASE * this.opts.sensitivity * (this.camera.fov / this.baseFov);
     this.yaw -= dx * sens;
     this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
     this.pitch = clamp(this.pitch - dy * sens, -1.45, 1.45);
@@ -209,16 +262,70 @@ export class Engine {
 
   private onMouseDown = (e: MouseEvent) => {
     if (!this.locked) return;
-    if (e.button === 0) this.fireHeld = true;
-    else if (e.button === 2) this.adsHeld = true;
+    const action = this.actionFor.get(mouseCode(e.button));
+    if (!action) return;
+    e.preventDefault(); // e.g. the back/forward buttons would otherwise navigate away
+    this.press(action, false);
   };
 
   private onMouseUp = (e: MouseEvent) => {
-    if (e.button === 0) {
-      this.fireHeld = false;
-      this.triggerFresh = true;
-    } else if (e.button === 2) this.adsHeld = false;
+    const action = this.actionFor.get(mouseCode(e.button));
+    if (!action) return;
+    if (this.locked) e.preventDefault();
+    this.release(action);
   };
+
+  private press(action: Action, repeat: boolean) {
+    if (repeat) return; // held keys auto-repeat
+    this.held.add(action);
+    if (isToggleAction(action) && this.opts.toggles[action] && !this.toggled.delete(action)) this.toggled.add(action);
+    switch (action) {
+      case 'fire':
+        this.triggerFresh = true; // a new press is a new trigger pull, even if we missed the last release
+        break;
+      case 'reload':
+        this.startReload();
+        break;
+      case 'rifle':
+        this.switchWeapon('rifle');
+        break;
+      case 'pistol':
+        this.switchWeapon('pistol');
+        break;
+      case 'switchWeapon':
+        this.switchWeapon(this.weaponId === 'rifle' ? 'pistol' : 'rifle');
+        break;
+      case 'scoreboard':
+        this.showScores = true;
+        this.emitHud();
+        break;
+    }
+  }
+
+  private release(action: Action) {
+    this.held.delete(action);
+    if (action === 'fire') this.triggerFresh = true;
+    else if (action === 'scoreboard' && this.showScores) {
+      this.showScores = false;
+      this.emitHud();
+    }
+  }
+
+  private get fireHeld() {
+    return this.held.has('fire');
+  }
+  /** Aiming down sights is wanted (it still waits out sprinting, reloads and weapon switches). */
+  private get adsHeld() {
+    return this.isOn('aim');
+  }
+  /** Sprint, crouch or aim is on: its key is held, or it was toggled on. */
+  private isOn(a: ToggleAction) {
+    return this.opts.toggles[a] ? this.toggled.has(a) : this.held.has(a);
+  }
+  /** Eye height above the feet, lowered smoothly while crouching. */
+  private get eye() {
+    return lerp(EYE_HEIGHT, CROUCH_EYE_HEIGHT, this.crouchT);
+  }
 
   private onLockChange = () => {
     this.locked = document.pointerLockElement === this.renderer.domElement;
@@ -227,9 +334,12 @@ export class Engine {
   };
 
   private onBlur = () => {
-    this.keys.clear();
-    this.fireHeld = false;
-    this.adsHeld = false;
+    this.held.clear();
+    // The scoreboard key's keyup goes to the other window, so close the scoreboard here
+    if (this.showScores) {
+      this.showScores = false;
+      this.emitHud();
+    }
   };
 
   private onContextMenu = (e: Event) => e.preventDefault();
@@ -241,7 +351,7 @@ export class Engine {
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.weapon.setFov(this.camera.fov, w / h);
+    this.weapon.setFov(lerp(VIEWMODEL_FOV, VIEWMODEL_ADS_FOV, this.adsT), w / h);
     this.updatePointScale();
   }
 
@@ -260,30 +370,42 @@ export class Engine {
     this.now = now;
 
     this.updateMovement(dt);
-    this.updateGun(dt);
+    // Camera before gun: shots read the camera to place the muzzle, so it must already
+    // be at this frame's position (otherwise tracers start where the gun was last frame)
     this.updateCamera(dt);
+    this.updateGun(dt);
     for (const s of this.soldiers.values()) s.update(dt);
     this.effects.update(dt);
-    this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - dt * 150);
+    this.muzzleLight.update(dt);
     const b = this.body;
     this.weapon.update(dt, {
       ads: this.adsT,
       speed: Math.hypot(b.vel[0], b.vel[2]),
       onGround: b.onGround,
       sprinting: this.sprinting,
-      reload: this.reloading ? (now - this.reloadStart) / RIFLE.reloadTime : null,
+      reload: this.reloading ? (now - this.reloadStart) / this.reloadJob.time : null,
+      reloadEmpty: this.reloading && !this.reloadJob.tactical,
+      reloadTime: this.reloadJob.time,
+      empty: this.gun.ammo === 0,
+      draw: (now - this.switchedAt) / WEAPON_SWITCH_TIME,
       lookDX: this.lookDX,
       lookDY: this.lookDY,
     });
     this.lookDX = this.lookDY = 0;
+    const dropped = this.weapon.takeMagDrop();
+    if (dropped) this.dropMagazine(dropped);
 
-    if (this.alive && this.phase === 'playing' && now - this.lastInput >= 1 / INPUT_RATE) {
-      this.lastInput = now;
+    const inputInterval = 1 / INPUT_RATE;
+    if (this.alive && this.phase === 'playing' && now - this.lastInput >= inputInterval) {
+      // Step the schedule instead of resetting it to `now`: with normal frame jitter a reset
+      // made 60 Hz screens send only ~20-25 times a second. Re-sync if we fell far behind.
+      this.lastInput = now - this.lastInput > 2 * inputInterval ? now : this.lastInput + inputInterval;
       this.net.send({
         t: 'input',
         pos: [b.pos[0], b.pos[1], b.pos[2]],
         yaw: this.yaw + this.recoilYaw,
         pitch: this.pitch + this.recoilPitch,
+        crouch: this.crouching,
         seq: this.spawnSeq,
       });
     }
@@ -304,14 +426,22 @@ export class Engine {
     let f = 0;
     let s = 0;
     if (canMove) {
-      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) f += 1;
-      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) f -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) s += 1;
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) s -= 1;
+      if (this.held.has('forward')) f += 1;
+      if (this.held.has('back')) f -= 1;
+      if (this.held.has('right')) s += 1;
+      if (this.held.has('left')) s -= 1;
     }
-    const shift = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    this.sprinting = canMove && f > 0 && shift && !this.adsHeld && !this.fireHeld;
-    const speed = this.adsT > 0.5 ? ADS_SPEED : this.sprinting ? SPRINT_SPEED : WALK_SPEED;
+    // A held crouch ends on the pause screen (its key is let go); a toggled one stays until pressed again
+    this.crouching =
+      this.alive && this.phase === 'playing' && (this.locked || this.opts.toggles.crouch) && this.isOn('crouch');
+    if (this.alive) this.crouchT += ((this.crouching ? 1 : 0) - this.crouchT) * (1 - Math.exp(-dt * 14));
+    const wasSprinting = this.sprinting;
+    this.sprinting = canMove && f > 0 && this.isOn('sprint') && !this.adsHeld && !this.fireHeld && !this.crouching;
+    // A toggled sprint ends with the sprint itself (stopping, aiming, firing, crouching, pausing, dying),
+    // so the next sprint needs a new press. A press while standing still waits until you move forward.
+    if (wasSprinting && !this.sprinting) this.toggled.delete('sprint');
+    const speed =
+      this.crouchT > 0.5 ? CROUCH_SPEED : this.adsT > 0.5 ? ADS_SPEED : this.sprinting ? SPRINT_SPEED : WALK_SPEED;
 
     let wx = -Math.sin(this.yaw) * f + Math.cos(this.yaw) * s;
     let wz = -Math.cos(this.yaw) * f - Math.sin(this.yaw) * s;
@@ -323,7 +453,7 @@ export class Engine {
     const k = 1 - Math.exp(-dt * (b.onGround ? 14 : 2.5));
     b.vel[0] += (wx - b.vel[0]) * k;
     b.vel[2] += (wz - b.vel[2]) * k;
-    if (canMove && this.keys.has('Space') && b.onGround) {
+    if (canMove && this.held.has('jump') && b.onGround) {
       b.vel[1] = JUMP_SPEED;
       b.onGround = false;
     }
@@ -347,18 +477,47 @@ export class Engine {
     }
   }
 
+  private get stats() {
+    return WEAPONS[this.weaponId];
+  }
+  private get gun() {
+    return this.guns[this.weaponId];
+  }
+  /** True while the weapon is still being raised after a switch. */
+  private get switching() {
+    return this.now - this.switchedAt < WEAPON_SWITCH_TIME;
+  }
+
+  private switchWeapon(id: WeaponId) {
+    if (!this.alive || id === this.weaponId) return;
+    this.weaponId = id;
+    if (this.reloading) {
+      this.reloading = false; // putting a gun away cancels its reload
+      this.audio.cancelReload();
+    }
+    this.switchedAt = this.now;
+    this.weapon.setGun(id);
+    this.audio.weaponSwitch();
+    this.emitHud();
+  }
+
   private updateGun(dt: number) {
     const now = this.now;
-    if (this.reloading && now - this.reloadStart >= RIFLE.reloadTime) {
-      const take = Math.min(RIFLE.magSize - this.ammo, this.reserve);
-      this.ammo += take;
-      this.reserve -= take;
+    const w = this.stats;
+    const gun = this.gun;
+    if (this.reloading && now - this.reloadStart >= this.reloadJob.time) {
+      const take = Math.min(this.reloadJob.capacity - gun.ammo, gun.reserve);
+      gun.ammo += take;
+      gun.reserve -= take;
       this.reloading = false;
     }
-    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading;
-    if (this.fireHeld && canShoot && now >= this.nextFireAt) {
-      if (this.ammo > 0) this.shoot(now);
-      else if (this.triggerFresh) {
+    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading && !this.switching;
+    // Semi-automatic weapons need a fresh click for every shot
+    if (this.fireHeld && canShoot && now >= this.nextFireAt && (w.auto || this.triggerFresh)) {
+      if (gun.ammo > 0) {
+        this.shoot(now);
+        if (!w.auto) this.triggerFresh = false;
+      } else if (this.triggerFresh) {
         this.triggerFresh = false;
         this.audio.dryFire();
         this.startReload();
@@ -371,78 +530,124 @@ export class Engine {
       this.recoilYaw *= d;
     }
     this.bloom *= Math.exp(-dt * 4);
-    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting ? 1 : 0;
+    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting && !this.switching ? 1 : 0;
     this.adsT += (adsTarget - this.adsT) * (1 - Math.exp(-dt * 14));
   }
 
   private startReload() {
-    if (!this.alive || this.reloading || this.ammo >= RIFLE.magSize || this.reserve <= 0) return;
+    const gun = this.gun;
+    const plan = reloadPlan(this.stats, gun.ammo);
+    // A full magazine plus the chambered round can't take more
+    if (!this.alive || this.reloading || this.switching || gun.ammo >= plan.capacity || gun.reserve <= 0) return;
     this.reloading = true;
     this.reloadStart = this.now;
-    this.audio.reload();
+    this.reloadJob = plan;
+    this.audio.reload(plan.time, !plan.tactical);
   }
 
   private currentSpread() {
     const b = this.body;
     const hs = Math.hypot(b.vel[0], b.vel[2]);
-    let s = lerp(RIFLE.hipSpread, RIFLE.adsSpread, this.adsT);
-    s += RIFLE.moveSpread * Math.min(1, hs / WALK_SPEED) * (1 - 0.75 * this.adsT);
-    if (!b.onGround) s += RIFLE.airSpread;
+    const w = this.stats;
+    let s = lerp(w.hipSpread, w.adsSpread, this.adsT);
+    s += w.moveSpread * Math.min(1, hs / WALK_SPEED) * (1 - 0.75 * this.adsT);
+    if (!b.onGround) s += w.airSpread;
     s += this.bloom * (1 - 0.6 * this.adsT);
-    return s;
+    return s * lerp(1, CROUCH_SPREAD, this.crouchT);
   }
 
   private muzzleWorld() {
     this.camera.updateMatrixWorld();
-    return this.weapon.getMuzzleCameraSpace(new THREE.Vector3()).applyMatrix4(this.camera.matrixWorld);
+    return this.weapon.getMuzzleWorld(this.camera);
   }
 
+  /** A spent casing flies out of your gun, carried along with your own movement. */
+  private ejectCasing() {
+    this.camera.updateMatrixWorld();
+    const e = this.weapon.getEjection(this.camera);
+    const speed = this.weaponId === 'rifle' ? 3 + Math.random() * 1.2 : 2.4 + Math.random() * 1;
+    const vel = e.dir.multiplyScalar(speed).add(new THREE.Vector3(this.body.vel[0], this.body.vel[1], this.body.vel[2]));
+    this.effects.debris.spawn(this.weaponId, e.pos, vel, e.quat);
+  }
+
+  /** The old magazine of a reload falls to the ground by your feet (out of view unless you look down). */
+  private dropMagazine(id: WeaponId) {
+    const yaw = this.yaw;
+    const fwd = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const pos = this.camera.position.clone().addScaledVector(fwd, 0.3).addScaledVector(right, -0.08);
+    pos.y -= 0.6;
+    const vel = new THREE.Vector3(this.body.vel[0], Math.min(0, this.body.vel[1]) - 0.4, this.body.vel[2]).addScaledVector(fwd, 0.3);
+    const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, yaw, 0.2, 'YXZ'));
+    const spin = new THREE.Vector3((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 6);
+    this.effects.debris.spawn(id === 'rifle' ? 'rifleMag' : 'pistolMag', pos, vel, quat, spin);
+  }
+
+  /** Clinks and thuds of casings and magazines hitting the ground nearby. */
+  private onDebrisImpact = (kind: DebrisKind, at: THREE.Vector3) => {
+    const cam = this.camera.position;
+    const dist = at.distanceTo(cam);
+    if (kind === 'rifleMag' || kind === 'pistolMag') {
+      this.audio.magDrop(dist);
+      return;
+    }
+    const pan = -Math.sin(angleDiff(this.yaw, yawTowards(at.x - cam.x, at.z - cam.z))) * 0.8;
+    this.audio.casing(dist, pan, kind === 'pistol');
+  };
+
   private shoot(now: number) {
-    this.nextFireAt = (now - this.nextFireAt < 0.05 ? this.nextFireAt : now) + RIFLE.fireInterval;
+    const w = this.stats;
+    this.nextFireAt = (now - this.nextFireAt < 0.05 ? this.nextFireAt : now) + w.fireInterval;
     this.lastShotAt = now;
-    this.ammo--;
+    this.gun.ammo--;
 
     const aim = dirFromYawPitch(this.yaw + this.recoilYaw, this.pitch + this.recoilPitch);
     const dir = applySpread(aim, this.currentSpread());
     const p = this.body.pos;
-    const origin: Vec3 = [p[0], p[1] + EYE_HEIGHT, p[2]];
-    this.net.send({ t: 'shoot', origin, dir, seq: this.spawnSeq });
+    const origin: Vec3 = [p[0], p[1] + this.eye, p[2]];
+    this.net.send({ t: 'shoot', weapon: this.weaponId, origin, dir, seq: this.spawnSeq });
 
     // Predict the impact locally so shooting feels instant (the server decides real hits)
-    const world = raycastWorld(origin, dir, RIFLE.range, MAP_BOXES);
-    let t = world ? world.t : RIFLE.range;
+    const world = raycastWorld(origin, dir, w.range, MAP_BOXES);
+    let t = world ? world.t : w.range;
     let hitSoldier = false;
-    for (const s of this.soldiers.values()) {
+    let hitShielded = false;
+    for (const [id, s] of this.soldiers) {
       if (!s.alive) continue;
-      const h = rayPlayer(origin, dir, s.position, t);
+      const h = rayPlayer(origin, dir, s.position, t, !!this.players.get(id)?.crouching);
       if (h) {
         t = h.t;
         hitSoldier = true;
+        hitShielded = !!this.players.get(id)?.shielded; // protected: no damage, so no blood
       }
     }
     const end: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
     const muzzle = this.muzzleWorld();
     this.effects.tracer(muzzle, new THREE.Vector3(...end));
-    if (hitSoldier) this.effects.blood(end);
-    else if (world) this.effects.impact(end, world.normal);
-    this.muzzleLight.position.copy(muzzle);
-    this.muzzleLight.intensity = 6;
+    if (hitSoldier) {
+      if (!hitShielded) this.effects.blood(end);
+    } else if (world) this.effects.impact(end, world.normal);
+    const fireDir = new THREE.Vector3(...dir);
+    this.muzzleLight.flash(muzzle, fireDir);
+    this.ownFlashUntil = this.now + 0.06;
+    this.effects.muzzleSmoke(muzzle, fireDir, true);
     this.weapon.fire();
-    this.audio.shot(true);
+    this.ejectCasing();
+    this.audio.shot(true, 0, 0, this.weaponId);
 
     const ads = this.adsT > 0.5 ? 0.6 : 1;
-    this.recoilPitch = Math.min(0.22, this.recoilPitch + (0.011 + Math.random() * 0.006) * ads);
+    this.recoilPitch = Math.min(0.22, this.recoilPitch + (w.recoil + Math.random() * w.recoilRandom) * ads);
     this.recoilYaw += (Math.random() - 0.5) * 0.012 * ads;
-    this.bloom = Math.min(0.03, this.bloom + 0.004);
-    if (this.ammo === 0) this.startReload();
+    this.bloom = Math.min(0.03, this.bloom + w.bloom);
+    if (this.gun.ammo === 0) this.startReload();
   }
 
   private updateCamera(dt: number) {
-    const fov = lerp(BASE_FOV, ADS_FOV, this.adsT);
+    const fov = lerp(this.baseFov, this.adsFov, this.adsT);
     if (Math.abs(fov - this.camera.fov) > 0.01) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
-      this.weapon.setFov(fov, this.camera.aspect);
+      this.weapon.setFov(lerp(VIEWMODEL_FOV, VIEWMODEL_ADS_FOV, this.adsT), this.camera.aspect);
       this.updatePointScale();
     }
     const p = this.body.pos;
@@ -450,7 +655,7 @@ export class Engine {
       const hs = Math.hypot(this.body.vel[0], this.body.vel[2]);
       const moving = this.body.onGround ? Math.min(1, hs / WALK_SPEED) : 0;
       const bob = Math.sin(this.bobPhase * 2) * 0.03 * moving * (1 - 0.8 * this.adsT);
-      this.camera.position.set(p[0], p[1] + EYE_HEIGHT + bob, p[2]);
+      this.camera.position.set(p[0], p[1] + this.eye + bob, p[2]);
       this.camera.rotation.set(this.pitch + this.recoilPitch, this.yaw + this.recoilYaw, 0);
     } else {
       // Death cam: drop to the ground and turn towards the killer
@@ -462,7 +667,7 @@ export class Engine {
         this.yaw += angleDiff(this.yaw, want) * (1 - Math.exp(-dt * 3));
         this.pitch += (0 - this.pitch) * (1 - Math.exp(-dt * 3));
       }
-      this.camera.position.set(p[0], p[1] + lerp(EYE_HEIGHT, 0.4, e), p[2]);
+      this.camera.position.set(p[0], p[1] + lerp(this.eye, 0.4, e), p[2]);
       this.camera.rotation.set(this.pitch, this.yaw, e * 0.45);
     }
   }
@@ -481,8 +686,13 @@ export class Engine {
         this.spawnSeq = m.seq;
         this.alive = true;
         this.hp = MAX_HP;
-        this.ammo = RIFLE.magSize;
-        this.reserve = RIFLE.reserveAmmo;
+        this.guns = fullLoadout();
+        this.weaponId = 'rifle';
+        this.weapon.setGun('rifle');
+        this.switchedAt = -99;
+        this.crouching = false;
+        this.crouchT = 0;
+        this.toggled.clear(); // respawn standing, at walking pace, not aiming
         this.reloading = false;
         this.killedBy = null;
         this.killerId = null;
@@ -546,7 +756,18 @@ export class Engine {
     const from = s ? s.getMuzzleWorld() : new THREE.Vector3(...m.origin);
     const end = new THREE.Vector3(...m.end);
     this.effects.tracer(from, end);
-    s?.flash();
+    if (s) {
+      s.flash();
+      const dir = end.clone().sub(from).normalize();
+      this.effects.muzzleSmoke(from, dir, false);
+      if (from.distanceTo(this.camera.position) < 30) {
+        const e = s.getEjection();
+        const speed = m.weapon === 'rifle' ? 3 + Math.random() * 1.2 : 2.4 + Math.random() * 1;
+        this.effects.debris.spawn(m.weapon, e.pos, e.dir.multiplyScalar(speed), e.quat);
+      }
+      // The flash lights up the area around the shooter, unless your own shot has the light
+      if (this.now >= this.ownFlashUntil && from.distanceTo(this.camera.position) < 40) this.muzzleLight.flash(from, dir, 0.85);
+    }
     if (m.normal) this.effects.impact(m.end, m.normal);
     else if (m.hitPlayer) this.effects.blood(m.end);
 
@@ -555,7 +776,7 @@ export class Engine {
     const dz = m.origin[2] - cam.z;
     const dist = Math.hypot(dx, m.origin[1] - cam.y, dz);
     const pan = -Math.sin(angleDiff(this.yaw, yawTowards(dx, dz))) * 0.8;
-    this.audio.shot(false, dist, pan);
+    this.audio.shot(false, dist, pan, m.weapon);
 
     // Near miss: bullet passed close to our head
     if (this.alive && dist > 4) {
@@ -568,6 +789,7 @@ export class Engine {
   private onHit(m: Extract<ServerMsg, { t: 'hit' }>) {
     if (m.attacker === this.myId && m.victim !== this.myId) {
       this.hitMarker = { key: ++this.uid, head: m.head, kill: false };
+      this.hitMarkerUntil = this.now + 0.3;
       this.audio.hitmarker(m.head);
     }
     if (m.victim === this.myId) {
@@ -577,7 +799,7 @@ export class Engine {
       this.recoilPitch += 0.012; // flinch
       this.audio.hurt();
     } else {
-      this.soldiers.get(m.victim)?.hit();
+      this.soldiers.get(m.victim)?.hit(new THREE.Vector3(...m.from), m.head);
     }
     this.emitHud();
   }
@@ -598,8 +820,17 @@ export class Engine {
     if (this.killFeed.length > 5) this.killFeed.shift();
     if (m.killer === this.myId && m.victim !== this.myId) {
       this.hitMarker = { key: ++this.uid, head: m.head, kill: true };
-      this.killPopup = { key: this.uid, name: v?.name ?? '', head: m.head };
-      this.reserve = Math.min(this.reserve + RIFLE.magSize, RIFLE.reserveAmmo + 90); // scavenge ammo
+      this.hitMarkerUntil = this.now + 0.6;
+      // Its own key: the hit marker and the popup are siblings in the HUD, and a shared React key
+      // made React keep adding copies of the hit marker (it flashed again and again)
+      this.killPopup = { key: ++this.uid, name: v?.name ?? '', head: m.head };
+      this.killPopupUntil = this.now + 1.8;
+      // Scavenge ammo: one magazine for each gun, up to 3 magazines over the starting reserve
+      for (const id of Object.keys(this.guns) as WeaponId[]) {
+        const g = this.guns[id];
+        const w = WEAPONS[id];
+        g.reserve = Math.min(g.reserve + w.magSize, w.reserveAmmo + 3 * w.magSize);
+      }
       this.audio.killConfirm();
     }
     if (m.victim === this.myId) this.die(m.killer);
@@ -627,6 +858,8 @@ export class Engine {
     const now = this.now || performance.now() / 1000;
     this.lastHud = now;
     this.damageSources = this.damageSources.filter((d) => now - d.time < 1.5);
+    if (now >= this.hitMarkerUntil) this.hitMarker = null;
+    if (now >= this.killPopupUntil) this.killPopup = null;
     this.killFeed = this.killFeed.filter((k) => now - k.time < 7);
     const p = this.body.pos;
     const damage: DamageIndicator[] = this.damageSources.map((d) => {
@@ -641,10 +874,12 @@ export class Engine {
       hp: this.hp,
       alive: this.alive,
       shielded: this.shielded && this.alive,
-      ammo: this.ammo,
-      reserve: this.reserve,
+      weaponName: this.stats.name,
+      magSize: this.stats.magSize,
+      ammo: this.gun.ammo,
+      reserve: this.gun.reserve,
       reloading: this.reloading,
-      reloadProgress: this.reloading ? clamp((now - this.reloadStart) / RIFLE.reloadTime, 0, 1) : 0,
+      reloadProgress: this.reloading ? clamp((now - this.reloadStart) / this.reloadJob.time, 0, 1) : 0,
       crosshairGap: gap,
       ads: this.adsT > 0.6,
       timeLeft: this.timeLeft,

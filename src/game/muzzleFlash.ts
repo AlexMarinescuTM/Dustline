@@ -1,0 +1,229 @@
+// Muzzle flashes: the visible flame (first-person guns and other soldiers) and the flash of
+// light it throws on the level, with shadows.
+import * as THREE from 'three';
+
+const STAR_VARIANTS = 4;
+const PLUME_VARIANTS = 4;
+
+/** Canvas-drawn flame textures, shared by every flash. Made on first use. */
+let shared: { stars: THREE.Texture[]; plumes: THREE.Texture[]; star: THREE.BufferGeometry; plume: THREE.BufferGeometry } | null = null;
+
+function canvasTexture(c: HTMLCanvasElement) {
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** The flash seen from the front: a white-hot core with uneven spikes. */
+function starTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.translate(64, 64);
+  g.globalCompositeOperation = 'lighter';
+  const spikes = 4 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < spikes; i++) {
+    g.save();
+    g.rotate((i / spikes) * Math.PI * 2 + (Math.random() - 0.5) * 0.6);
+    const len = 34 + Math.random() * 26;
+    const w = 4 + Math.random() * 5;
+    const grd = g.createLinearGradient(0, 0, 0, -len);
+    grd.addColorStop(0, 'rgba(255,236,190,0.95)');
+    grd.addColorStop(0.35, 'rgba(255,170,70,0.6)');
+    grd.addColorStop(1, 'rgba(255,110,30,0)');
+    g.fillStyle = grd;
+    g.beginPath();
+    g.moveTo(-w, 0);
+    g.quadraticCurveTo(-w * 0.4, -len * 0.5, 0, -len);
+    g.quadraticCurveTo(w * 0.4, -len * 0.5, w, 0);
+    g.fill();
+    g.restore();
+  }
+  // glowing gas around the core, then the core itself
+  const glow = g.createRadialGradient(0, 0, 0, 0, 0, 40);
+  glow.addColorStop(0, 'rgba(255,190,100,0.55)');
+  glow.addColorStop(1, 'rgba(255,120,40,0)');
+  g.fillStyle = glow;
+  g.fillRect(-64, -64, 128, 128);
+  const core = g.createRadialGradient(0, 0, 0, 0, 0, 14);
+  core.addColorStop(0, 'rgba(255,255,245,1)');
+  core.addColorStop(1, 'rgba(255,220,150,0)');
+  g.fillStyle = core;
+  g.fillRect(-64, -64, 128, 128);
+  return canvasTexture(c);
+}
+
+/**
+ * The flash seen from the side: burning gas pushed out of the barrel, bright at the muzzle
+ * (the left edge), with the bulge a little way out where it meets the air.
+ */
+function plumeTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  g.globalCompositeOperation = 'lighter';
+  const blob = (x: number, y: number, rx: number, ry: number, a: number, hot: boolean) => {
+    g.save();
+    g.translate(x, y);
+    g.scale(rx / ry, 1);
+    const grd = g.createRadialGradient(0, 0, 0, 0, 0, ry);
+    grd.addColorStop(0, hot ? `rgba(255,245,215,${a})` : `rgba(255,185,90,${a})`);
+    grd.addColorStop(0.5, `rgba(255,140,50,${a * 0.45})`);
+    grd.addColorStop(1, 'rgba(255,100,30,0)');
+    g.fillStyle = grd;
+    g.beginPath();
+    g.arc(0, 0, ry, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  };
+  blob(18, 32, 26, 13, 0.9, true); // right at the muzzle
+  const bulge = 70 + Math.random() * 40;
+  blob(bulge, 32 + (Math.random() - 0.5) * 6, 46 + Math.random() * 20, 18 + Math.random() * 8, 0.75, true);
+  for (let i = 0; i < 5; i++) {
+    const x = 40 + Math.random() * 170;
+    blob(x, 32 + (Math.random() - 0.5) * 14, 14 + Math.random() * 22, 6 + Math.random() * 7, 0.35 * (1 - x / 280), false);
+  }
+  // fade out towards the far end
+  g.globalCompositeOperation = 'destination-in';
+  const fade = g.createLinearGradient(0, 0, 256, 0);
+  fade.addColorStop(0, 'rgba(0,0,0,1)');
+  fade.addColorStop(0.55, 'rgba(0,0,0,0.85)');
+  fade.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = fade;
+  g.fillRect(0, 0, 256, 64);
+  return canvasTexture(c);
+}
+
+function getShared() {
+  if (shared) return shared;
+  // The plume: two crossed planes along the barrel, starting at the muzzle and pointing at -z
+  const a = new THREE.PlaneGeometry(1, 0.42).translate(0.5, 0, 0).rotateY(Math.PI / 2);
+  const b = a.clone().rotateZ(Math.PI / 2);
+  const plume = new THREE.BufferGeometry();
+  const pa = a.attributes.position.array as Float32Array, pb = b.attributes.position.array as Float32Array;
+  plume.setAttribute('position', new THREE.Float32BufferAttribute([...pa, ...pb], 3));
+  const ua = a.attributes.uv.array as Float32Array;
+  plume.setAttribute('uv', new THREE.Float32BufferAttribute([...ua, ...ua], 2));
+  const ia = [...(a.index!.array as Uint16Array)];
+  plume.setIndex([...ia, ...ia.map((i) => i + 4)]);
+  a.dispose();
+  b.dispose();
+  shared = {
+    stars: Array.from({ length: STAR_VARIANTS }, starTexture),
+    plumes: Array.from({ length: PLUME_VARIANTS }, plumeTexture),
+    star: new THREE.PlaneGeometry(1, 1),
+    plume,
+  };
+  return shared;
+}
+
+const pick = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
+
+/**
+ * A muzzle flash to attach at a muzzle (firing along its -z). Each shot picks another flame
+ * shape, size and spin, and it burns out over about three frames.
+ */
+export class MuzzleFlash {
+  readonly group = new THREE.Group();
+  private star: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private plume: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private t = 0;
+  private life = 0.05;
+
+  /** `size`: the flash's length in metres (it varies a little shot to shot). */
+  constructor(private size: number) {
+    const s = getShared();
+    const mat = () =>
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+        fog: false,
+      });
+    this.star = new THREE.Mesh(s.star, mat());
+    this.plume = new THREE.Mesh(s.plume, mat());
+    this.star.renderOrder = this.plume.renderOrder = 3;
+    this.group.add(this.plume, this.star);
+    this.group.visible = false;
+  }
+
+  fire() {
+    const s = getShared();
+    this.star.material.map = pick(s.stars);
+    this.plume.material.map = pick(s.plumes);
+    const k = 0.75 + Math.random() * 0.5;
+    this.star.scale.setScalar(this.size * 0.75 * k);
+    this.star.rotation.z = Math.random() * Math.PI * 2;
+    const w = this.size * (0.8 + Math.random() * 0.4);
+    this.plume.scale.set(w, w, this.size * k);
+    this.plume.rotation.z = Math.random() * Math.PI;
+    this.life = 0.04 + Math.random() * 0.02;
+    this.t = this.life;
+    this.update(0);
+  }
+
+  hide() {
+    this.t = 0;
+    this.group.visible = false;
+  }
+
+  update(dt: number) {
+    this.t -= dt;
+    const on = this.t > 0;
+    this.group.visible = on;
+    if (!on) return;
+    // Bright at once, then fading as the gas burns out and spreads a little
+    const f = this.t / this.life;
+    this.star.material.opacity = Math.min(1, f * 1.6);
+    this.plume.material.opacity = Math.min(1, f * 1.4);
+    this.group.scale.setScalar(1 + (1 - f) * 0.25);
+  }
+
+  /** Frees the materials (the textures and shapes are shared and stay). */
+  dispose() {
+    this.star.material.dispose();
+    this.plume.material.dispose();
+  }
+}
+
+/**
+ * The flash of light from a shot. It casts shadows, but its shadow map is only redrawn
+ * while it is lit, so it costs nothing between shots. The light stays in the scene even when
+ * dark, so turning it on never recompiles shaders.
+ */
+export class MuzzleLight {
+  readonly light = new THREE.PointLight(0xffa858, 0, 10, 1.6);
+  private peak = 0;
+  private t = 0;
+  private static readonly LIFE = 0.06;
+
+  constructor(scene: THREE.Scene) {
+    const l = this.light;
+    l.castShadow = true;
+    l.shadow.mapSize.set(512, 512);
+    l.shadow.camera.near = 0.2; // leaves out the gun itself
+    l.shadow.camera.far = 10;
+    l.shadow.bias = -0.004;
+    l.shadow.radius = 2;
+    l.shadow.autoUpdate = false;
+    scene.add(l);
+  }
+
+  /** `at`: the muzzle; `dir`: the way the gun fires. The light sits in the fireball just ahead. */
+  flash(at: THREE.Vector3, dir: THREE.Vector3, strength = 1) {
+    this.light.position.copy(at).addScaledVector(dir, 0.3);
+    this.peak = (4 + Math.random() * 2) * strength;
+    this.t = MuzzleLight.LIFE;
+    this.light.color.setHSL(0.07 + Math.random() * 0.02, 1, 0.62);
+  }
+
+  update(dt: number) {
+    this.t = Math.max(0, this.t - dt);
+    const f = this.t / MuzzleLight.LIFE;
+    this.light.intensity = this.peak * f * f;
+    if (this.light.intensity > 0) this.light.shadow.needsUpdate = true;
+  }
+}

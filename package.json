@@ -4,6 +4,9 @@
   "version": "1.0.0",
   "description": "A simple browser military FPS - free-for-all, up to 4 players (React + TypeScript + Three.js + WebSockets)",
   "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "dev": "concurrently -k -n server,client -c yellow,cyan \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "tsx watch server/index.ts --dev",

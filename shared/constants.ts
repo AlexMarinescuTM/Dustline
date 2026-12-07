@@ -1,6 +1,35 @@
 // Gameplay constants shared by client and server.
 
-export const MAX_PLAYERS = 4;
+// Bots. The lobby holds the chosen number of bots + 1; each human who joins takes a bot's place.
+export const BOT_SKILLS = ['easy', 'medium', 'hard'] as const;
+export type BotSkill = (typeof BOT_SKILLS)[number];
+export const MIN_BOTS = 1;
+export const MAX_BOTS = 8;
+export const DEFAULT_BOTS = 3;
+export const BOT_NAMES = [
+  'Pvt. Kowalski',
+  'Sgt. Reyes',
+  'Cpl. Novak',
+  'Lt. Okafor',
+  'Pvt. Ivanov',
+  'Sgt. Haddad',
+  'Cpl. Lindqvist',
+  'Pvt. Moreau',
+];
+export const MAX_PLAYERS = MAX_BOTS + 1;
+/** Lobby size when the server runs without bots (BOTS=off). */
+export const NO_BOTS_LOBBY = 4;
+
+export function isBotSkill(v: unknown): v is BotSkill {
+  return typeof v === 'string' && (BOT_SKILLS as readonly string[]).includes(v);
+}
+
+/** A valid list of bot difficulties (MIN_BOTS..MAX_BOTS entries), or null. Used for network input and saved settings. */
+export function parseBotList(v: unknown): BotSkill[] | null {
+  if (!Array.isArray(v) || v.length < MIN_BOTS || v.length > MAX_BOTS || !v.every(isBotSkill)) return null;
+  return [...v];
+}
+
 export const TICK_RATE = 30; // server simulation + snapshot rate (Hz)
 export const INPUT_RATE = 30; // how often the client sends its position (Hz)
 
@@ -14,6 +43,7 @@ export const STEP_HEIGHT = 0.45;
 export const WALK_SPEED = 5.5;
 export const SPRINT_SPEED = 8.5;
 export const ADS_SPEED = 3.2;
+export const CROUCH_SPEED = 2.6;
 export const JUMP_SPEED = 7.2;
 export const GRAVITY = 20;
 
@@ -23,29 +53,109 @@ export const BODY_HEIGHT = 1.45;
 export const HEAD_CENTER_Y = 1.6;
 export const HEAD_RADIUS = 0.24;
 
+// Crouching (hold the crouch key). The map has no overhangs, so standing up is never blocked
+// and the collision height stays the same; only the eyes and the hitboxes move down.
+export const CROUCH_EYE_HEIGHT = 1.12;
+export const CROUCH_BODY_HEIGHT = 1.0; // body box: just covered by sandbags (1.0 m)
+export const CROUCH_HEAD_CENTER_Y = 1.1;
+export const CROUCH_SPREAD = 0.8; // spread multiplier while crouched
+
+export const eyeHeight = (crouching: boolean) => (crouching ? CROUCH_EYE_HEIGHT : EYE_HEIGHT);
+/** Where bots aim (and check line of sight to): mid-chest, lower when the target crouches. */
+export const chestHeight = (crouching: boolean) => (crouching ? 0.8 : 1.2);
+
 // Match rules
 export const MAX_HP = 100;
-export const RESPAWN_TIME = 3; // seconds
+export const RESPAWN_TIME = 5; // seconds (the body lies there until then)
 export const SPAWN_PROTECTION = 1.5; // seconds of invulnerability after spawning
 export const KILL_LIMIT = 20;
 export const MATCH_TIME = 5 * 60; // seconds
 export const INTERMISSION = 10; // seconds between matches
 
-// The only weapon: an assault rifle
+// Weapons. Every player carries both; bots use only the rifle.
+export type WeaponId = 'rifle' | 'pistol';
+
+export interface WeaponStats {
+  readonly name: string;
+  readonly auto: boolean; // true: keeps firing while the trigger is held
+  readonly damage: number;
+  readonly headshotMultiplier: number;
+  readonly fireInterval: number; // seconds between shots
+  readonly magSize: number;
+  readonly reserveAmmo: number;
+  /** Tactical reload (rounds left): the round in the chamber stays, so the gun ends up with magSize + 1. */
+  readonly reloadTime: number;
+  /** Reload from empty: slower, because the bolt or slide has to be racked. */
+  readonly emptyReloadTime: number;
+  readonly range: number;
+  readonly hipSpread: number; // radians
+  readonly adsSpread: number;
+  readonly moveSpread: number;
+  readonly airSpread: number;
+  readonly recoil: number; // camera kick upwards per shot (radians)...
+  readonly recoilRandom: number; // ...plus a random extra of up to this much
+  readonly bloom: number; // extra spread per shot (radians), fades when you stop firing
+}
+
 export const RIFLE = {
   name: 'M4 Carbine',
+  auto: true,
   damage: 25,
   headshotMultiplier: 2,
   fireInterval: 0.1, // 600 rpm
   magSize: 30,
   reserveAmmo: 120,
-  reloadTime: 2.1,
+  reloadTime: 1.9,
+  emptyReloadTime: 2.6,
   range: 200,
-  hipSpread: 0.014, // radians
+  hipSpread: 0.014,
   adsSpread: 0.003,
   moveSpread: 0.022,
   airSpread: 0.05,
-} as const;
+  recoil: 0.011,
+  recoilRandom: 0.006,
+  bloom: 0.004,
+} as const satisfies WeaponStats;
 
-export const PLAYER_COLORS = [0xd64545, 0x3f7fd6, 0x45b862, 0xe0b030];
-export const PLAYER_COLOR_NAMES = ['Red', 'Blue', 'Green', 'Yellow'];
+// Sidearm: semi-automatic, one shot per click. Kills in 4 body shots (or 2 headshots).
+// Placeholder numbers, to be tuned in the gunplay update.
+export const PISTOL = {
+  name: 'M9 Pistol',
+  auto: false,
+  damage: 30,
+  headshotMultiplier: 2,
+  fireInterval: 0.2, // fastest possible clicking: 300 rpm
+  magSize: 12,
+  reserveAmmo: 48,
+  reloadTime: 1.3,
+  emptyReloadTime: 1.8,
+  range: 100,
+  hipSpread: 0.012,
+  adsSpread: 0.004,
+  moveSpread: 0.018,
+  airSpread: 0.045,
+  recoil: 0.02,
+  recoilRandom: 0.01,
+  bloom: 0.006,
+} as const satisfies WeaponStats;
+
+export const WEAPONS: Record<WeaponId, WeaponStats> = { rifle: RIFLE, pistol: PISTOL };
+export const WEAPON_SWITCH_TIME = 0.35; // seconds to raise the other weapon (no firing meanwhile)
+
+/**
+ * A reload started with `ammo` rounds in the gun. With rounds left it is a tactical reload: faster,
+ * and the chambered round stays, so the gun holds magSize + 1. From empty it is slower (rack the bolt).
+ */
+export function reloadPlan(w: WeaponStats, ammo: number) {
+  const tactical = ammo > 0;
+  return { tactical, time: tactical ? w.reloadTime : w.emptyReloadTime, capacity: w.magSize + (tactical ? 1 : 0) };
+}
+
+/** True only for a real weapon id (not an inherited name such as "constructor"). */
+export const isWeaponId = (v: unknown): v is WeaponId => typeof v === 'string' && Object.hasOwn(WEAPONS, v);
+
+// One per player slot (MAX_PLAYERS)
+export const PLAYER_COLORS = [
+  0xd64545, 0x3f7fd6, 0x45b862, 0xe0b030, 0xe07a30, 0x9a5ad6, 0x38c0c8, 0xe060a8, 0xd8d8d8,
+];
+export const PLAYER_COLOR_NAMES = ['Red', 'Blue', 'Green', 'Yellow', 'Orange', 'Purple', 'Cyan', 'Pink', 'White'];

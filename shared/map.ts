@@ -99,4 +99,9 @@ export const SPAWN_POINTS: SpawnPoint[] = [
   spawnAt(27, 0),
   spawnAt(0, 27),
   spawnAt(-27, 0),
+  // Between the corner and middle spawns (room for 9 players: 8 bots + 1)
+  spawnAt(-13, -27),
+  spawnAt(27, -13),
+  spawnAt(13, 27),
+  spawnAt(-27, 13),
 ];

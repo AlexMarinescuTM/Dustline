@@ -1,3 +1,4 @@
+import type { BotSkill, WeaponId } from './constants';
 import type { Vec3 } from './math';
 
 /** Network messages (JSON over a WebSocket). `t` is the message type. */
@@ -14,8 +15,11 @@ export interface PlayerSnapshot {
   kills: number;
   deaths: number;
   bot: boolean;
+  /** Bots only: their difficulty */
+  skill?: BotSkill;
   /** true while the player is protected right after spawning */
   shielded: boolean;
+  crouching: boolean;
 }
 
 export interface Standing {
@@ -25,22 +29,24 @@ export interface Standing {
   kills: number;
   deaths: number;
   bot: boolean;
+  skill?: BotSkill;
 }
 
 export type Phase = 'playing' | 'ended';
 
 export type ServerMsg =
   | { t: 'welcome'; id: string; killLimit: number }
-  | { t: 'full' }
+  | { t: 'full'; max: number }
   | { t: 'state'; players: PlayerSnapshot[]; timeLeft: number; phase: Phase }
   | { t: 'spawn'; pos: Vec3; yaw: number; seq: number }
-  | { t: 'shot'; from: string; origin: Vec3; end: Vec3; normal: Vec3 | null; hitPlayer: boolean }
+  | { t: 'shot'; from: string; weapon: WeaponId; origin: Vec3; end: Vec3; normal: Vec3 | null; hitPlayer: boolean }
   | { t: 'hit'; attacker: string; victim: string; damage: number; head: boolean; from: Vec3 }
   | { t: 'kill'; killer: string; victim: string; head: boolean }
   | { t: 'matchEnd'; winner: string | null; standings: Standing[]; restartIn: number }
   | { t: 'matchStart' };
 
 export type ClientMsg =
-  | { t: 'join'; name: string }
-  | { t: 'input'; pos: Vec3; yaw: number; pitch: number; seq: number }
-  | { t: 'shoot'; origin: Vec3; dir: Vec3; seq: number };
+  /** `bots`: difficulty per bot. Only used by the first human on an empty server; otherwise ignored. */
+  | { t: 'join'; name: string; bots?: BotSkill[] }
+  | { t: 'input'; pos: Vec3; yaw: number; pitch: number; crouch: boolean; seq: number }
+  | { t: 'shoot'; weapon: WeaponId; origin: Vec3; dir: Vec3; seq: number };

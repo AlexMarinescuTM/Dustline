@@ -1,4 +1,6 @@
 node_modules
 dist
 *.log
+# What Hard bots have learned (server/brain.ts); local to each server
+data/
 .DS_Store

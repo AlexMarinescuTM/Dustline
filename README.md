@@ -1,19 +1,19 @@
 # DUSTLINE – Free For All
 
-A simple browser military FPS. There is one mode: **free-for-all for up to 4 players**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. Bots fill the empty slots, so you can play alone or with 1–3 friends.
+A simple browser military FPS. There is one mode: **free-for-all against 1–8 bots**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. You choose how many bots there are and how hard each one is. Friends who join take a bot's place, so you can play alone or with friends.
 
 Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image or sound files: the textures are drawn on canvases and the sounds are made with the Web Audio API.
 
 ## Run it
 
-You need Node.js 18 or newer.
+You need Node.js 22.12 or newer.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**, enter a callsign and click **Deploy**. Click the screen to grab the mouse.
+Open **http://localhost:5173**, choose **Play Offline**, enter a callsign and click **Deploy**. Click the screen to grab the mouse.
 
 `npm run dev` starts two things: the game server on port 3001 and the Vite dev server on port 5173. Vite forwards the `/ws` WebSocket to the game server.
 
@@ -38,19 +38,37 @@ npm start          # serves the game + WebSocket on http://localhost:3001
 
 Over the internet, forward port 3001 on your router, or expose it with a tunnel such as ngrok or Cloudflare Tunnel. Friends open that URL.
 
-On the menu, **Connect to another server…** lets a client join a game server at a different address (for example `192.168.1.20:3001`).
+On the menu, **Play Online** lets a client join a game server at a different address (for example `192.168.1.20:3001`).
 
 ### Server settings (environment variables)
 
 | Variable    | Default  | Meaning                                  |
 |-------------|----------|------------------------------------------|
 | `PORT`      | `3001`   | Port for the game server                 |
-| `BOTS`      | `on`     | `off` = no bots, humans only             |
-| `BOT_SKILL` | `normal` | Bot difficulty: `easy`, `normal` or `hard` |
+| `BOTS`      | `on`     | Number of bots, `1`–`8`. `on` = 3. `off` = no bots, up to 4 humans. |
+| `BOT_SKILL` | `medium` | Bot difficulty: `easy`, `medium` or `hard` (`normal` also works and means `medium`) |
+| `BOT_BRAIN` | `data/bot-brain.json` | Where Hard bots keep what they have learned. Another file path, or `off` to learn only until the server stops. |
 
-Examples: `BOT_SKILL=hard npm start` (macOS/Linux) or `set BOT_SKILL=hard && npm start` (Windows cmd).
+`BOTS` and `BOT_SKILL` are the defaults for a lobby whose first player doesn't choose bots, for example a player who joins with **Play Online**. A player who starts a match with **Play Offline** picks their own bots instead.
+
+Hard bots save what they learn at the end of every match and when the server is stopped. To make them start over, stop the server and delete `data/bot-brain.json`. The file stays on the computer that runs the server and isn't part of the repository.
+
+Examples: `BOTS=6 BOT_SKILL=hard npm start` (macOS/Linux) or `set BOTS=6&& set BOT_SKILL=hard&& npm start` (Windows cmd).
+
+## Menu
+
+| Entry        | What it does |
+|--------------|--------------|
+| Play Offline | Joins the game server on this computer or your local network. Choose 1–8 bots and each bot's difficulty. |
+| Play Online  | Joins a game server at an address you type in |
+| Options      | Controls (remap any key or mouse button), Mouse Sensitivity, Field of View (60°–120°, default 90°) and Volume. Changes are saved automatically. |
+| Exit         | Closes the tab if the browser allows it; otherwise asks you to close it |
+
+Use the mouse, or the Up and Down arrows and Enter.
 
 ## Controls
+
+Default keys:
 
 | Key         | Action           |
 |-------------|------------------|
@@ -58,18 +76,33 @@ Examples: `BOT_SKILL=hard npm start` (macOS/Linux) or `set BOT_SKILL=hard && npm
 | Mouse       | Aim              |
 | Left click  | Fire             |
 | Right click | Aim down sights  |
-| Shift       | Sprint           |
+| Left Shift  | Sprint           |
 | Space       | Jump             |
+| C           | Crouch           |
 | R           | Reload           |
+| 1 / 2       | Rifle / Pistol   |
+| Q           | Switch weapon    |
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
 
+You can remap every control except Esc in **Options → Controls**. Click an action, then press a key or a mouse button (Esc cancels). Each action has one key. If you pick a key that another action already uses, the two actions swap keys. Sprint, crouch and aim down sights can each be set to **Hold** (the default: only while the key is down) or **Toggle** (press once to start, press again to stop). A toggled sprint also ends when you stop, aim, fire or crouch, and the next sprint needs a new press. **Revert to default** puts every key back and sets all three to Hold. Your choices are saved with the other settings, and the pause screen in a match lists them.
+
 ## Gameplay
 
-- One weapon: an M4 carbine with a red-dot sight. 30-round magazine, 600 rpm, 25 damage per body hit, 50 per headshot (100 HP).
+- Two weapons, and you spawn with the rifle:
+  - **M4 carbine** (1) with a red-dot sight. Full auto, 30-round magazine, 600 rpm, 25 damage per body hit, 50 per headshot (100 HP).
+  - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 30 damage per body hit, 60 per headshot.
+- Reload before you run dry. With rounds left, a reload is quicker (rifle 1.9 s, pistol 1.3 s) and you keep the round in the chamber, so you end up with 30 + 1 or 12 + 1. From empty it is slower (rifle 2.6 s, pistol 1.8 s), because you have to work the bolt or slide. Bots play by the same rules.
+- Switching weapons takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it.
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
-- Each kill gives you +30 reserve ammo.
-- You respawn 3 s after dying, at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
+- Press C to crouch: hold it, or set crouch to Toggle and tap it. Your view drops by half a metre, you move at about half walking speed, you can't sprint, and your shots spread 20% less. Your hitbox shrinks too, so behind sandbags only your head shows. Other players see you crouch.
+- Each kill gives you a spare magazine for each gun.
+- You respawn 5 s after dying (meanwhile your body lies where it fell, as a ragdoll), at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
+- Bots fight everyone, each other included. Difficulty is set per bot:
+  - **Easy** isn't meant to be a challenge: poor aim, slow reactions, and it doesn't dodge or chase you.
+  - **Medium** is a fair fight.
+  - **Hard** aims fast and well and fights with tactics: it hears gunfire, goes after whoever killed it or whoever is leading, flanks, backs off to cover when it is losing and waits for whoever follows. It also learns between matches: where players tend to be (each player by name), where fights are won and lost, and which fighting style works best. Learning is new, so expect it to be tuned after real games.
+- The lobby holds the number of bots + 1. Each friend who joins takes a bot's place, and the bot comes back when they leave.
 - The map is symmetric: shipping containers, sandbags, jersey barriers and crates, with a walled compound in the middle. Crate "stairs" next to the middle containers let you climb on top of them.
 
 ## Project layout
@@ -83,17 +116,24 @@ shared/            code used by both client and server
 server/
   index.ts         HTTP + WebSocket server, game loop
   game.ts          FFA match logic, hit detection, respawns
-  bot.ts           bot AI (roam, hunt, fight)
-  nav.ts           grid path finding (A*) for bots
+  bot.ts           bot AI (roam, hunt, fight) for Easy and Medium
+  hardBot.ts       the Hard bot: tactics, and what it learns
+  brain.ts         what Hard bots learn, shared and saved to data/
+  nav.ts           grid path finding (A*), cover and free spots for bots
 src/
-  App.tsx          menu <-> game screens
+  App.tsx          menu <-> game screens, saved settings
   components/      MainMenu, GameView, Hud, Scoreboard (.tsx)
   game/
     Engine.ts      renderer, input, movement, shooting, net handling
+    controls.ts    actions, default keys, remapping, hold/toggle (sprint, crouch, aim), key names
     World.ts       builds the level, lights, sky
-    Soldier.ts     other players' models
-    Weapon.ts      first-person rifle
-    Effects.ts     tracers, impacts, bullet holes
+    Soldier.ts     other players' models and animation
+    ragdoll.ts     dead bodies: ragdoll physics against the level
+    Weapon.ts      first-person rifle and pistol
+    muzzleFlash.ts muzzle flash flame and its shadow-casting light
+    parts.ts       builds models from simple shapes (merged per material)
+    debris.ts      spent casings and dropped magazines that bounce and settle
+    Effects.ts     tracers, impacts, bullet holes, gun smoke
     Audio.ts       synthesized sounds
     textures.ts    procedural textures
 ```

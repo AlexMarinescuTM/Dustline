@@ -38,8 +38,11 @@ input {
   position: relative;
   height: 100%;
   display: grid;
-  place-items: center;
+  /* Anchored to the top, so switching to a taller panel doesn't move the logo and menu */
+  place-items: start center;
   overflow: auto;
+  /* Keep room for the scrollbar, so a tall panel doesn't nudge everything sideways */
+  scrollbar-gutter: stable;
 }
 
 .menu-bg {
@@ -55,7 +58,7 @@ input {
 .menu-inner {
   position: relative;
   width: min(940px, 92vw);
-  padding: 40px 0;
+  padding: max(40px, 12vh) 0 40px;
 }
 
 .logo {
@@ -79,16 +82,279 @@ input {
   font-weight: 600;
 }
 
-.menu-grid {
-  margin-top: 32px;
+.menu-main {
+  margin-top: 40px;
   display: grid;
-  grid-template-columns: 1fr 1.15fr;
-  gap: 20px;
+  grid-template-columns: 280px 1fr;
+  gap: 32px;
+  align-items: start;
 }
 
 @media (max-width: 760px) {
-  .menu-grid {
+  .menu-main {
     grid-template-columns: 1fr;
+  }
+}
+
+.menu-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-item {
+  background: none;
+  border: none;
+  border-left: 3px solid transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 10px 18px;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s, padding-left 0.12s;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  outline: none;
+  color: var(--sand);
+  background: linear-gradient(90deg, rgba(232, 195, 106, 0.14), transparent);
+  padding-left: 24px;
+}
+
+.menu-item.active {
+  color: var(--sand);
+  border-left-color: var(--sand);
+  background: linear-gradient(90deg, rgba(232, 195, 106, 0.2), transparent);
+}
+
+.menu-item.open {
+  color: var(--sand);
+}
+
+.menu-item.sub {
+  font-size: 14px;
+  letter-spacing: 0.18em;
+  padding: 7px 18px 7px 38px;
+  color: var(--muted);
+}
+
+.menu-item.sub:hover,
+.menu-item.sub:focus-visible {
+  padding-left: 44px;
+  color: var(--sand);
+}
+
+.menu-item.sub.active {
+  color: var(--sand);
+}
+
+.menu-item.exit {
+  margin-top: 14px;
+  color: var(--muted);
+}
+
+.menu-item.exit:hover,
+.menu-item.exit:focus-visible,
+.menu-item.exit.active {
+  color: var(--red);
+  border-left-color: var(--red);
+}
+
+.menu-hint {
+  margin-top: 18px;
+  padding-left: 21px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+.menu-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 360px;
+  animation: panel-in 0.18s ease-out;
+}
+
+.menu-panel h2 {
+  margin: 0;
+  font-size: 26px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.menu-panel .eyebrow {
+  margin-bottom: -14px;
+}
+
+.menu-panel .lead {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.55;
+  font-size: 15px;
+}
+
+/* Bot setup (Play Offline) */
+.field-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.bots {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bots-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+
+.bots-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.stepper button {
+  width: 34px;
+  height: 32px;
+  background: rgba(0, 0, 0, 0.35);
+  border: none;
+  color: var(--text);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.stepper button:hover:not(:disabled) {
+  color: var(--sand);
+}
+
+.stepper button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.stepper b {
+  min-width: 34px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 17px;
+}
+
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.seg-btn {
+  background: rgba(0, 0, 0, 0.3);
+  border: none;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.seg-btn:first-child {
+  border-left: none;
+}
+
+.seg-btn:hover {
+  color: var(--text);
+}
+
+.seg-btn.on {
+  color: var(--ink);
+}
+
+.seg-btn.easy.on {
+  background: #8fb35a;
+}
+
+.seg-btn.medium.on {
+  background: var(--sand);
+}
+
+.seg-btn.hard.on {
+  background: var(--red);
+}
+
+.bot-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 20px;
+}
+
+@media (max-width: 760px) {
+  .bot-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+.bot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.bot-row .seg-btn {
+  padding: 4px 7px;
+  font-size: 10px;
+}
+
+.bot-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bots .note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.menu-panel .info {
+  margin-top: auto;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
   }
 }
 
@@ -179,16 +445,6 @@ input[type='range'] {
   margin-top: 18px;
 }
 
-.link {
-  background: none;
-  border: none;
-  color: var(--sand-dim);
-  text-align: left;
-  padding: 0;
-  cursor: pointer;
-  font-size: 13px;
-}
-
 .error {
   background: rgba(224, 83, 63, 0.15);
   border: 1px solid rgba(224, 83, 63, 0.5);
@@ -227,6 +483,7 @@ code {
 .controls {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column; /* rows are set inline, so the list reads down each column */
   gap: 8px 16px;
 }
 
@@ -249,6 +506,162 @@ kbd {
   border-radius: 4px;
   padding: 3px 8px;
   color: var(--text);
+}
+
+/* ---------- Controls editor (Options > Controls) ---------- */
+.bindings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column; /* rows are set inline, so the list reads down each column */
+  gap: 6px 18px;
+}
+
+.binding {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--muted);
+  padding: 2px 0;
+}
+
+.binding.listening span {
+  color: var(--sand);
+}
+
+.bind-btn,
+.binding kbd {
+  min-width: 110px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 4px 8px;
+  color: var(--text);
+}
+
+.bind-btn {
+  cursor: pointer;
+}
+
+.bind-btn:hover,
+.bind-btn:focus-visible {
+  border-color: var(--sand);
+  color: var(--sand);
+  outline: none;
+}
+
+.bind-btn.unbound {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.binding.listening .bind-btn {
+  border-color: var(--sand);
+  color: var(--sand);
+  animation: bind-pulse 0.9s ease-in-out infinite;
+}
+
+.binding.fixed kbd {
+  opacity: 0.6;
+}
+
+@keyframes bind-pulse {
+  50% {
+    background: rgba(232, 195, 106, 0.18);
+  }
+}
+
+/* Hold / Toggle for sprint and crouch, lined up with the bindings above */
+.modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.mode-row .seg-btn {
+  min-width: 55px;
+}
+
+.mode-row .seg-btn.on {
+  background: var(--sand);
+}
+
+.menu-panel .note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.menu-panel .note.warn {
+  color: #f0c27a;
+}
+
+.btn.ghost.revert {
+  align-self: flex-start;
+  margin-top: 0;
+}
+
+.btn.ghost.revert:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.bind-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 9, 5, 0.6);
+}
+
+.bind-box {
+  background: rgba(18, 20, 13, 0.96);
+  border: 1px solid var(--sand-dim);
+  border-radius: 6px;
+  padding: 26px 34px;
+  text-align: center;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.bind-action {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--sand);
+  margin-bottom: 10px;
+}
+
+.bind-title {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.bind-hint {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 /* ---------- Game ---------- */
@@ -775,6 +1188,14 @@ kbd {
   background: rgba(255, 255, 255, 0.1);
   color: var(--muted);
   vertical-align: middle;
+}
+
+.tag.easy {
+  color: #b9d68a;
+}
+
+.tag.hard {
+  color: #ffb3a6;
 }
 
 .tag.you {
