@@ -6,15 +6,27 @@ import { flashTexture, nameTagTexture } from './textures';
 
 const flashTex = flashTexture();
 
+// Leg proportions: hip height, hip to knee, knee to sole. Standing, the legs are straight.
+const HIP_Y = 0.86;
+const THIGH = 0.4;
+const SHIN = 0.46;
+const CROUCH_DROP = 0.5; // how far the hips and upper body sink when crouching (head ends near 1.1 m)
+
+interface Leg {
+  hip: THREE.Group; // swings the whole leg
+  knee: THREE.Group; // bends the shin
+  boot: THREE.Mesh;
+}
+
 export class Soldier {
   readonly root = new THREE.Group();
   readonly position: Vec3 = [0, 0, 0];
   alive = false;
 
   private body = new THREE.Group(); // tips over on death
+  private trunk = new THREE.Group(); // torso, head, arms and rifle; sinks when crouching
   private upper = new THREE.Group(); // pitches with aim
-  private legL = new THREE.Group();
-  private legR = new THREE.Group();
+  private legs: Leg[] = [];
   private muzzle = new THREE.Object3D();
   private flashMesh: THREE.Mesh;
   private shield: THREE.Mesh;
@@ -30,6 +42,8 @@ export class Soldier {
   private speed = 0;
   private hitT = 0;
   private flashT = 0;
+  private crouch = 0; // 0 standing .. 1 crouched, smoothed
+  private targetCrouch = 0;
   private initialized = false;
   private last = new THREE.Vector3();
 
@@ -56,22 +70,29 @@ export class Soldier {
       return mesh;
     };
 
-    // Legs (pivot at the hips)
-    for (const [leg, x] of [[this.legL, -0.12], [this.legR, 0.12]] as const) {
-      leg.position.set(x, 0.86, 0);
-      add(leg, new THREE.BoxGeometry(0.19, 0.74, 0.22), pants, 0, -0.37, 0);
-      add(leg, new THREE.BoxGeometry(0.2, 0.14, 0.3), boots, 0, -0.79, -0.03);
-      this.body.add(leg);
+    // Legs: the thigh pivots at the hip and the shin at the knee, so the soldier can crouch
+    for (const x of [-0.12, 0.12]) {
+      const hip = new THREE.Group();
+      hip.position.set(x, HIP_Y, 0);
+      add(hip, new THREE.BoxGeometry(0.19, THIGH, 0.22), pants, 0, -THIGH / 2, 0);
+      const knee = new THREE.Group();
+      knee.position.y = -THIGH;
+      hip.add(knee);
+      add(knee, new THREE.BoxGeometry(0.19, 0.34, 0.22), pants, 0, -0.17, 0);
+      const boot = add(knee, new THREE.BoxGeometry(0.2, 0.14, 0.3), boots, 0, -0.39, -0.03);
+      this.body.add(hip);
+      this.legs.push({ hip, knee, boot });
     }
 
     // Torso
-    add(this.body, new THREE.BoxGeometry(0.5, 0.62, 0.28), jacket, 0, 1.16, 0);
-    add(this.body, new THREE.BoxGeometry(0.54, 0.42, 0.34), vest, 0, 1.2, 0);
-    add(this.body, new THREE.BoxGeometry(0.4, 0.14, 0.12), vest, 0, 1.05, -0.2); // pouches
+    this.body.add(this.trunk);
+    add(this.trunk, new THREE.BoxGeometry(0.5, 0.62, 0.28), jacket, 0, 1.16, 0);
+    add(this.trunk, new THREE.BoxGeometry(0.54, 0.42, 0.34), vest, 0, 1.2, 0);
+    add(this.trunk, new THREE.BoxGeometry(0.4, 0.14, 0.12), vest, 0, 1.05, -0.2); // pouches
 
     // Upper body: head, arms and rifle pitch around the shoulders
     this.upper.position.set(0, 1.38, 0);
-    this.body.add(this.upper);
+    this.trunk.add(this.upper);
     add(this.upper, new THREE.SphereGeometry(0.15, 14, 10), skin, 0, 0.23, 0);
     const helm = add(this.upper, new THREE.SphereGeometry(0.185, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), helmet, 0, 0.25, 0.01);
     helm.scale.set(1, 0.9, 1.08);
@@ -133,6 +154,7 @@ export class Soldier {
     }
     if (respawned) this.dying = 0;
     this.alive = p.alive;
+    this.targetCrouch = p.alive && p.crouching ? 1 : 0;
     this.shield.visible = p.alive && p.shielded;
   }
 
@@ -165,9 +187,21 @@ export class Soldier {
     this.last.copy(p);
     this.speed += (moved - this.speed) * Math.min(1, dt * 10);
     this.walk += this.speed * dt * 2.3;
-    const swing = this.alive ? Math.sin(this.walk) * Math.min(1, this.speed / 4) * 0.7 : 0;
-    this.legL.rotation.x = swing;
-    this.legR.rotation.x = -swing;
+    this.crouch += (this.targetCrouch - this.crouch) * (1 - Math.exp(-dt * 14));
+    const swing = this.alive ? Math.sin(this.walk) * Math.min(1, this.speed / 4) * 0.7 * (1 - 0.6 * this.crouch) : 0;
+    // Crouch: sink the hips and bend each leg so the foot stays under the hip (two-bone IK)
+    const h = HIP_Y - CROUCH_DROP * this.crouch;
+    const thigh = Math.acos(THREE.MathUtils.clamp((THIGH * THIGH + h * h - SHIN * SHIN) / (2 * THIGH * h), -1, 1));
+    const bend = Math.PI - Math.acos(THREE.MathUtils.clamp((THIGH * THIGH + SHIN * SHIN - h * h) / (2 * THIGH * SHIN), -1, 1));
+    this.legs.forEach((leg, i) => {
+      leg.hip.position.y = h;
+      leg.hip.rotation.x = thigh + (i === 0 ? swing : -swing);
+      leg.knee.rotation.x = -bend;
+      leg.boot.rotation.x = bend - thigh; // keep the sole flat
+    });
+    this.trunk.position.y = -CROUCH_DROP * this.crouch;
+    this.tag.position.y = 2.15 - CROUCH_DROP * this.crouch;
+    this.shield.position.y = 0.95 - CROUCH_DROP * 0.5 * this.crouch;
 
     // Fall over when killed
     if (!this.alive) this.dying = Math.min(1, this.dying + dt * 2.8);

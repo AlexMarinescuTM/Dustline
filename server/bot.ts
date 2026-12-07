@@ -1,6 +1,6 @@
 // Simple server-side bot: wanders the map, hunts what it hears, and fights what it sees.
 // Every bot fights every other player, bots included (free-for-all).
-import { EYE_HEIGHT, RIFLE, isBotSkill, type BotSkill } from '../shared/constants';
+import { EYE_HEIGHT, RIFLE, chestHeight, isBotSkill, type BotSkill } from '../shared/constants';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, dist3, yawTowards, type Vec3 } from '../shared/math';
 import { lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
@@ -176,7 +176,7 @@ export class Bot {
     let bestScore = Infinity;
     for (const o of game.players.values()) {
       if (o === me || !o.alive) continue;
-      const chest: Vec3 = [o.pos[0], o.pos[1] + 1.2, o.pos[2]];
+      const chest: Vec3 = [o.pos[0], o.pos[1] + chestHeight(o.crouching), o.pos[2]];
       const d = dist3(eye, chest);
       if (d > this.s.view) continue;
       const yawTo = yawTowards(chest[0] - eye[0], chest[2] - eye[2]);
@@ -210,7 +210,9 @@ export class Bot {
   }
 
   private fight(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
-    this.aimAndShoot(me, game, eye, [target.pos[0], target.pos[1] + 1.25, target.pos[2]], dt, now);
+    // Mid-chest, lower when the target crouches (standing: 1.25 as before)
+    const aimY = target.pos[1] + chestHeight(target.crouching) + 0.05;
+    this.aimAndShoot(me, game, eye, [target.pos[0], aimY, target.pos[2]], dt, now);
     this.fightMove(me, target.pos, now, 7, 24);
   }
 

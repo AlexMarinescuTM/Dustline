@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import {
   BOT_NAMES,
   BOT_SKILLS,
@@ -9,7 +9,18 @@ import {
   MIN_BOTS,
   type BotSkill,
 } from '../../shared/constants';
-import { Controls } from './Hud';
+import {
+  ACTIONS,
+  DEFAULT_BINDINGS,
+  RESERVED,
+  isDefault,
+  keyLabel,
+  mouseCode,
+  rebind,
+  usesBrowserModifier,
+  type Action,
+  type Bindings,
+} from '../game/controls';
 
 export interface Settings {
   name: string;
@@ -18,6 +29,8 @@ export interface Settings {
   server: string;
   /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
   bots: BotSkill[];
+  /** Key or mouse button for each action. */
+  bindings: Bindings;
 }
 
 const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
@@ -134,6 +147,150 @@ function BotSetup({ bots, onChange }: { bots: BotSkill[]; onChange: (bots: BotSk
   );
 }
 
+const actionLabel = (a: Action) => ACTIONS.find((x) => x.id === a)?.label ?? a;
+
+/**
+ * Calls `onInput` with the next key or mouse button pressed anywhere on the page, or null for Esc.
+ * The press, and afterwards its release (plus the click it makes), are kept from reaching the
+ * page, so binding a key or a click can't also press a menu button. Returns a cancel function.
+ */
+function captureInput(onInput: (code: string | null) => void): () => void {
+  const stop = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  let done = false;
+  const stopListening = () => {
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('mousedown', onMouse, true);
+    window.removeEventListener('contextmenu', stop, true);
+  };
+  /** Eats the events that belong to the captured press, and nothing else. */
+  const eatRelease = (types: string[], same: (e: Event) => boolean) => {
+    const remove = () => types.forEach((t) => window.removeEventListener(t, eat, true));
+    const eat = (e: Event) => {
+      if (!same(e)) return;
+      stop(e);
+      if (e.type === 'keyup' || e.type === 'mouseup') setTimeout(remove, 0); // a click follows mouseup in the same task
+    };
+    types.forEach((t) => window.addEventListener(t, eat, true));
+    setTimeout(remove, 3000); // in case the release never comes (e.g. the window lost focus)
+  };
+  const onKey = (e: globalThis.KeyboardEvent) => {
+    stop(e);
+    if (e.repeat || done) return;
+    done = true;
+    stopListening();
+    eatRelease(['keyup'], (ev) => (ev as globalThis.KeyboardEvent).code === e.code);
+    onInput(e.code === RESERVED ? null : e.code);
+  };
+  const onMouse = (e: MouseEvent) => {
+    stop(e);
+    if (done) return;
+    done = true;
+    stopListening();
+    eatRelease(['mouseup', 'click', 'auxclick', 'contextmenu'], (ev) => (ev as MouseEvent).button === e.button);
+    onInput(mouseCode(e.button));
+  };
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('mousedown', onMouse, true);
+  window.addEventListener('contextmenu', stop, true);
+  return () => {
+    done = true;
+    stopListening();
+  };
+}
+
+/**
+ * Click an action, then press a key or mouse button for it. A key that another action uses
+ * is swapped between the two, so every action keeps one.
+ */
+function ControlsEditor({ bindings, onChange }: { bindings: Bindings; onChange: (b: Bindings) => void }) {
+  const [listening, setListening] = useState<Action | null>(null);
+  const [notice, setNotice] = useState('');
+  const latest = useRef({ bindings, onChange });
+  latest.current = { bindings, onChange };
+
+  useEffect(() => {
+    if (!listening) return;
+    // Nothing keeps focus, so Space or Enter can't also press a button
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    return captureInput((code) => {
+      if (code) {
+        const { bindings: before, onChange: change } = latest.current;
+        const { bindings: after, swapped } = rebind(before, listening, code);
+        change(after);
+        setNotice(
+          swapped
+            ? `${keyLabel(code)} was used by ${actionLabel(swapped)}, which now uses ${keyLabel(after[swapped])}.`
+            : '',
+        );
+      }
+      setListening(null);
+    });
+  }, [listening]);
+
+  const revert = () => {
+    onChange({ ...DEFAULT_BINDINGS });
+    setNotice('All controls are back to their defaults.');
+  };
+
+  return (
+    <>
+      <p className="lead">Click an action, then press a key or mouse button for it. Changes are saved automatically.</p>
+      <div className="bindings" style={{ gridTemplateRows: `repeat(${Math.ceil((ACTIONS.length + 2) / 2)}, auto)` }}>
+        <div className="binding fixed">
+          <span>Look around</span>
+          <kbd>Mouse</kbd>
+        </div>
+        {ACTIONS.map(({ id, label }) => (
+          <div className={`binding${listening === id ? ' listening' : ''}`} key={id}>
+            <span>{label}</span>
+            <button
+              type="button"
+              className={`bind-btn${bindings[id] ? '' : ' unbound'}`}
+              aria-label={`${label}: ${keyLabel(bindings[id])}. Click to change`}
+              onClick={() => {
+                setNotice('');
+                setListening(id);
+              }}
+            >
+              {listening === id ? '…' : keyLabel(bindings[id])}
+            </button>
+          </div>
+        ))}
+        <div className="binding fixed">
+          <span>Release mouse</span>
+          <kbd title="The browser always uses Esc to release the mouse">Esc</kbd>
+        </div>
+      </div>
+      {notice && (
+        <p className="note" aria-live="polite">
+          {notice}
+        </p>
+      )}
+      {usesBrowserModifier(bindings) && (
+        <p className="note warn">
+          Careful with Ctrl and Cmd: a web page can't block browser shortcuts, so for example Ctrl + W while moving
+          forward can close the tab.
+        </p>
+      )}
+      <button type="button" className="btn ghost revert" disabled={isDefault(bindings)} onClick={revert}>
+        Revert to default
+      </button>
+      {listening && (
+        <div className="bind-modal" role="dialog" aria-live="assertive">
+          <div className="bind-box">
+            <div className="bind-action">{actionLabel(listening)}</div>
+            <div className="bind-title">Press a key or mouse button</div>
+            <div className="bind-hint">Esc cancels</div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy }: Props) {
   const [view, setView] = useState<View>(mode);
   const set = (patch: Partial<Settings>) => onChange({ ...settings, ...patch });
@@ -209,7 +366,7 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <div className="panel menu-panel">
           <div className="eyebrow">OPTIONS</div>
           <h2>Controls</h2>
-          <Controls />
+          <ControlsEditor bindings={settings.bindings} onChange={(bindings) => set({ bindings })} />
         </div>
       );
       break;

@@ -14,7 +14,7 @@
 // - Learns through the shared BotBrain (server/brain.ts): the map, each human's habits, and
 //   which fighting style wins.
 // It is still free-for-all: Hard bots hunt and fight each other too.
-import { EYE_HEIGHT, RIFLE } from '../shared/constants';
+import { CROUCH_HEAD_CENTER_Y, EYE_HEIGHT, HEAD_CENTER_Y, RIFLE, chestHeight, eyeHeight } from '../shared/constants';
 import { angleDiff, dist3, yawTowards, type Vec3 } from '../shared/math';
 import { lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
@@ -163,7 +163,7 @@ export class HardBot extends Bot {
     this.threatEyes = [];
     for (const o of game.players.values()) {
       if (o === me || !o.alive) continue;
-      const chest: Vec3 = [o.pos[0], o.pos[1] + 1.2, o.pos[2]];
+      const chest: Vec3 = [o.pos[0], o.pos[1] + chestHeight(o.crouching), o.pos[2]];
       const d = dist3(eye, chest);
       if (d > this.s.view) continue;
       const yawTo = yawTowards(chest[0] - eye[0], chest[2] - eye[2]);
@@ -171,7 +171,7 @@ export class HardBot extends Bot {
       if (Math.abs(angleDiff(me.yaw, yawTo)) >= HALF_FOV && !alerted && d > 5) continue;
       if (!lineOfSight(eye, chest, MAP_BOXES)) continue;
       this.note(o.id, o.pos, now);
-      this.threatEyes.push([o.pos[0], o.pos[1] + EYE_HEIGHT, o.pos[2]]);
+      this.threatEyes.push([o.pos[0], o.pos[1] + eyeHeight(o.crouching), o.pos[2]]);
       // Busy: firing at someone else, looking away from us
       const busy = this.recentShooters.has(o.id) && Math.abs(angleDiff(o.yaw, yawTowards(me.pos[0] - o.pos[0], me.pos[2] - o.pos[2]))) > 0.6;
       const score =
@@ -215,7 +215,7 @@ export class HardBot extends Bot {
   // ---- Fighting ---------------------------------------------------------------------
   private engage(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
     const v = this.contacts.get(target.id)?.vel ?? [0, 0, 0];
-    const aim: Vec3 = [target.pos[0] + v[0] * LEAD, target.pos[1] + this.style.aimHeight, target.pos[2] + v[2] * LEAD];
+    const aim: Vec3 = [target.pos[0] + v[0] * LEAD, target.pos[1] + this.aimY(target), target.pos[2] + v[2] * LEAD];
 
     // Losing? Break line of sight, then wait for the chaser around the corner
     if (this.mode !== 'retreat' && now >= this.nextCoverCheck && now >= this.noRetreatUntil && this.shouldRetreat(me, target, now)) {
@@ -248,6 +248,17 @@ export class HardBot extends Bot {
     // A player who keeps beating Hard bots is fought from further away
     const range = this.style.engageRange + (!target.bot && this.brain.respect(target.name) > 0.6 ? 6 : 0);
     this.fightMove(me, target.pos, now, Math.max(4, range - 7), range + 7);
+  }
+
+  /**
+   * How high above the feet to aim: the style's aim height (chest to head on a standing
+   * target), moved down onto a crouched target's chest and head.
+   */
+  private aimY(target: Player): number {
+    const h = this.style.aimHeight;
+    if (!target.crouching) return h;
+    const t = (h - chestHeight(false)) / (HEAD_CENTER_Y - chestHeight(false)); // 0 = chest, 1 = head
+    return chestHeight(true) + t * (CROUCH_HEAD_CENTER_Y - chestHeight(true));
   }
 
   private shouldRetreat(me: Player, target: Player, now: number): boolean {

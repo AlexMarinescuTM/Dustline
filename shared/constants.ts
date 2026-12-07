@@ -43,6 +43,7 @@ export const STEP_HEIGHT = 0.45;
 export const WALK_SPEED = 5.5;
 export const SPRINT_SPEED = 8.5;
 export const ADS_SPEED = 3.2;
+export const CROUCH_SPEED = 2.6;
 export const JUMP_SPEED = 7.2;
 export const GRAVITY = 20;
 
@@ -51,6 +52,17 @@ export const BODY_HALF_WIDTH = 0.36;
 export const BODY_HEIGHT = 1.45;
 export const HEAD_CENTER_Y = 1.6;
 export const HEAD_RADIUS = 0.24;
+
+// Crouching (hold the crouch key). The map has no overhangs, so standing up is never blocked
+// and the collision height stays the same; only the eyes and the hitboxes move down.
+export const CROUCH_EYE_HEIGHT = 1.12;
+export const CROUCH_BODY_HEIGHT = 1.0; // body box: just covered by sandbags (1.0 m)
+export const CROUCH_HEAD_CENTER_Y = 1.1;
+export const CROUCH_SPREAD = 0.8; // spread multiplier while crouched
+
+export const eyeHeight = (crouching: boolean) => (crouching ? CROUCH_EYE_HEIGHT : EYE_HEIGHT);
+/** Where bots aim (and check line of sight to): mid-chest, lower when the target crouches. */
+export const chestHeight = (crouching: boolean) => (crouching ? 0.8 : 1.2);
 
 // Match rules
 export const MAX_HP = 100;
