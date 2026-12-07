@@ -115,6 +115,11 @@ export class Engine {
   private uid = 0;
   private hitMarker: HudState['hitMarker'] = null;
   private killPopup: HudState['killPopup'] = null;
+  // When the hit marker and kill popup are taken off the screen (their CSS fade-outs last 0.3 s,
+  // 0.6 s for a kill, and 1.8 s). Removing them, rather than leaving them faded out, means a
+  // browser that replays or skips the fade can't leave them showing.
+  private hitMarkerUntil = 0;
+  private killPopupUntil = 0;
   private damageSources: { key: number; from: Vec3; time: number }[] = [];
   private lastDamageAt = -99;
   private deathAt = 0;
@@ -717,6 +722,7 @@ export class Engine {
   private onHit(m: Extract<ServerMsg, { t: 'hit' }>) {
     if (m.attacker === this.myId && m.victim !== this.myId) {
       this.hitMarker = { key: ++this.uid, head: m.head, kill: false };
+      this.hitMarkerUntil = this.now + 0.3;
       this.audio.hitmarker(m.head);
     }
     if (m.victim === this.myId) {
@@ -747,7 +753,11 @@ export class Engine {
     if (this.killFeed.length > 5) this.killFeed.shift();
     if (m.killer === this.myId && m.victim !== this.myId) {
       this.hitMarker = { key: ++this.uid, head: m.head, kill: true };
-      this.killPopup = { key: this.uid, name: v?.name ?? '', head: m.head };
+      this.hitMarkerUntil = this.now + 0.6;
+      // Its own key: the hit marker and the popup are siblings in the HUD, and a shared React key
+      // made React keep adding copies of the hit marker (it flashed again and again)
+      this.killPopup = { key: ++this.uid, name: v?.name ?? '', head: m.head };
+      this.killPopupUntil = this.now + 1.8;
       // Scavenge ammo: one magazine for each gun, up to 3 magazines over the starting reserve
       for (const id of Object.keys(this.guns) as WeaponId[]) {
         const g = this.guns[id];
@@ -781,6 +791,8 @@ export class Engine {
     const now = this.now || performance.now() / 1000;
     this.lastHud = now;
     this.damageSources = this.damageSources.filter((d) => now - d.time < 1.5);
+    if (now >= this.hitMarkerUntil) this.hitMarker = null;
+    if (now >= this.killPopupUntil) this.killPopup = null;
     this.killFeed = this.killFeed.filter((k) => now - k.time < 7);
     const p = this.body.pos;
     const damage: DamageIndicator[] = this.damageSources.map((d) => {
