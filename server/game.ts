@@ -23,6 +23,8 @@ import { clamp, dist2D, dist3, isVec3, normalize, type Vec3 } from '../shared/ma
 import { raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
 import type { ClientMsg, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
 import { Bot } from './bot';
+import { BotBrain } from './brain';
+import { HardBot } from './hardBot';
 
 let nextId = 1;
 
@@ -69,9 +71,18 @@ export class Game {
   private restartAt = 0;
   /** Difficulty per bot slot for the current lobby. Empty means no bots. */
   private botSkills: BotSkill[] = [];
+  /** Recent gunshots (who fired, from where, when), oldest first: bots can "hear" them. */
+  readonly noises: { id: string; pos: Vec3; time: number }[] = [];
+  private nextObserve = 0;
 
-  /** `defaultBots`: the bot list used when the first human doesn't send one (from BOTS / BOT_SKILL). */
-  constructor(private defaultBots: BotSkill[]) {}
+  /**
+   * `defaultBots`: the bot list used when the first human doesn't send one (from BOTS / BOT_SKILL).
+   * `brain`: what Hard bots have learned (server/brain.ts); it also watches every match to learn more.
+   */
+  constructor(
+    private defaultBots: BotSkill[],
+    readonly brain: BotBrain = new BotBrain(),
+  ) {}
 
   /**
    * Lobby size: the bot count + 1, so each human who joins takes a bot's place.
@@ -126,7 +137,9 @@ export class Game {
     const have = new Set(this.bots().map((b) => b.bot!.slot));
     for (let slot = 0; slot < want; slot++) {
       if (have.has(slot)) continue;
-      const b = new Player(BOT_NAMES[slot] ?? `Bot ${slot + 1}`, 0, null, new Bot(this.botSkills[slot], slot));
+      const skill = this.botSkills[slot];
+      const controller = skill === 'hard' ? new HardBot(slot, this.brain) : new Bot(skill, slot);
+      const b = new Player(BOT_NAMES[slot] ?? `Bot ${slot + 1}`, 0, null, controller);
       b.color = this.freeColor(b);
       b.respawnAt = this.time + 0.5;
       this.players.set(b.id, b);
@@ -174,6 +187,7 @@ export class Game {
   fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle') {
     const w = WEAPONS[weapon];
     shooter.shieldUntil = 0; // shooting ends spawn protection
+    this.noises.push({ id: shooter.id, pos: [...shooter.pos] as Vec3, time: this.time });
     const world = raycastWorld(origin, dir, w.range, MAP_BOXES);
     let maxT = world ? world.t : w.range;
     let victim: Player | null = null;
@@ -207,13 +221,16 @@ export class Game {
     victim.hp = Math.max(0, victim.hp - amount);
     const from: Vec3 = [attacker.pos[0], attacker.pos[1] + EYE_HEIGHT, attacker.pos[2]];
     this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from });
-    victim.bot?.onHurt(attacker, this.time);
+    victim.bot?.onHurt(attacker, this.time, amount);
+    attacker.bot?.onDealt(victim, amount, victim.hp <= 0);
     if (victim.hp <= 0) {
       victim.alive = false;
       victim.deaths++;
       victim.respawnAt = this.time + RESPAWN_TIME;
       victim.body.vel = [0, 0, 0];
       attacker.kills++;
+      victim.bot?.onDeath(attacker, this.time);
+      this.brain.onKill(attacker, victim);
       this.broadcast({ t: 'kill', killer: attacker.id, victim: victim.id, head });
       if (attacker.kills >= KILL_LIMIT) this.endMatch();
     }
@@ -265,6 +282,7 @@ export class Game {
     const winner = first && first.kills > 0 && !tied ? first : null;
     this.broadcast({ t: 'matchEnd', winner: winner?.id ?? null, standings, restartIn: INTERMISSION });
     console.log(`[game] match over – ${winner ? `winner: ${winner.name}` : 'draw'}`);
+    this.brain.endMatch(); // fades old observations and saves what was learned
   }
 
   private resetMatch(announce = true) {
@@ -285,7 +303,12 @@ export class Game {
   tick(dt: number) {
     if (this.players.size === 0) return;
     this.time += dt;
+    while (this.noises.length && this.time - this.noises[0].time > 3) this.noises.shift();
     if (this.phase === 'playing') {
+      if (this.time >= this.nextObserve) {
+        this.nextObserve = this.time + 0.5;
+        this.brain.observe(this.players.values());
+      }
       for (const p of this.players.values()) {
         if (!p.alive && this.time >= p.respawnAt) this.respawn(p);
       }
