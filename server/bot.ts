@@ -1,6 +1,6 @@
 // Simple server-side bot: wanders the map, hunts what it hears, and fights what it sees.
 // Every bot fights every other player, bots included (free-for-all).
-import { EYE_HEIGHT, RIFLE, chestHeight, isBotSkill, type BotSkill } from '../shared/constants';
+import { EYE_HEIGHT, RIFLE, chestHeight, isBotSkill, reloadPlan, type BotSkill } from '../shared/constants';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, dist3, yawTowards, type Vec3 } from '../shared/math';
 import { lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
@@ -99,6 +99,7 @@ export class Bot {
   protected burstLeft = 4;
   protected ammo: number = RIFLE.magSize;
   protected reloadUntil = 0;
+  protected reloadTo: number = RIFLE.magSize; // rounds in the gun once the reload is done
   protected aimErrYaw = 0;
   protected aimErrPitch = 0;
   protected strafe = 0;
@@ -167,8 +168,19 @@ export class Bot {
     this.finishReload(now);
   }
 
+  /**
+   * Starts a reload with the same rules as players: from empty it is slower, with rounds left it
+   * is a tactical reload that keeps the chambered round. The bot can't fire until it is done.
+   */
+  protected startReload(now: number) {
+    const plan = reloadPlan(RIFLE, this.ammo);
+    this.reloadTo = plan.capacity;
+    this.ammo = 0; // marks the reload as in progress (see finishReload)
+    this.reloadUntil = now + plan.time + 0.2;
+  }
+
   protected finishReload(now: number) {
-    if (now >= this.reloadUntil && this.ammo <= 0) this.ammo = RIFLE.magSize;
+    if (now >= this.reloadUntil && this.ammo <= 0) this.ammo = this.reloadTo;
   }
 
   private pickTarget(me: Player, game: Game, eye: Vec3, now: number) {
@@ -238,7 +250,7 @@ export class Bot {
       const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), this.s.spread + (moving ? 0.015 : 0));
       game.fire(me, eye, dir);
       this.ammo--;
-      if (this.ammo <= 0) this.reloadUntil = now + RIFLE.reloadTime + 0.2;
+      if (this.ammo <= 0) this.startReload(now);
       if (--this.burstLeft <= 0) {
         this.burstLeft = Math.floor(rand(this.s.burst[0], this.s.burst[1]));
         this.nextShot = now + rand(this.s.pause[0], this.s.pause[1]);

@@ -134,17 +134,28 @@ export class GameAudio {
     this.noiseBurst(dest, t, 0.4, 0.3, 'lowpass', 800, 100);
   }
 
-  /** Reload clicks, spread over the weapon's reload time `T` (seconds). */
-  reload(T: number) {
+  /**
+   * Reload clicks, spread over the reload time `T` (seconds). Only a reload from empty racks
+   * the bolt (or slide); a tactical reload keeps its chambered round.
+   */
+  reload(T: number, empty: boolean) {
     const dest = this.out();
     if (!dest) return;
     const t = this.ctx!.currentTime;
-    this.reloadSounds = [
-      this.noiseBurst(dest, t + T * 0.12, 0.05, 0.25, 'bandpass', 2200, undefined, 3), // mag release
-      this.noiseBurst(dest, t + T * 0.55, 0.06, 0.35, 'bandpass', 1500, undefined, 3), // mag in
-      this.noiseBurst(dest, t + T * 0.8, 0.04, 0.3, 'highpass', 3000), // bolt back
-      this.noiseBurst(dest, t + T * 0.88, 0.05, 0.35, 'bandpass', 1800, undefined, 2), // bolt forward
-    ];
+    this.reloadSounds = empty
+      ? [
+          // Timed with the reload animation (Weapon.ts ReloadPlan)
+          this.noiseBurst(dest, t + T * 0.12, 0.05, 0.25, 'bandpass', 2200, undefined, 3), // mag release
+          this.noiseBurst(dest, t + T * 0.55, 0.06, 0.35, 'bandpass', 1500, undefined, 3), // mag in
+          this.noiseBurst(dest, t + T * 0.8, 0.04, 0.3, 'highpass', 3000), // bolt back
+          this.noiseBurst(dest, t + T * 0.88, 0.05, 0.35, 'bandpass', 1800, undefined, 2), // bolt forward
+        ]
+      : [
+          // The tactical animation is the same magazine change, stretched (Weapon.ts tacticalPlan)
+          this.noiseBurst(dest, t + T * 0.15, 0.05, 0.25, 'bandpass', 2200, undefined, 3), // mag release
+          this.noiseBurst(dest, t + T * 0.68, 0.06, 0.35, 'bandpass', 1500, undefined, 3), // mag in
+          this.noiseBurst(dest, t + T * 0.76, 0.03, 0.18, 'bandpass', 1200, undefined, 2), // palm tap on the mag
+        ];
   }
 
   /** Silences the rest of a reload that was interrupted (for example by switching weapons). */

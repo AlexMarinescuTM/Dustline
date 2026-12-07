@@ -275,17 +275,13 @@ export class HardBot extends Bot {
     this.holdUntil = now + Math.max(1.5, this.style.holdTime);
     this.holdYaw = yawTowards(this.retreatFrom[0] - me.pos[0], this.retreatFrom[2] - me.pos[2]);
     this.noRetreatUntil = this.holdUntil + 6; // after the ambush, commit to the fight
-    if (this.ammo < RIFLE.magSize) this.reload(now);
-  }
-
-  private reload(now: number) {
-    this.ammo = 0;
-    this.reloadUntil = now + RIFLE.reloadTime + 0.2;
+    // Top up in cover (a tactical reload when rounds are left), unless a reload is already running
+    if (this.ammo < RIFLE.magSize && now >= this.reloadUntil) this.startReload(now);
   }
 
   // ---- No enemy in sight ------------------------------------------------------------
   private explore(me: Player, game: Game, dt: number, now: number) {
-    if (this.ammo < RIFLE.magSize / 2 && now >= this.reloadUntil && !this.freshContact(game, now, 2)) this.reload(now);
+    if (this.ammo < RIFLE.magSize / 2 && now >= this.reloadUntil && !this.freshContact(game, now, 2)) this.startReload(now);
 
     if (this.mode === 'retreat') {
       if (!this.followPath(me, dt, now, this.lookAt(me, game, now))) this.arriveInCover(me, now);
