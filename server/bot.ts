@@ -1,6 +1,19 @@
 // Simple server-side bot: wanders the map, hunts what it hears, and fights what it sees.
 // Every bot fights every other player, bots included (free-for-all).
-import { EYE_HEIGHT, RIFLE, chestHeight, isBotSkill, reloadPlan, type BotSkill } from '../shared/constants';
+import {
+  EYE_HEIGHT,
+  PISTOL,
+  RIFLE,
+  SPRINT_SPEED,
+  WALK_SPEED,
+  WEAPONS,
+  WEAPON_SWITCH_TIME,
+  chestHeight,
+  isBotSkill,
+  reloadPlan,
+  type BotSkill,
+  type WeaponId,
+} from '../shared/constants';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, dist3, yawTowards, type Vec3 } from '../shared/math';
 import { lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
@@ -18,7 +31,9 @@ interface Skill {
   aimSettle: number; // how fast that error shrinks while tracking (1/s)
   strafe: boolean; // dodges sideways while fighting
   hunt: boolean; // chases where an enemy was last seen or heard
-  speed: number; // multiplier on BOT_SPEED
+  speed: number; // multiplier on BOT_SPEED (and on BOT_SPRINT_SPEED)
+  sprint: boolean; // sprints when travelling far with no enemy in sight
+  sidearm: boolean; // draws the pistol when the rifle runs dry in a fight (or it is shot while reloading)
 }
 
 /**
@@ -30,7 +45,7 @@ interface Skill {
  *   simulated matches. (20% worse on every number compounded to about 35% fewer kills.)
  * Easy: not meant to be a challenge: wide spread, slow reactions and turning, short
  *   bursts, no dodging and no chasing. It takes about 12 s to kill a player who stands still
- *   in its view at 15 m (Hard: under 2 s).
+ *   in its view at 15 m (Hard: under 2 s). It sprints, but never draws the pistol: it reloads.
  */
 export const SKILLS: Record<BotSkill, Skill> = {
   easy: {
@@ -45,6 +60,8 @@ export const SKILLS: Record<BotSkill, Skill> = {
     strafe: false,
     hunt: false,
     speed: 0.8,
+    sprint: true,
+    sidearm: false,
   },
   medium: {
     spread: 0.0462,
@@ -58,6 +75,8 @@ export const SKILLS: Record<BotSkill, Skill> = {
     strafe: true,
     hunt: true,
     speed: 1,
+    sprint: true,
+    sidearm: true,
   },
   hard: {
     spread: 0.028,
@@ -71,6 +90,8 @@ export const SKILLS: Record<BotSkill, Skill> = {
     strafe: true,
     hunt: true,
     speed: 1,
+    sprint: true,
+    sidearm: true,
   },
 };
 
@@ -81,7 +102,16 @@ export function parseSkill(raw: string | undefined): BotSkill {
 }
 
 export const BOT_SPEED = 4.6;
+/** Sprinting: as much faster than walking as it is for players (5.5 → 8.5 m/s), so about 7.1 m/s. */
+export const BOT_SPRINT_SPEED = BOT_SPEED * (SPRINT_SPEED / WALK_SPEED);
 export const HALF_FOV = 1.25; // rad
+/** Sprint only when the path ahead is at least this long (m): chasing a lead, or just wandering. */
+const SPRINT_CHASE = 6;
+const SPRINT_ROAM = 15;
+/** Hit this recently (s): still in the fight even without an enemy in view (not in the clear). */
+export const COMBAT_MEMORY = 2.5;
+/** Hit this recently (s): under fire. Caught reloading the rifle, it draws the pistol instead. */
+const UNDER_FIRE = 1.5;
 
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -97,9 +127,14 @@ export class Bot {
   protected nextThink = 0;
   protected nextShot = 0;
   protected burstLeft = 4;
-  protected ammo: number = RIFLE.magSize;
+  /** The gun in hand, and the rounds in each gun's magazine (the reserve is endless). */
+  protected weapon: WeaponId = 'rifle';
+  protected mags: Record<WeaponId, number> = { rifle: RIFLE.magSize, pistol: PISTOL.magSize };
+  protected reloading: WeaponId | null = null; // the gun being reloaded (can't fire until done)
   protected reloadUntil = 0;
   protected reloadTo: number = RIFLE.magSize; // rounds in the gun once the reload is done
+  protected switchUntil = 0; // raising the other gun: no firing until then
+  protected rushing = false; // the current path chases a lead (sprints sooner)
   protected aimErrYaw = 0;
   protected aimErrPitch = 0;
   protected strafe = 0;
@@ -123,8 +158,10 @@ export class Bot {
     this.path = [];
     this.targetId = null;
     this.lastSeenPos = null;
-    this.ammo = RIFLE.magSize;
-    this.reloadUntil = 0;
+    this.weapon = 'rifle';
+    this.mags = { rifle: RIFLE.magSize, pistol: PISTOL.magSize };
+    this.reloading = null;
+    this.reloadUntil = this.switchUntil = 0;
   }
 
   onHurt(attacker: Player, now: number, _amount = 0) {
@@ -162,28 +199,100 @@ export class Bot {
     }
     const target = this.targetId ? game.players.get(this.targetId) : undefined;
 
-    if (target && target.alive) {
+    const fighting = !!target && target.alive;
+    if (fighting) {
       this.fight(me, target, game, eye, dt, now);
     } else {
       this.targetId = null;
       this.roam(me, dt, now);
     }
     this.finishReload(now);
+    const inCombat = fighting || now - this.lastHurtAt < COMBAT_MEMORY;
+    this.manageWeapons(now, inCombat, !inCombat);
   }
 
   /**
-   * Starts a reload with the same rules as players: from empty it is slower, with rounds left it
-   * is a tactical reload that keeps the chambered round. The bot can't fire until it is done.
+   * Starts reloading the gun in hand, with the same rules as players: from empty it is slower,
+   * with rounds left it is a tactical reload that keeps the chambered round. The bot can't fire
+   * until it is done. The magazine keeps its rounds meanwhile, so a cancelled reload loses none.
    */
   protected startReload(now: number) {
-    const plan = reloadPlan(RIFLE, this.ammo);
+    const plan = reloadPlan(WEAPONS[this.weapon], this.mags[this.weapon]);
+    this.reloading = this.weapon;
     this.reloadTo = plan.capacity;
-    this.ammo = 0; // marks the reload as in progress (see finishReload)
     this.reloadUntil = now + plan.time + 0.2;
   }
 
   protected finishReload(now: number) {
-    if (now >= this.reloadUntil && this.ammo <= 0) this.ammo = this.reloadTo;
+    if (!this.reloading || now < this.reloadUntil) return;
+    this.mags[this.reloading] = this.reloadTo;
+    this.reloading = null;
+  }
+
+  /** Raises the other gun. Like a player, it can't fire meanwhile, and it cancels a reload. */
+  protected switchTo(w: WeaponId, now: number) {
+    this.reloading = null;
+    this.weapon = w;
+    this.switchUntil = now + WEAPON_SWITCH_TIME;
+    this.burstLeft = this.newBurst();
+  }
+
+  /** Not reloading, not raising a gun, and rounds in the magazine. */
+  protected canFire(now: number) {
+    return !this.reloading && now >= this.switchUntil && this.mags[this.weapon] > 0;
+  }
+
+  /** Hit within the last UNDER_FIRE seconds. */
+  protected underFire(now: number) {
+    return now - this.lastHurtAt < UNDER_FIRE;
+  }
+
+  /**
+   * Weapon handling, once per tick, after moving and shooting.
+   * - `inCombat` (an enemy in sight, or hit lately): a gun that runs dry is swapped for the other
+   *   one if it has rounds (Medium and Hard: the pistol is quicker than reloading the rifle),
+   *   otherwise reloaded. Shot while reloading the rifle, it draws the pistol instead.
+   * - Not in combat (in the clear): back to the rifle, and the rifle is reloaded only now.
+   * - `quiet` (in the clear, and nothing else going on): tops up the rifle when it has fewer than
+   *   `topUpBelow` rounds (1: only when empty), then the pistol when it is below half.
+   */
+  protected manageWeapons(now: number, inCombat: boolean, quiet: boolean, topUpBelow = 1) {
+    if (now < this.switchUntil) return;
+    if (this.reloading) {
+      const left = this.reloadUntil - now;
+      const sidearm = this.s.sidearm && this.reloading === 'rifle' && this.mags.pistol > 0;
+      if (inCombat && sidearm && this.underFire(now) && left > WEAPON_SWITCH_TIME + 0.3) this.switchTo('pistol', now);
+      return;
+    }
+    const w = this.weapon;
+    if (inCombat) {
+      if (this.mags[w] > 0) return;
+      const other: WeaponId = w === 'rifle' ? 'pistol' : 'rifle';
+      if (this.s.sidearm && this.mags[other] > 0) this.switchTo(other, now);
+      else this.startReload(now);
+      return;
+    }
+    const rifleWanted = this.mags.rifle === 0 || (quiet && this.mags.rifle < topUpBelow);
+    if (w === 'pistol') {
+      // The rifle first; the pistol is topped up once the rifle is loaded and it is still quiet
+      if (!rifleWanted && quiet && this.mags.pistol < PISTOL.magSize / 2) this.startReload(now);
+      else this.switchTo('rifle', now);
+    } else if (rifleWanted) {
+      this.startReload(now);
+    } else if (quiet && this.s.sidearm && this.mags.pistol < PISTOL.magSize / 2) {
+      this.switchTo('pistol', now); // to top it up, then back to the rifle
+    }
+  }
+
+  /** Shots in the next burst: the skill's for the rifle; two to four aimed shots with the pistol. */
+  protected newBurst() {
+    const [lo, hi] = this.weapon === 'rifle' ? this.s.burst : [2, 5];
+    return Math.floor(rand(lo, hi));
+  }
+
+  /** The longest wait between two shots of one burst: the rifle's rate, or the pace of clicking the pistol. */
+  protected shotGap() {
+    return this.weapon === 'rifle' ? RIFLE.fireInterval : PISTOL.fireInterval + 0.12;
   }
 
   private pickTarget(me: Player, game: Game, eye: Vec3, now: number) {
@@ -246,19 +355,19 @@ export class Bot {
     const wantPitch = Math.atan2(ty, flat) + this.aimErrPitch;
     this.turnTowards(me, wantYaw, wantPitch, dt);
 
-    // Shooting (in bursts, with reloads)
+    // Shooting, in bursts (reloads and weapon swaps: manageWeapons)
     const aimed = Math.abs(angleDiff(me.yaw, wantYaw)) < 0.07;
-    if (aimed && now >= this.reactAt && now >= this.nextShot && now >= this.reloadUntil && this.ammo > 0) {
+    if (aimed && now >= this.reactAt && now >= this.nextShot && this.canFire(now)) {
       const moving = Math.hypot(me.body.vel[0], me.body.vel[2]) > 0.5;
       const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), this.s.spread + (moving ? 0.015 : 0));
-      game.fire(me, eye, dir);
-      this.ammo--;
-      if (this.ammo <= 0) this.startReload(now);
+      game.fire(me, eye, dir, this.weapon);
+      this.mags[this.weapon]--;
       if (--this.burstLeft <= 0) {
-        this.burstLeft = Math.floor(rand(this.s.burst[0], this.s.burst[1]));
+        this.burstLeft = this.newBurst();
         this.nextShot = now + rand(this.s.pause[0], this.s.pause[1]);
       } else {
-        this.nextShot = now + RIFLE.fireInterval;
+        // The pistol is semi-automatic: one click per shot, a little slower than it could fire
+        this.nextShot = now + (this.weapon === 'rifle' ? RIFLE.fireInterval : rand(PISTOL.fireInterval + 0.02, this.shotGap()));
       }
     }
   }
@@ -296,11 +405,25 @@ export class Bot {
   private roam(me: Player, dt: number, now: number) {
     // Go where the enemy was last seen/heard, otherwise wander
     if (this.path.length === 0) {
-      const hunting = this.s.hunt && this.lastSeenPos && now - this.lastSeenAt < 5;
+      const hunting = !!(this.s.hunt && this.lastSeenPos && now - this.lastSeenAt < 5);
       this.setPath(me, hunting ? this.lastSeenPos! : randomFreePoint(), now);
+      this.rushing = hunting;
       if (hunting) this.lastSeenPos = null;
     }
-    this.followPath(me, dt, now);
+    // Sprint when there is a way to go: chasing a lead, or wandering somewhere far
+    const sprint = this.s.sprint && this.pathLeft(me) > (this.rushing ? SPRINT_CHASE : SPRINT_ROAM);
+    this.followPath(me, dt, now, null, sprint);
+  }
+
+  /** How far the bot still has to walk along its path (m). */
+  protected pathLeft(me: Player) {
+    let d = 0;
+    let from = me.pos;
+    for (const p of this.path) {
+      d += Math.hypot(p[0] - from[0], p[2] - from[2]);
+      from = p;
+    }
+    return d;
   }
 
   protected setPath(me: Player, goal: Vec3, now: number, extraCost?: (x: number, z: number) => number) {
@@ -312,9 +435,10 @@ export class Bot {
   /**
    * Walks along `path`. The bot faces where it walks, unless `lookYaw` is a direction to face
    * instead (e.g. to watch a corner while moving) or false (don't turn: it is aiming at someone).
-   * Returns false when there is no path left.
+   * `sprint`: runs at sprint speed, facing where it runs, like a sprinting player (so it can't be
+   * aiming at anyone). Returns false when there is no path left.
    */
-  protected followPath(me: Player, dt: number, now: number, lookYaw: number | null | false = null): boolean {
+  protected followPath(me: Player, dt: number, now: number, lookYaw: number | null | false = null, sprint = false): boolean {
     // Drop waypoints we can already walk to in a straight line (smoother paths)
     while (this.path.length > 1 && segmentClear(me.pos, this.path[1])) this.path.shift();
 
@@ -330,9 +454,11 @@ export class Bot {
       this.path.shift();
       return this.path.length > 0;
     }
-    me.body.vel[0] = (dx / d) * BOT_SPEED * this.s.speed;
-    me.body.vel[2] = (dz / d) * BOT_SPEED * this.s.speed;
-    if (lookYaw !== false) this.turnTowards(me, lookYaw ?? yawTowards(dx, dz), 0, dt);
+    const speed = (sprint ? BOT_SPRINT_SPEED : BOT_SPEED) * this.s.speed;
+    me.body.vel[0] = (dx / d) * speed;
+    me.body.vel[2] = (dz / d) * speed;
+    if (sprint) this.turnTowards(me, yawTowards(dx, dz), 0, dt);
+    else if (lookYaw !== false) this.turnTowards(me, lookYaw ?? yawTowards(dx, dz), 0, dt);
 
     // Unstick
     if (now >= this.stuckCheckAt) {
