@@ -86,10 +86,10 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 - **The client owns its own movement.** It runs the shared physics locally and sends `input` (position, yaw, pitch) 30 times a second.
 - **The server owns everything else**: HP, hit detection, kills, respawns, the match clock and the bots. It runs a fixed 30 Hz tick and broadcasts a `state` snapshot every tick.
-- **Shots:** the client sends `shoot` (origin, direction) and draws a predicted impact right away. The server raycasts the shot against the level boxes and the player hitboxes, then broadcasts `shot`, `hit` and `kill`.
+- **Shots:** the client sends `shoot` (weapon, origin, direction) and draws a predicted impact right away. The server raycasts the shot against the level boxes and the player hitboxes with that weapon's range and damage, then broadcasts `shot` (which names the weapon, so other clients play the right sound), `hit` and `kill`.
 - **Server-side checks:**
-  - **Message shape.** Anything that isn't a JSON object is ignored. `pos`, `origin` and `dir` must each be exactly 3 finite numbers (`isVec3` in `shared/math.ts`), and `dir` can't be zero. Message handling is wrapped in try/catch, and every socket has an `error` listener, so one bad client can't crash the server.
-  - **Fire rate.** A token bucket per player refills at the rifle's real rate (one shot per 0.1 s) on the wall clock and holds up to 3 spare shots to absorb network jitter. A full magazine of legitimate full-auto always gets through, while anything faster than 600 rpm on average is capped.
+  - **Message shape.** Anything that isn't a JSON object is ignored. `pos`, `origin` and `dir` must each be exactly 3 finite numbers (`isVec3` in `shared/math.ts`), and `dir` can't be zero. `weapon` must be a real weapon id (`isWeaponId` in `shared/constants.ts`, which uses `Object.hasOwn`). Message handling is wrapped in try/catch, and every socket has an `error` listener, so one bad client can't crash the server.
+  - **Fire rate.** Each player has a budget of seconds that refills on the wall clock. Every shot costs its weapon's `fireInterval` (rifle 0.1 s, pistol 0.2 s), and the budget holds up to 3 shots of the weapon being fired to absorb network jitter. A full magazine of legitimate fire always gets through, while firing faster than the weapon's rate is capped on average, even when switching back and forth between weapons.
   - **Other checks.** The shot origin must be within 1.5 m of the eye (otherwise the eye position is used), positions are clamped to the arena, a `seq` check ignores messages from before a respawn, and player names are stripped of unusual characters and cut to 16 characters.
 - **HTTP server hardening.** Bad `%` encoding gets a 400. Requests must resolve inside `dist/` (checked with `path.relative`, not a string prefix). A file that disappears mid-request (for example during a rebuild) fails only that request. A port that's already in use prints a clear message and exits.
 - **Not cheat-proof.** This is deliberate: the game is meant for friends.
@@ -100,8 +100,8 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name}` · `input {pos, yaw, pitch, seq}` · `shoot {origin, dir, seq}` |
-| Server → Client | `welcome {id, killLimit}` · `full` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+| Client → Server | `join {name}` · `input {pos, yaw, pitch, seq}` · `shoot {weapon, origin, dir, seq}` |
+| Server → Client | `welcome {id, killLimit}` · `full` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
 ### Match flow (`server/game.ts`)
 
@@ -132,8 +132,11 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | Movement | walk 5.5 · sprint 8.5 · aiming 3.2 m/s · jump 7.2 m/s · gravity 20 m/s² |
 | Hitboxes | body box half-width 0.36 m, height 1.45 m · head sphere at 1.6 m, radius 0.24 m |
 | Match | 100 HP · respawn 3 s · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
-| M4 Carbine | 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · 2.1 s reload · 200 m range |
-| Spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 |
+| M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · 2.1 s reload · 200 m range |
+| M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
+| M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · 1.5 s reload · 100 m range. Placeholder numbers until the gunplay update. |
+| M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
+| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots use only the rifle |
 | Colors | Red, Blue, Green, Yellow (one per player slot) |
 
 **Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 8 spawn points around the edge, each facing the centre.
@@ -167,7 +170,7 @@ src/
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes, lights, sky
     Soldier.ts        models for the other players
-    Weapon.ts         first-person rifle (hip, aiming and sprint poses)
+    Weapon.ts         first-person rifle and pistol (hip, aiming, sprint, reload and weapon-switch poses)
     Effects.ts        tracers, particles, impacts, blood
     Audio.ts          synthesized sound effects
     textures.ts       canvas-drawn textures
@@ -187,12 +190,36 @@ src/
 | 4 | Deliberately held back: `typescript` 7 (a full rewrite of the compiler in Go), `@types/node` 26 (must match the Node version), `concurrently` 10 (optional). | Deferred |
 | 5 | The installed Node is 22.23.2. Security releases 22.23.4 and 22.23.5 are available. This is an update on the local machine, not a code change. | Open |
 | 6 | **Play Online** doesn't accept a full `http://` or `https://` URL, such as a tunnel link. `Network.connect` (`src/game/Network.ts`) turns `https://example.com` into `ws://https://example.com/ws` and fails with "Invalid server address". The README suggests tunnels, so this should map `http(s)://` to `ws(s)://`. | Open |
+| 7 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), the kill feed shows the same gun icon for both weapons, bots never use the pistol, and there is no mouse-wheel switching. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-07 · `feat/pistol`
+**Status:** committed, pushed, PR open into `dev`.
+
+Adds a pistol as a second weapon. It is deliberately simple, because gunplay will be reworked soon.
+
+- **Pistol:** "M9 Pistol", semi-automatic (one shot per click), 30 damage per body hit and 60 per headshot, so 4 body shots or 2 headshots kill. 12-round magazine, 48 reserve, 1.5 s reload, 100 m range. All its numbers live in `PISTOL` in `shared/constants.ts`.
+- **Switching:** 1 = rifle, 2 = pistol, Q = the other one. The new gun rises from below the screen over 0.35 s, with a short sound. You can't fire, aim or reload until it is up, and switching mid-reload cancels the reload (and its remaining sounds). Everyone spawns with the rifle and full ammo for both guns.
+- **Weapon stats:** `shared/constants.ts` now has a `WeaponStats` type, `RIFLE` and `PISTOL`, a `WEAPONS` table and `isWeaponId`. Recoil and bloom per shot moved from hard-coded numbers in `Engine.ts` into the stats, with the rifle's values unchanged.
+- **Network:** `shoot` and `shot` carry a `weapon` field. The server ignores a `shoot` without a valid weapon id and applies that weapon's range and damage. `Game.fire` defaults to the rifle, so bots are unchanged.
+- **Fire-rate limit:** the per-player token bucket became a budget of seconds, where each shot costs its weapon's `fireInterval`. The rifle behaves exactly as before (3 spare shots at 0.1 s). Alternating weapons can't beat the average rate.
+- **First-person model:** `Weapon.ts` now builds one model per gun: the rifle (unchanged) and a pistol held in both hands, with iron sights whose bright front post sits on the screen centre when aiming. There is also a weapon-switch pose.
+- **Sound:** a sharper, shorter pistol shot, also for other players' pistol shots. Reload sounds follow each weapon's reload time.
+- **HUD:** shows the held weapon's name and ammo. The low-ammo warning starts at a quarter of the magazine (8 for the rifle, as before; 3 for the pistol). The Controls list has the new keys.
+- **Scavenging:** a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve (for the rifle that is +30 up to 210, as before).
+
+Files: `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Audio.ts`, `src/game/hud.ts`, `src/components/Hud.tsx`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Server logic checks, 13/13 passing: pistol body shot 30 and headshot 60; rifle still 25; 4 pistol body shots kill; `shot` names the weapon; a missing or invalid weapon id (`constructor`, `__proto__`, a number, null…) is ignored without throwing; pistol: 3 shots at once allowed and the 4th dropped, 40 shots at its top rate with network jitter all register, spamming at twice the rate is capped to about one per 0.2 s; rifle: a 30-round magazine with jitter registers fully and 1200 rpm spam is capped near 600 rpm; alternating weapons stays within the time budget; bots still fire rifle shots.
+- The first-person models were rendered in headless Chrome (a temporary preview page, since deleted): the rifle is unchanged; the pistol's front post sits on the screen centre when aiming; the switch and reload poses look right.
+- **Not yet play-tested by hand** in a browser (switching, semi-auto feel, the HUD and sounds in a real match).
 
 ### 2026-12-07 · `feat/traditional-main-menu`
 **Status:** committed, pushed, PR open into `dev`.

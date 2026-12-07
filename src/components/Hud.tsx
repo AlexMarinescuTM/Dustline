@@ -1,7 +1,6 @@
 import type { MouseEvent } from 'react';
 import type { HudState } from '../game/hud';
 import { hex } from './util';
-import { RIFLE } from '../../shared/constants';
 import { Scoreboard } from './Scoreboard';
 
 const fmtTime = (s: number) => {
@@ -19,6 +18,7 @@ export function Hud({ hud, onLeave }: Props) {
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
   const lowHp = hud.alive && hud.hp < 40 ? ((40 - hud.hp) / 40) * 0.55 : 0;
+  const lowAmmo = hud.ammo <= Math.ceil(hud.magSize / 4);
   const leave = (e: MouseEvent) => {
     e.stopPropagation();
     onLeave();
@@ -98,8 +98,8 @@ export function Hud({ hud, onLeave }: Props) {
             <div className="hp-num">{Math.ceil(hud.hp)}</div>
           </div>
           <div className="ammo">
-            <div className="gun-name">{RIFLE.name}</div>
-            <div className={`count ${hud.ammo <= 8 ? 'low' : ''}`}>
+            <div className="gun-name">{hud.weaponName}</div>
+            <div className={`count ${lowAmmo ? 'low' : ''}`}>
               {hud.ammo}
               <small> / {hud.reserve}</small>
             </div>
@@ -110,7 +110,7 @@ export function Hud({ hud, onLeave }: Props) {
               </div>
             ) : hud.ammo === 0 && hud.reserve === 0 ? (
               <div className="hint">NO AMMO – GET A KILL TO SCAVENGE</div>
-            ) : hud.ammo <= 8 ? (
+            ) : lowAmmo ? (
               <div className="hint">PRESS R TO RELOAD</div>
             ) : null}
           </div>
@@ -180,6 +180,8 @@ export function Controls() {
     ['Shift', 'Sprint'],
     ['Space', 'Jump'],
     ['R', 'Reload'],
+    ['1 / 2', 'Rifle / Pistol'],
+    ['Q', 'Switch weapon'],
     ['Tab', 'Scoreboard'],
     ['Esc', 'Release mouse'],
   ];

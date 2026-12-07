@@ -6,10 +6,14 @@ import {
   INPUT_RATE,
   JUMP_SPEED,
   MAX_HP,
+  PISTOL,
   RESPAWN_TIME,
   RIFLE,
   SPRINT_SPEED,
   WALK_SPEED,
+  WEAPON_SWITCH_TIME,
+  WEAPONS,
+  type WeaponId,
 } from '../../shared/constants';
 import { MAP_BOXES } from '../../shared/map';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, lerp, yawTowards, type Vec3 } from '../../shared/math';
@@ -26,6 +30,15 @@ import type { DamageIndicator, HudState, KillFeedItem } from './hud';
 const BASE_FOV = 75;
 const ADS_FOV = 50;
 const MOUSE_BASE = 0.0022; // radians per pixel at sensitivity 1
+
+interface GunAmmo {
+  ammo: number; // rounds in the magazine
+  reserve: number;
+}
+const fullLoadout = (): Record<WeaponId, GunAmmo> => ({
+  rifle: { ammo: RIFLE.magSize, reserve: RIFLE.reserveAmmo },
+  pistol: { ammo: PISTOL.magSize, reserve: PISTOL.reserveAmmo },
+});
 
 export interface EngineOptions {
   sensitivity: number;
@@ -55,8 +68,9 @@ export class Engine {
   private hp = MAX_HP;
   private shielded = false;
   private spawnSeq = 0;
-  private ammo: number = RIFLE.magSize;
-  private reserve: number = RIFLE.reserveAmmo;
+  private weaponId: WeaponId = 'rifle';
+  private guns = fullLoadout();
+  private switchedAt = -99; // when the current weapon was drawn
   private reloading = false;
   private reloadStart = 0;
   private nextFireAt = 0;
@@ -185,6 +199,10 @@ export class Engine {
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     this.keys.add(e.code);
     if (e.code === 'KeyR') this.startReload();
+    else if (e.repeat) return;
+    else if (e.code === 'Digit1') this.switchWeapon('rifle');
+    else if (e.code === 'Digit2') this.switchWeapon('pistol');
+    else if (e.code === 'KeyQ') this.switchWeapon(this.weaponId === 'rifle' ? 'pistol' : 'rifle');
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
@@ -209,8 +227,10 @@ export class Engine {
 
   private onMouseDown = (e: MouseEvent) => {
     if (!this.locked) return;
-    if (e.button === 0) this.fireHeld = true;
-    else if (e.button === 2) this.adsHeld = true;
+    if (e.button === 0) {
+      this.fireHeld = true;
+      this.triggerFresh = true; // a new press is a new trigger pull, even if we missed the last release
+    } else if (e.button === 2) this.adsHeld = true;
   };
 
   private onMouseUp = (e: MouseEvent) => {
@@ -278,7 +298,8 @@ export class Engine {
       speed: Math.hypot(b.vel[0], b.vel[2]),
       onGround: b.onGround,
       sprinting: this.sprinting,
-      reload: this.reloading ? (now - this.reloadStart) / RIFLE.reloadTime : null,
+      reload: this.reloading ? (now - this.reloadStart) / this.stats.reloadTime : null,
+      draw: (now - this.switchedAt) / WEAPON_SWITCH_TIME,
       lookDX: this.lookDX,
       lookDY: this.lookDY,
     });
@@ -357,18 +378,47 @@ export class Engine {
     }
   }
 
+  private get stats() {
+    return WEAPONS[this.weaponId];
+  }
+  private get gun() {
+    return this.guns[this.weaponId];
+  }
+  /** True while the weapon is still being raised after a switch. */
+  private get switching() {
+    return this.now - this.switchedAt < WEAPON_SWITCH_TIME;
+  }
+
+  private switchWeapon(id: WeaponId) {
+    if (!this.alive || id === this.weaponId) return;
+    this.weaponId = id;
+    if (this.reloading) {
+      this.reloading = false; // putting a gun away cancels its reload
+      this.audio.cancelReload();
+    }
+    this.switchedAt = this.now;
+    this.weapon.setGun(id);
+    this.audio.weaponSwitch();
+    this.emitHud();
+  }
+
   private updateGun(dt: number) {
     const now = this.now;
-    if (this.reloading && now - this.reloadStart >= RIFLE.reloadTime) {
-      const take = Math.min(RIFLE.magSize - this.ammo, this.reserve);
-      this.ammo += take;
-      this.reserve -= take;
+    const w = this.stats;
+    const gun = this.gun;
+    if (this.reloading && now - this.reloadStart >= w.reloadTime) {
+      const take = Math.min(w.magSize - gun.ammo, gun.reserve);
+      gun.ammo += take;
+      gun.reserve -= take;
       this.reloading = false;
     }
-    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading;
-    if (this.fireHeld && canShoot && now >= this.nextFireAt) {
-      if (this.ammo > 0) this.shoot(now);
-      else if (this.triggerFresh) {
+    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading && !this.switching;
+    // Semi-automatic weapons need a fresh click for every shot
+    if (this.fireHeld && canShoot && now >= this.nextFireAt && (w.auto || this.triggerFresh)) {
+      if (gun.ammo > 0) {
+        this.shoot(now);
+        if (!w.auto) this.triggerFresh = false;
+      } else if (this.triggerFresh) {
         this.triggerFresh = false;
         this.audio.dryFire();
         this.startReload();
@@ -381,23 +431,26 @@ export class Engine {
       this.recoilYaw *= d;
     }
     this.bloom *= Math.exp(-dt * 4);
-    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting ? 1 : 0;
+    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting && !this.switching ? 1 : 0;
     this.adsT += (adsTarget - this.adsT) * (1 - Math.exp(-dt * 14));
   }
 
   private startReload() {
-    if (!this.alive || this.reloading || this.ammo >= RIFLE.magSize || this.reserve <= 0) return;
+    const w = this.stats;
+    const gun = this.gun;
+    if (!this.alive || this.reloading || this.switching || gun.ammo >= w.magSize || gun.reserve <= 0) return;
     this.reloading = true;
     this.reloadStart = this.now;
-    this.audio.reload();
+    this.audio.reload(w.reloadTime);
   }
 
   private currentSpread() {
     const b = this.body;
     const hs = Math.hypot(b.vel[0], b.vel[2]);
-    let s = lerp(RIFLE.hipSpread, RIFLE.adsSpread, this.adsT);
-    s += RIFLE.moveSpread * Math.min(1, hs / WALK_SPEED) * (1 - 0.75 * this.adsT);
-    if (!b.onGround) s += RIFLE.airSpread;
+    const w = this.stats;
+    let s = lerp(w.hipSpread, w.adsSpread, this.adsT);
+    s += w.moveSpread * Math.min(1, hs / WALK_SPEED) * (1 - 0.75 * this.adsT);
+    if (!b.onGround) s += w.airSpread;
     s += this.bloom * (1 - 0.6 * this.adsT);
     return s;
   }
@@ -408,19 +461,20 @@ export class Engine {
   }
 
   private shoot(now: number) {
-    this.nextFireAt = (now - this.nextFireAt < 0.05 ? this.nextFireAt : now) + RIFLE.fireInterval;
+    const w = this.stats;
+    this.nextFireAt = (now - this.nextFireAt < 0.05 ? this.nextFireAt : now) + w.fireInterval;
     this.lastShotAt = now;
-    this.ammo--;
+    this.gun.ammo--;
 
     const aim = dirFromYawPitch(this.yaw + this.recoilYaw, this.pitch + this.recoilPitch);
     const dir = applySpread(aim, this.currentSpread());
     const p = this.body.pos;
     const origin: Vec3 = [p[0], p[1] + EYE_HEIGHT, p[2]];
-    this.net.send({ t: 'shoot', origin, dir, seq: this.spawnSeq });
+    this.net.send({ t: 'shoot', weapon: this.weaponId, origin, dir, seq: this.spawnSeq });
 
     // Predict the impact locally so shooting feels instant (the server decides real hits)
-    const world = raycastWorld(origin, dir, RIFLE.range, MAP_BOXES);
-    let t = world ? world.t : RIFLE.range;
+    const world = raycastWorld(origin, dir, w.range, MAP_BOXES);
+    let t = world ? world.t : w.range;
     let hitSoldier = false;
     let hitShielded = false;
     for (const [id, s] of this.soldiers) {
@@ -441,13 +495,13 @@ export class Engine {
     this.muzzleLight.position.copy(muzzle);
     this.muzzleLight.intensity = 6;
     this.weapon.fire();
-    this.audio.shot(true);
+    this.audio.shot(true, 0, 0, this.weaponId);
 
     const ads = this.adsT > 0.5 ? 0.6 : 1;
-    this.recoilPitch = Math.min(0.22, this.recoilPitch + (0.011 + Math.random() * 0.006) * ads);
+    this.recoilPitch = Math.min(0.22, this.recoilPitch + (w.recoil + Math.random() * w.recoilRandom) * ads);
     this.recoilYaw += (Math.random() - 0.5) * 0.012 * ads;
-    this.bloom = Math.min(0.03, this.bloom + 0.004);
-    if (this.ammo === 0) this.startReload();
+    this.bloom = Math.min(0.03, this.bloom + w.bloom);
+    if (this.gun.ammo === 0) this.startReload();
   }
 
   private updateCamera(dt: number) {
@@ -494,8 +548,10 @@ export class Engine {
         this.spawnSeq = m.seq;
         this.alive = true;
         this.hp = MAX_HP;
-        this.ammo = RIFLE.magSize;
-        this.reserve = RIFLE.reserveAmmo;
+        this.guns = fullLoadout();
+        this.weaponId = 'rifle';
+        this.weapon.setGun('rifle');
+        this.switchedAt = -99;
         this.reloading = false;
         this.killedBy = null;
         this.killerId = null;
@@ -568,7 +624,7 @@ export class Engine {
     const dz = m.origin[2] - cam.z;
     const dist = Math.hypot(dx, m.origin[1] - cam.y, dz);
     const pan = -Math.sin(angleDiff(this.yaw, yawTowards(dx, dz))) * 0.8;
-    this.audio.shot(false, dist, pan);
+    this.audio.shot(false, dist, pan, m.weapon);
 
     // Near miss: bullet passed close to our head
     if (this.alive && dist > 4) {
@@ -612,7 +668,12 @@ export class Engine {
     if (m.killer === this.myId && m.victim !== this.myId) {
       this.hitMarker = { key: ++this.uid, head: m.head, kill: true };
       this.killPopup = { key: this.uid, name: v?.name ?? '', head: m.head };
-      this.reserve = Math.min(this.reserve + RIFLE.magSize, RIFLE.reserveAmmo + 90); // scavenge ammo
+      // Scavenge ammo: one magazine for each gun, up to 3 magazines over the starting reserve
+      for (const id of Object.keys(this.guns) as WeaponId[]) {
+        const g = this.guns[id];
+        const w = WEAPONS[id];
+        g.reserve = Math.min(g.reserve + w.magSize, w.reserveAmmo + 3 * w.magSize);
+      }
       this.audio.killConfirm();
     }
     if (m.victim === this.myId) this.die(m.killer);
@@ -654,10 +715,12 @@ export class Engine {
       hp: this.hp,
       alive: this.alive,
       shielded: this.shielded && this.alive,
-      ammo: this.ammo,
-      reserve: this.reserve,
+      weaponName: this.stats.name,
+      magSize: this.stats.magSize,
+      ammo: this.gun.ammo,
+      reserve: this.gun.reserve,
       reloading: this.reloading,
-      reloadProgress: this.reloading ? clamp((now - this.reloadStart) / RIFLE.reloadTime, 0, 1) : 0,
+      reloadProgress: this.reloading ? clamp((now - this.reloadStart) / this.stats.reloadTime, 0, 1) : 0,
       crosshairGap: gap,
       ads: this.adsT > 0.6,
       timeLeft: this.timeLeft,

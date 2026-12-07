@@ -12,6 +12,9 @@ import {
   RESPAWN_TIME,
   RIFLE,
   SPAWN_PROTECTION,
+  WEAPONS,
+  isWeaponId,
+  type WeaponId,
 } from '../shared/constants';
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
 import { clamp, dist2D, dist3, isVec3, normalize, type Vec3 } from '../shared/math';
@@ -23,9 +26,11 @@ const BOT_NAMES = ['Pvt. Kowalski', 'Sgt. Reyes', 'Cpl. Novak', 'Lt. Okafor', 'P
 
 let nextId = 1;
 
-// Fire-rate limit: a token bucket refilled at the rifle's real rate (one shot per fireInterval),
-// measured on the wall clock when each message arrives. A few spare tokens absorb network
-// jitter and the client's frame-timing catch-up, so legitimate full-auto is never dropped.
+// Fire-rate limit: a budget of seconds that refills on the wall clock as each message arrives.
+// Every shot costs its weapon's fireInterval, so the average rate can't beat the weapon's real
+// rate. The budget holds up to SHOT_BURST shots of the weapon being fired: the spare shots
+// absorb network jitter and the client's frame-timing catch-up, so legitimate full-auto is
+// never dropped.
 const SHOT_BURST = 3;
 const wallClock = () => performance.now() / 1000;
 
@@ -40,8 +45,8 @@ export class Player {
   deaths = 0;
   respawnAt = 0;
   shieldUntil = 0;
-  shotTokens = SHOT_BURST;
-  shotTokensAt = 0;
+  shotBudget = SHOT_BURST * RIFLE.fireInterval; // seconds
+  shotBudgetAt = 0;
   spawnSeq = 0;
 
   constructor(
@@ -139,22 +144,24 @@ export class Game {
   private handleShoot(p: Player, msg: Extract<ClientMsg, { t: 'shoot' }>) {
     if (this.phase !== 'playing' || !p.alive || msg.seq !== p.spawnSeq) return;
     const o = msg.origin, d = msg.dir;
-    if (!isVec3(o) || !isVec3(d) || Math.hypot(d[0], d[1], d[2]) < 1e-6) return;
+    if (!isWeaponId(msg.weapon) || !isVec3(o) || !isVec3(d) || Math.hypot(d[0], d[1], d[2]) < 1e-6) return;
+    const interval = WEAPONS[msg.weapon].fireInterval;
     const now = wallClock();
-    p.shotTokens = Math.min(SHOT_BURST, p.shotTokens + (now - p.shotTokensAt) / RIFLE.fireInterval);
-    p.shotTokensAt = now;
-    if (p.shotTokens < 1) return; // firing faster than the rifle can
-    p.shotTokens -= 1;
+    p.shotBudget = Math.min(SHOT_BURST * interval, p.shotBudget + (now - p.shotBudgetAt));
+    p.shotBudgetAt = now;
+    if (p.shotBudget < interval - 1e-9) return; // firing faster than the weapon can
+    p.shotBudget -= interval;
     const eye: Vec3 = [p.pos[0], p.pos[1] + EYE_HEIGHT, p.pos[2]];
     const origin: Vec3 = dist3(o, eye) < 1.5 ? o : eye;
-    this.fire(p, origin, normalize(d));
+    this.fire(p, origin, normalize(d), msg.weapon);
   }
 
   // ---- Combat ---------------------------------------------------------------
-  fire(shooter: Player, origin: Vec3, dir: Vec3) {
+  fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle') {
+    const w = WEAPONS[weapon];
     shooter.shieldUntil = 0; // shooting ends spawn protection
-    const world = raycastWorld(origin, dir, RIFLE.range, MAP_BOXES);
-    let maxT = world ? world.t : RIFLE.range;
+    const world = raycastWorld(origin, dir, w.range, MAP_BOXES);
+    let maxT = world ? world.t : w.range;
     let victim: Player | null = null;
     let head = false;
     for (const o of this.players.values()) {
@@ -172,12 +179,13 @@ export class Game {
     this.broadcast({
       t: 'shot',
       from: shooter.id,
+      weapon,
       origin,
       end,
       normal: victim ? null : (world?.normal ?? null),
       hitPlayer: wounded,
     });
-    if (victim && wounded) this.damage(victim, shooter, RIFLE.damage * (head ? RIFLE.headshotMultiplier : 1), head);
+    if (victim && wounded) this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head);
   }
 
   private damage(victim: Player, attacker: Player, amount: number, head: boolean) {

@@ -72,14 +72,19 @@ Use the mouse, or the Up and Down arrows and Enter.
 | Shift       | Sprint           |
 | Space       | Jump             |
 | R           | Reload           |
+| 1 / 2       | Rifle / Pistol   |
+| Q           | Switch weapon    |
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
 
 ## Gameplay
 
-- One weapon: an M4 carbine with a red-dot sight. 30-round magazine, 600 rpm, 25 damage per body hit, 50 per headshot (100 HP).
+- Two weapons, and you spawn with the rifle:
+  - **M4 carbine** (1) with a red-dot sight. Full auto, 30-round magazine, 600 rpm, 25 damage per body hit, 50 per headshot (100 HP).
+  - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 30 damage per body hit, 60 per headshot.
+- Switching weapons takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it.
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
-- Each kill gives you +30 reserve ammo.
+- Each kill gives you a spare magazine for each gun.
 - You respawn 3 s after dying, at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
 - The map is symmetric: shipping containers, sandbags, jersey barriers and crates, with a walled compound in the middle. Crate "stairs" next to the middle containers let you climb on top of them.
 
@@ -103,7 +108,7 @@ src/
     Engine.ts      renderer, input, movement, shooting, net handling
     World.ts       builds the level, lights, sky
     Soldier.ts     other players' models
-    Weapon.ts      first-person rifle
+    Weapon.ts      first-person rifle and pistol
     Effects.ts     tracers, impacts, bullet holes
     Audio.ts       synthesized sounds
     textures.ts    procedural textures
