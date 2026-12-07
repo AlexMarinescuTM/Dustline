@@ -217,6 +217,7 @@ export class Game {
       end,
       normal: victim ? null : (world?.normal ?? null),
       hitPlayer: wounded,
+      head: wounded && head,
     });
     if (victim && wounded) this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head);
   }
