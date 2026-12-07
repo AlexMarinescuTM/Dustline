@@ -207,10 +207,12 @@ src/
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
-    World.ts          level meshes, lights (sun with soft shadows, sky environment map), sky, ground contact shadows
+    World.ts          level meshes, lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows
+    softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
+    sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
     Soldier.ts        models for the other players: merged parts per body part, procedural gait (two-bone IK legs), crouch, jump; on death hands the body parts to a ragdoll, and puts them back on respawn
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes); places the body parts from the points
-    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light; keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
+    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness)
@@ -240,6 +242,7 @@ src/
 | 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
 | 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own body (your death camera still drops to the ground and turns to the killer, as before); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
 | 12 | Blood leftovers from `feat/blood-effects`: each client places its splatters with its own randomness, so they differ a little between screens; splatters are unlit like the bullet holes, so they don't darken in shade; a splatter that lands where two boxes meet is shrunk to fit one box's face; a dead body leaves no pool of its own beyond the splatters of its hits; there are no wound marks on the soldier models. | Open |
+| 13 | Shadow leftovers from `feat/realistic-shadows`: only the level's boxes shade your own gun and hands, so another soldier standing between you and the sun (or a ragdoll, or a dropped magazine) doesn't darken them, and the muzzle flash light doesn't reach them either; the gun is shaded as a whole from 4 points, so a shadow's edge doesn't show as a line across the gun; you have no body, so you cast no shadow of your own; sun shadows cover the 80 m arena square only (as before); the softer shadows cost more on the GPU (33 shadow-map reads per pixel, against 5) and this was not measured on real hardware. | Open |
 
 ---
 
@@ -270,7 +273,7 @@ The owner asked: "[Bot inteligence] 1. capability of sprint 2. use the sidearm (
 - Hard bots no longer reload in cover while an enemy can still see them. They top up there once no enemy is in sight.
 - Pistol fire: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. It uses the pistol's damage and range (`game.fire` is given the weapon), so other players hear a pistol and see pistol casings.
 
-Files: `server/bot.ts`, `server/hardBot.ts`, `shared/constants.ts` (comment), `README.md` (bots), `dustline.md` (§4 Bots, §5 Weapons, §7 item 8, this entry). Also marks `feat/blood-effects` (PR #22) as merged.
+Files: `server/bot.ts`, `server/hardBot.ts`, `shared/constants.ts` (comment), `README.md` (bots), `dustline.md` (§4 Bots, §5 Weapons, §7 item 8, this entry). Also marks `feat/blood-effects` (PR #22) and `feat/realistic-shadows` (PR #23) as merged.
 
 *Verification:*
 - `npm run build` (type-check and production build) passes on Node 22.23.2. The game server starts with the change.
@@ -297,6 +300,80 @@ Files: `server/bot.ts`, `server/hardBot.ts`, `shared/constants.ts` (comment), `R
   - Not play-tested by hand.
   - Not measured against human players: real players may punish a sprinting bot, or a bot with a pistol, differently from bots.
   - The bots' models still hold a rifle while they fire the pistol (§7, item 8).
+
+### 2026-12-07 · `feat/realistic-shadows`
+**Status:** merged into `dev` (PR #23, merge commit `d6a6827`).
+
+The owner asked: "i would like for the shadoes to be a more realsitic and for them to reflect in the other plaey and the other players. For example if hide behind a crate and it casts a shadow i would like for it to be realsitically reflected."
+
+What was there before:
+- Every sun shadow edge had the same blur (PCF, 3 texels, about 6 cm), whether it was right at the foot of a crate or 3 m away from it.
+- Other players already received shadows (since `feat/graphics`): a soldier standing in a container's shadow is darker. That is unchanged, and the renders below confirm it.
+- **Your own gun and hands never went into shadow.** They are drawn in their own scene (so they never poke into walls) with their own light, so the world's shadows can't fall on them. Behind a crate, your gun stayed lit as if you were in full sun.
+
+**Shadows that are sharp at the base and soft further out (`src/game/softShadows.ts`, new)**
+- Real sun shadows are sharp where an object touches the ground and get softer the further the shadow falls from it, because the sun is a disc, not a point. The shadows now do the same. The technique is known as PCSS, or contact-hardening shadows.
+- How it works:
+  - The game now renders shadows with three.js's `BasicShadowMap`, which stores plain depth values.
+  - It replaces the shader function that reads them. For each point, that function searches the shadow map nearby for whatever blocks the sun.
+  - It then measures how far the blocker is from the point and blurs over a width that grows with that distance.
+- **Sun size for the softness: 2°** (`SUN_ANGLE_DEG`). The sun's disc is 0.53°, but hazy desert air spreads its light. At 0.53–1° the effect was too small to notice at normal distances (renders at 1° looked almost the same as before).
+- **Edge width:** at least 1.5 texels (3 cm on the 4096 map), at most 12 texels (24 cm).
+- **Examples:**
+  - Where a container meets the ground, the shadow edge is about 3 cm wide.
+  - At the far end of the container's shadow it is about 12 cm.
+  - A soldier's shadow is sharp at the boots and soft at the head.
+- **Muzzle flash shadows stay soft.** In this mode three.js would draw point-light shadows with hard edges, so the same patch gives them a soft filter (8 samples).
+- The first-person gun's own light uses the same contact-hardening, on its own scale.
+- **Fallback:** the shader is patched once, when the module loads. If a future three.js version changes that shader so the patch no longer fits, nothing is patched, a warning is logged, and the game keeps the old PCF shadows exactly as before.
+
+**Your gun and hands in shade (`src/game/sunlight.ts` new, `src/game/Weapon.ts`, `src/game/Engine.ts`)**
+- **Test:**
+  - Every frame, 4 points on the gun (muzzle, receiver, hand, grip) are placed where the gun appears in the world.
+  - Each point is tested towards the sun against the level's boxes, with 5 rays: one to the sun's centre and 4 to points around its disc.
+  - These are the same boxes that cast the shadows on the ground, so the result matches what you see.
+- **Smoothing:** the result (0 = all in shadow, 1 = full sun) is eased over about 80 ms. Walking into shade darkens the gun quickly, without a sudden jump.
+- **Lighting:**
+  - *In shadow:* the gun's sun light goes off, and its sky and surroundings light drop to 55% (`SHADE_FILL`), so it matches the shaded sand and walls.
+  - *Part in shadow* (on a shadow's edge, or with the muzzle out past cover): somewhere in between.
+- **Direction:**
+  - The gun's sun light now comes from the sun's real direction relative to where you look. Before, it was fixed to the camera. Turning around now changes which side of the gun is lit.
+  - The sky light's "up" also follows when you look up or down.
+
+Files: `src/game/softShadows.ts` (new), `src/game/sunlight.ts` (new), `src/game/World.ts`, `src/game/Weapon.ts`, `src/game/Engine.ts`, `README.md` (file list), `dustline.md` (§6 file map, §7 item 13, this entry). Also marks `feat/blood-effects` (PR #22) as merged.
+
+*Cost:*
+- **Sun shadows:**
+  - Now: 33 shadow-map reads per pixel (1 + 16 to find blockers, 16 to filter).
+  - Before: 5 reads filtered by the GPU.
+  - This is the part most likely to cost frame rate on weak integrated GPUs. It has not been measured on a real GPU.
+- **Muzzle flash light:** 8 reads per pixel, only while it is lit.
+- **Gun shade:** 20 rays against the level's boxes per frame, on the CPU. Negligible.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Shader patch check** (in Node, against the installed three.js 0.187):
+  - the patch applies;
+  - three's PCF and VSM shadow code is left unchanged;
+  - the penumbra scales come out as expected (sun 250 on the 4096 map, 125 on the 2048 map; gun light 89).
+- **Renders, before and after.** A preview page outside the project uses the real `World`, `Soldier` and `Weapon`. It is built once against `dev` (`b19bba4`) and once against this branch, then rendered in headless Chrome:
+  - *Soldiers beside the red container:* the one in its shadow is darker on both builds, as before.
+  - *Standing in the container's shadow:*
+    - `dev`: the gun and sleeve are lit as if in full sun.
+    - This branch: they are shaded like the ground around them (measured sunlight 0).
+  - *Standing in sun:* sunlight 1, and the gun is lit from the sun's side.
+  - *Close-up of the container's shadow:*
+    - `dev`: the same blur all round.
+    - This branch: sharp along the container's base and visibly softer at the far end.
+    - A soldier's shadow is sharp at the boots and soft at the head.
+    - No shadow acne or banding.
+  - *Console:* no errors or warnings in any render.
+- **Not checked:**
+  - **not play-tested by hand**;
+  - not checked on a real GPU (headless Chrome renders in software);
+  - frame rate not measured.
+
+Leftovers are listed in §7 item 13.
 
 ### 2026-12-07 · `feat/blood-effects`
 **Status:** merged into `dev` (PR #22, merge commit `b19bba4`).

@@ -30,9 +30,11 @@ import type { DebrisKind } from './debris';
 import { MuzzleLight } from './muzzleFlash';
 import { parseFov, verticalFov, zoomedFov } from './fov';
 import type { Network } from './Network';
+import { SHADOW_MAP_TYPE } from './softShadows';
 import { Soldier } from './Soldier';
+import { sunVisibility } from './sunlight';
 import { SIGHTS_UP, Weapon } from './Weapon';
-import { buildWorld } from './World';
+import { buildWorld, SUN_DIR } from './World';
 import type { DamageIndicator, HudState, KillFeedItem } from './hud';
 
 // The first-person gun is drawn with its own camera, always at these (vertical) FOVs, so it
@@ -76,6 +78,7 @@ export class Engine {
   private effects: Effects;
   private audio: GameAudio;
   private muzzleLight: MuzzleLight; // one shadow-casting light, shared by every shot near you
+  private sunlight = 1; // how much sun reaches the first-person gun and hands (0 = in shadow)
   private ownFlashUntil = 0; // your own shot's flash has the light until then
   private soldiers = new Map<string, Soldier>();
   private players = new Map<string, PlayerSnapshot>();
@@ -154,7 +157,7 @@ export class Engine {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = SHADOW_MAP_TYPE; // contact-hardening soft shadows (softShadows.ts)
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.autoClear = false;
@@ -396,6 +399,7 @@ export class Engine {
     this.lookDX = this.lookDY = 0;
     const dropped = this.weapon.takeMagDrop();
     if (dropped) this.dropMagazine(dropped);
+    if (this.alive) this.updateSunlight(dt);
 
     const inputInterval = 1 / INPUT_RATE;
     if (this.alive && this.phase === 'playing' && now - this.lastInput >= inputInterval) {
@@ -421,6 +425,18 @@ export class Engine {
       this.renderer.render(this.weapon.scene, this.weapon.camera);
     }
   };
+
+  /**
+   * Shade on the first-person gun and hands. They are drawn in their own scene, so the world's
+   * shadows can't fall on them: test points on them against the level for sunlight instead, and
+   * light them to match. Eased, so walking into a shadow darkens them quickly but not abruptly.
+   */
+  private updateSunlight(dt: number) {
+    this.camera.updateMatrixWorld();
+    const target = sunVisibility(this.weapon.getSunProbes(this.camera));
+    this.sunlight += (target - this.sunlight) * (1 - Math.exp(-dt * 12));
+    this.weapon.setSunlight(this.sunlight, SUN_DIR, this.camera);
+  }
 
   private updateMovement(dt: number) {
     const b = this.body;
