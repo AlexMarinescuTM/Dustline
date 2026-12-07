@@ -33,6 +33,7 @@ import type { Network } from './Network';
 import { SHADOW_MAP_TYPE } from './softShadows';
 import { Soldier } from './Soldier';
 import { sunVisibility } from './sunlight';
+import { surfaceAt } from './surfaces';
 import { SIGHTS_UP, Weapon } from './Weapon';
 import { buildWorld, SUN_DIR } from './World';
 import type { DamageIndicator, HudState, KillFeedItem } from './hud';
@@ -613,6 +614,16 @@ export class Engine {
     this.audio.casing(dist, pan, kind === 'pistol');
   };
 
+  /** A bullet hitting the level: particles and a hole, and the sound of what it hit (surfaces.ts). */
+  private bulletImpact(end: Vec3, normal: Vec3) {
+    const surface = surfaceAt(end, normal);
+    this.effects.impact(end, normal, surface);
+    const cam = this.camera.position;
+    const dx = end[0] - cam.x, dz = end[2] - cam.z;
+    const pan = -Math.sin(angleDiff(this.yaw, yawTowards(dx, dz))) * 0.8;
+    this.audio.impact(surface, Math.hypot(dx, end[1] - cam.y, dz), pan);
+  }
+
   private shoot(now: number) {
     const w = this.stats;
     this.nextFireAt = (now - this.nextFireAt < 0.05 ? this.nextFireAt : now) + w.fireInterval;
@@ -646,7 +657,7 @@ export class Engine {
     this.effects.tracer(muzzle, new THREE.Vector3(...end));
     if (hitSoldier) {
       if (!hitShielded) this.effects.blood(end, dir, hitHead, t < BLOOD_NEAR);
-    } else if (world) this.effects.impact(end, world.normal);
+    } else if (world) this.bulletImpact(end, world.normal);
     const fireDir = new THREE.Vector3(...dir);
     this.muzzleLight.flash(muzzle, fireDir);
     this.ownFlashUntil = this.now + 0.06;
@@ -789,7 +800,7 @@ export class Engine {
       // The flash lights up the area around the shooter, unless your own shot has the light
       if (this.now >= this.ownFlashUntil && from.distanceTo(this.camera.position) < 40) this.muzzleLight.flash(from, dir, 0.85);
     }
-    if (m.normal) this.effects.impact(m.end, m.normal);
+    if (m.normal) this.bulletImpact(m.end, m.normal);
     else if (m.hitPlayer) {
       // Right by the camera means you were hit (or it was point-blank): keep the view clear
       const shotDir: Vec3 = [m.end[0] - m.origin[0], m.end[1] - m.origin[1], m.end[2] - m.origin[2]];
