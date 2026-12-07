@@ -10,7 +10,8 @@
 import * as THREE from 'three';
 import type { PlayerSnapshot } from '../../shared/protocol';
 import { angleDiff, type Vec3 } from '../../shared/math';
-import { nameTagTexture } from './textures';
+import { camoTexture, nameTagTexture } from './textures';
+import { rbox, withSurface } from './gunParts';
 import { MuzzleFlash } from './muzzleFlash';
 import { PartBuilder, type V3 } from './parts';
 import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
@@ -33,6 +34,20 @@ const L_SHOULDER: V3 = [-0.2, -0.03, 0.01], L_ELBOW: V3 = [-0.17, -0.25, -0.23],
 const GUN_X = 0.1;
 
 const UP = new THREE.Vector3(0, 1, 0);
+
+/** Skin tones; each soldier gets one from its name, so it looks the same to everyone. */
+const SKIN_TONES = [0xe2b896, 0xc99c76, 0xb08159, 0x8d5f3d, 0x6c472d];
+const nameHash = (s: string) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7);
+/** The uniform's camouflage: made once, shared by every soldier. Repeats every CAMO_TILE metres. */
+const CAMO_TILE = 0.42;
+let camo: THREE.Texture | null = null;
+function camoMap() {
+  if (!camo) {
+    camo = camoTexture();
+    camo.repeat.set(1 / CAMO_TILE, 1 / CAMO_TILE);
+  }
+  return camo;
+}
 const smoothstep = (a: number, b: number, x: number) => {
   const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
@@ -57,6 +72,7 @@ export class Soldier {
   private head = new THREE.Group();
   private arms: THREE.Group[] = []; // right upper arm, right forearm, left upper arm, left forearm
   private rifle = new THREE.Group();
+  private hold = new THREE.Group(); // arms and rifle: lowers the rifle while sprinting
   private legs: Leg[] = [];
   private muzzle = new THREE.Object3D();
   private eject = new THREE.Object3D(); // the rifle's ejection port; +Y is the casing's bullet end
@@ -97,25 +113,33 @@ export class Soldier {
       this.mats.push(m);
       return m;
     };
-    const team = new THREE.Color(color);
-    const pants = mat(0x5b5e3e);
-    const jacket = mat(0x6d7049);
-    const vest = mat(team.clone().lerp(new THREE.Color(0x4a4a30), 0.5).getHex(), 0.8);
-    const gear = mat(0x3d3b2c, 0.9); // pouches, belt, backpack, knee pads
-    const skin = mat(0xc49a74, 0.7);
-    const helmet = mat(0x4f5636, 0.75);
-    const boots = mat(0x2b2620, 0.8);
-    const glove = mat(0x26241f, 0.8);
-    const gun = mat(0x1d1e20, 0.45, 0.4);
-    const band = mat(color, 0.55);
-    const lens = mat(0x0d1114, 0.2, 0.6);
+    // Cloth: the camo or colour, with a woven surface (box-projected UVs in metres, PartBuilder)
+    const cloth = (c: number, camo: boolean, weave = 0.7, rough = 0.92) => {
+      const m = withSurface(mat(c, rough), 'fabric', weave);
+      if (camo) m.map = camoMap();
+      return m;
+    };
+    const top = cloth(0xffffff, true); // combat shirt, desert camo
+    const pants = cloth(0xe2dccd, true); // the same camo, a little darker
+    const carrier = cloth(0x786849, false, 1.1, 0.85); // plate carrier, coyote brown (the team colour is on the bands and patch)
+    const gear = cloth(0x5d523e, false, 1.1, 0.88); // pouches, belt, pack, pads
+    const scarf = cloth(0xb7a37b, false, 0.9); // shemagh round the neck
+    const helmet = cloth(0x8e7f5e, false, 0.8, 0.8); // helmet cover
+    const skin = mat(SKIN_TONES[nameHash(name) % SKIN_TONES.length], 0.65);
+    const boots = mat(0x88725a, 0.95); // suede desert boots
+    const dark = mat(0x1e1c19, 0.6); // soles, rails, mounts, frames
+    const glove = cloth(0x5c5847, false, 1.2, 0.9);
+    const gun = withSurface(mat(0x1c1d1f, 0.5, 0.35), 'polymer', 0.6);
+    const band = mat(color, 0.55); // armbands, helmet band, chest patch: who this is
+    const lens = mat(0x0b0f12, 0.12, 0.7);
 
-    // Hips and belt
-    const hips = new PartBuilder();
+    // Hips: belt with a buckle, side pouches, a dump pouch at the back
+    const hips = new PartBuilder(true);
     hips.add(new THREE.CapsuleGeometry(0.12, 0.17, 3, 12), pants, [0, 0.03, 0], [0, 0, Math.PI / 2], [1, 1, 0.85]);
-    hips.add(new THREE.BoxGeometry(0.4, 0.06, 0.25), gear, [0, 0.12, 0]);
-    hips.add(new THREE.BoxGeometry(0.08, 0.11, 0.08), gear, [-0.19, 0.06, 0.06]);
-    hips.add(new THREE.BoxGeometry(0.08, 0.11, 0.08), gear, [0.19, 0.06, 0.04]);
+    hips.add(rbox(0.4, 0.055, 0.26, 0.016), gear, [0, 0.12, 0]);
+    hips.add(rbox(0.055, 0.04, 0.012, 0.004), dark, [0, 0.12, -0.134]);
+    for (const x of [-0.19, 0.19]) hips.add(rbox(0.075, 0.1, 0.075, 0.014), gear, [x, 0.06, 0.05]);
+    hips.add(rbox(0.16, 0.1, 0.06, 0.018), gear, [0, 0.06, 0.155]);
     hips.build(this.pelvis);
 
     // Legs: thigh (hip joint), shin (knee joint), boot (ankle joint)
@@ -123,104 +147,136 @@ export class Soldier {
       const hip = new THREE.Group();
       hip.position.set(side * HIP_X, 0, 0);
       hip.rotation.order = 'ZYX'; // roll applied after the forward/backward swing
-      const thigh = new PartBuilder();
-      thigh.limb([0, 0, 0], [0, -THIGH, 0], 0.085, pants, 0.05, 1);
-      thigh.add(new THREE.BoxGeometry(0.06, 0.12, 0.1), gear, [side * 0.085, -0.2, -0.01]); // thigh pocket
+      const thigh = new PartBuilder(true);
+      thigh.limb([0, 0, 0], [0, -THIGH, 0], 0.09, pants, 0.0, 0.6, 12); // full at the top...
+      thigh.limb([0, 0, 0], [0, -THIGH, 0], 0.074, pants, 0.4, 1, 12); // ...narrowing to the knee
+      thigh.add(rbox(0.05, 0.13, 0.11, 0.012), pants, [side * 0.088, -0.21, -0.005]); // cargo pocket
+      thigh.add(rbox(0.056, 0.03, 0.116, 0.008), pants, [side * 0.09, -0.15, -0.005]); // its flap
       thigh.build(hip);
 
       const knee = new THREE.Group();
       knee.position.y = -THIGH;
       hip.add(knee);
-      const shin = new PartBuilder();
-      shin.limb([0, 0, 0], [0, -SHIN, 0], 0.07, pants, 0, 0.92);
-      shin.add(new THREE.BoxGeometry(0.12, 0.11, 0.06), gear, [0, -0.02, -0.07], [0.1, 0, 0]); // knee pad
+      const shin = new PartBuilder(true);
+      shin.limb([0, 0, 0], [0, -SHIN, 0], 0.072, pants, 0, 0.55, 12);
+      shin.limb([0, 0, 0], [0, -SHIN, 0], 0.063, pants, 0.45, 0.9, 12);
+      shin.add(rbox(0.115, 0.12, 0.05, 0.022), gear, [0, -0.03, -0.068], [0.1, 0, 0]); // knee pad
+      shin.add(new THREE.CylinderGeometry(0.072, 0.068, 0.06, 12), pants, [0, -SHIN + 0.08, 0]); // trousers bunched over the boot
       shin.build(knee);
 
       const ankle = new THREE.Group();
       ankle.position.y = -SHIN;
       knee.add(ankle);
-      const boot = new PartBuilder();
-      boot.add(new THREE.CylinderGeometry(0.075, 0.08, 0.13, 12), boots, [0, 0.0, 0]);
-      boot.add(new THREE.BoxGeometry(0.13, 0.09, 0.27), boots, [0, -0.035, -0.055]);
-      boot.add(new THREE.BoxGeometry(0.14, 0.025, 0.28), gear, [0, -0.07, -0.055]); // sole
+      const boot = new PartBuilder(true);
+      boot.add(new THREE.CylinderGeometry(0.066, 0.074, 0.14, 12), boots, [0, 0.02, 0.005]); // shaft
+      boot.add(rbox(0.118, 0.085, 0.22, 0.03), boots, [0, -0.035, -0.045]); // foot
+      boot.add(new THREE.SphereGeometry(0.06, 12, 8), boots, [0, -0.042, -0.15], [0, 0, 0], [1, 0.72, 1.15]); // toe
+      boot.add(rbox(0.128, 0.026, 0.285, 0.008), dark, [0, -0.068, -0.058]); // sole
+      boot.add(rbox(0.035, 0.012, 0.1, 0.004), dark, [0, 0.0, -0.09], [-0.55, 0, 0]); // laces
       boot.build(ankle);
 
       this.pelvis.add(hip);
       this.legs.push({ side, hip, knee, ankle });
     }
 
-    // Torso: jacket, plate carrier in the team colour, pouches, backpack
-    const torso = new PartBuilder();
-    torso.add(new THREE.CapsuleGeometry(0.15, 0.16, 4, 14), jacket, [0, 0.33, 0], [0, 0, 0], [1.25, 1, 0.8]);
-    torso.add(new THREE.BoxGeometry(0.42, 0.3, 0.29), vest, [0, 0.36, -0.005]);
-    torso.add(new THREE.BoxGeometry(0.36, 0.08, 0.27), vest, [0, 0.2, 0]);
-    for (const x of [-0.11, 0, 0.11]) torso.add(new THREE.BoxGeometry(0.085, 0.12, 0.05), gear, [x, 0.3, -0.165]); // magazine pouches
-    torso.add(new THREE.BoxGeometry(0.3, 0.33, 0.14), gear, [0, 0.38, 0.21]); // backpack
-    torso.add(new THREE.CylinderGeometry(0.06, 0.06, 0.32, 10), pants, [0, 0.57, 0.2], [0, 0, Math.PI / 2]); // bedroll
-    torso.add(new THREE.BoxGeometry(0.06, 0.04, 0.3), gear, [-0.14, 0.52, 0.02]); // straps
-    torso.add(new THREE.BoxGeometry(0.06, 0.04, 0.3), gear, [0.14, 0.52, 0.02]);
-    torso.add(new THREE.SphereGeometry(0.08, 12, 8), jacket, [-0.2, SHOULDER_Y - 0.02, 0.01]); // shoulders
-    torso.add(new THREE.SphereGeometry(0.08, 12, 8), jacket, [0.2, SHOULDER_Y - 0.02, 0.01]);
+    // Torso: chest over a narrower waist, plate carrier with pouches and a radio, assault pack
+    const torso = new PartBuilder(true);
+    torso.add(new THREE.CapsuleGeometry(0.13, 0.1, 4, 14), top, [0, 0.2, 0], [0, 0, 0], [1.12, 1, 0.8]); // waist
+    torso.add(new THREE.CapsuleGeometry(0.15, 0.14, 4, 14), top, [0, 0.37, 0], [0, 0, 0], [1.25, 1, 0.82]); // chest
+    torso.add(rbox(0.33, 0.32, 0.05, 0.02), carrier, [0, 0.36, -0.12]); // front plate
+    torso.add(rbox(0.33, 0.34, 0.05, 0.02), carrier, [0, 0.37, 0.115]); // back plate
+    for (const x of [-0.185, 0.185]) torso.add(rbox(0.05, 0.16, 0.22, 0.016), carrier, [x, 0.28, 0]); // cummerbund
+    for (const x of [-0.12, 0.12]) torso.add(rbox(0.07, 0.03, 0.27, 0.01), carrier, [x, 0.535, 0], [0, 0, x > 0 ? -0.14 : 0.14]); // shoulder straps
+    for (let i = 0; i < 3; i++) torso.add(rbox(0.31, 0.011, 0.008, 0.003), gear, [0, 0.235 + i * 0.05, -0.148]); // webbing rows
+    for (const x of [-0.1, 0, 0.1]) {
+      torso.add(rbox(0.074, 0.12, 0.046, 0.012), gear, [x, 0.285, -0.165]); // magazine pouches
+      torso.add(rbox(0.08, 0.034, 0.05, 0.008), carrier, [x, 0.352, -0.168]); // and their flaps
+    }
+    torso.add(rbox(0.07, 0.045, 0.006, 0.003), band, [0.085, 0.47, -0.148]); // team patch
+    torso.add(rbox(0.07, 0.13, 0.05, 0.012), gear, [-0.205, 0.33, -0.04]); // radio pouch
+    torso.add(new THREE.CylinderGeometry(0.004, 0.006, 0.24, 6), dark, [-0.17, 0.56, 0.16], [0.45, 0, 0.12]); // its antenna, back over the shoulder
+    torso.add(rbox(0.28, 0.3, 0.12, 0.035), gear, [0, 0.39, 0.205]); // assault pack
+    torso.add(rbox(0.26, 0.06, 0.13, 0.02), gear, [0, 0.54, 0.2]); // its top flap
+    torso.add(new THREE.SphereGeometry(0.075, 12, 8), top, [-0.2, SHOULDER_Y - 0.02, 0.01]); // shoulders
+    torso.add(new THREE.SphereGeometry(0.075, 12, 8), top, [0.2, SHOULDER_Y - 0.02, 0.01]);
     torso.build(this.trunk);
 
     // Upper body: head, arms and rifle pivot at the shoulders and follow the aim. Each is a
     // separate part (in the shoulder pivot's space) so that a ragdoll can move it on its own.
+    // The arms and rifle hang from `hold`, which lowers the rifle while sprinting.
     this.upper.position.y = SHOULDER_Y;
     this.trunk.add(this.upper);
-    const hd = new PartBuilder();
-    hd.add(new THREE.CylinderGeometry(0.055, 0.065, 0.14, 10), skin, [0, 0.08, 0.005]); // neck
-    hd.add(new THREE.SphereGeometry(0.115, 16, 12), skin, [0, HEAD_Y, 0], [0, 0, 0], [0.95, 1.1, 1]);
-    hd.add(new THREE.SphereGeometry(0.035, 8, 6), skin, [0, HEAD_Y - 0.02, -0.115]); // nose
-    hd.add(
-      new THREE.SphereGeometry(0.145, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
-      helmet, [0, HEAD_Y + 0.025, 0.008], [0, 0, 0], [1, 0.9, 1.08],
-    );
-    hd.add(new THREE.CylinderGeometry(0.149, 0.149, 0.028, 18, 1, true), band, [0, HEAD_Y + 0.045, 0.008], [0, 0, 0], [1, 1, 1.08]);
-    hd.add(new THREE.BoxGeometry(0.19, 0.045, 0.05), lens, [0, HEAD_Y + 0.085, -0.138], [-0.25, 0, 0]); // goggles
-    hd.add(new THREE.BoxGeometry(0.04, 0.05, 0.03), skin, [-0.12, HEAD_Y - 0.005, 0]); // ears
-    hd.add(new THREE.BoxGeometry(0.04, 0.05, 0.03), skin, [0.12, HEAD_Y - 0.005, 0]);
+    const hd = new PartBuilder(true);
+    hd.add(new THREE.CylinderGeometry(0.052, 0.062, 0.14, 10), skin, [0, 0.08, 0.005]); // neck
+    hd.add(new THREE.TorusGeometry(0.068, 0.034, 8, 18), scarf, [0, 0.055, 0.005], [Math.PI / 2, 0, 0], [1, 1.12, 1]); // shemagh
+    hd.add(new THREE.SphereGeometry(0.055, 10, 8), scarf, [0.01, 0.045, -0.07], [0, 0, 0], [1.2, 0.8, 0.8]); // its knot
+    hd.add(new THREE.SphereGeometry(0.112, 18, 14), skin, [0, HEAD_Y, 0.005], [0, 0, 0], [0.93, 1.08, 1]); // skull
+    hd.add(new THREE.SphereGeometry(0.084, 14, 10), skin, [0, HEAD_Y - 0.058, -0.024], [0, 0, 0], [0.95, 0.75, 0.95]); // jaw
+    hd.add(new THREE.SphereGeometry(0.022, 8, 6), skin, [0, HEAD_Y - 0.012, -0.11], [0, 0, 0], [0.8, 1.3, 1]); // nose
+    for (const x of [-0.106, 0.106]) hd.add(new THREE.SphereGeometry(0.03, 8, 6), skin, [x, HEAD_Y - 0.005, 0.008], [0, 0, 0], [0.45, 1, 0.8]); // ears
+    // Wraparound glasses: an arc of tinted lens across the eyes, thin arms to the ears
+    hd.add(new THREE.CylinderGeometry(0.117, 0.117, 0.03, 18, 1, true, Math.PI - 0.95, 1.9), lens, [0, HEAD_Y + 0.022, 0.005]);
+    for (const x of [-0.1, 0.1]) hd.add(rbox(0.008, 0.01, 0.1, 0.003), dark, [x, HEAD_Y + 0.024, 0.04]);
+    // High-cut helmet: the shell, its rim, side rails, a night-vision mount, the team band
+    hd.add(new THREE.SphereGeometry(0.142, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), helmet, [0, HEAD_Y + 0.022, 0.01], [0, 0, 0], [1, 0.95, 1.08]);
+    hd.add(new THREE.TorusGeometry(0.142, 0.008, 6, 26), helmet, [0, HEAD_Y + 0.022, 0.01], [Math.PI / 2, 0, 0], [1, 1.08, 1]);
+    for (const x of [-0.143, 0.143]) hd.add(rbox(0.014, 0.028, 0.12, 0.004), dark, [x, HEAD_Y + 0.045, 0.01]);
+    hd.add(rbox(0.05, 0.036, 0.022, 0.006), dark, [0, HEAD_Y + 0.088, -0.148], [0.35, 0, 0]);
+    hd.add(new THREE.CylinderGeometry(0.146, 0.146, 0.026, 22, 1, true), band, [0, HEAD_Y + 0.05, 0.01], [0, 0, 0], [1, 1, 1.08]);
     hd.build(this.head);
-    // Arms: upper arms and forearms (with the gloved hands)
+    // Arms: upper arms and forearms (with elbow pads and gloved hands)
     const arm = (build: (b: PartBuilder) => void) => {
       const g = new THREE.Group();
-      const b = new PartBuilder();
+      const b = new PartBuilder(true);
       build(b);
       b.build(g);
       this.arms.push(g);
       return g;
     };
     arm((b) => {
-      b.limb(R_SHOULDER, R_ELBOW, 0.062, jacket);
-      b.limb(R_SHOULDER, R_ELBOW, 0.068, band, 0.35, 0.6); // armband
+      b.limb(R_SHOULDER, R_ELBOW, 0.06, top, 0, 1, 12);
+      b.limb(R_SHOULDER, R_ELBOW, 0.065, band, 0.35, 0.58, 12); // armband
     });
     arm((b) => {
-      b.limb(R_ELBOW, R_HAND, 0.052, jacket, 0, 0.85);
-      b.add(new THREE.SphereGeometry(0.045, 10, 8), glove, R_HAND);
+      b.limb(R_ELBOW, R_HAND, 0.05, top, 0, 0.82, 12);
+      b.add(new THREE.SphereGeometry(0.05, 10, 8), gear, R_ELBOW, [0, 0, 0], [1, 1.1, 0.85]); // elbow pad
+      b.add(rbox(0.06, 0.09, 0.075, 0.02), glove, R_HAND, [0.3, 0, 0]); // hand on the grip
     });
-    arm((b) => b.limb(L_SHOULDER, L_ELBOW, 0.062, jacket));
     arm((b) => {
-      b.limb(L_ELBOW, L_HAND, 0.052, jacket, 0, 0.88);
-      b.add(new THREE.SphereGeometry(0.045, 10, 8), glove, L_HAND);
+      b.limb(L_SHOULDER, L_ELBOW, 0.06, top, 0, 1, 12);
+      b.limb(L_SHOULDER, L_ELBOW, 0.065, band, 0.35, 0.58, 12);
     });
-    // Rifle
+    arm((b) => {
+      b.limb(L_ELBOW, L_HAND, 0.05, top, 0, 0.86, 12);
+      b.add(new THREE.SphereGeometry(0.05, 10, 8), gear, L_ELBOW, [0, 0, 0], [1, 1.1, 0.85]);
+      b.add(rbox(0.085, 0.05, 0.09, 0.02), glove, L_HAND, [0, 0.3, 0]); // hand under the handguard
+    });
+    // Rifle: an M4 with a rail, an optic, a curved magazine and a collapsible stock
     const gx = GUN_X;
-    const rb = new PartBuilder();
-    rb.add(new THREE.BoxGeometry(0.055, 0.09, 0.36), gun, [gx, -0.1, -0.3]); // receiver
-    rb.add(new THREE.BoxGeometry(0.065, 0.075, 0.24), gun, [gx, -0.095, -0.52]); // handguard
-    rb.add(new THREE.CylinderGeometry(0.014, 0.014, 0.2, 8), gun, [gx, -0.085, -0.72], [Math.PI / 2, 0, 0]); // barrel
-    rb.add(new THREE.CylinderGeometry(0.022, 0.022, 0.06, 8), gun, [gx, -0.085, -0.82], [Math.PI / 2, 0, 0]); // muzzle brake
-    rb.add(new THREE.BoxGeometry(0.045, 0.11, 0.22), gun, [gx, -0.12, -0.05]); // stock
-    rb.add(new THREE.BoxGeometry(0.036, 0.1, 0.05), gun, [gx, -0.18, -0.22], [0.3, 0, 0]); // grip
-    rb.add(new THREE.BoxGeometry(0.04, 0.16, 0.07), gun, [gx, -0.21, -0.36], [-0.25, 0, 0]); // magazine
-    rb.add(new THREE.BoxGeometry(0.035, 0.05, 0.13), gun, [gx, -0.03, -0.3]); // optic
-    rb.add(new THREE.CylinderGeometry(0.02, 0.02, 0.01, 10), lens, [gx, -0.03, -0.367], [Math.PI / 2, 0, 0]);
+    const rb = new PartBuilder(true);
+    rb.add(rbox(0.05, 0.075, 0.24, 0.006), gun, [gx, -0.1, -0.3]); // upper receiver
+    rb.add(rbox(0.044, 0.05, 0.14, 0.006), gun, [gx, -0.145, -0.32]); // lower receiver
+    rb.add(rbox(0.06, 0.066, 0.26, 0.01), gun, [gx, -0.095, -0.54]); // handguard
+    rb.add(rbox(0.022, 0.012, 0.5, 0.002), dark, [gx, -0.056, -0.43]); // top rail
+    rb.add(new THREE.CylinderGeometry(0.012, 0.012, 0.13, 8), gun, [gx, -0.09, -0.735], [Math.PI / 2, 0, 0]); // barrel
+    rb.add(new THREE.CylinderGeometry(0.017, 0.017, 0.06, 8), dark, [gx, -0.09, -0.83], [Math.PI / 2, 0, 0]); // flash hider
+    rb.add(new THREE.CylinderGeometry(0.016, 0.016, 0.14, 8), gun, [gx, -0.092, -0.12], [Math.PI / 2, 0, 0]); // buffer tube
+    rb.add(rbox(0.04, 0.07, 0.15, 0.014), gun, [gx, -0.118, -0.06]); // stock
+    rb.add(rbox(0.044, 0.12, 0.03, 0.01), dark, [gx, -0.13, 0.015]); // butt pad
+    rb.add(rbox(0.032, 0.09, 0.045, 0.01), gun, [gx, -0.18, -0.22], [0.3, 0, 0]); // pistol grip
+    rb.add(rbox(0.026, 0.1, 0.06, 0.006), gun, [gx, -0.2, -0.355], [-0.12, 0, 0]); // magazine...
+    rb.add(rbox(0.026, 0.085, 0.058, 0.006), gun, [gx, -0.28, -0.38], [-0.38, 0, 0]); // ...curving forwards
+    rb.add(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 12), dark, [gx, -0.025, -0.3], [Math.PI / 2, 0, 0]); // optic
+    rb.add(rbox(0.024, 0.02, 0.05, 0.004), dark, [gx, -0.045, -0.3]); // its mount
+    rb.add(new THREE.CylinderGeometry(0.019, 0.019, 0.006, 12), lens, [gx, -0.025, -0.351], [Math.PI / 2, 0, 0]);
     rb.build(this.rifle);
-    this.muzzle.position.set(gx, -0.085, -0.86);
+    this.muzzle.position.set(gx, -0.09, -0.86);
     this.rifle.add(this.muzzle);
     this.eject.position.set(gx + 0.03, -0.09, -0.29);
     this.eject.rotation.x = -Math.PI / 2;
     this.rifle.add(this.eject);
-    this.upper.add(this.head, ...this.arms, this.rifle);
+    this.hold.add(...this.arms, this.rifle);
+    this.upper.add(this.head, this.hold);
 
     this.body.add(this.pelvis, this.trunk);
 
@@ -336,7 +392,18 @@ export class Soldier {
     this.muzzleFlash.update(dt);
   }
 
-  /** The living pose: gait, crouch, jump, lean and aim. */
+  /**
+   * The living pose: gait, crouch, jump, lean and aim.
+   *
+   * The gait follows how people really move. Steps come at a natural rate for the speed (about
+   * 1.9 a second walking slowly, 3 running, 3.6 sprinting) and each foot stays planted for as
+   * far as the leg can reach, so at a run there is a moment in the air between steps. Planted
+   * feet move back exactly as fast as the body moves on, so they don't skate. The hips sink and
+   * rise twice a cycle (lowest as each foot takes the weight), shift over the standing leg and
+   * drop on the side of the swinging one; the shoulders turn against the hips. Running, the heel
+   * kicks up behind before the knee drives forward; sprinting, the rifle comes down across the
+   * chest and swings with the stride.
+   */
   private animate(dt: number) {
     this.local.set(this.vel.x, 0, this.vel.z).applyAxisAngle(UP, -this.yaw);
     const speed = this.alive ? Math.hypot(this.local.x, this.local.z) : 0;
@@ -346,32 +413,51 @@ export class Soldier {
     const airborne = this.alive && Math.abs(this.vel.y) > 1.4 ? 1 : 0;
     this.air += (airborne - this.air) * Math.min(1, dt * 8);
 
-    // Gait: the share of the cycle a foot is planted falls from a walk to a sprint, and the
-    // stride grows with speed. Planted feet move back exactly as fast as the body moves on.
-    const run = smoothstep(1.5, 7.5, speed);
-    const duty = THREE.MathUtils.lerp(0.62, 0.32, run);
+    const run = smoothstep(2.0, 3.2, speed) * (1 - 0.7 * this.crouch); // 0 walking .. 1 running (with a flight phase)
+    const sprint = smoothstep(5.8, 7.2, speed) * (1 - this.crouch); // the rifle comes down
     const dirX = speed > 1e-3 ? this.local.x / speed : 0;
     const dirZ = speed > 1e-3 ? this.local.z / speed : -1;
-    // foot travel while planted; side steps are shorter (and quicker) so the legs don't cross
-    const stride = Math.min(0.92, 0.3 + 0.1 * speed) * (1 - 0.25 * this.crouch) * (1 - 0.4 * Math.abs(dirX));
-    const cycle = stride / duty; // ground covered per cycle
-    this.phase = (this.phase + (Math.max(speed, 0.8) / cycle) * dt) % 1;
-    const g = this.gait * (1 - this.air);
     const forward = -dirZ; // 1 walking forwards, -1 backwards, 0 strafing
+    const g = this.gait * (1 - this.air);
 
-    // Hips: sink a little while moving, lowest as each foot takes the weight; turn with the stride
-    const bob = (0.012 + 0.03 * run) * g * Math.cos(4 * Math.PI * (this.phase - duty / 2));
+    // Cadence (cycles a second: two steps each) for the speed, walking and running
+    const v = Math.max(speed, 0.8);
+    const walkRate = 0.6 + 0.22 * Math.min(v, 2);
+    const runRate = 1.28 + 0.095 * Math.max(0, v - 2.8);
+    let rate = THREE.MathUtils.lerp(walkRate, runRate, run);
+    // How low the hips go: knees bend more for a run, a sprint and a crouch
+    const sink = (0.05 + 0.03 * run + 0.03 * sprint) * g;
+    const hipBase = HIP_Y - CROUCH_DROP * this.crouch - sink;
+    // Planted foot travel: what the gait wants (a long contact walking, a short one running),
+    // but no more than the legs can reach from that hip height (the heel lifts at the end)
+    const reachY = hipBase - ANKLE_Y - 0.04;
+    const reach = 2 * Math.sqrt(Math.max(0, REACH * REACH * 0.94 - reachY * reachY));
+    const maxStride = Math.max(0.05, Math.min(reach, 0.95 - 0.25 * this.crouch)) * (1 - 0.4 * Math.abs(dirX));
+    // Walking and crouching always keep a foot on the ground: quicker steps if the legs can't reach
+    const minDuty = Math.max(0.5 * (1 - run), 0.4 * this.crouch);
+    rate = Math.max(rate, (minDuty * v) / maxStride);
+    const cycle = v / rate; // ground covered per cycle
+    const wanted = THREE.MathUtils.lerp(0.6, 0.3 - 0.05 * sprint, run) * cycle;
+    const stride = Math.min(wanted, maxStride);
+    const duty = THREE.MathUtils.clamp(stride / cycle, 0.18, 0.66); // share of the cycle each foot is down
+    this.phase = (this.phase + rate * dt) % 1;
+
+    // Hips: lowest as each foot takes the weight, over the standing leg, dropping on the swing side
+    const step = Math.cos(2 * Math.PI * (this.phase - duty / 2)); // +1: left foot mid-stance, -1: right
+    const bob = (0.012 + 0.035 * run + 0.015 * sprint) * g * Math.cos(4 * Math.PI * (this.phase - duty / 2));
     const idle = 1 - this.gait;
     const breathe = Math.sin(this.time * 1.8);
-    const hipY = HIP_Y - CROUCH_DROP * this.crouch - (0.03 + 0.05 * run) * g - bob - 0.012 * idle * (1 + Math.sin(this.time * 0.6));
-    const hipYaw = 0.14 * g * forward * Math.sin(2 * Math.PI * this.phase);
-    const sway = 0.012 * idle * Math.sin(this.time * 0.6); // idle weight shift
+    const hipY = hipBase - bob - 0.012 * idle * (1 + Math.sin(this.time * 0.6));
+    const hipYaw = (0.14 - 0.04 * run) * g * forward * Math.sin(2 * Math.PI * this.phase);
+    const shift = -(0.022 - 0.012 * run) * g * step; // towards the standing foot
+    const sway = 0.012 * idle * Math.sin(this.time * 0.6) + shift; // and the idle weight shift
+    const hipRoll = -0.05 * g * step * (1 - 0.5 * this.crouch);
 
     this.pelvis.position.set(sway, hipY, 0);
-    this.pelvis.rotation.set(0, hipYaw, 0);
+    this.pelvis.rotation.set(0, hipYaw, hipRoll);
 
     // Legs: foot targets in body space, then two-bone IK
-    const lift = (0.07 + 0.1 * run) * (1 - 0.4 * this.crouch);
+    const lift = (0.08 + 0.1 * run + 0.12 * sprint) * (1 - 0.4 * this.crouch);
     this.legs.forEach((leg, i) => {
       const u = (this.phase + (i === 0 ? 0 : 0.5)) % 1;
       let s: number; // position along the direction of travel, -stride/2 .. +stride/2
@@ -380,12 +466,16 @@ export class Soldier {
       if (u < duty) {
         const t = u / duty;
         s = stride * (0.5 - t);
-        toe = -0.55 * smoothstep(0.65, 1, t); // heel rises before toe-off
+        toe = -0.55 * smoothstep(0.65, 1, t); // the heel rises before toe-off...
+        h = 0.05 * smoothstep(0.6, 1, t) * g; // ...lifting the ankle, so the leg reaches further back
       } else {
         const t = (u - duty) / (1 - duty);
+        // Running, the foot keeps going back and up after toe-off (the heel kicks up), then the
+        // knee drives it forward to land a little ahead
         const e = t * t * (3 - 2 * t);
-        s = stride * (e - 0.5);
-        h = lift * Math.sin(Math.PI * Math.pow(t, 0.75)); // highest early: heel kicks up behind
+        const late = THREE.MathUtils.lerp(e, smoothstep(0.15, 1, t), run);
+        s = stride * (late - 0.5) - 0.1 * run * Math.sin(Math.PI * Math.min(1, t * 1.8)) * (1 - t);
+        h = lift * Math.sin(Math.PI * Math.pow(t, THREE.MathUtils.lerp(0.75, 0.55, run))); // highest early: heel up behind
         toe = THREE.MathUtils.lerp(-0.6, 0.25, t);
       }
       // Side steps: a wider stance, and a foot never crosses over to the other side
@@ -403,17 +493,27 @@ export class Soldier {
         fz = THREE.MathUtils.lerp(fz, i === 0 ? -0.18 : 0.12, a);
         toe = THREE.MathUtils.lerp(toe, -0.4, a);
       }
-      this.solveLeg(leg, fx, fy, fz, hipY, hipYaw, sway, toe);
+      this.solveLeg(leg, fx, fy, fz, hipY, hipYaw, hipRoll, sway, toe);
     });
 
-    // Torso: lean into the run and the crouch, turn against the hips, flinch when hit
-    const lean = -(0.2 * run * Math.max(0, forward) + 0.05 * g + 0.18 * this.crouch);
+    // Torso: lean into the run, the sprint and the crouch, turn against the hips, rock a little
+    // with each step, flinch when hit
+    const lean = -(0.12 * run * Math.max(0, forward) + 0.12 * sprint * Math.max(0, forward) + 0.05 * g + 0.18 * this.crouch);
     const flinch = this.hitT > 0 ? (this.hitT / 0.15) * 0.18 : 0;
+    const rock = 0.025 * g * step * (1 - this.crouch);
     this.trunk.position.set(sway * 0.6, hipY + bob * 0.3, 0);
-    this.trunk.rotation.set(lean + flinch, -hipYaw * 0.6, -0.06 * g * dirX * run + 0.01 * breathe * idle);
-    // Aim: the rifle follows the view whatever the torso does
+    this.trunk.rotation.set(lean + flinch, -hipYaw * 0.6, -0.06 * g * dirX * run + rock + 0.01 * breathe * idle);
+    // Aim: the head and rifle follow the view whatever the torso does (the head steadies itself)
     this.upper.rotation.set(THREE.MathUtils.clamp(this.pitch, -1, 1) - this.trunk.rotation.x, hipYaw * 0.6, -this.trunk.rotation.z);
     this.upper.position.y = SHOULDER_Y + 0.006 * breathe * idle + 0.01 * g * Math.cos(4 * Math.PI * this.phase);
+    // The rifle bounces a little with the steps; sprinting, it comes down across the chest
+    // (muzzle low and to the left) and swings with the stride
+    const swing = Math.sin(2 * Math.PI * this.phase);
+    this.hold.rotation.set(
+      -0.62 * sprint - 0.02 * g * (1 - sprint) * Math.cos(4 * Math.PI * (this.phase - duty / 2)),
+      0.3 * sprint + 0.1 * sprint * swing,
+      -0.25 * sprint + 0.02 * g * swing,
+    );
   }
 
   /** Hands the body to a ragdoll, starting from the current pose and pushed by the last hit. */
@@ -421,14 +521,14 @@ export class Soldier {
     this.root.updateMatrixWorld(true);
     const at = (o: THREE.Object3D, x: number, y: number, z: number) => o.localToWorld(new THREE.Vector3(x, y, z));
     const pts: THREE.Vector3[] = new Array(JOINT_COUNT);
-    const u = this.upper;
+    const u = this.upper, a = this.hold; // the arms hang from `hold`, which a sprint turns
     pts[J.HEAD] = at(u, 0, HEAD_Y, 0);
-    pts[J.SH_L] = at(u, ...L_SHOULDER);
-    pts[J.SH_R] = at(u, ...R_SHOULDER);
-    pts[J.EL_L] = at(u, ...L_ELBOW);
-    pts[J.EL_R] = at(u, ...R_ELBOW);
-    pts[J.HA_L] = at(u, ...L_HAND);
-    pts[J.HA_R] = at(u, ...R_HAND);
+    pts[J.SH_L] = at(a, ...L_SHOULDER);
+    pts[J.SH_R] = at(a, ...R_SHOULDER);
+    pts[J.EL_L] = at(a, ...L_ELBOW);
+    pts[J.EL_R] = at(a, ...R_ELBOW);
+    pts[J.HA_L] = at(a, ...L_HAND);
+    pts[J.HA_R] = at(a, ...R_HAND);
     const [left, right] = this.legs;
     pts[J.HIP_L] = left.hip.getWorldPosition(new THREE.Vector3());
     pts[J.HIP_R] = right.hip.getWorldPosition(new THREE.Vector3());
@@ -515,14 +615,18 @@ export class Soldier {
     }
   }
 
-  /** Points the leg at an ankle target given in body space, keeping the boot level (plus `toe`). */
-  private solveLeg(leg: Leg, fx: number, fy: number, fz: number, hipY: number, hipYaw: number, sway: number, toe: number) {
+  /**
+   * Points the leg at an ankle target given in body space, keeping the boot level (plus `toe`).
+   * The pelvis is turned by `hipYaw` and rolled by `hipRoll` (which raises one hip joint and
+   * lowers the other); the leg undoes the roll so the foot lands where it should.
+   */
+  private solveLeg(leg: Leg, fx: number, fy: number, fz: number, hipY: number, hipYaw: number, hipRoll: number, sway: number, toe: number) {
     // Into the pelvis frame (it is turned by hipYaw), relative to this hip joint
     let x = fx - sway, z = fz;
     const c = Math.cos(-hipYaw), s = Math.sin(-hipYaw);
     [x, z] = [x * c + z * s, -x * s + z * c];
     const dx = x - leg.side * HIP_X;
-    const dy = fy - hipY;
+    const dy = fy - (hipY + leg.side * HIP_X * Math.sin(hipRoll));
     const dz = z;
     const roll = Math.atan2(dx, -dy);
     const v = Math.hypot(dx, dy); // length in the leg's plane, downwards
@@ -530,7 +634,7 @@ export class Soldier {
     const thighToFoot = Math.acos(THREE.MathUtils.clamp((THIGH * THIGH + d * d - SHIN * SHIN) / (2 * THIGH * d), -1, 1));
     const bend = Math.PI - Math.acos(THREE.MathUtils.clamp((THIGH * THIGH + SHIN * SHIN - d * d) / (2 * THIGH * SHIN), -1, 1));
     const swing = Math.atan2(-dz, v) + thighToFoot; // positive swings the leg forwards (-z)
-    leg.hip.rotation.set(swing, 0, roll);
+    leg.hip.rotation.set(swing, 0, roll - hipRoll);
     leg.knee.rotation.x = -bend;
     leg.ankle.rotation.set(bend - swing + toe, 0, -roll);
   }
@@ -542,7 +646,7 @@ export class Soldier {
       if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
         if (o instanceof THREE.Mesh) o.geometry.dispose(); // sprites share one geometry
         const m = o.material as THREE.Material & { map?: THREE.Texture | null };
-        m.map?.dispose(); // the name tag
+        if (m.map !== camo) m.map?.dispose(); // the name tag (the camo is shared)
         m.dispose();
       }
     });

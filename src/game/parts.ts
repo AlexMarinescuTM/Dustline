@@ -1,17 +1,24 @@
 // Builds models from simple shapes, merged into one mesh per material (few draw calls).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { projectUVs } from './gunParts';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
 export type V3 = [number, number, number];
 
-/** Collects shapes per material and merges them into one mesh per material. */
+/**
+ * Collects shapes per material and merges them into one mesh per material. `metreUVs`: give every
+ * shape box-projected UVs in metres (projectUVs), so a texture repeats at the same size on every
+ * part, whatever its shape or size.
+ */
 export class PartBuilder {
   private byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
+
+  constructor(private metreUVs = false) {}
 
   add(
     geo: THREE.BufferGeometry,
@@ -40,6 +47,7 @@ export class PartBuilder {
   private push(geo: THREE.BufferGeometry, mat: THREE.Material) {
     // mergeGeometries needs the same attributes everywhere, and all indexed
     for (const name of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geo.deleteAttribute(name);
+    if (this.metreUVs) projectUVs(geo);
     if (!geo.index) geo.setIndex([...Array(geo.attributes.position.count).keys()]);
     const list = this.byMat.get(mat) ?? [];
     list.push(geo);
