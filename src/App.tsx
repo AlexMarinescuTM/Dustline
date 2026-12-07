@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { GameView } from './components/GameView';
-import { MainMenu, type Settings } from './components/MainMenu';
+import { MainMenu, type PlayMode, type Settings } from './components/MainMenu';
 import { Network, type Welcome } from './game/Network';
 
 const STORAGE_KEY = 'dustline-settings';
@@ -28,13 +28,20 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>({ kind: 'menu' });
   const [settings, setSettings] = useState(loadSettings);
   const [connecting, setConnecting] = useState(false);
+  const [mode, setMode] = useState<PlayMode>('offline');
 
-  const deploy = async (s: Settings) => {
+  const changeSettings = (s: Settings) => {
     setSettings(s);
     saveSettings(s);
+  };
+
+  const deploy = async (s: Settings, m: PlayMode) => {
+    changeSettings(s);
+    setMode(m);
     setConnecting(true);
     try {
-      const { net, welcome } = await Network.connect(s.name, s.server);
+      // Offline always uses the page's own host; the saved address is only for Play Online.
+      const { net, welcome } = await Network.connect(s.name, m === 'online' ? s.server : '');
       setScreen({ kind: 'game', net, welcome });
     } catch (e) {
       setScreen({ kind: 'menu', error: e instanceof Error ? e.message : String(e) });
@@ -61,5 +68,14 @@ export default function App() {
       />
     );
   }
-  return <MainMenu settings={settings} connecting={connecting} error={screen.error} onDeploy={deploy} />;
+  return (
+    <MainMenu
+      settings={settings}
+      mode={mode}
+      connecting={connecting}
+      error={screen.error}
+      onChange={changeSettings}
+      onDeploy={deploy}
+    />
+  );
 }

@@ -13,7 +13,7 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**, enter a callsign and click **Deploy**. Click the screen to grab the mouse.
+Open **http://localhost:5173**, choose **Play Offline**, enter a callsign and click **Deploy**. Click the screen to grab the mouse.
 
 `npm run dev` starts two things: the game server on port 3001 and the Vite dev server on port 5173. Vite forwards the `/ws` WebSocket to the game server.
 
@@ -38,7 +38,7 @@ npm start          # serves the game + WebSocket on http://localhost:3001
 
 Over the internet, forward port 3001 on your router, or expose it with a tunnel such as ngrok or Cloudflare Tunnel. Friends open that URL.
 
-On the menu, **Connect to another server…** lets a client join a game server at a different address (for example `192.168.1.20:3001`).
+On the menu, **Play Online** lets a client join a game server at a different address (for example `192.168.1.20:3001`).
 
 ### Server settings (environment variables)
 
@@ -49,6 +49,17 @@ On the menu, **Connect to another server…** lets a client join a game server a
 | `BOT_SKILL` | `normal` | Bot difficulty: `easy`, `normal` or `hard` |
 
 Examples: `BOT_SKILL=hard npm start` (macOS/Linux) or `set BOT_SKILL=hard && npm start` (Windows cmd).
+
+## Menu
+
+| Entry        | What it does |
+|--------------|--------------|
+| Play Offline | Joins the game server on this computer or your local network |
+| Play Online  | Joins a game server at an address you type in |
+| Options      | Controls, Mouse Sensitivity and Volume. Changes are saved automatically. |
+| Exit         | Closes the tab if the browser allows it; otherwise asks you to close it |
+
+Use the mouse, or the Up and Down arrows and Enter.
 
 ## Controls
 
