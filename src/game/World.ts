@@ -10,6 +10,7 @@ import {
   sandTexture,
   sandbagTexture,
 } from './textures';
+import { penumbraScale } from './softShadows';
 
 export const SKY_HORIZON = 0xd9cbb0;
 const SKY_TOP = 0x5b8fc7;
@@ -151,12 +152,14 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   const sun = new THREE.DirectionalLight(0xffeccc, 3.4);
   sun.position.copy(SUN_DIR).multiplyScalar(80);
   sun.castShadow = true;
-  // Sharper shadows on GPUs that allow a 4096 map; soft edges (PCF with a wider filter)
+  // Sharper shadows on GPUs that allow a 4096 map
   const size = renderer.capabilities.maxTextureSize >= 8192 ? 4096 : 2048;
   sun.shadow.mapSize.set(size, size);
-  sun.shadow.radius = size === 4096 ? 3 : 2;
   const sc = sun.shadow.camera;
   sc.left = -40; sc.right = 40; sc.top = 40; sc.bottom = -40; sc.near = 20; sc.far = 160;
+  // Soft edges that widen with distance from the object casting them, like real sunlight
+  // (softShadows.ts); the old even PCF blur (3 or 2 texels) if that shader isn't available
+  sun.shadow.radius = penumbraScale(sc, size, size === 4096 ? 3 : 2);
   sun.shadow.bias = -0.0002;
   sun.shadow.normalBias = 0.025;
   scene.add(sun);

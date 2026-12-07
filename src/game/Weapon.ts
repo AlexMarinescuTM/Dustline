@@ -4,11 +4,19 @@ import type { WeaponId } from '../../shared/constants';
 import { MuzzleFlash } from './muzzleFlash';
 import { PartBuilder, type V3 } from './parts';
 import { along, lathe, picatinny, projectUVs, rbox, side, slottedPanel, withSurface } from './gunParts';
+import { penumbraScale } from './softShadows';
 
 const SIGHT_H = 0.05; // how far the rifle's rail sits below the sight line
 /** Aim-down-sights progress (0-1) past which the sights count as up: the red dot appears and the HUD crosshair hides. */
 export const SIGHTS_UP = 0.6;
 const SPRINT_ROT = new THREE.Euler(-0.25, 0.75, 0.35);
+const KEY_INTENSITY = 2.2; // the sun's light on the gun and hands, in full sun
+const KEY_DISTANCE = 2.5; // how far back towards the sun the key light sits from the gun
+const SKY_INTENSITY = 0.9; // sky and sand light on the gun (hemisphere)
+const ENV_INTENSITY = 0.6; // sky reflections and image lighting on the gun (environment map)
+// In shade the sky light dims too: whatever casts the shadow also hides part of the sky. This keeps
+// the gun in shade about as dark as the world's own shaded surfaces.
+const SHADE_FILL = 0.55;
 
 export interface WeaponFrame {
   ads: number; // 0..1
@@ -681,6 +689,10 @@ export class Weapon {
   private kick = 0;
   private kickSide = 0;
   private flashLight = new THREE.PointLight(0xffb878, 0, 1.2, 2); // the flash lighting the gun and hands
+  // The sun on the gun and hands: follows the real sun's direction and dims in shade (setSunlight)
+  private key = new THREE.DirectionalLight(0xfff0d8, KEY_INTENSITY);
+  private sky = new THREE.HemisphereLight(0xe8eeff, 0x6b5a40, SKY_INTENSITY); // sky above, sand below
+  private probes = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   private flashLightT = 0;
   private bob = 0;
   private sway = new THREE.Vector2();
@@ -701,12 +713,13 @@ export class Weapon {
     this.scene.add(this.camera);
     this.camera.add(this.root);
 
-    this.scene.add(new THREE.HemisphereLight(0xe8eeff, 0x6b5a40, 0.9));
+    this.scene.add(this.sky);
     // The key light casts shadows over the gun and hands (fingers on the handguard, the sight on
-    // the rail). Its shadow box covers the gun from the hip, aimed and mid-reload.
-    const key = new THREE.DirectionalLight(0xfff0d8, 2.2);
+    // the rail). Its shadow box covers the gun from the hip, aimed and mid-reload, whichever side
+    // the sun is on. Until setSunlight is called it shines from behind, above and to the right.
+    const key = this.key;
     key.target.position.set(0.05, -0.1, -0.45);
-    key.position.set(1, 2, 1.5).normalize().multiplyScalar(2.5).add(key.target.position);
+    key.position.set(1, 2, 1.5).normalize().multiplyScalar(KEY_DISTANCE).add(key.target.position);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
     const sc = key.shadow.camera;
@@ -716,6 +729,7 @@ export class Weapon {
     sc.far = 4.5;
     key.shadow.bias = -0.0004;
     key.shadow.normalBias = 0.0012;
+    key.shadow.radius = penumbraScale(sc, 1024, 1); // same sun size as the world's shadows
     this.scene.add(key, key.target);
 
     const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
@@ -744,7 +758,7 @@ export class Weapon {
   /** Sky lighting for the guns (the level's environment map), so metal reflects the sky. */
   setEnvironment(env: THREE.Texture) {
     this.scene.environment = env;
-    this.scene.environmentIntensity = 0.6;
+    this.scene.environmentIntensity = ENV_INTENSITY;
   }
 
   set visible(v: boolean) {
@@ -789,6 +803,39 @@ export class Weapon {
   getMuzzleWorld(cam: THREE.PerspectiveCamera, out = new THREE.Vector3()) {
     this.scene.updateMatrixWorld();
     return this.viewToWorld(this.gun.muzzle.getWorldPosition(out), cam);
+  }
+
+  /**
+   * Points on the gun and hands in world space, where they show on screen: the muzzle, the
+   * receiver, the support hand and the grip. The engine tests them for sunlight (setSunlight).
+   */
+  getSunProbes(cam: THREE.PerspectiveCamera): readonly THREE.Vector3[] {
+    this.scene.updateMatrixWorld();
+    const gun = this.gun;
+    const [muzzle, receiver, hand, grip] = this.probes;
+    this.viewToWorld(gun.muzzle.getWorldPosition(muzzle), cam);
+    this.viewToWorld(gun.body.getWorldPosition(receiver), cam);
+    this.viewToWorld(gun.hand.getWorldPosition(hand), cam);
+    this.viewToWorld(gun.body.localToWorld(grip.set(0, -0.12, 0.15)), cam);
+    return this.probes;
+  }
+
+  /**
+   * Lights the gun and hands like the world around them. `sunlight`: how much of the sun reaches
+   * them (0 = in shadow, 1 = full sun). The key light shines from the real sun's direction as seen
+   * from `cam`, and the sky and sand light from above and below the world's horizon, so turning
+   * changes which side of the gun the sun lights. `sunDir`: towards the sun, world space.
+   */
+  setSunlight(sunlight: number, sunDir: THREE.Vector3, cam: THREE.Camera) {
+    // This scene is the camera's own space: turn world directions into it
+    const toView = cam.matrixWorldInverse;
+    this.v.copy(sunDir).transformDirection(toView);
+    this.key.position.copy(this.key.target.position).addScaledVector(this.v, KEY_DISTANCE);
+    this.key.intensity = KEY_INTENSITY * sunlight;
+    this.sky.position.set(0, 1, 0).transformDirection(toView);
+    const fill = SHADE_FILL + (1 - SHADE_FILL) * sunlight;
+    this.sky.intensity = SKY_INTENSITY * fill;
+    this.scene.environmentIntensity = ENV_INTENSITY * fill;
   }
 
   /** Where a spent casing leaves the gun, how it is turned and which way it flies (world space). */
