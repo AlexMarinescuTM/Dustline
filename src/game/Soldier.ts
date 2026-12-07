@@ -1,16 +1,19 @@
-// Third-person soldier model for other players (and bots): smoothing, procedural gait and death.
+// Third-person soldier model for other players (and bots): smoothing, procedural gait and a
+// ragdoll when killed.
 //
 // The body is built from rounded parts (capsules, spheres, boxes) merged per body part and
-// material, so a soldier costs about two dozen draw calls. The legs are driven by two-bone IK
+// material, so a soldier costs about thirty draw calls. The legs are driven by two-bone IK
 // towards foot targets from a gait cycle: planted feet slide back at the speed the body moves,
 // so they don't skate, and the cycle follows the direction of travel (forwards, backwards,
-// strafing). The upper body keeps aiming where the player looks.
+// strafing). The upper body keeps aiming where the player looks. On death the body parts are
+// handed to a ragdoll (`ragdoll.ts`), pushed the way the killing shot travelled.
 import * as THREE from 'three';
 import type { PlayerSnapshot } from '../../shared/protocol';
 import { angleDiff, type Vec3 } from '../../shared/math';
 import { nameTagTexture } from './textures';
 import { MuzzleFlash } from './muzzleFlash';
-import { PartBuilder } from './parts';
+import { PartBuilder, type V3 } from './parts';
+import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
 
 // Proportions (metres). The head centre stays at 1.6 m standing and 1.1 m crouched, where the
 // server's hitboxes are (HEAD_CENTER_Y / CROUCH_HEAD_CENTER_Y).
@@ -23,6 +26,11 @@ const REACH = (THIGH + SHIN) * 0.999;
 const CROUCH_DROP = 0.5; // how far the hips and upper body sink when crouching
 const SHOULDER_Y = 0.5; // shoulder pivot above the hips
 const HEAD_Y = 0.2; // head centre above the shoulder pivot (0.9 + 0.5 + 0.2 = 1.6)
+// Arm joints and the rifle, relative to the shoulder pivot: right hand on the grip, left hand on
+// the handguard
+const R_SHOULDER: V3 = [0.2, -0.03, 0.01], R_ELBOW: V3 = [0.25, -0.26, -0.09], R_HAND: V3 = [0.115, -0.17, -0.22];
+const L_SHOULDER: V3 = [-0.2, -0.03, 0.01], L_ELBOW: V3 = [-0.17, -0.25, -0.23], L_HAND: V3 = [0.07, -0.13, -0.46];
+const GUN_X = 0.1;
 
 const UP = new THREE.Vector3(0, 1, 0);
 const smoothstep = (a: number, b: number, x: number) => {
@@ -46,6 +54,9 @@ export class Soldier {
   private pelvis = new THREE.Group(); // hips and legs; bobs and turns with the stride
   private trunk = new THREE.Group(); // torso; leans, and turns against the hips
   private upper = new THREE.Group(); // head, arms and rifle; pitches with aim
+  private head = new THREE.Group();
+  private arms: THREE.Group[] = []; // right upper arm, right forearm, left upper arm, left forearm
+  private rifle = new THREE.Group();
   private legs: Leg[] = [];
   private muzzle = new THREE.Object3D();
   private eject = new THREE.Object3D(); // the rifle's ejection port; +Y is the casing's bullet end
@@ -69,10 +80,16 @@ export class Soldier {
   private crouch = 0; // 0 standing .. 1 crouched, smoothed
   private targetCrouch = 0;
   private time = Math.random() * 10;
-  private dyingT = 0; // seconds since death
-  private fallAxis = new THREE.Vector3(1, 0, 0);
   private hitT = 0;
   private tmp = new THREE.Vector3();
+
+  // Ragdoll: the body parts it moves (and where they normally hang), the last hit, and whether
+  // the body was already lying there when first seen
+  private ragdoll: Ragdoll | null = null;
+  private ragdollParts = new THREE.Group(); // the parts' parent while the ragdoll moves them
+  private home: { obj: THREE.Object3D; parent: THREE.Object3D; pos: THREE.Vector3; quat: THREE.Quaternion }[] = [];
+  private lastHit: { from: THREE.Vector3; head: boolean; time: number } | null = null;
+  private settleRagdoll = false;
 
   constructor(name: string, color: number) {
     const mat = (c: number, rough = 0.85, metal = 0) => {
@@ -142,53 +159,68 @@ export class Soldier {
     torso.add(new THREE.CylinderGeometry(0.06, 0.06, 0.32, 10), pants, [0, 0.57, 0.2], [0, 0, Math.PI / 2]); // bedroll
     torso.add(new THREE.BoxGeometry(0.06, 0.04, 0.3), gear, [-0.14, 0.52, 0.02]); // straps
     torso.add(new THREE.BoxGeometry(0.06, 0.04, 0.3), gear, [0.14, 0.52, 0.02]);
+    torso.add(new THREE.SphereGeometry(0.08, 12, 8), jacket, [-0.2, SHOULDER_Y - 0.02, 0.01]); // shoulders
+    torso.add(new THREE.SphereGeometry(0.08, 12, 8), jacket, [0.2, SHOULDER_Y - 0.02, 0.01]);
     torso.build(this.trunk);
 
-    // Upper body: neck, head, helmet, arms and rifle, all pivoting at the shoulders
+    // Upper body: head, arms and rifle pivot at the shoulders and follow the aim. Each is a
+    // separate part (in the shoulder pivot's space) so that a ragdoll can move it on its own.
     this.upper.position.y = SHOULDER_Y;
     this.trunk.add(this.upper);
-    const up = new PartBuilder();
-    up.add(new THREE.CylinderGeometry(0.055, 0.065, 0.14, 10), skin, [0, 0.08, 0.005]);
-    up.add(new THREE.SphereGeometry(0.115, 16, 12), skin, [0, HEAD_Y, 0], [0, 0, 0], [0.95, 1.1, 1]);
-    up.add(new THREE.SphereGeometry(0.035, 8, 6), skin, [0, HEAD_Y - 0.02, -0.115]); // nose
-    up.add(
+    const hd = new PartBuilder();
+    hd.add(new THREE.CylinderGeometry(0.055, 0.065, 0.14, 10), skin, [0, 0.08, 0.005]); // neck
+    hd.add(new THREE.SphereGeometry(0.115, 16, 12), skin, [0, HEAD_Y, 0], [0, 0, 0], [0.95, 1.1, 1]);
+    hd.add(new THREE.SphereGeometry(0.035, 8, 6), skin, [0, HEAD_Y - 0.02, -0.115]); // nose
+    hd.add(
       new THREE.SphereGeometry(0.145, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
       helmet, [0, HEAD_Y + 0.025, 0.008], [0, 0, 0], [1, 0.9, 1.08],
     );
-    up.add(new THREE.CylinderGeometry(0.149, 0.149, 0.028, 18, 1, true), band, [0, HEAD_Y + 0.045, 0.008], [0, 0, 0], [1, 1, 1.08]);
-    up.add(new THREE.BoxGeometry(0.19, 0.045, 0.05), lens, [0, HEAD_Y + 0.085, -0.138], [-0.25, 0, 0]); // goggles
-    up.add(new THREE.BoxGeometry(0.04, 0.05, 0.03), skin, [-0.12, HEAD_Y - 0.005, 0]); // ears
-    up.add(new THREE.BoxGeometry(0.04, 0.05, 0.03), skin, [0.12, HEAD_Y - 0.005, 0]);
-    // shoulders
-    up.add(new THREE.SphereGeometry(0.08, 12, 8), jacket, [-0.2, -0.02, 0.01]);
-    up.add(new THREE.SphereGeometry(0.08, 12, 8), jacket, [0.2, -0.02, 0.01]);
-    // arms: right hand on the grip, left hand on the handguard
-    const rS: [number, number, number] = [0.2, -0.03, 0.01], rE: [number, number, number] = [0.25, -0.26, -0.09], rH: [number, number, number] = [0.115, -0.17, -0.22];
-    const lS: [number, number, number] = [-0.2, -0.03, 0.01], lE: [number, number, number] = [-0.17, -0.25, -0.23], lH: [number, number, number] = [0.07, -0.13, -0.46];
-    up.limb(rS, rE, 0.062, jacket);
-    up.limb(rE, rH, 0.052, jacket, 0, 0.85);
-    up.limb(lS, lE, 0.062, jacket);
-    up.limb(lE, lH, 0.052, jacket, 0, 0.88);
-    up.limb(rS, rE, 0.068, band, 0.35, 0.6); // armband
-    up.add(new THREE.SphereGeometry(0.045, 10, 8), glove, rH);
-    up.add(new THREE.SphereGeometry(0.045, 10, 8), glove, lH);
-    // rifle
-    const gx = 0.1;
-    up.add(new THREE.BoxGeometry(0.055, 0.09, 0.36), gun, [gx, -0.1, -0.3]); // receiver
-    up.add(new THREE.BoxGeometry(0.065, 0.075, 0.24), gun, [gx, -0.095, -0.52]); // handguard
-    up.add(new THREE.CylinderGeometry(0.014, 0.014, 0.2, 8), gun, [gx, -0.085, -0.72], [Math.PI / 2, 0, 0]); // barrel
-    up.add(new THREE.CylinderGeometry(0.022, 0.022, 0.06, 8), gun, [gx, -0.085, -0.82], [Math.PI / 2, 0, 0]); // muzzle brake
-    up.add(new THREE.BoxGeometry(0.045, 0.11, 0.22), gun, [gx, -0.12, -0.05]); // stock
-    up.add(new THREE.BoxGeometry(0.036, 0.1, 0.05), gun, [gx, -0.18, -0.22], [0.3, 0, 0]); // grip
-    up.add(new THREE.BoxGeometry(0.04, 0.16, 0.07), gun, [gx, -0.21, -0.36], [-0.25, 0, 0]); // magazine
-    up.add(new THREE.BoxGeometry(0.035, 0.05, 0.13), gun, [gx, -0.03, -0.3]); // optic
-    up.add(new THREE.CylinderGeometry(0.02, 0.02, 0.01, 10), lens, [gx, -0.03, -0.367], [Math.PI / 2, 0, 0]);
-    up.build(this.upper);
+    hd.add(new THREE.CylinderGeometry(0.149, 0.149, 0.028, 18, 1, true), band, [0, HEAD_Y + 0.045, 0.008], [0, 0, 0], [1, 1, 1.08]);
+    hd.add(new THREE.BoxGeometry(0.19, 0.045, 0.05), lens, [0, HEAD_Y + 0.085, -0.138], [-0.25, 0, 0]); // goggles
+    hd.add(new THREE.BoxGeometry(0.04, 0.05, 0.03), skin, [-0.12, HEAD_Y - 0.005, 0]); // ears
+    hd.add(new THREE.BoxGeometry(0.04, 0.05, 0.03), skin, [0.12, HEAD_Y - 0.005, 0]);
+    hd.build(this.head);
+    // Arms: upper arms and forearms (with the gloved hands)
+    const arm = (build: (b: PartBuilder) => void) => {
+      const g = new THREE.Group();
+      const b = new PartBuilder();
+      build(b);
+      b.build(g);
+      this.arms.push(g);
+      return g;
+    };
+    arm((b) => {
+      b.limb(R_SHOULDER, R_ELBOW, 0.062, jacket);
+      b.limb(R_SHOULDER, R_ELBOW, 0.068, band, 0.35, 0.6); // armband
+    });
+    arm((b) => {
+      b.limb(R_ELBOW, R_HAND, 0.052, jacket, 0, 0.85);
+      b.add(new THREE.SphereGeometry(0.045, 10, 8), glove, R_HAND);
+    });
+    arm((b) => b.limb(L_SHOULDER, L_ELBOW, 0.062, jacket));
+    arm((b) => {
+      b.limb(L_ELBOW, L_HAND, 0.052, jacket, 0, 0.88);
+      b.add(new THREE.SphereGeometry(0.045, 10, 8), glove, L_HAND);
+    });
+    // Rifle
+    const gx = GUN_X;
+    const rb = new PartBuilder();
+    rb.add(new THREE.BoxGeometry(0.055, 0.09, 0.36), gun, [gx, -0.1, -0.3]); // receiver
+    rb.add(new THREE.BoxGeometry(0.065, 0.075, 0.24), gun, [gx, -0.095, -0.52]); // handguard
+    rb.add(new THREE.CylinderGeometry(0.014, 0.014, 0.2, 8), gun, [gx, -0.085, -0.72], [Math.PI / 2, 0, 0]); // barrel
+    rb.add(new THREE.CylinderGeometry(0.022, 0.022, 0.06, 8), gun, [gx, -0.085, -0.82], [Math.PI / 2, 0, 0]); // muzzle brake
+    rb.add(new THREE.BoxGeometry(0.045, 0.11, 0.22), gun, [gx, -0.12, -0.05]); // stock
+    rb.add(new THREE.BoxGeometry(0.036, 0.1, 0.05), gun, [gx, -0.18, -0.22], [0.3, 0, 0]); // grip
+    rb.add(new THREE.BoxGeometry(0.04, 0.16, 0.07), gun, [gx, -0.21, -0.36], [-0.25, 0, 0]); // magazine
+    rb.add(new THREE.BoxGeometry(0.035, 0.05, 0.13), gun, [gx, -0.03, -0.3]); // optic
+    rb.add(new THREE.CylinderGeometry(0.02, 0.02, 0.01, 10), lens, [gx, -0.03, -0.367], [Math.PI / 2, 0, 0]);
+    rb.build(this.rifle);
     this.muzzle.position.set(gx, -0.085, -0.86);
-    this.upper.add(this.muzzle);
+    this.rifle.add(this.muzzle);
     this.eject.position.set(gx + 0.03, -0.09, -0.29);
     this.eject.rotation.x = -Math.PI / 2;
-    this.upper.add(this.eject);
+    this.rifle.add(this.eject);
+    this.upper.add(this.head, ...this.arms, this.rifle);
 
     this.body.add(this.pelvis, this.trunk);
 
@@ -210,8 +242,13 @@ export class Soldier {
     this.tag.scale.set(1.4, 0.35, 1);
     this.tag.position.y = 2.15;
 
-    this.root.add(this.body, this.shield, this.tag);
+    this.root.add(this.body, this.ragdollParts, this.shield, this.tag);
     this.root.rotation.order = 'YXZ';
+
+    // Every part the ragdoll moves, and where it hangs while alive
+    const parts: THREE.Object3D[] = [this.pelvis, this.trunk, this.head, ...this.arms, this.rifle];
+    for (const leg of this.legs) parts.push(leg.hip, leg.knee, leg.ankle);
+    this.home = parts.map((obj) => ({ obj, parent: obj.parent!, pos: obj.position.clone(), quat: obj.quaternion.clone() }));
   }
 
   setState(p: PlayerSnapshot) {
@@ -226,20 +263,10 @@ export class Soldier {
       this.last.copy(this.target);
       this.vel.set(0, 0, 0);
       this.yaw = this.targetYaw;
-      if (!this.initialized && !p.alive) this.dyingT = 10; // already lying there
+      if (!this.initialized && !p.alive) this.settleRagdoll = true; // already lying there
       this.initialized = true;
     }
-    if (respawned) {
-      this.dyingT = 0;
-      this.body.quaternion.identity();
-      this.body.position.set(0, 0, 0);
-    }
-    if (wasAlive && !p.alive) {
-      // Fall in a random direction, most often backwards
-      const a = Math.random() < 0.55 ? Math.PI + (Math.random() - 0.5) * 1.6 : Math.random() * Math.PI * 2;
-      const dx = Math.sin(a), dz = Math.cos(a); // a = 0 tips the soldier backwards (+z)
-      this.fallAxis.set(dz, 0, -dx); // rotating up about this axis tips it towards (dx, dz)
-    }
+    if (respawned) this.endRagdoll();
     this.alive = p.alive;
     this.targetCrouch = p.alive && p.crouching ? 1 : 0;
     this.shield.visible = p.alive && p.shielded;
@@ -249,8 +276,10 @@ export class Soldier {
     this.muzzleFlash.fire();
   }
 
-  hit() {
+  /** A hit: a flinch and a red flash. `from` (where the shot came from) aims a ragdoll's fall. */
+  hit(from?: THREE.Vector3, head = false) {
     this.hitT = 0.15;
+    if (from) this.lastHit = { from: from.clone(), head, time: this.time };
   }
 
   getMuzzleWorld(out = new THREE.Vector3()) {
@@ -260,7 +289,7 @@ export class Soldier {
   /** Where a spent casing leaves the rifle, how it is turned and which way it flies (world space). */
   getEjection() {
     const quat = this.eject.getWorldQuaternion(new THREE.Quaternion());
-    const up = this.upper.getWorldQuaternion(new THREE.Quaternion());
+    const up = this.rifle.getWorldQuaternion(new THREE.Quaternion());
     const dir = new THREE.Vector3(1 + (Math.random() - 0.5) * 0.3, 0.3 + (Math.random() - 0.5) * 0.3, -0.1).normalize().applyQuaternion(up);
     return { pos: this.eject.getWorldPosition(new THREE.Vector3()), quat, dir };
   }
@@ -282,6 +311,33 @@ export class Soldier {
     this.tmp.set((p.x - this.last.x) * inv, (p.y - this.last.y) * inv, (p.z - this.last.z) * inv);
     this.last.copy(p);
     this.vel.lerp(this.tmp, Math.min(1, dt * 10));
+
+    if (this.ragdoll) {
+      this.ragdoll.update(dt);
+      this.ragdoll.apply(this.ragdollParts);
+    } else {
+      this.animate(dt);
+      if (!this.alive) this.startRagdoll(); // from the pose it was in
+    }
+
+    this.tag.position.y = 2.15 - CROUCH_DROP * this.crouch;
+    this.shield.position.y = 0.95 - CROUCH_DROP * 0.5 * this.crouch;
+    this.tag.visible = this.alive;
+
+    // Hit flash + muzzle flash
+    if (this.hitT > 0 || this.mats[0].emissiveIntensity > 0) {
+      this.hitT = Math.max(0, this.hitT - dt);
+      const v = this.hitT / 0.15;
+      for (const m of this.mats) {
+        m.emissive.setRGB(1, 0.15, 0.1);
+        m.emissiveIntensity = v * 0.8;
+      }
+    }
+    this.muzzleFlash.update(dt);
+  }
+
+  /** The living pose: gait, crouch, jump, lean and aim. */
+  private animate(dt: number) {
     this.local.set(this.vel.x, 0, this.vel.z).applyAxisAngle(UP, -this.yaw);
     const speed = this.alive ? Math.hypot(this.local.x, this.local.z) : 0;
 
@@ -307,20 +363,9 @@ export class Soldier {
     const bob = (0.012 + 0.03 * run) * g * Math.cos(4 * Math.PI * (this.phase - duty / 2));
     const idle = 1 - this.gait;
     const breathe = Math.sin(this.time * 1.8);
-    let hipY = HIP_Y - CROUCH_DROP * this.crouch - (0.03 + 0.05 * run) * g - bob - 0.012 * idle * (1 + Math.sin(this.time * 0.6));
+    const hipY = HIP_Y - CROUCH_DROP * this.crouch - (0.03 + 0.05 * run) * g - bob - 0.012 * idle * (1 + Math.sin(this.time * 0.6));
     const hipYaw = 0.14 * g * forward * Math.sin(2 * Math.PI * this.phase);
     const sway = 0.012 * idle * Math.sin(this.time * 0.6); // idle weight shift
-
-    // Death: the knees give way, then the body falls over its feet
-    let buckle = 0;
-    let fall = 0;
-    if (!this.alive) {
-      this.dyingT += dt;
-      buckle = smoothstep(0, 0.28, this.dyingT);
-      const f = THREE.MathUtils.clamp((this.dyingT - 0.12) / 0.62, 0, 1);
-      fall = f * f; // speeds up like a real fall and lands hard
-      hipY = HIP_Y - CROUCH_DROP * this.crouch - 0.38 * buckle * (1 - 0.7 * fall);
-    }
 
     this.pelvis.position.set(sway, hipY, 0);
     this.pelvis.rotation.set(0, hipYaw, 0);
@@ -369,29 +414,105 @@ export class Soldier {
     // Aim: the rifle follows the view whatever the torso does
     this.upper.rotation.set(THREE.MathUtils.clamp(this.pitch, -1, 1) - this.trunk.rotation.x, hipYaw * 0.6, -this.trunk.rotation.z);
     this.upper.position.y = SHOULDER_Y + 0.006 * breathe * idle + 0.01 * g * Math.cos(4 * Math.PI * this.phase);
+  }
 
-    if (!this.alive) {
-      // Slump, then tip over around the feet; the rifle drops with the arms
-      this.upper.rotation.x = THREE.MathUtils.lerp(this.upper.rotation.x, -1.15, buckle);
-      this.trunk.rotation.x = THREE.MathUtils.lerp(this.trunk.rotation.x, -0.25, buckle * (1 - fall));
-      this.body.quaternion.setFromAxisAngle(this.fallAxis, fall * Math.PI * 0.47);
-      this.body.position.y = fall * 0.14;
+  /** Hands the body to a ragdoll, starting from the current pose and pushed by the last hit. */
+  private startRagdoll() {
+    this.root.updateMatrixWorld(true);
+    const at = (o: THREE.Object3D, x: number, y: number, z: number) => o.localToWorld(new THREE.Vector3(x, y, z));
+    const pts: THREE.Vector3[] = new Array(JOINT_COUNT);
+    const u = this.upper;
+    pts[J.HEAD] = at(u, 0, HEAD_Y, 0);
+    pts[J.SH_L] = at(u, ...L_SHOULDER);
+    pts[J.SH_R] = at(u, ...R_SHOULDER);
+    pts[J.EL_L] = at(u, ...L_ELBOW);
+    pts[J.EL_R] = at(u, ...R_ELBOW);
+    pts[J.HA_L] = at(u, ...L_HAND);
+    pts[J.HA_R] = at(u, ...R_HAND);
+    const [left, right] = this.legs;
+    pts[J.HIP_L] = left.hip.getWorldPosition(new THREE.Vector3());
+    pts[J.HIP_R] = right.hip.getWorldPosition(new THREE.Vector3());
+    pts[J.KN_L] = left.knee.getWorldPosition(new THREE.Vector3());
+    pts[J.KN_R] = right.knee.getWorldPosition(new THREE.Vector3());
+    pts[J.AN_L] = left.ankle.getWorldPosition(new THREE.Vector3());
+    pts[J.AN_R] = right.ankle.getWorldPosition(new THREE.Vector3());
+    pts[J.TO_L] = at(left.ankle, 0, -0.057, -0.165);
+    pts[J.TO_R] = at(right.ankle, 0, -0.057, -0.165);
+    pts[J.BACK] = at(this.trunk, 0, 0.37, 0.2);
+    pts[J.FRONT] = at(this.trunk, 0, 0.3, -0.07);
+    pts[J.GUN_REAR] = at(this.rifle, GUN_X, -0.12, -0.14);
+    pts[J.GUN_FRONT] = at(this.rifle, GUN_X, -0.085, -0.8);
+    pts[J.GUN_LOW] = at(this.rifle, GUN_X, -0.27, -0.37);
+
+    this.ragdoll = new Ragdoll(pts, this.deathVelocities(pts));
+    const hips = [J.HIP_L, J.HIP_R] as const, shoulders = [J.SH_L, J.SH_R] as const;
+    const parts: RagdollPart[] = [
+      { obj: this.pelvis, anchor: hips, axis: [hips, shoulders], side: [J.HIP_L, J.HIP_R] },
+      { obj: this.trunk, anchor: hips, axis: [hips, shoulders], side: [J.SH_L, J.SH_R] },
+      { obj: this.head, anchor: J.HEAD, axis: [shoulders, J.HEAD], side: [J.SH_L, J.SH_R] },
+      { obj: this.arms[0], anchor: J.SH_R, axis: [J.SH_R, J.EL_R] },
+      { obj: this.arms[1], anchor: J.EL_R, axis: [J.EL_R, J.HA_R] },
+      { obj: this.arms[2], anchor: J.SH_L, axis: [J.SH_L, J.EL_L] },
+      { obj: this.arms[3], anchor: J.EL_L, axis: [J.EL_L, J.HA_L] },
+      { obj: this.rifle, anchor: J.GUN_REAR, axis: [J.GUN_REAR, J.GUN_FRONT], side: [J.GUN_REAR, J.GUN_LOW] },
+    ];
+    for (const [leg, hip, kn, an, to] of [[left, J.HIP_L, J.KN_L, J.AN_L, J.TO_L], [right, J.HIP_R, J.KN_R, J.AN_R, J.TO_R]] as const) {
+      parts.push(
+        { obj: leg.hip, anchor: hip, axis: [hip, kn] },
+        { obj: leg.knee, anchor: kn, axis: [kn, an], side: [an, to] },
+        { obj: leg.ankle, anchor: an, axis: [an, to], side: [an, kn] },
+      );
     }
-
-    this.tag.position.y = 2.15 - CROUCH_DROP * this.crouch;
-    this.shield.position.y = 0.95 - CROUCH_DROP * 0.5 * this.crouch;
-    this.tag.visible = this.alive;
-
-    // Hit flash + muzzle flash
-    if (this.hitT > 0 || this.mats[0].emissiveIntensity > 0) {
-      this.hitT = Math.max(0, this.hitT - dt);
-      const v = this.hitT / 0.15;
-      for (const m of this.mats) {
-        m.emissive.setRGB(1, 0.15, 0.1);
-        m.emissiveIntensity = v * 0.8;
-      }
+    this.ragdoll.bind(parts);
+    for (const h of this.home) this.ragdollParts.attach(h.obj);
+    if (this.settleRagdoll) {
+      this.ragdoll.settle(3);
+      this.ragdoll.apply(this.ragdollParts);
     }
-    this.muzzleFlash.update(dt);
+    this.settleRagdoll = false;
+  }
+
+  /**
+   * How fast each point moves as the ragdoll takes over: the soldier's own movement, the knees
+   * giving way, and a push the way the killing shot travelled, strongest where it hit.
+   */
+  private deathVelocities(pts: THREE.Vector3[]) {
+    const base = this.vel.clone().clampLength(0, 7).multiplyScalar(0.85);
+    const vel = pts.map(() => base.clone());
+    const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(UP, this.yaw);
+    vel[J.KN_L].addScaledVector(forward, 0.25);
+    vel[J.KN_R].addScaledVector(forward, 0.25);
+    const chest = pts[J.SH_L].clone().add(pts[J.SH_R]).multiplyScalar(0.5);
+    const feet = Math.min(pts[J.AN_L].y, pts[J.AN_R].y);
+    const height = (p: THREE.Vector3) => THREE.MathUtils.clamp((p.y - feet) / 1.4, 0, 1); // topples about the feet
+    const hit = this.lastHit && this.time - this.lastHit.time < 0.5 ? this.lastHit : null;
+    if (hit) {
+      const dir = chest.clone().sub(hit.from);
+      dir.y *= 0.3;
+      dir.normalize();
+      const hips = pts[J.HIP_L].clone().add(pts[J.HIP_R]).multiplyScalar(0.5);
+      const at = hit.head ? pts[J.HEAD] : hips.lerp(chest, 0.35 + Math.random() * 0.55);
+      const push = hit.head ? 3.2 : 2.2;
+      pts.forEach((p, i) => vel[i].addScaledVector(dir, push * Math.exp(-p.distanceToSquared(at) / 0.1) + 1.1 * height(p)));
+    } else {
+      // The shot wasn't seen: topple in a random direction, most often backwards
+      const a = Math.random() < 0.55 ? (Math.random() - 0.5) * 1.6 : Math.random() * Math.PI * 2;
+      const dir = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)).applyAxisAngle(UP, this.yaw); // a = 0: backwards
+      pts.forEach((p, i) => vel[i].addScaledVector(dir, 1.6 * height(p)));
+    }
+    this.lastHit = null;
+    return vel;
+  }
+
+  /** Puts the body parts back where they hang while alive (on respawn). */
+  private endRagdoll() {
+    if (!this.ragdoll) return;
+    this.ragdoll = null;
+    for (const h of this.home) {
+      h.parent.add(h.obj);
+      h.obj.position.copy(h.pos);
+      h.obj.quaternion.copy(h.quat);
+    }
   }
 
   /** Points the leg at an ankle target given in body space, keeping the boot level (plus `toe`). */

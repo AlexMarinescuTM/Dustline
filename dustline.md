@@ -112,7 +112,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 
 - The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`), and it resets the match. Anyone else's bot list is ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`).
 - **Lobby size = bot count + 1** (4 humans with `BOTS=off`). Each bot has a fixed slot (its name and difficulty). Each human who joins takes the place of the highest-numbered bot, and that bot comes back when they leave. A human who would go over the lobby size gets `full {max}`. When the last human leaves, every bot is removed, so the next host's list applies cleanly.
-- Respawn after 3 s. The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires. A protected player still stops bullets, but takes no damage and shows no blood.
+- Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires. A protected player still stops bullets, but takes no damage and shows no blood.
 - The match ends at 20 kills or when time runs out. If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
 ### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
@@ -158,7 +158,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
 | Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
-| Match | 100 HP · respawn 3 s · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
+| Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
 | M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
@@ -201,7 +201,8 @@ src/
     Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes, lights (sun with soft shadows, sky environment map), sky, ground contact shadows
-    Soldier.ts        models for the other players: merged parts per body part, procedural gait (two-bone IK legs), crouch, jump, death
+    Soldier.ts        models for the other players: merged parts per body part, procedural gait (two-bone IK legs), crouch, jump; on death hands the body parts to a ragdoll, and puts them back on respawn
+    ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes); places the body parts from the points
     Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses); keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material
@@ -229,6 +230,7 @@ src/
 | 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), the kill feed shows the same gun icon for both weapons, bots never use the pistol, and there is no mouse-wheel switching. | Open |
 | 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound); bots never crouch. | Open |
 | 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
+| 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own body (your death camera still drops to the ground and turns to the killer, as before); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
 
 ---
 
@@ -236,8 +238,67 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `feat/tactical-reload`
+### 2026-12-07 · `feat/ragdolls`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked: "would it be possible to add ragdolls to the enemies ?" Asked how long a body should stay, the owner answered: "I would like for the bodies to stay 5 seconds after death and then respawn".
+
+**Ragdoll (`ragdoll.ts`, new)**
+- Another player's soldier now goes limp when they die, starting from whatever pose they were in (running, crouching, aiming), and falls under gravity. It replaces the canned fall.
+- The body is 20 points: head, shoulders, elbows, hands, hips, knees, ankles, toes, the backpack and chest, and 3 on the rifle. The body parts follow the points.
+- **Joints:**
+  - The points move with Verlet integration at 120 steps a second, with 10 solver passes per step. Rigid links hold the bones and the torso.
+  - Range limits keep the head nodding within about 35°, the hips from folding past about 100° and the knees past about 130°.
+  - Knees and elbows bend only one way, with some joint friction. A thigh can't swing far behind the torso. The hands, elbows and rifle stay out of the torso.
+- **Collision:**
+  - The points collide with the ground and the level's boxes, with friction, so a body slumps against a crate or wall instead of sliding along it.
+  - A point that starts inside a wall (a rifle poking into it) is first pulled back towards the body. A point is pushed out of a box through the face it came in by, so nothing is pushed through to the far side of a thin wall.
+- The rifle drops from the hands and falls as its own piece.
+- A body stops simulating once it comes to rest (most within 2–3 s), or after 8 s at most.
+
+**The killing shot**
+- The server's `hit` message already said where the shot came from and whether it was a headshot. The body is now pushed away from the shooter: around the head for a headshot, otherwise around the chest. The push is stronger higher up, so the body topples rather than buckling.
+- The body keeps the speed it was moving at, so a soldier shot while sprinting falls forwards.
+- With no hit in the last 0.5 s (rare), it falls a random way, mostly backwards.
+
+**Respawn after 5 s (`shared/constants.ts`)**
+- `RESPAWN_TIME` is now 5 s instead of 3 s, for everyone, bots included. Your own death-screen countdown shows 5 s too.
+- The body lies there until the player respawns. It then disappears, and the soldier comes back at the spawn point in its normal pose, holding the rifle.
+
+**`Soldier.ts`**
+- The head, the 4 arm segments and the rifle are now separate pieces, so the ragdoll can move them. This adds 6 meshes per soldier (35 instead of 29), so about 6 more draw calls per visible soldier.
+- `hit()` takes where the shot came from and whether it was a headshot; `Engine.ts` passes them on.
+- A player who is already dead when first seen (for example, you join while they wait to respawn) is shown lying still: their ragdoll is run 3 s ahead at once.
+
+Files:
+- New: `src/game/ragdoll.ts`.
+- Changed:
+  - `src/game/Soldier.ts`;
+  - `src/game/Engine.ts` (passes the shot's origin and the headshot flag to the soldier);
+  - `shared/constants.ts` (`RESPAWN_TIME` 3 → 5);
+  - `README.md` (respawn time, file list);
+  - `dustline.md` (§4 match flow, §5, §6, §7 item 11).
+- Also marks `feat/weapon-models` (PR #14) and `feat/tactical-reload` (PR #15) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Simulation tests**, run in Node from outside the project:
+  - 200 random deaths: no invalid numbers; 199 of 200 bodies at rest within 5 s; about 4 ms of CPU per body over its whole fall.
+  - 450 deaths facing the 0.5 m thick cover wall from 0.35–0.55 m away, pushed into it: no point ended inside or behind the wall.
+- **Temporary preview page**, deleted before staging: the real `World` and `Soldier`, rendered from fixed cameras.
+  - Deaths shot from the front, side and back, a headshot, while running, while crouching, with no hit, beside a crate, beside the cover wall and facing it.
+  - Each at 6 moments from 0.08 s to 2.5 s after death, plus a view from above at 3 s, and a soldier already dead when first seen.
+  - The bodies end lying on their backs or fronts with the knees bent, or slumped against the crate or wall, with the rifle on the ground beside them.
+- **Real game:** in headless Chrome against the real server, with no console errors:
+  - the player killed a test soldier with a headshot; it fell as a ragdoll and lay there;
+  - after respawning, it was back in its normal pose holding the rifle;
+  - reloads and the HUD still work.
+- **Not play-tested by hand**, and not measured on a real GPU (headless Chrome renders in software).
+
+*Merged with `dev` after `feat/tactical-reload` (PR #15):* the only conflict was in this file (both change log entries kept; the §5 table keeps the 5 s respawn and the new reload times). `Engine.ts`, `shared/constants.ts` and `README.md` merged without conflicts. `npm run build` passes after the merge, and the game was run again in headless Chrome.
+
+### 2026-12-07 · `feat/tactical-reload`
+**Status:** merged into `dev` (PR #15, merge commit `9e14359`).
 
 Makes reloads more tactical: reloading before the gun runs dry pays off. *Decision (owner):* of the options offered (tactical vs empty, real magazines, reloading takes focus, cancel to fire), only **tactical vs empty**.
 
