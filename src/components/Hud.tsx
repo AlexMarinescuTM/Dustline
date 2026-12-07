@@ -1,4 +1,5 @@
 import type { MouseEvent } from 'react';
+import { ACTIONS, keyLabel, type Bindings } from '../game/controls';
 import type { HudState } from '../game/hud';
 import { hex } from './util';
 import { Scoreboard } from './Scoreboard';
@@ -10,10 +11,11 @@ const fmtTime = (s: number) => {
 
 interface Props {
   hud: HudState;
+  bindings: Bindings;
   onLeave: () => void;
 }
 
-export function Hud({ hud, onLeave }: Props) {
+export function Hud({ hud, bindings, onLeave }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
@@ -111,7 +113,7 @@ export function Hud({ hud, onLeave }: Props) {
             ) : hud.ammo === 0 && hud.reserve === 0 ? (
               <div className="hint">NO AMMO – GET A KILL TO SCAVENGE</div>
             ) : lowAmmo ? (
-              <div className="hint">PRESS R TO RELOAD</div>
+              <div className="hint">{bindings.reload ? `PRESS ${keyLabel(bindings.reload).toUpperCase()} TO RELOAD` : 'LOW AMMO'}</div>
             ) : null}
           </div>
         </>
@@ -160,7 +162,7 @@ export function Hud({ hud, onLeave }: Props) {
         <div className="overlay pause">
           <div className="panel">
             <h2>{hud.alive ? 'CLICK TO PLAY' : 'CLICK TO RESUME'}</h2>
-            <Controls />
+            <Controls bindings={bindings} />
             <button className="btn ghost" onClick={leave}>
               Leave match
             </button>
@@ -171,24 +173,17 @@ export function Hud({ hud, onLeave }: Props) {
   );
 }
 
-export function Controls() {
+/** The current key for every action (read-only; they are changed in Options > Controls). */
+export function Controls({ bindings }: { bindings: Bindings }) {
   const rows: [string, string][] = [
-    ['W A S D', 'Move'],
-    ['Mouse', 'Aim'],
-    ['Left click', 'Fire'],
-    ['Right click', 'Aim down sights'],
-    ['Shift', 'Sprint'],
-    ['Space', 'Jump'],
-    ['R', 'Reload'],
-    ['1 / 2', 'Rifle / Pistol'],
-    ['Q', 'Switch weapon'],
-    ['Tab', 'Scoreboard'],
+    ['Mouse', 'Look around'],
+    ...ACTIONS.map(({ id, label }): [string, string] => [keyLabel(bindings[id]), label]),
     ['Esc', 'Release mouse'],
   ];
   return (
-    <div className="controls">
+    <div className="controls" style={{ gridTemplateRows: `repeat(${Math.ceil(rows.length / 2)}, auto)` }}>
       {rows.map(([k, v]) => (
-        <div key={k}>
+        <div key={v}>
           <kbd>{k}</kbd>
           <span>{v}</span>
         </div>

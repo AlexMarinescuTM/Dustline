@@ -3,7 +3,6 @@
 import type { WebSocket } from 'ws';
 import {
   BOT_NAMES,
-  EYE_HEIGHT,
   INTERMISSION,
   KILL_LIMIT,
   MATCH_TIME,
@@ -14,6 +13,7 @@ import {
   RIFLE,
   SPAWN_PROTECTION,
   WEAPONS,
+  eyeHeight,
   isWeaponId,
   type BotSkill,
   type WeaponId,
@@ -45,6 +45,7 @@ export class Player {
   deaths = 0;
   respawnAt = 0;
   shieldUntil = 0;
+  crouching = false;
   shotBudget = SHOT_BURST * RIFLE.fireInterval; // seconds
   shotBudgetAt = 0;
   spawnSeq = 0;
@@ -153,6 +154,7 @@ export class Game {
     p.body.pos[2] = clamp(z, -ARENA, ARENA);
     p.yaw = msg.yaw;
     p.pitch = clamp(msg.pitch, -1.5, 1.5);
+    p.crouching = msg.crouch === true;
   }
 
   private handleShoot(p: Player, msg: Extract<ClientMsg, { t: 'shoot' }>) {
@@ -165,7 +167,7 @@ export class Game {
     p.shotBudgetAt = now;
     if (p.shotBudget < interval - 1e-9) return; // firing faster than the weapon can
     p.shotBudget -= interval;
-    const eye: Vec3 = [p.pos[0], p.pos[1] + EYE_HEIGHT, p.pos[2]];
+    const eye: Vec3 = [p.pos[0], p.pos[1] + eyeHeight(p.crouching), p.pos[2]];
     const origin: Vec3 = dist3(o, eye) < 1.5 ? o : eye;
     this.fire(p, origin, normalize(d), msg.weapon);
   }
@@ -180,7 +182,7 @@ export class Game {
     let head = false;
     for (const o of this.players.values()) {
       if (o === shooter || !o.alive) continue;
-      const hit = rayPlayer(origin, dir, o.pos, maxT);
+      const hit = rayPlayer(origin, dir, o.pos, maxT, o.crouching);
       if (hit && hit.t < maxT) {
         maxT = hit.t;
         victim = o;
@@ -205,7 +207,7 @@ export class Game {
   private damage(victim: Player, attacker: Player, amount: number, head: boolean) {
     if (this.time < victim.shieldUntil) return;
     victim.hp = Math.max(0, victim.hp - amount);
-    const from: Vec3 = [attacker.pos[0], attacker.pos[1] + EYE_HEIGHT, attacker.pos[2]];
+    const from: Vec3 = [attacker.pos[0], attacker.pos[1] + eyeHeight(attacker.crouching), attacker.pos[2]];
     this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from });
     victim.bot?.onHurt(attacker, this.time);
     if (victim.hp <= 0) {
@@ -233,6 +235,7 @@ export class Game {
     p.pitch = 0;
     p.hp = MAX_HP;
     p.alive = true;
+    p.crouching = false;
     p.shieldUntil = this.time + SPAWN_PROTECTION;
     p.spawnSeq++;
     if (p.bot) p.bot.onSpawn();
@@ -313,6 +316,7 @@ export class Game {
       bot: !!p.bot,
       skill: p.bot?.skill,
       shielded: this.time < p.shieldUntil,
+      crouching: p.alive && p.crouching,
     }));
     const timeLeft = this.phase === 'playing' ? this.matchEndsAt - this.time : this.restartAt - this.time;
     this.broadcast({ t: 'state', players, timeLeft: Math.max(0, timeLeft), phase: this.phase });

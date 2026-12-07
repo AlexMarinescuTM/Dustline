@@ -3,6 +3,8 @@ import type { Vec3 } from './math';
 import {
   BODY_HALF_WIDTH,
   BODY_HEIGHT,
+  CROUCH_BODY_HEIGHT,
+  CROUCH_HEAD_CENTER_Y,
   GRAVITY,
   HEAD_CENTER_Y,
   HEAD_RADIUS,
@@ -166,14 +168,16 @@ export function raycastWorld(o: Vec3, d: Vec3, maxT: number, boxes: Box[]): RayH
   return best;
 }
 
-/** Ray vs a soldier's hitboxes. Returns the distance and whether it was a headshot. */
-export function rayPlayer(o: Vec3, d: Vec3, feet: Vec3, maxT: number): { t: number; head: boolean } | null {
-  const headT = raySphere(o, d, [feet[0], feet[1] + HEAD_CENTER_Y, feet[2]], HEAD_RADIUS, maxT);
+/** Ray vs a soldier's hitboxes (lower when crouching). Returns the distance and whether it was a headshot. */
+export function rayPlayer(o: Vec3, d: Vec3, feet: Vec3, maxT: number, crouching = false): { t: number; head: boolean } | null {
+  const headY = crouching ? CROUCH_HEAD_CENTER_Y : HEAD_CENTER_Y;
+  const bodyH = crouching ? CROUCH_BODY_HEIGHT : BODY_HEIGHT;
+  const headT = raySphere(o, d, [feet[0], feet[1] + headY, feet[2]], HEAD_RADIUS, maxT);
   const body = rayBox(
     o,
     d,
     [feet[0] - BODY_HALF_WIDTH, feet[1], feet[2] - BODY_HALF_WIDTH],
-    [feet[0] + BODY_HALF_WIDTH, feet[1] + BODY_HEIGHT, feet[2] + BODY_HALF_WIDTH],
+    [feet[0] + BODY_HALF_WIDTH, feet[1] + bodyH, feet[2] + BODY_HALF_WIDTH],
     maxT,
   );
   if (headT !== null && (!body || headT <= body.t)) return { t: headT, head: true };

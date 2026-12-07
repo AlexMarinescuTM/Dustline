@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { GameView } from './components/GameView';
 import { MainMenu, type PlayMode, type Settings } from './components/MainMenu';
+import { DEFAULT_BINDINGS, parseBindings } from './game/controls';
 import { Network, type Welcome } from './game/Network';
 import { DEFAULT_BOTS, parseBotList, type BotSkill } from '../shared/constants';
 
@@ -11,13 +12,19 @@ const DEFAULTS: Settings = {
   volume: 0.7,
   server: '',
   bots: Array<BotSkill>(DEFAULT_BOTS).fill('medium'),
+  bindings: { ...DEFAULT_BINDINGS },
 };
 
 function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    // Older saves have no bot list, and a hand-edited one may be invalid
-    return { ...DEFAULTS, ...saved, bots: parseBotList(saved?.bots) ?? DEFAULTS.bots };
+    // Older saves have no bot list or key bindings, and a hand-edited one may be invalid
+    return {
+      ...DEFAULTS,
+      ...saved,
+      bots: parseBotList(saved?.bots) ?? DEFAULTS.bots,
+      bindings: parseBindings(saved?.bindings),
+    };
   } catch {
     return DEFAULTS;
   }
@@ -74,7 +81,7 @@ export default function App() {
       <GameView
         net={screen.net}
         welcome={screen.welcome}
-        options={{ sensitivity: settings.sensitivity, volume: settings.volume }}
+        options={{ sensitivity: settings.sensitivity, volume: settings.volume, bindings: settings.bindings }}
         onExit={exit}
       />
     );

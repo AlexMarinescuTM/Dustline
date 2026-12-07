@@ -2,6 +2,9 @@
 import * as THREE from 'three';
 import {
   ADS_SPEED,
+  CROUCH_EYE_HEIGHT,
+  CROUCH_SPEED,
+  CROUCH_SPREAD,
   EYE_HEIGHT,
   INPUT_RATE,
   JUMP_SPEED,
@@ -20,6 +23,7 @@ import { angleDiff, applySpread, clamp, dirFromYawPitch, lerp, yawTowards, type 
 import { raycastWorld, rayPlayer, stepBody, type Body } from '../../shared/physics';
 import type { Phase, PlayerSnapshot, ServerMsg, Standing } from '../../shared/protocol';
 import { GameAudio } from './Audio';
+import { mouseCode, type Action, type Bindings } from './controls';
 import { Effects } from './Effects';
 import type { Network } from './Network';
 import { Soldier } from './Soldier';
@@ -43,6 +47,7 @@ const fullLoadout = (): Record<WeaponId, GunAmmo> => ({
 export interface EngineOptions {
   sensitivity: number;
   volume: number;
+  bindings: Bindings;
 }
 
 export class Engine {
@@ -78,9 +83,10 @@ export class Engine {
   private triggerFresh = true;
   private adsT = 0;
   private sprinting = false;
-  private keys = new Set<string>();
-  private fireHeld = false;
-  private adsHeld = false;
+  private crouching = false; // crouch key held (what the server uses for the hitbox)
+  private crouchT = 0; // 0 standing .. 1 crouched, smoothed for the camera
+  private actionFor = new Map<string, Action>(); // key or mouse button -> action
+  private held = new Set<Action>();
   private locked = false;
   private showScores = false;
   private lookDX = 0;
@@ -129,6 +135,10 @@ export class Engine {
     this.renderer.autoClear = false;
     this.renderer.domElement.className = 'game-canvas';
     container.appendChild(this.renderer.domElement);
+
+    for (const [action, code] of Object.entries(opts.bindings) as [Action, string][]) {
+      if (code) this.actionFor.set(code, action);
+    }
 
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
@@ -189,28 +199,22 @@ export class Engine {
 
   // ---- Input ------------------------------------------------------------------
   private onKeyDown = (e: KeyboardEvent) => {
-    if (e.code === 'Tab') {
+    const action = this.actionFor.get(e.code);
+    if (action === 'scoreboard') {
+      // The scoreboard also works on the pause screen
       e.preventDefault();
-      this.showScores = true;
-      this.emitHud();
+      this.press(action, e.repeat);
       return;
     }
     if (!this.locked) return;
-    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-    this.keys.add(e.code);
-    if (e.code === 'KeyR') this.startReload();
-    else if (e.repeat) return;
-    else if (e.code === 'Digit1') this.switchWeapon('rifle');
-    else if (e.code === 'Digit2') this.switchWeapon('pistol');
-    else if (e.code === 'KeyQ') this.switchWeapon(this.weaponId === 'rifle' ? 'pistol' : 'rifle');
+    // Keep the page from scrolling or moving focus while playing
+    if (action || e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (action) this.press(action, e.repeat);
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
-    if (e.code === 'Tab') {
-      this.showScores = false;
-      this.emitHud();
-    }
-    this.keys.delete(e.code);
+    const action = this.actionFor.get(e.code);
+    if (action) this.release(action);
   };
 
   private onMouseMove = (e: MouseEvent) => {
@@ -227,18 +231,64 @@ export class Engine {
 
   private onMouseDown = (e: MouseEvent) => {
     if (!this.locked) return;
-    if (e.button === 0) {
-      this.fireHeld = true;
-      this.triggerFresh = true; // a new press is a new trigger pull, even if we missed the last release
-    } else if (e.button === 2) this.adsHeld = true;
+    const action = this.actionFor.get(mouseCode(e.button));
+    if (!action) return;
+    e.preventDefault(); // e.g. the back/forward buttons would otherwise navigate away
+    this.press(action, false);
   };
 
   private onMouseUp = (e: MouseEvent) => {
-    if (e.button === 0) {
-      this.fireHeld = false;
-      this.triggerFresh = true;
-    } else if (e.button === 2) this.adsHeld = false;
+    const action = this.actionFor.get(mouseCode(e.button));
+    if (!action) return;
+    if (this.locked) e.preventDefault();
+    this.release(action);
   };
+
+  private press(action: Action, repeat: boolean) {
+    if (repeat) return; // held keys auto-repeat
+    this.held.add(action);
+    switch (action) {
+      case 'fire':
+        this.triggerFresh = true; // a new press is a new trigger pull, even if we missed the last release
+        break;
+      case 'reload':
+        this.startReload();
+        break;
+      case 'rifle':
+        this.switchWeapon('rifle');
+        break;
+      case 'pistol':
+        this.switchWeapon('pistol');
+        break;
+      case 'switchWeapon':
+        this.switchWeapon(this.weaponId === 'rifle' ? 'pistol' : 'rifle');
+        break;
+      case 'scoreboard':
+        this.showScores = true;
+        this.emitHud();
+        break;
+    }
+  }
+
+  private release(action: Action) {
+    this.held.delete(action);
+    if (action === 'fire') this.triggerFresh = true;
+    else if (action === 'scoreboard' && this.showScores) {
+      this.showScores = false;
+      this.emitHud();
+    }
+  }
+
+  private get fireHeld() {
+    return this.held.has('fire');
+  }
+  private get adsHeld() {
+    return this.held.has('aim');
+  }
+  /** Eye height above the feet, lowered smoothly while crouching. */
+  private get eye() {
+    return lerp(EYE_HEIGHT, CROUCH_EYE_HEIGHT, this.crouchT);
+  }
 
   private onLockChange = () => {
     this.locked = document.pointerLockElement === this.renderer.domElement;
@@ -247,10 +297,8 @@ export class Engine {
   };
 
   private onBlur = () => {
-    this.keys.clear();
-    this.fireHeld = false;
-    this.adsHeld = false;
-    // The Tab keyup goes to the other window, so close the scoreboard here
+    this.held.clear();
+    // The scoreboard key's keyup goes to the other window, so close the scoreboard here
     if (this.showScores) {
       this.showScores = false;
       this.emitHud();
@@ -315,6 +363,7 @@ export class Engine {
         pos: [b.pos[0], b.pos[1], b.pos[2]],
         yaw: this.yaw + this.recoilYaw,
         pitch: this.pitch + this.recoilPitch,
+        crouch: this.crouching,
         seq: this.spawnSeq,
       });
     }
@@ -335,14 +384,16 @@ export class Engine {
     let f = 0;
     let s = 0;
     if (canMove) {
-      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) f += 1;
-      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) f -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) s += 1;
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) s -= 1;
+      if (this.held.has('forward')) f += 1;
+      if (this.held.has('back')) f -= 1;
+      if (this.held.has('right')) s += 1;
+      if (this.held.has('left')) s -= 1;
     }
-    const shift = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    this.sprinting = canMove && f > 0 && shift && !this.adsHeld && !this.fireHeld;
-    const speed = this.adsT > 0.5 ? ADS_SPEED : this.sprinting ? SPRINT_SPEED : WALK_SPEED;
+    this.crouching = canMove && this.held.has('crouch');
+    if (this.alive) this.crouchT += ((this.crouching ? 1 : 0) - this.crouchT) * (1 - Math.exp(-dt * 14));
+    this.sprinting = canMove && f > 0 && this.held.has('sprint') && !this.adsHeld && !this.fireHeld && !this.crouching;
+    const speed =
+      this.crouchT > 0.5 ? CROUCH_SPEED : this.adsT > 0.5 ? ADS_SPEED : this.sprinting ? SPRINT_SPEED : WALK_SPEED;
 
     let wx = -Math.sin(this.yaw) * f + Math.cos(this.yaw) * s;
     let wz = -Math.cos(this.yaw) * f - Math.sin(this.yaw) * s;
@@ -354,7 +405,7 @@ export class Engine {
     const k = 1 - Math.exp(-dt * (b.onGround ? 14 : 2.5));
     b.vel[0] += (wx - b.vel[0]) * k;
     b.vel[2] += (wz - b.vel[2]) * k;
-    if (canMove && this.keys.has('Space') && b.onGround) {
+    if (canMove && this.held.has('jump') && b.onGround) {
       b.vel[1] = JUMP_SPEED;
       b.onGround = false;
     }
@@ -452,7 +503,7 @@ export class Engine {
     s += w.moveSpread * Math.min(1, hs / WALK_SPEED) * (1 - 0.75 * this.adsT);
     if (!b.onGround) s += w.airSpread;
     s += this.bloom * (1 - 0.6 * this.adsT);
-    return s;
+    return s * lerp(1, CROUCH_SPREAD, this.crouchT);
   }
 
   private muzzleWorld() {
@@ -469,7 +520,7 @@ export class Engine {
     const aim = dirFromYawPitch(this.yaw + this.recoilYaw, this.pitch + this.recoilPitch);
     const dir = applySpread(aim, this.currentSpread());
     const p = this.body.pos;
-    const origin: Vec3 = [p[0], p[1] + EYE_HEIGHT, p[2]];
+    const origin: Vec3 = [p[0], p[1] + this.eye, p[2]];
     this.net.send({ t: 'shoot', weapon: this.weaponId, origin, dir, seq: this.spawnSeq });
 
     // Predict the impact locally so shooting feels instant (the server decides real hits)
@@ -479,7 +530,7 @@ export class Engine {
     let hitShielded = false;
     for (const [id, s] of this.soldiers) {
       if (!s.alive) continue;
-      const h = rayPlayer(origin, dir, s.position, t);
+      const h = rayPlayer(origin, dir, s.position, t, !!this.players.get(id)?.crouching);
       if (h) {
         t = h.t;
         hitSoldier = true;
@@ -517,7 +568,7 @@ export class Engine {
       const hs = Math.hypot(this.body.vel[0], this.body.vel[2]);
       const moving = this.body.onGround ? Math.min(1, hs / WALK_SPEED) : 0;
       const bob = Math.sin(this.bobPhase * 2) * 0.03 * moving * (1 - 0.8 * this.adsT);
-      this.camera.position.set(p[0], p[1] + EYE_HEIGHT + bob, p[2]);
+      this.camera.position.set(p[0], p[1] + this.eye + bob, p[2]);
       this.camera.rotation.set(this.pitch + this.recoilPitch, this.yaw + this.recoilYaw, 0);
     } else {
       // Death cam: drop to the ground and turn towards the killer
@@ -529,7 +580,7 @@ export class Engine {
         this.yaw += angleDiff(this.yaw, want) * (1 - Math.exp(-dt * 3));
         this.pitch += (0 - this.pitch) * (1 - Math.exp(-dt * 3));
       }
-      this.camera.position.set(p[0], p[1] + lerp(EYE_HEIGHT, 0.4, e), p[2]);
+      this.camera.position.set(p[0], p[1] + lerp(this.eye, 0.4, e), p[2]);
       this.camera.rotation.set(this.pitch, this.yaw, e * 0.45);
     }
   }
@@ -552,6 +603,8 @@ export class Engine {
         this.weaponId = 'rifle';
         this.weapon.setGun('rifle');
         this.switchedAt = -99;
+        this.crouching = false;
+        this.crouchT = 0;
         this.reloading = false;
         this.killedBy = null;
         this.killerId = null;

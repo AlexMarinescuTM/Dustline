@@ -483,6 +483,7 @@ code {
 .controls {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column; /* rows are set inline, so the list reads down each column */
   gap: 8px 16px;
 }
 
@@ -505,6 +506,136 @@ kbd {
   border-radius: 4px;
   padding: 3px 8px;
   color: var(--text);
+}
+
+/* ---------- Controls editor (Options > Controls) ---------- */
+.bindings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column; /* rows are set inline, so the list reads down each column */
+  gap: 6px 18px;
+}
+
+.binding {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--muted);
+  padding: 2px 0;
+}
+
+.binding.listening span {
+  color: var(--sand);
+}
+
+.bind-btn,
+.binding kbd {
+  min-width: 110px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 4px 8px;
+  color: var(--text);
+}
+
+.bind-btn {
+  cursor: pointer;
+}
+
+.bind-btn:hover,
+.bind-btn:focus-visible {
+  border-color: var(--sand);
+  color: var(--sand);
+  outline: none;
+}
+
+.bind-btn.unbound {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.binding.listening .bind-btn {
+  border-color: var(--sand);
+  color: var(--sand);
+  animation: bind-pulse 0.9s ease-in-out infinite;
+}
+
+.binding.fixed kbd {
+  opacity: 0.6;
+}
+
+@keyframes bind-pulse {
+  50% {
+    background: rgba(232, 195, 106, 0.18);
+  }
+}
+
+.menu-panel .note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.menu-panel .note.warn {
+  color: #f0c27a;
+}
+
+.btn.ghost.revert {
+  align-self: flex-start;
+  margin-top: 0;
+}
+
+.btn.ghost.revert:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.bind-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 9, 5, 0.6);
+}
+
+.bind-box {
+  background: rgba(18, 20, 13, 0.96);
+  border: 1px solid var(--sand-dim);
+  border-radius: 6px;
+  padding: 26px 34px;
+  text-align: center;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.bind-action {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--sand);
+  margin-bottom: 10px;
+}
+
+.bind-title {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.bind-hint {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 /* ---------- Game ---------- */
