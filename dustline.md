@@ -121,11 +121,17 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 - Navigation uses a 1 m grid over the arena with A* path finding. The grid is built at startup from map boxes lower than 1 m, so map edits need no extra work.
 - Each bot has its own difficulty (`SKILLS` in `server/bot.ts`):
 
-| Skill | Spread | Reaction (s) | Turn (rad/s) | View (m) | Burst pause (s) | Initial aim error | Dodges / chases |
-|---|---|---|---|---|---|---|---|
-| easy | 0.10 | 1.1–1.8 | 2.4 | 30 | 0.9–1.6 | 0.55 | no / no (and moves at 80%) |
-| medium | 0.0462 | 0.495–0.99 | 3.78 | 45 | 0.44–0.99 | 0.33 | yes / yes |
-| hard | 0.028 | 0.3–0.6 | 5.5 | 60 | 0.25–0.6 | 0.30 | yes / yes |
+| Skill | Spread | Reaction (s) | Turn (rad/s) | View (m) | Burst pause (s) | Initial aim error | Dodges / chases | Sprints / pistol |
+|---|---|---|---|---|---|---|---|---|
+| easy | 0.10 | 1.1–1.8 | 2.4 | 30 | 0.9–1.6 | 0.55 | no / no (and moves at 80%) | yes / no |
+| medium | 0.0462 | 0.495–0.99 | 3.78 | 45 | 0.44–0.99 | 0.33 | yes / yes | yes / yes |
+| hard | 0.028 | 0.3–0.6 | 5.5 | 60 | 0.25–0.6 | 0.30 | yes / yes | yes / yes |
+
+- **Movement:** bots walk at 4.6 m/s (`BOT_SPEED`) and sprint at about 7.1 m/s (`BOT_SPRINT_SPEED`: as much faster as a player's sprint, 5.5 → 8.5). Easy moves at 80% of both. Like a player, a sprinting bot faces where it runs and doesn't shoot. Easy and Medium sprint along a path of 15 m or more when wandering, or 6 m or more when chasing where an enemy was last seen or heard. Hard bots: see their tactics below.
+- **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries both guns, with endless reserve ammo and the players' reload rules (`reloadPlan`, tactical vs empty).
+  - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the rifle runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the rifle (2.6 s). Shot while reloading the rifle (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
+  - *In the clear* (neither of those): back to the rifle, and only now is the rifle reloaded. When it is also quiet (Hard: nothing seen or heard for 2 s, or holding in cover after a retreat), they top up the pistol below half a magazine once the rifle is loaded.
+  - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (30 per hit, 100 m).
 
 - **Hard** has the old `hard` numbers above, plus tactics and learning (`HardBot` in `server/hardBot.ts`, which extends `Bot`). Easy and Medium bots are plain `Bot`s and behave as before.
 - **Medium** is the old `normal` with every number 10% worse. Over 100 simulated matches it got **18% fewer kills** head-to-head against the old `normal`, matching the "about 20% weaker" target. Making every number 20% worse compounded to about 35% fewer kills, which was too much.
@@ -134,7 +140,8 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 **Hard bot tactics (`server/hardBot.ts`).** It thinks 10 times a second.
 - *Awareness:* hears gunfire within 45 m, through walls (`Game.noises`, kept for 3 s). Remembers each enemy's last sighting or shot for 12 s, with an estimate of how they were moving.
 - *Target choice by threat:* nearest first, but favours whoever just shot it, enemies at 50 HP or less, enemies busy shooting someone else, and the player who killed it last.
-- *Fighting:* leads its aim (lower on a crouched target), stands still while firing a burst and strafes between bursts. A target that appears where it was already looking (within 0.3 rad) gets a faster, steadier first shot (reaction and aim error × 0.4). When it is losing, it backs off to the nearest spot no enemy can see (`coverNear` in `nav.ts`). It reloads there and holds the angle for whoever follows, then commits to the fight. It reloads early when nobody has been seen or heard for 2 s.
+- *Fighting:* leads its aim (lower on a crouched target), stands still while firing a burst and strafes between bursts. A target that appears where it was already looking (within 0.3 rad) gets a faster, steadier first shot (reaction and aim error × 0.4). When it is losing, it backs off to the nearest spot no enemy can see (`coverNear` in `nav.ts`), shooting as it goes, or turning to sprint when it can't shoot (reloading, raising the pistol, or empty). It tops up there once no enemy is in sight and holds the angle for whoever follows, then commits to the fight. It reloads early, below half a magazine, when nobody has been seen or heard for 2 s.
+- *Moving:* sprints along a path of 12 m or more when nothing has been seen or heard for 3 s, and the rest of the way to cover once nobody is in sight. Otherwise it walks, watching likely spots.
 - *Hunting:* goes after whoever killed it (for 60 s), otherwise the leader (2 or more kills). First it goes where they were last noticed, aiming for where they should be by now, and stops to hold the angle once that spot is in view. Without a lead, it picks a **vantage point** 10–28 m from the places they (or anyone) usually are, one that sees as many of them as possible, and watches from there. It does not walk into those places. It may flank, looks towards the hunted player's usual spot while walking, and its paths avoid ground where fighters keep dying.
 - *Free-for-all:* Hard bots hunt and fight each other too.
 
@@ -163,7 +170,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
-| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots use only the rifle, with the same tactical and empty reload rules (`reloadPlan`) |
+| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
 | Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
 **Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
@@ -228,7 +235,7 @@ src/
 | 5 | The installed Node is 22.23.2. Security releases 22.23.4 and 22.23.5 are available. This is an update on the local machine, not a code change. | Open |
 | 6 | **Play Online** doesn't accept a full `http://` or `https://` URL, such as a tunnel link. `Network.connect` (`src/game/Network.ts`) turns `https://example.com` into `ws://https://example.com/ws` and fails with "Invalid server address". The README suggests tunnels, so this should map `http(s)://` to `ws(s)://`. | Open |
 | 7 | **Hard bots: adaptive AI (PR 2 of the bot work).** Done in `feat/hard-bot-ai`. The tactics clearly help. The learning works, but in simulation it shows **no measurable gain** over tactics alone (see that change log entry). It needs play-testing against real players, whose habits may be easier to exploit than the scripted test player's, and tuning after that. | Partly done |
-| 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), the kill feed shows the same gun icon for both weapons, bots never use the pistol, and there is no mouse-wheel switching. | Open |
+| 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), and the same goes for bots, which now use the pistol too (its shots sound like a pistol and throw pistol casings, from the rifle the model holds); the kill feed shows the same gun icon for both weapons; and there is no mouse-wheel switching. | Open |
 | 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound); bots never crouch. | Open |
 | 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
 | 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own body (your death camera still drops to the ground and turns to the killer, as before); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
@@ -240,8 +247,59 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `feat/blood-effects`
+### 2026-12-07 · `feat/bot-sprint-pistol`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked: "[Bot inteligence] 1. capability of sprint 2. use the sidearm (pistol) when it's necesary. if they are under fire during combat they should switch to the pistol. They should reload the main weapon only when they are in the clear."
+
+*How the request was read:* the pistol is "necessary" when the rifle can't shoot in a fight: it ran dry, or the bot is shot while reloading it. A bot with rounds left in its rifle keeps the rifle, which is the stronger gun. Easy bots get sprinting but not the pistol, since they are meant to be no real challenge.
+
+**Sprinting (`server/bot.ts`, `server/hardBot.ts`)**
+- Bots sprint at about 7.1 m/s (walk 4.6). That is as much faster as a player's sprint (5.5 → 8.5), so bots stay a little slower than players, as before. Easy moves at 80% of both.
+- Like a player, a sprinting bot faces where it runs and doesn't shoot.
+- Easy and Medium: when wandering along a path of 15 m or more, or when chasing where an enemy was last seen or heard, along 6 m or more.
+- Hard: along a path of 12 m or more when nothing has been seen or heard for 3 s. Otherwise it walks and keeps watching likely spots, as before. On a retreat to cover it shoots as it backs off, but turns and sprints when it can't shoot (reloading, raising the pistol, or empty), and sprints the rest of the way once nobody is in sight.
+
+**Pistol and reloads (`manageWeapons` in `server/bot.ts`)**
+- Bots now track both guns: the gun in hand, each magazine, reloads, and the 0.35 s weapon switch. The reserve is still endless. A reload no longer empties the magazine while it runs (the old "ammo 0 = reloading" marker), so a reload cancelled by drawing the pistol keeps its rounds, as it does for a player.
+- *In combat* (an enemy in sight, or hit in the last 2.5 s):
+  - the rifle runs dry → draw the pistol instead of reloading the rifle (Medium and Hard);
+  - shot while reloading the rifle (hit in the last 1.5 s, with more than 0.65 s of the reload left) → draw the pistol, which cancels the reload;
+  - the pistol runs dry too → reload the pistol (1.8 s from empty).
+- *In the clear* (neither): back to the rifle, and only now is it reloaded. When it is also quiet, the pistol is topped up below half, after the rifle.
+- Hard bots no longer reload in cover while an enemy can still see them. They top up there once no enemy is in sight.
+- Pistol fire: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. It uses the pistol's damage and range (`game.fire` is given the weapon), so other players hear a pistol and see pistol casings.
+
+Files: `server/bot.ts`, `server/hardBot.ts`, `shared/constants.ts` (comment), `README.md` (bots), `dustline.md` (§4 Bots, §5 Weapons, §7 item 8, this entry). Also marks `feat/blood-effects` (PR #22) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2. The game server starts with the change.
+- **Simulation:** run from outside the project against the real `Game`, with bots only. A placeholder human slot keeps the bots in the lobby and stays dead.
+- **Behaviour**, 20 matches each, lobby of 2 easy, 2 medium and 2 hard bots, `dev`'s bots against this branch's:
+
+  | | `dev` | This branch |
+  |---|---|---|
+  | Rifle reloads started in combat (Medium) | 58 of 60 (97%) | **0** of 23 |
+  | Rifle reloads started in combat (Hard) | 177 of 368 (48%) | **0** of 265 |
+  | Rifle reloads started while another bot could see it (Medium / Hard) | 95% / 45% | 57% / 31% |
+  | Time spent sprinting, as a share of moving time (Easy / Medium / Hard) | 0 | 52% / 36% / 17% |
+  | Pistol drawn: rifle empty / caught reloading (Medium) | – | 75 / 5 |
+  | Pistol drawn: rifle empty / caught reloading (Hard) | – | 84 / 30 |
+  | Pistol shots, and kills with it (Medium / Hard) | – | 222, 16 / 464, 36 |
+
+  "Could see it" counts any enemy bot with a clear line to it, including ones behind it that it has no way of knowing about, so it can't reach zero. Easy bots almost never empty a magazine before dying (0–2 reloads in 20 matches).
+- **Strength:** 2 `dev` bots against 2 bots from this branch, of the same skill, in one lobby. The new bots' share of all kills:
+  - Easy (sprint only): 49.0% (30 matches);
+  - Medium: 53.3% (30 matches) and 53.5% (60 matches), so slightly stronger: less time unable to shoot;
+  - Hard: 49.3% (30 matches) and 50.6% (60 matches), even.
+  - With about 1,800 kills per 30 matches, the noise is about ±1.2 points.
+- **Not checked:**
+  - Not play-tested by hand.
+  - Not measured against human players: real players may punish a sprinting bot, or a bot with a pistol, differently from bots.
+  - The bots' models still hold a rifle while they fire the pistol (§7, item 8).
+
+### 2026-12-07 · `feat/blood-effects`
+**Status:** merged into `dev` (PR #22, merge commit `b19bba4`).
 
 The owner asked, in two messages:
 1. "[Enemies and Effects] 1. A little bit more blood efects on bullet impacts. Some blood smoke effects. 2. Regarding point 1, i would headshot to feel a bit more significant. More blood effects on the headshot."

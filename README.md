@@ -98,10 +98,10 @@ You can remap every control except Esc in **Options → Controls**. Click an act
 - Press C to crouch: hold it, or set crouch to Toggle and tap it. Your view drops by half a metre, you move at about half walking speed, you can't sprint, and your shots spread 20% less. Your hitbox shrinks too, so behind sandbags only your head shows. Other players see you crouch.
 - Each kill gives you a spare magazine for each gun.
 - You respawn 5 s after dying (meanwhile your body lies where it fell, as a ragdoll), at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
-- Bots fight everyone, each other included. Difficulty is set per bot:
+- Bots fight everyone, each other included. They sprint when they have far to go (and don't shoot while sprinting, like you). Difficulty is set per bot:
   - **Easy** isn't meant to be a challenge: poor aim, slow reactions, and it doesn't dodge or chase you.
-  - **Medium** is a fair fight.
-  - **Hard** aims fast and well and fights with tactics: it hears gunfire, goes after whoever killed it or whoever is leading, flanks, backs off to cover when it is losing and waits for whoever follows. It also learns between matches: where players tend to be (each player by name), where fights are won and lost, and which fighting style works best. Learning is new, so expect it to be tuned after real games.
+  - **Medium** is a fair fight. When its rifle runs dry in a fight, or you catch it reloading, it draws its pistol, and it reloads the rifle only once it's in the clear.
+  - **Hard** aims fast and well, handles its pistol like Medium, and fights with tactics: it hears gunfire, goes after whoever killed it or whoever is leading, flanks, backs off to cover when it is losing and waits for whoever follows. It also learns between matches: where players tend to be (each player by name), where fights are won and lost, and which fighting style works best. Learning is new, so expect it to be tuned after real games.
 - The lobby holds the number of bots + 1. Each friend who joins takes a bot's place, and the bot comes back when they leave.
 - The map is symmetric: shipping containers, sandbags, jersey barriers and crates, with a walled compound in the middle. Crate "stairs" next to the middle containers let you climb on top of them.
 
