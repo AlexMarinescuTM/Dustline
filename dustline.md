@@ -160,8 +160,8 @@ server/
   nav.ts              nav grid and A* (MinHeap)
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
-  App.tsx             menu ↔ game screens; settings kept in localStorage ("dustline-settings")
-  components/         MainMenu, GameView, Hud, Scoreboard, util
+  App.tsx             menu ↔ game screens; settings saved to localStorage ("dustline-settings") on every change
+  components/         MainMenu (Play Offline / Play Online / Options / Exit), GameView, Hud, Scoreboard, util
   game/
     Engine.ts         renderer, input, pointer lock, movement, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
@@ -186,12 +186,33 @@ src/
 | 3 | Node 22 stops getting updates at the end of April 2027. Plan a move to Node 24 LTS, and bump `@types/node` to `^24` at the same time. | Planned |
 | 4 | Deliberately held back: `typescript` 7 (a full rewrite of the compiler in Go), `@types/node` 26 (must match the Node version), `concurrently` 10 (optional). | Deferred |
 | 5 | The installed Node is 22.23.2. Security releases 22.23.4 and 22.23.5 are available. This is an update on the local machine, not a code change. | Open |
+| 6 | **Play Online** doesn't accept a full `http://` or `https://` URL, such as a tunnel link. `Network.connect` (`src/game/Network.ts`) turns `https://example.com` into `ws://https://example.com/ws` and fails with "Invalid server address". The README suggests tunnels, so this should map `http(s)://` to `ws(s)://`. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-07 · `feat/traditional-main-menu`
+**Status:** committed, pushed, PR open into `dev`.
+
+Replaces the single-form main menu with a traditional game menu: a list of entries on the left and a panel for the selected entry on the right.
+
+- **Play Offline:** callsign and **Deploy**. Connects to the page's own host (this computer or the LAN), which is what Deploy did before. A one-line note says bots fill the empty slots.
+- **Play Online:** callsign, server address and **Connect**, which stays disabled until an address is entered. Replaces the "Connect to another server…" link. Below it are the "Playing with friends" text from the old menu (moved here at the owner's request) and a short note on hosting over the internet.
+- **Options:** opens three sub-entries: **Controls** (the key list), **Mouse Sensitivity** and **Volume**. Volume was kept from the old menu so the setting isn't lost.
+- **Exit:** calls `window.close()`. Browsers allow that only for some tabs, so otherwise the panel asks the player to close the tab.
+- The Up and Down arrows move between entries and Enter selects. The menu opens on the play mode used last, and connection errors show in that panel.
+- Settings are now saved to localStorage on every change, not only on Deploy, because Options sits outside the play forms. A saved server address is now used only by Play Online; Play Offline always uses the page's own host.
+- The menu is anchored to the top of the screen, so switching to a taller panel doesn't move the logo and entries.
+
+Files: `src/components/MainMenu.tsx` (rewritten), `src/App.tsx` (`PlayMode`, `onChange`, last-used mode), `src/styles.css` (menu list and panel styles; removed the now-unused `.menu-grid` and `.link`), `README.md` (new Menu section, Deploy and Play Online wording).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0 / npm 12.2.3.
+- Headless Chrome against `npm start`, all passing: every entry opens its panel; Options shows its 3 sub-entries; Connect stays disabled with an empty address; the sensitivity slider is saved to localStorage straight away; the arrow keys walk Play Offline → Play Online → Options → Controls → Mouse Sensitivity → Volume → Exit and back; Play Offline → Deploy enters a match with bots; Exit shows its message when the tab can't be closed.
+- **Not yet play-tested by hand** in a normal browser window.
 
 ### 2026-12-06 · `fix/code-review-baseline`
 **Status:** committed, pushed, PR open into `dev`.

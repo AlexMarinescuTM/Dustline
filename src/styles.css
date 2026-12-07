@@ -38,8 +38,11 @@ input {
   position: relative;
   height: 100%;
   display: grid;
-  place-items: center;
+  /* Anchored to the top, so switching to a taller panel doesn't move the logo and menu */
+  place-items: start center;
   overflow: auto;
+  /* Keep room for the scrollbar, so a tall panel doesn't nudge everything sideways */
+  scrollbar-gutter: stable;
 }
 
 .menu-bg {
@@ -55,7 +58,7 @@ input {
 .menu-inner {
   position: relative;
   width: min(940px, 92vw);
-  padding: 40px 0;
+  padding: max(40px, 12vh) 0 40px;
 }
 
 .logo {
@@ -79,16 +82,134 @@ input {
   font-weight: 600;
 }
 
-.menu-grid {
-  margin-top: 32px;
+.menu-main {
+  margin-top: 40px;
   display: grid;
-  grid-template-columns: 1fr 1.15fr;
-  gap: 20px;
+  grid-template-columns: 280px 1fr;
+  gap: 32px;
+  align-items: start;
 }
 
 @media (max-width: 760px) {
-  .menu-grid {
+  .menu-main {
     grid-template-columns: 1fr;
+  }
+}
+
+.menu-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-item {
+  background: none;
+  border: none;
+  border-left: 3px solid transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 10px 18px;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s, padding-left 0.12s;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  outline: none;
+  color: var(--sand);
+  background: linear-gradient(90deg, rgba(232, 195, 106, 0.14), transparent);
+  padding-left: 24px;
+}
+
+.menu-item.active {
+  color: var(--sand);
+  border-left-color: var(--sand);
+  background: linear-gradient(90deg, rgba(232, 195, 106, 0.2), transparent);
+}
+
+.menu-item.open {
+  color: var(--sand);
+}
+
+.menu-item.sub {
+  font-size: 14px;
+  letter-spacing: 0.18em;
+  padding: 7px 18px 7px 38px;
+  color: var(--muted);
+}
+
+.menu-item.sub:hover,
+.menu-item.sub:focus-visible {
+  padding-left: 44px;
+  color: var(--sand);
+}
+
+.menu-item.sub.active {
+  color: var(--sand);
+}
+
+.menu-item.exit {
+  margin-top: 14px;
+  color: var(--muted);
+}
+
+.menu-item.exit:hover,
+.menu-item.exit:focus-visible,
+.menu-item.exit.active {
+  color: var(--red);
+  border-left-color: var(--red);
+}
+
+.menu-hint {
+  margin-top: 18px;
+  padding-left: 21px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+.menu-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 360px;
+  animation: panel-in 0.18s ease-out;
+}
+
+.menu-panel h2 {
+  margin: 0;
+  font-size: 26px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.menu-panel .eyebrow {
+  margin-bottom: -14px;
+}
+
+.menu-panel .lead {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.55;
+  font-size: 15px;
+}
+
+.menu-panel .info {
+  margin-top: auto;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
   }
 }
 
@@ -177,16 +298,6 @@ input[type='range'] {
   font-size: 13px;
   padding: 10px 16px;
   margin-top: 18px;
-}
-
-.link {
-  background: none;
-  border: none;
-  color: var(--sand-dim);
-  text-align: left;
-  padding: 0;
-  cursor: pointer;
-  font-size: 13px;
 }
 
 .error {
