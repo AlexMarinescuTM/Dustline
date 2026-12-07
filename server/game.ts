@@ -72,8 +72,9 @@ export class Game {
   private restartAt = 0;
   /** Difficulty per bot slot for the current lobby. Empty means no bots. */
   private botSkills: BotSkill[] = [];
-  /** Recent gunshots (who fired, from where, when), oldest first: bots can "hear" them. */
-  readonly noises: { id: string; pos: Vec3; time: number }[] = [];
+  /** Recent gunshots (who fired, from where, when), oldest first: bots can "hear" them. `seq` numbers them. */
+  readonly noises: { id: string; pos: Vec3; time: number; seq: number }[] = [];
+  private noiseSeq = 0;
   private nextObserve = 0;
 
   /**
@@ -133,7 +134,9 @@ export class Game {
     const humans = this.humans().length;
     const want = humans > 0 ? Math.max(0, Math.min(this.botSkills.length, this.capacity - humans)) : 0;
     for (const b of this.bots()) {
-      if (b.bot!.slot >= want) this.players.delete(b.id);
+      if (b.bot!.slot < want) continue;
+      b.bot!.onRemove();
+      this.players.delete(b.id);
     }
     const have = new Set(this.bots().map((b) => b.bot!.slot));
     for (let slot = 0; slot < want; slot++) {
@@ -189,7 +192,7 @@ export class Game {
   fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle') {
     const w = WEAPONS[weapon];
     shooter.shieldUntil = 0; // shooting ends spawn protection
-    this.noises.push({ id: shooter.id, pos: [...shooter.pos] as Vec3, time: this.time });
+    this.noises.push({ id: shooter.id, pos: [...shooter.pos] as Vec3, time: this.time, seq: ++this.noiseSeq });
     const world = raycastWorld(origin, dir, w.range, MAP_BOXES);
     let maxT = world ? world.t : w.range;
     let victim: Player | null = null;
@@ -220,11 +223,12 @@ export class Game {
 
   private damage(victim: Player, attacker: Player, amount: number, head: boolean) {
     if (this.time < victim.shieldUntil) return;
-    victim.hp = Math.max(0, victim.hp - amount);
+    const dealt = Math.min(amount, victim.hp); // the health actually taken: no credit for overkill
+    victim.hp -= dealt;
     const from: Vec3 = [attacker.pos[0], attacker.pos[1] + eyeHeight(attacker.crouching), attacker.pos[2]];
     this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from });
-    victim.bot?.onHurt(attacker, this.time, amount);
-    attacker.bot?.onDealt(victim, amount, victim.hp <= 0);
+    victim.bot?.onHurt(attacker, this.time, dealt);
+    attacker.bot?.onDealt(victim, dealt, victim.hp <= 0);
     if (victim.hp <= 0) {
       victim.alive = false;
       victim.deaths++;

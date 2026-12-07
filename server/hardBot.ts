@@ -19,7 +19,7 @@ import { angleDiff, dist3, yawTowards, type Vec3 } from '../shared/math';
 import { lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
 import { Bot, HALF_FOV, rand } from './bot';
-import type { BotBrain, StyleParams } from './brain';
+import type { BotBrain, Style } from './brain';
 import { coverNear, freePointNear, randomFreePoint } from './nav';
 import type { Game, Player } from './game';
 
@@ -41,9 +41,9 @@ type Mode = 'move' | 'hold' | 'retreat';
 
 export class HardBot extends Bot {
   private contacts = new Map<string, Contact>();
-  private heardUpTo = -1; // game time of the newest gunshot already processed
+  private heardUpTo = 0; // number (seq) of the newest gunshot already processed
   private grudge: { id: string; until: number } | null = null;
-  private style: StyleParams & { index: number };
+  private style: Style; // the brain's own entry, so a report can tell if it was replaced meanwhile
   private life = { kills: 0, dealt: 0, taken: 0, active: false };
   private mode: Mode = 'move';
   private holdUntil = 0;
@@ -65,7 +65,7 @@ export class HardBot extends Bot {
     private readonly brain: BotBrain,
   ) {
     super('hard', slot);
-    this.style = { ...brain.styles[0], index: 0 };
+    this.style = brain.styles[0];
   }
 
   // ---- Life events ------------------------------------------------------------------
@@ -76,8 +76,7 @@ export class HardBot extends Bot {
     this.flankGoal = null;
     this.watchGoal = this.vantageLook = null;
     this.noRetreatUntil = 0;
-    const index = this.brain.pickStyle();
-    this.style = { ...this.brain.styles[index], index };
+    this.style = this.brain.styles[this.brain.pickStyle()];
     this.life = { kills: 0, dealt: 0, taken: 0, active: true };
   }
 
@@ -101,10 +100,14 @@ export class HardBot extends Bot {
     this.grudge = { id: killer.id, until: now + GRUDGE_TIME };
   }
 
+  onRemove() {
+    this.endLife(false); // taken out of the lobby mid-life: the life still counts (without a death)
+  }
+
   private endLife(died: boolean) {
     if (!this.life.active) return;
     const l = this.life;
-    this.brain.reportLife(this.style.index, l.kills + l.dealt / 100 - l.taken / 100 - (died ? 1 : 0));
+    this.brain.reportLife(this.style, l.kills + l.dealt / 100 - l.taken / 100 - (died ? 1 : 0));
     l.active = false;
   }
 
@@ -115,6 +118,9 @@ export class HardBot extends Bot {
       me.body.vel[0] = me.body.vel[2] = 0;
       return;
     }
+    // First, so nothing this tick mistakes a reload that has just finished for an empty gun
+    // (exploring would start another one, and so on for as long as nobody is in sight)
+    this.finishReload(now);
     const eye: Vec3 = [me.pos[0], me.pos[1] + EYE_HEIGHT, me.pos[2]];
     if (now >= this.nextThink) {
       this.nextThink = now + 0.1;
@@ -126,7 +132,6 @@ export class HardBot extends Bot {
       this.targetId = null;
       this.explore(me, game, dt, now);
     }
-    this.finishReload(now);
   }
 
   /** Remembers where an enemy is, and estimates how it is moving from the previous sighting. */
@@ -151,10 +156,11 @@ export class HardBot extends Bot {
     for (const n of game.noises) {
       if (n.id === me.id) continue;
       if (now - n.time < 1.5) this.recentShooters.add(n.id);
-      if (n.time <= this.heardUpTo) continue;
+      // By number, not time: shots fired between two ticks share the same game time
+      if (n.seq <= this.heardUpTo) continue;
       if (Math.hypot(n.pos[0] - me.pos[0], n.pos[2] - me.pos[2]) < HEAR_RANGE) this.note(n.id, n.pos, n.time);
     }
-    if (game.noises.length) this.heardUpTo = game.noises[game.noises.length - 1].time;
+    if (game.noises.length) this.heardUpTo = game.noises[game.noises.length - 1].seq;
     for (const id of this.contacts.keys()) if (!game.players.has(id)) this.contacts.delete(id);
 
     // Look around and pick the most pressing target
@@ -207,7 +213,8 @@ export class HardBot extends Bot {
       this.newTarget(now, Math.abs(angleDiff(me.yaw, yawTo)) < 0.3 ? 0.4 : 1);
       if (this.mode === 'hold') this.mode = 'move';
       this.flankGoal = this.watchGoal = this.vantageLook = null;
-      this.path = [];
+      // A retreat keeps heading for its cover (an empty path would count as having arrived)
+      if (this.mode !== 'retreat') this.path = [];
     }
     this.targetId = best.id;
   }

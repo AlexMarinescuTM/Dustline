@@ -694,6 +694,7 @@ export class Engine {
         this.crouchT = 0;
         this.toggled.clear(); // respawn standing, at walking pace, not aiming
         this.reloading = false;
+        this.audio.cancelReload();
         this.killedBy = null;
         this.killerId = null;
         this.damageSources = [];
@@ -842,6 +843,7 @@ export class Engine {
     const wasAlive = this.alive;
     this.alive = false;
     this.reloading = false;
+    this.audio.cancelReload(); // no magazine or bolt clicks over the death cam
     this.weapon.visible = false;
     this.adsT = 0;
     this.killerId = killer;
