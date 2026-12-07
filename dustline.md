@@ -156,7 +156,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² |
 | Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m |
 | Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
-| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint and crouch are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. |
+| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
 | Match | 100 HP · respawn 3 s · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
 | M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · 2.1 s reload · 200 m range |
@@ -196,7 +196,7 @@ src/
   App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices and FOV) saved to localStorage ("dustline-settings") on every change
   components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor / Exit), GameView, Hud, Scoreboard, util
   game/
-    controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint and crouch (parseToggles), action and key labels
+    controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
@@ -232,8 +232,31 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-07 · `feat/fov-slider`
+### 2026-12-07 · `feat/toggle-aim`
 **Status:** committed, pushed, PR open into `dev`.
+
+Aiming down sights gets the same Hold / Toggle setting as sprint and crouch.
+
+- **Setting:** a third switch, "Aim down sights", under the key list in Options → Controls. It defaults to Hold. It is saved as `toggles.aim`, and old saves without it load as Hold.
+- **Toggle aim:** one press of the aim button (right click by default) aims, and you stay aimed until the next press. Sprinting, reloading and switching weapons still lower the sights for a moment, and the sights come back up afterwards. While aim is toggled on you can't sprint, the same as holding aim.
+- **Respawning** turns it off, like the other toggles.
+- **Labels:** "Aim down sights (hold)" / "(toggle)" in the key list and on the pause screen. **Revert to default** also sets aim back to Hold.
+- `ToggleAction` now includes `aim`, and `isToggleAction` reads `TOGGLE_ACTIONS`, so the editor, saving and labels pick it up without extra code.
+- Also marks `feat/fov-slider` (PR #9) as merged.
+
+Files: `src/game/controls.ts`, `src/game/Engine.ts`, `src/components/MainMenu.tsx`, `README.md`, `dustline.md`.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- Logic checks, 7/7 passing, including: only sprint, crouch and aim can toggle; `aim` is saved and read back, and missing means Hold; the label shows the mode.
+- Headless Chrome against the built game (with pointer lock faked), 12/12 passing:
+  - Editor: there are 3 switches; aim starts on Hold; choosing Toggle is saved and leaves the others on Hold; Revert to default sets it back.
+  - Match: one right click aims (the crosshair hides), you stay aimed with nothing held, and a second click stops aiming. After the player is killed by a second test client and respawns, they are not aiming, and one click aims again.
+- The earlier browser tests still pass: sprint/crouch toggles 23/23 (with its switch count updated from 2 to 3) and the Hold-mode controls test 25/25.
+- **Not yet play-tested by hand.**
+
+### 2026-12-07 · `feat/fov-slider`
+**Status:** merged into `dev` (PR #9, merge commit `122c00c`).
 
 Adds a field of view slider to Options, at the owner's request: default 90°, at most 120°.
 
