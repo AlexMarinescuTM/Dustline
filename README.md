@@ -96,7 +96,7 @@ You can remap every control except Esc in **Options → Controls**. Click an act
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
 - Press C to crouch: hold it, or set crouch to Toggle and tap it. Your view drops by half a metre, you move at about half walking speed, you can't sprint, and your shots spread 20% less. Your hitbox shrinks too, so behind sandbags only your head shows. Other players see you crouch.
 - Each kill gives you a spare magazine for each gun.
-- You respawn 3 s after dying, at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
+- You respawn 5 s after dying (meanwhile your body lies where it fell, as a ragdoll), at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
 - Bots fight everyone, each other included. Difficulty is set per bot:
   - **Easy** isn't meant to be a challenge: poor aim, slow reactions, and it doesn't dodge or chase you.
   - **Medium** is a fair fight.
@@ -127,6 +127,7 @@ src/
     controls.ts    actions, default keys, remapping, hold/toggle (sprint, crouch, aim), key names
     World.ts       builds the level, lights, sky
     Soldier.ts     other players' models and animation
+    ragdoll.ts     dead bodies: ragdoll physics against the level
     Weapon.ts      first-person rifle and pistol
     muzzleFlash.ts muzzle flash flame and its shadow-casting light
     parts.ts       builds models from simple shapes (merged per material)

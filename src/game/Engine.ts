@@ -793,7 +793,7 @@ export class Engine {
       this.recoilPitch += 0.012; // flinch
       this.audio.hurt();
     } else {
-      this.soldiers.get(m.victim)?.hit();
+      this.soldiers.get(m.victim)?.hit(new THREE.Vector3(...m.from), m.head);
     }
     this.emitHud();
   }

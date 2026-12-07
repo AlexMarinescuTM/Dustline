@@ -66,7 +66,7 @@ export const chestHeight = (crouching: boolean) => (crouching ? 0.8 : 1.2);
 
 // Match rules
 export const MAX_HP = 100;
-export const RESPAWN_TIME = 3; // seconds
+export const RESPAWN_TIME = 5; // seconds (the body lies there until then)
 export const SPAWN_PROTECTION = 1.5; // seconds of invulnerability after spawning
 export const KILL_LIMIT = 20;
 export const MATCH_TIME = 5 * 60; // seconds
