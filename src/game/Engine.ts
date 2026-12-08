@@ -801,6 +801,7 @@ export class Engine {
         if (!this.ownBody) {
           this.ownBody = new Soldier(p.name, p.color, true);
           this.ownRig.add(this.ownBody.root);
+          this.renderer.compile(this.ownBody.root, this.camera, this.scene); // made after the scene was compiled
         }
         this.hp = p.hp;
         this.shielded = p.shielded;
