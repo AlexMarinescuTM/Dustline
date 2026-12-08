@@ -49,10 +49,48 @@ input {
   position: fixed;
   inset: 0;
   background:
+    radial-gradient(ellipse 85% 75% at 50% 40%, transparent 55%, rgba(5, 6, 3, 0.55) 100%),
     radial-gradient(ellipse at 70% 20%, rgba(232, 195, 106, 0.18), transparent 55%),
     radial-gradient(ellipse at 20% 90%, rgba(94, 102, 64, 0.45), transparent 60%),
     repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.025) 0 2px, transparent 2px 14px),
     linear-gradient(180deg, #23261a, #12140d);
+  overflow: hidden;
+}
+
+/* Warm haze drifting slowly across the light */
+.menu-bg::before {
+  content: '';
+  position: absolute;
+  inset: -15%;
+  background:
+    radial-gradient(ellipse 45% 35% at 72% 22%, rgba(255, 214, 140, 0.13), transparent 70%),
+    radial-gradient(ellipse 40% 30% at 30% 70%, rgba(232, 195, 106, 0.07), transparent 70%),
+    radial-gradient(ellipse 30% 25% at 85% 80%, rgba(120, 130, 80, 0.12), transparent 70%);
+  animation: haze-drift 38s ease-in-out infinite alternate;
+}
+
+/* A fine film grain */
+.menu-bg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0.9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+  mix-blend-mode: overlay;
+  opacity: 0.16;
+}
+
+.menu-dust {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes haze-drift {
+  to {
+    transform: translate(-4%, 3%) scale(1.06);
+  }
 }
 
 .menu-inner {
@@ -68,10 +106,21 @@ input {
   line-height: 1;
   color: var(--text);
   text-shadow: 0 4px 0 rgba(0, 0, 0, 0.4);
+  animation: logo-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
+/* The sheen is a highlight in a wide gradient, clipped to the letters; drop-shadow, since a
+   text-shadow would cover the clipped gradient */
 .logo span {
-  color: var(--sand);
+  color: transparent;
+  background: linear-gradient(100deg, var(--sand) 0 42%, #fff0c2 50%, var(--sand) 58% 100%);
+  background-size: 260% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  text-shadow: none;
+  filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.4)) drop-shadow(0 0 22px rgba(232, 195, 106, 0.22));
+  animation: logo-sheen 9s ease-in-out 1.4s infinite;
 }
 
 .subtitle {
@@ -80,6 +129,51 @@ input {
   letter-spacing: 0.2em;
   font-size: 13px;
   font-weight: 600;
+  animation: rise-in 0.6s ease-out 0.3s both;
+}
+
+/* A thin line under the subtitle that draws itself in */
+.subtitle::after {
+  content: '';
+  display: block;
+  width: min(420px, 60%);
+  height: 1px;
+  margin-top: 14px;
+  background: linear-gradient(90deg, var(--sand), rgba(232, 195, 106, 0));
+  opacity: 0.55;
+  transform-origin: left;
+  animation: line-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) 0.45s both;
+}
+
+@keyframes logo-in {
+  from {
+    opacity: 0;
+    letter-spacing: 0.2em;
+    filter: blur(6px);
+  }
+}
+
+@keyframes logo-sheen {
+  0% {
+    background-position: 100% 0;
+  }
+  25%,
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes line-in {
+  from {
+    transform: scaleX(0);
+  }
 }
 
 .menu-main {
@@ -103,32 +197,79 @@ input {
 }
 
 .menu-item {
-  background: none;
+  --bar: var(--sand);
+  position: relative;
+  background: linear-gradient(90deg, rgba(232, 195, 106, 0.16), transparent) no-repeat;
+  background-size: 0% 100%;
   border: none;
-  border-left: 3px solid transparent;
   color: var(--text);
   text-align: left;
-  padding: 10px 18px;
+  padding: 10px 18px 10px 21px;
   font-size: 24px;
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: color 0.12s, background 0.12s, padding-left 0.12s;
+  transition: color 0.15s, background-size 0.28s cubic-bezier(0.2, 0.7, 0.2, 1), padding-left 0.18s, text-shadow 0.2s;
+  animation: item-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+/* The bar on the left: half height on hover, full height when selected */
+.menu-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--bar);
+  box-shadow: 0 0 10px var(--bar);
+  transform: scaleY(0);
+  transition: transform 0.2s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.menu-item:nth-child(1) {
+  animation-delay: 0.35s;
+}
+.menu-item:nth-child(2) {
+  animation-delay: 0.41s;
+}
+.menu-item:nth-child(3) {
+  animation-delay: 0.47s;
+}
+.menu-item:nth-child(n + 4) {
+  animation-delay: 0.53s;
 }
 
 .menu-item:hover,
 .menu-item:focus-visible {
   outline: none;
   color: var(--sand);
-  background: linear-gradient(90deg, rgba(232, 195, 106, 0.14), transparent);
-  padding-left: 24px;
+  background-size: 100% 100%;
+  padding-left: 27px;
+  text-shadow: 0 0 18px rgba(232, 195, 106, 0.35);
+}
+
+.menu-item:hover::before,
+.menu-item:focus-visible::before {
+  transform: scaleY(0.55);
 }
 
 .menu-item.active {
   color: var(--sand);
-  border-left-color: var(--sand);
-  background: linear-gradient(90deg, rgba(232, 195, 106, 0.2), transparent);
+  background-size: 100% 100%;
+  background-image: linear-gradient(90deg, rgba(232, 195, 106, 0.22), transparent);
+}
+
+.menu-item.active::before {
+  transform: scaleY(1);
+}
+
+@keyframes item-in {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
 }
 
 .menu-item.open {
@@ -138,13 +279,15 @@ input {
 .menu-item.sub {
   font-size: 14px;
   letter-spacing: 0.18em;
-  padding: 7px 18px 7px 38px;
+  padding: 7px 18px 7px 41px;
   color: var(--muted);
+  animation: item-in 0.25s ease-out both;
+  animation-delay: 0s;
 }
 
 .menu-item.sub:hover,
 .menu-item.sub:focus-visible {
-  padding-left: 44px;
+  padding-left: 47px;
   color: var(--sand);
 }
 
@@ -160,26 +303,50 @@ input {
 .menu-item.exit:hover,
 .menu-item.exit:focus-visible,
 .menu-item.exit.active {
+  --bar: var(--red);
   color: var(--red);
-  border-left-color: var(--red);
-}
-
-.menu-hint {
-  margin-top: 18px;
-  padding-left: 21px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.2em;
-  color: var(--muted);
-  opacity: 0.7;
+  background-image: linear-gradient(90deg, rgba(224, 83, 63, 0.16), transparent);
+  text-shadow: 0 0 18px rgba(224, 83, 63, 0.3);
 }
 
 .menu-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 18px;
   min-height: 360px;
-  animation: panel-in 0.18s ease-out;
+  box-shadow:
+    inset 0 1px 0 rgba(232, 195, 106, 0.12),
+    0 24px 60px -30px rgba(0, 0, 0, 0.8);
+  animation: panel-in 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* Corner brackets, like a sight's frame */
+.menu-panel::before,
+.menu-panel::after {
+  content: '';
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--sand);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.menu-panel::before {
+  top: -1px;
+  left: -1px;
+  border-right: none;
+  border-bottom: none;
+  border-top-left-radius: 6px;
+}
+
+.menu-panel::after {
+  right: -1px;
+  bottom: -1px;
+  border-left: none;
+  border-top: none;
+  border-bottom-right-radius: 6px;
 }
 
 .menu-panel h2 {
@@ -198,6 +365,31 @@ input {
   color: var(--muted);
   line-height: 1.55;
   font-size: 15px;
+}
+
+/* Time limit and kill limit (Play Offline) */
+.match-rules {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 28px;
+}
+
+@media (max-width: 760px) {
+  .match-rules {
+    grid-template-columns: 1fr;
+  }
+}
+
+.match-rules label {
+  gap: 6px;
+}
+
+.range-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  opacity: 0.7;
 }
 
 /* Bot setup (Play Offline) */
@@ -244,6 +436,7 @@ input {
   color: var(--text);
   font-size: 18px;
   cursor: pointer;
+  transition: color 0.15s, background 0.15s;
 }
 
 .stepper button:hover:not(:disabled) {
@@ -280,6 +473,7 @@ input {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   cursor: pointer;
+  transition: color 0.15s, background 0.15s;
 }
 
 .seg-btn:first-child {
@@ -354,7 +548,7 @@ input {
 @keyframes panel-in {
   from {
     opacity: 0;
-    transform: translateX(10px);
+    transform: translateX(14px);
   }
 }
 
@@ -401,8 +595,13 @@ input:not([type='range']) {
   outline: none;
 }
 
+input:not([type='range']) {
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
 input:not([type='range']):focus {
   border-color: var(--sand);
+  box-shadow: 0 0 0 3px rgba(232, 195, 106, 0.14);
 }
 
 input[type='range'] {
@@ -434,6 +633,40 @@ input[type='range'] {
 .btn:disabled {
   opacity: 0.6;
   cursor: wait;
+}
+
+.menu .btn:not(.ghost) {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.08s, filter 0.15s, box-shadow 0.2s;
+}
+
+.menu .btn:not(.ghost)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 35%, rgba(255, 255, 255, 0.38) 50%, transparent 65%);
+  transform: translateX(-110%);
+  pointer-events: none;
+}
+
+.menu .btn:not(.ghost):hover:not(:disabled) {
+  box-shadow: 0 8px 26px -10px rgba(232, 195, 106, 0.75);
+}
+
+.menu .btn:not(.ghost):hover:not(:disabled)::after {
+  transform: translateX(110%);
+  transition: transform 0.7s ease;
+}
+
+/* For anyone who asks their system for less motion: no drifting, sweeping or sliding */
+@media (prefers-reduced-motion: reduce) {
+  .menu *,
+  .menu *::before,
+  .menu *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 .btn.ghost {
@@ -609,8 +842,157 @@ kbd {
   line-height: 1.5;
 }
 
+/* Options → Graphics: one row per switch, its explanation under the name */
+.switches {
+  display: flex;
+  flex-direction: column;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.switch-label {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.switch-row .seg {
+  flex: none;
+}
+
+.switch-row .seg-btn {
+  min-width: 55px;
+}
+
+.switch-row .seg-btn.on {
+  background: var(--sand);
+}
+
 .menu-panel .note.warn {
   color: #f0c27a;
+}
+
+/* Options → Crosshair: a button per type, each drawn with its own crosshair */
+.xhair-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-label em {
+  font-style: normal;
+  color: var(--sand);
+  margin-left: 6px;
+}
+
+.xhair-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.xhair-type {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+}
+
+.xhair-type:hover {
+  border-color: var(--sand-dim);
+}
+
+.xhair-type.on {
+  border-color: var(--sand);
+  background: rgba(232, 195, 106, 0.14);
+  box-shadow: inset 0 0 0 1px var(--sand);
+}
+
+/* Options → Crosshair: color swatches, and a last one that opens the system's color picker */
+.xhair-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.xhair-swatch {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.xhair-swatch::after {
+  content: '';
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+/* Custom: a rainbow ring around the custom color */
+.xhair-swatch.custom::after {
+  width: 22px;
+  height: 22px;
+  background:
+    radial-gradient(circle, var(--swatch) 0 52%, transparent 56%),
+    conic-gradient(#ff4d4d, #ffe14d, #4dff5e, #4de8ff, #5c6bff, #ff5ce1, #ff4d4d);
+}
+
+.xhair-swatch.custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.xhair-swatch:hover {
+  border-color: var(--sand-dim);
+}
+
+.xhair-swatch:focus-visible,
+.xhair-swatch.custom:focus-within {
+  outline: 2px solid var(--sand);
+  outline-offset: 2px;
+}
+
+.xhair-swatch.on {
+  border-color: var(--sand);
+  background: rgba(232, 195, 106, 0.14);
+  box-shadow: inset 0 0 0 1px var(--sand);
+}
+
+/* Options → Crosshair: the crosshair at the chosen type and size, over sky and sand like in a match */
+.crosshair-preview {
+  position: relative;
+  height: 120px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: linear-gradient(#9fb6c8 0%, #c9c6b4 48%, #b89a6a 52%, #a3855a 100%);
+  overflow: hidden;
 }
 
 .btn.ghost.revert {
@@ -751,6 +1133,31 @@ kbd {
   color: var(--sand);
 }
 
+/* FPS and frame time (Options → Graphics) */
+.frame-counters {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  padding: 5px 10px;
+  background: rgba(10, 12, 7, 0.6);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.frame-counters b {
+  display: inline-block;
+  min-width: 4ch;
+  text-align: right;
+  font-size: 15px;
+  color: var(--text);
+}
+
 .killfeed {
   position: absolute;
   top: 16px;
@@ -798,26 +1205,32 @@ kbd {
   position: absolute;
   left: 50%;
   top: 50%;
+  /* Line length, gap (the circle's radius) and dot size: set from the crosshair settings (src/game/crosshair.ts) */
+  --len: 10px;
   --gap: 8px;
+  --dot: 4px;
+  /* Fill and outline: set from the crosshair color (crosshairStyle) */
+  --color: rgba(255, 255, 255, 0.92);
+  --outline: rgba(0, 0, 0, 0.9);
 }
 
 .crosshair i {
   position: absolute;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+  background: var(--color);
+  box-shadow: 0 0 2px var(--outline);
   transition: transform 0.05s linear;
 }
 
 .crosshair .n,
 .crosshair .s {
   width: 2px;
-  height: 10px;
+  height: var(--len);
   left: -1px;
 }
 
 .crosshair .e,
 .crosshair .w {
-  width: 10px;
+  width: var(--len);
   height: 2px;
   top: -1px;
 }
@@ -838,13 +1251,26 @@ kbd {
   right: var(--gap);
 }
 
-.crosshair b {
-  position: absolute;
-  width: 2px;
-  height: 2px;
-  left: -1px;
-  top: -1px;
-  background: #fff;
+/* Circle types: a 2 px ring on the gap's edge, outlined inside and out like the lines */
+.crosshair .ring {
+  left: calc(var(--gap) * -1);
+  top: calc(var(--gap) * -1);
+  width: calc(var(--gap) * 2);
+  height: calc(var(--gap) * 2);
+  border: 2px solid var(--color);
+  border-radius: 50%;
+  background: none;
+  box-shadow:
+    0 0 2px var(--outline),
+    inset 0 0 2px var(--outline);
+}
+
+.crosshair .dot {
+  left: calc(var(--dot) / -2);
+  top: calc(var(--dot) / -2);
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
 }
 
 .hitmarker {

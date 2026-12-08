@@ -26,7 +26,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 |---|---|
 | **Name** | DUSTLINE: Free For All (`dustline-ffa` in `package.json`) |
 | **What it is** | A browser military FPS. Free-for-all against 1–8 bots, each with its own difficulty. Friends who join take a bot's place. |
-| **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends |
+| **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends. A Play Offline host can choose 1–30 minutes and 5–100 kills. |
 | **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
 | **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
 | **Assets** | None. Textures are drawn on canvases and sounds are made with the Web Audio API. |
@@ -103,17 +103,17 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name, bots?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
+| Client → Server | `join {name, bots?, rules?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
 | Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
 Each player in a `state` snapshot carries `crouching` (false while dead), so other clients can show the pose and predict hits on the smaller hitbox.
 
 ### Match flow (`server/game.ts`)
 
-- The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`), and it resets the match. Anyone else's bot list is ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`).
+- The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`) and the match rules (`{minutes, killLimit}`, 1–30 and 5–100, checked with `parseMatchRules`), and it resets the match. Anyone else's bot list and rules are ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`); without rules, 5 minutes and 20 kills. `welcome` sends the lobby's kill limit.
 - **Lobby size = bot count + 1** (4 humans with `BOTS=off`). Each bot has a fixed slot (its name and difficulty). Each human who joins takes the place of the highest-numbered bot, and that bot comes back when they leave. A human who would go over the lobby size gets `full {max}`. When the last human leaves, every bot is removed, so the next host's list applies cleanly.
 - Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires. A protected player still stops bullets, but takes no damage and shows no blood.
-- The match ends at 20 kills or when time runs out. If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
+- The match ends at the lobby's kill limit (default 20) or when its time runs out (default 5 minutes). If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
 ### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
 
@@ -172,12 +172,13 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
 | Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
-| Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
+| Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills (a Play Offline host can pick 5–100) · 5 min (1–30) · intermission 10 s |
 | M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
-| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
+| Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): M4 5.56×45 mm NATO impact 1 · M9 9×19 mm Parabellum impact 0.7 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
+| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 120, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
 | Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
 **Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
@@ -192,7 +193,7 @@ vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001
 tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server
 public/favicon.svg
 shared/
-  constants.ts        every gameplay number
+  constants.ts        every gameplay number, including the calibers (impact per round)
   map.ts              level boxes, quadrant rotation, spawn points
   physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player; line of sight
   math.ts             Vec3, angles, yaw/pitch → direction, spread cone
@@ -207,26 +208,30 @@ server/
 data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
-  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices and FOV) saved to localStorage ("dustline-settings") on every change
-  components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor / Exit), GameView, Hud, Scoreboard, util
+  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type and size, and graphics) saved to localStorage ("dustline-settings") on every change
+  components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, and the graphics switches / Exit), GameView, Hud (including the crosshair, also used by the Options preview, and the FPS and frame time counters), Scoreboard, util
   game/
     controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
-    Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
+    crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; color: CROSSHAIR_COLORS (6 presets), any "#rrggbb" as a custom color, parseCrosshairColor, crosshairColorName; size (33–100% of the full size) with limits and parseCrosshairSize (the parsers validate saved values); crosshairStyle (line length, gap and circle radius, dot size, and the fill and outline colors as CSS variables)
+    graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
+    Engine.ts         renderer (compiles every shader while the match loads, and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
-    World.ts          level meshes, lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows
+    World.ts          level meshes (merged into one mesh per material: the level never moves), lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
-    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, helmet, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; on death hands the body parts to a ragdoll, and puts them back on respawn
-    ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes); places the body parts from the points
-    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
-    muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light)
-    parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres)
+    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
+    soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
+    ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
+    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim); from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point
+    muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light; warmUp draws its shadow once, dark, so its shaders compile ahead of the first shot)
+    parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness)
     debris.ts         spent casings and dropped magazines: instanced, with bounce physics against the level
-    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); owns the debris
+    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); owns the debris
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
-    Audio.ts          synthesized sound effects, including bullet impacts per material with ricochets, distance delay and muffling
+    Audio.ts          synthesized sound effects, including bullet impacts per material with ricochets; with distance they fade (half as loud per doubling: impactLoudness), are muffled (low-pass: impactCutoff) and come later
+    menuSound.ts      the main menu's synthesized click (buttons, sliders) and the heavier clack for Deploy and Connect; suspended during a match
     textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip and the soldiers' desert camouflage)
     hud.ts            HudState types
   styles.css
@@ -248,16 +253,633 @@ src/
 | 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), and the same goes for bots, which now use the pistol too (its shots sound like a pistol and throw pistol casings, from the rifle the model holds); the kill feed shows the same gun icon for both weapons; and there is no mouse-wheel switching. | Open |
 | 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound). Bots never crouched: resolved in `feat/realism-pack` (they crouch behind low cover and kneel at long range, §4). | Open |
 | 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
-| 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own body (your death camera still drops to the ground and turns to the killer, as before); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
+| 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own dead body (your death camera still drops to the ground and turns to the killer, as before; since `feat/crosshair-size-body` you see your living body when you look down, item 17); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
 | 12 | Blood leftovers from `feat/blood-effects`: each client places its splatters with its own randomness, so they differ a little between screens; splatters were unlit like the bullet holes (resolved in `feat/realism-pack`: they are lit and dry); a splatter that lands where two boxes meet is shrunk to fit one box's face; a dead body leaves no pool of its own beyond the splatters of its hits; there are no wound marks on the soldier models. | Open |
-| 13 | Shadow leftovers from `feat/realistic-shadows`: only the level's boxes shade your own gun and hands, so another soldier standing between you and the sun (or a ragdoll, or a dropped magazine) doesn't darken them, and the muzzle flash light doesn't reach them either; the gun is shaded as a whole from 4 points, so a shadow's edge doesn't show as a line across the gun; you have no body, so you cast no shadow of your own; sun shadows cover the 80 m arena square only (as before); the softer shadows cost more on the GPU (33 shadow-map reads per pixel, against 5) and this was not measured on real hardware. | Open |
-| 14 | Leftovers from `feat/realism-pack`: bullets that hit a player make no impact sound (only the blood shows); bots don't crouch-walk, lean or peek around corners; the ground always sounds like sand; two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
+| 13 | Shadow leftovers from `feat/realistic-shadows`: only the level's boxes shade your own gun and hands, so another soldier standing between you and the sun (or a ragdoll, or a dropped magazine) doesn't darken them, and the muzzle flash light doesn't reach them either; the gun is shaded as a whole from 4 points, so a shadow's edge doesn't show as a line across the gun; you had no body, so you cast no shadow of your own (resolved in `feat/crosshair-size-body`: your body casts a full shadow, item 17); sun shadows cover the 80 m arena square only (as before); the softer shadows cost more on the GPU (33 shadow-map reads per pixel, against 5) and this was not measured on real hardware. | Open |
+| 14 | Leftovers from `feat/realism-pack`: bullets that hit a player make no impact sound (only the blood shows); bots don't crouch-walk, lean or peek around corners; the ground always sounds like sand; two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200; about 22,000 since `feat/heads-cocking-impact`, item 15), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
+| 15 | Leftovers from `feat/heads-cocking-impact`: damage is still set per gun, and the caliber sets only the impact (caliber-based damage is planned); each client works out hit reactions and death falls from the hit message with its own randomness, so they differ a little between screens; faces don't move (no blinking, no talking); a soldier's look (glasses, facial hair, headset, hair colour) comes from their name, so two players can look alike; the head is about 12,000 of a soldier's 22,000 triangles (13,000 before) and adds 6 meshes per soldier (46, was 40), not measured on a real GPU; the left hand has one rigid shape, so its fingers only roughly meet the charging handle and the slide; other players still don't show reloads (item 10). Not play-tested by hand. | Open |
+| 16 | Graphics leftovers from `feat/graphics-settings`: the graphics settings can be changed only from the main menu, not from the pause screen, and apply from the next match; VSync off has no frame rate limit to choose (such as 144 or 240); the frame time counter measures the time between frames, not how long the GPU takes. | Open |
+| 17 | Leftovers from `feat/crosshair-size-body`. **Your body:** the arms and rifle you see are the first-person ones, so your shadow holds the rifle the way other players see it: it shows no reload, and it shows a rifle even with the pistol out (item 8); the body turns with your view at once, so its feet don't stay planted when you turn on the spot; it doesn't flinch when you are hit (your view does, as before); to show your legs rather than the top of your chest rig, it stands up to 0.34 m behind the camera as you look down (as if your head tipped forward), so with your back to a wall its back (out of sight) is partly inside the wall; it costs one more soldier per frame (about 22,000 triangles, drawn into the sun's shadow map too), not measured on a real GPU. **Crosshair:** the size can be changed only from the main menu, not from the pause screen; the lines stay 2 px thick at every size; the hit markers keep their size. Not play-tested by hand. | Open |
+| 18 | Leftovers from `fix/performance-findings`: there is no shadow quality option for weaker GPUs (the soft sun shadows read the 4096 map 33 times per pixel, item 13); the sun's shadow map is still redrawn in full every frame, static level included; the flash light's shadow draws the merged level meshes whole on each of its 6 faces (they span the arena, so they can't be left out per face), which is cheap here but not measured on a weaker GPU; a soldier who joins while a flash is lit skips the shadow warm-up, so their shadow's shader (if new) compiles at the first shot near them; VSync off lets 4 frames wait for the GPU; all numbers come from one Mac (M4 Pro) in headless Chrome; the impact sound was checked by its levels, not by ear. Not play-tested by hand. | Open |
+| 19 | Leftovers from `feat/crosshair-types`: the crosshair's colour couldn't be changed (resolved in `feat/crosshair-color`: 6 presets and any custom color); the Dot type doesn't show the gun's spread (the lines and the circle do); the circle grows with spread exactly like the lines' gap, so with a lot of spread (sprinting, in the air) it gets large (up to 160 px across at full size); the type, like the size and the color, can be changed only from the main menu, not from the pause screen. Not play-tested by hand. | Open |
+| 20 | Leftovers from `feat/match-settings`, `feat/menu-polish` and `feat/menu-click-sound`: a server that friends join with Play Online always uses 5 minutes and 20 kills unless its first player came through Play Offline (there is no environment variable for the rules); the rules are set when a lobby is created and can't be changed mid-match or from the pause screen; the pause screen's Leave match button doesn't click; the menu's motion and click were only seen and measured in headless Chrome, not on a real screen or by ear. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-08 · `fix/bugs-holes-ammo-aim`
+**Status:** committed, pushed, PR open into `dev`, after merging `dev` into the branch for PRs #36 and #37 (`feat/menu-click-sound`, `feat/crosshair-color`; only this change log conflicted).
+
+The owner reported three bugs (and asked for the recommended choice wherever something was open):
+
+> Bug 1: it seems that the bullet hole overlaps the smoke.
+> Bug 2: After a kill it seems that the ammo you have replenished. Pistol should have a max of 48 rounds and the rifle shound have a max of 120.
+> Bug 3: if the gun is aimed down sights and you switch to another weapons then that weapons is aimed down sights.
+
+**Bug 1: bullet holes drawn over smoke (`src/game/Effects.ts`)**
+- *Cause:*
+  - Bullet holes, blood on surfaces and all the particles (impact dust, gun smoke, sparks, blood drops and mist) are see-through. three.js draws see-through objects far to near, by the distance to the centre of each object's bounding sphere.
+  - It works that sphere out the first time an object is drawn. At the start of a match the particle systems and the bullet holes are still empty, so all their centres stay at the world origin for the whole match.
+  - That sort always tied, and a tie goes to the object made first. The particles are made before the bullet holes, so the holes were always drawn over the dust puff of their own impact and over any gun smoke in front of them.
+- *Same cause, also fixed:* a blood splatter is a mesh of its own, sorted by where it is. Whenever you stood nearer the splatter than the map's centre, it was drawn over the bullet holes in it. A code comment said holes should show in blood, but that depended on where you stood.
+- *Fix:* a fixed draw order (`renderOrder`), lowest first:
+  - 0: blood on surfaces (splatters, pools, drips), the default;
+  - 1: bullet holes (`HOLE_ORDER`), so a hole in blood shows;
+  - 2: things in the air (`AIR_ORDER`): the particles and the tracers, so smoke and dust in front of a hole or a splatter shade it.
+  - The muzzle flash stays at 3, after all of them, as before. Within each group the distance sort still applies.
+
+**Bug 2: kills refilled ammo past the starting amount (`src/game/Engine.ts`)**
+- A kill still gives a spare magazine for each gun (30 rifle rounds, 12 pistol rounds), but the reserve now stops at what you spawn with: **120 for the rifle, 48 for the pistol** (`reserveAmmo`). Before, it could reach 3 magazines more: 210 and 84.
+- With a reserve of 100 the rifle goes to 120, not 130. With 20 it goes to 50, the full magazine.
+- Ammo is tracked by the client only; the server and the bots don't count reserve rounds (bots have endless reserves), so nothing changes there.
+
+**Bug 3: aiming carried over to the other gun (`src/game/Engine.ts`)**
+- *Before:* the switch paused aiming for its 0.35 s. The aim key was still held (Hold) or still switched on (Toggle), so the new gun went straight to its sights once raised.
+- *Now:* a weapon switch ends aiming. The new gun comes up at the hip.
+  - Hold: keep the key down and nothing happens; let go and press again to aim. (`aimNeedsPress`, cleared by any press of the aim key.)
+  - Toggle: the aim is switched off; one press aims again.
+  - Pressing aim during the 0.35 s switch counts: the new gun goes to its sights as soon as it is raised.
+- Respawning resets it, so aiming on respawn works as before.
+
+Files: `src/game/Effects.ts`, `src/game/Engine.ts`, `shared/constants.ts` (comment on `reserveAmmo`), `README.md` (Gameplay: switching ends aiming, the kill reward's limit), `dustline.md` (§5 Weapons row, this entry). Also marks `fix/graphics-line` (PR #35) and `feat/crosshair-color` (PR #37) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Bug 1, renders.** A preview page outside the project uses the real `World` and `Effects`. It is built once against `dev` (`f1c84de`) and once against this branch, and rendered in headless Chrome. Each scene is drawn once before anything happens, like a match's first frame, so the sort works as in the game.
+  - *8 hits on a wall, 0.12 s later:* on `dev` every hole shows crisply on top of its own dust puff. On this branch the puffs cover the holes.
+  - *Gun smoke drifting in front of holes:* on `dev` a hole shows through the smoke cloud. On this branch the smoke covers it.
+  - *3 holes shot into a blood splatter:* on `dev` the blood covers all three holes completely. On this branch they show in the blood.
+- **Bugs 2 and 3, the real code.** A script runs the real `Engine` methods (`press`, `release`, `switchWeapon`, `updateGun`, `onKill`) on a bare Engine object in Node, against `dev` and this branch:
+
+  | | `dev` | This branch |
+  |---|---|---|
+  | Aim (Hold), 1 s after switching to the pistol | 1.00 (aimed) | 0.00 (at the hip); a new press aims (1.00) |
+  | Aim (Toggle), 1 s after switching | 1.00 | 0.00; one press aims |
+  | Spare rounds (rifle / pistol) after 1 kill, from full | 150 / 60 | 120 / 48 |
+  | After 10 kills, from full | 210 / 84 | 120 / 48 |
+  | After 1 kill, from 100 / 40 | 130 / 52 | 120 / 48 |
+  | After 1 kill, from 20 / 5 | 50 / 17 | 50 / 17 |
+- **Not checked:** not play-tested by hand, and not seen in a live match.
+- *Small side effect of bug 1's fix:* particles are now drawn after every other see-through thing at the default order, including the faint spawn-protection bubble (16% opacity, 1.5 s). Smoke behind the bubble can show over it. Before, that order depended on distances too.
+
+### 2026-12-08 · `feat/crosshair-color`
+**Status:** merged into `dev` (PR #37, merge commit `6eddf07`).
+
+The owner asked: "[Crosshair] 1. Add the option to select the color of your crosshair."
+
+*How the request was read:* a color setting in Options → Crosshair, next to the type and size. It offers a few presets that show well on sand and sky, and a custom color for anything else. The default stays white, so nothing changes until a player picks a color.
+
+**What changed**
+- *Options → Crosshair (`src/components/MainMenu.tsx`, `src/styles.css`):* a new **Color** row between Type and Size.
+  - Six presets as round swatches: White (the default), Green, Yellow, Cyan, Red and Pink.
+  - A seventh swatch with a rainbow ring opens the system's color picker for any color. While a custom color is in use, it is lit and its middle shows that color.
+  - The row's label names the choice ("Green", or "Custom #FF8800").
+  - The type buttons and the preview show the crosshair in the chosen color.
+  - Choosing a swatch clicks like any menu button. A custom color clicks when the picker closes with a choice.
+- *Settings (`src/App.tsx`):*
+  - The new setting is `crosshairColor`, as "#rrggbb", saved with the others.
+  - An old save without it, or a broken value, gets white (`parseCrosshairColor`).
+- *Crosshair (`src/game/crosshair.ts`):*
+  - New: `CROSSHAIR_COLORS`, `CROSSHAIR_COLOR_DEFAULT`, `parseCrosshairColor` and `crosshairColorName`.
+  - `crosshairStyle` now also sets the fill (`--color`) and the outline (`--outline`).
+  - The fill keeps the old 92% opacity, so white looks exactly as before.
+  - The outline stays dark, but turns light for a dark color (luminance under 0.2), which a dark outline would hide.
+- *HUD (`src/components/Hud.tsx`, `src/components/GameView.tsx`):*
+  - The crosshair is drawn in the chosen color, for every type.
+  - The hit markers keep their own colors.
+
+Files: `src/game/crosshair.ts`, `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/styles.css`, `README.md` (Options, file list), `dustline.md` (§6, §7 item 19, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **The real game in headless Chrome**, with real mouse presses:
+  - A broken saved color (`"#12345"`) loads as White.
+  - Clicking Green makes the preview, the type buttons and the label green (77, 255, 94 at 92%) and saves `#4dff5e`.
+  - A custom `#1a1a1a` turns the outline light (white at 75%), and the label reads "Custom #1A1A1A".
+  - A custom `#ff8800` is still chosen after a reload.
+  - In a match, all 5 parts of the Cross + Dot crosshair are orange.
+  - Each swatch click and each custom choice made one menu click.
+  - No console errors or warnings.
+- **Not checked:** not play-tested by hand. The system color picker itself (its window) wasn't opened in the test; the test set the input's value.
+
+### 2026-12-08 · `feat/menu-click-sound`
+**Status:** merged into `dev` (PR #36).
+
+The owner asked (the last of three changes):
+
+> [Menu Sounds] Add a cool click sound when clicking in the menu
+
+*How the request was read:*
+- A short mechanical click, like a rifle's selector switch, for every button in the main menu. Deploy and Connect, the buttons that start something, get a heavier clack, like a bolt going home.
+- Sliders click once when you let go, not on every step.
+- Nothing plays on hover.
+- The sound is synthesized like every other sound in the game, with no audio files.
+- It follows the Volume setting.
+
+**What changed**
+- *`src/game/menuSound.ts` (new):* `playMenuSound(volume, 'click' | 'confirm')`.
+  - **Click** (about 30 ms): a band-passed noise tick at about 3.4 kHz, a short metallic ring falling from 2.3 to 1.4 kHz, and a small knock at about 190 Hz. Then, 22 ms later, a quieter, higher tick as the lever settles.
+  - **Confirm** (about 130 ms): the click, then 75 ms later a lower clack, with a 1.5 kHz noise burst, a ring falling from 900 to 500 Hz, a 130→70 Hz thump and a bright tail.
+  - Each sound's pitch varies by ±6%, so repeated clicks don't sound like a loop.
+  - The menu has one audio context, made on the first click (browsers allow sound only after one).
+  - `sleepMenuSound()` suspends that context 0.5 s after the menu closes, so it doesn't keep an audio thread busy during a match. The next click wakes it again.
+- *`src/components/MainMenu.tsx`:*
+  - One click listener on the menu's root plays the sound for any enabled button: the click, or the clack for a submit button. That covers the nav, Options entries, segment and stepper buttons, key binding buttons, the crosshair type picker, Revert, Exit, Deploy and Connect.
+  - Pressing Enter in the callsign box submits the form, and the browser then clicks Deploy, so it clacks as well.
+  - A native `change` listener plays a click when a slider is let go. The Volume slider clicks at its new value, as a preview.
+  - The press that the key-binding editor captures is kept from reaching the page, so it makes no sound.
+
+Files: `src/game/menuSound.ts` (new), `src/components/MainMenu.tsx`, `README.md` (file list), `dustline.md` (§6, §7 item 20, this entry). Also marks `feat/menu-polish` (PR #34) and `fix/graphics-line` (PR #35) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Rendered offline** with the game's module (an `OfflineAudioContext` in headless Chrome), with no invalid samples:
+
+  | | Peak at volume 1 | Length | Energy below 400 Hz / 1.5–16 kHz |
+  |---|---|---|---|
+  | Click | 0.24 | 31 ms | 43% / 57% |
+  | Confirm | 0.38 | 132 ms | 66% / 13% (21% at 0.4–1.5 kHz) |
+
+  - The click at volume 0.35 peaks at 0.085, and at volume 0 nothing is made.
+  - The first version of the clack was 80% low end; it was rebalanced to sound less boomy.
+- **The real game in headless Chrome**, counting the sound nodes made, with real mouse presses:
+  - Play Offline, a difficulty button, More bots, Options, a key binding button and Volume each make one click (2 noise sources and 2 tones).
+  - A disabled button (Fewer bots at 1 bot) makes none.
+  - Dragging the time-limit slider makes one click, when it is let go.
+  - The mouse press captured as a key binding makes none.
+  - At volume 0 nothing plays. Setting the Volume slider back to 70% plays its preview click.
+  - Deploy makes the clack (3 and 3) and starts the match.
+  - In the match, the menu's audio context is suspended and the game's runs. After Leave match, the next menu click wakes it.
+  - Only one menu audio context is made.
+  - No console errors or warnings.
+- **Not checked:** not heard by a person: the sounds were checked by their levels and spectrum, not by ear. WAV renders of both were saved for listening.
+
+### 2026-12-08 · `fix/graphics-line`
+**Status:** merged into `dev` (PR #35, merge commit `f1c84de`).
+
+A follow-up to `fix/menu-tidy-up`, which had kept one line on Options → Graphics. The owner asked: "remove the graphics line too".
+
+- **Options → Graphics:** removed the line "Changes are saved automatically and apply from the next match." The page is now its title and the three switches (VSync, Show FPS counter, Show frame time). The settings still apply from the next match (§7 item 16); only the line saying so is gone.
+
+Files: `src/components/MainMenu.tsx`, `dustline.md` (this entry, and a note on the `fix/menu-tidy-up` entry).
+
+*Verification:* `npm run build` (type-check and production build) passes on Node 22.23.2. Not play-tested by hand.
+
+### 2026-12-08 · `feat/menu-polish`
+**Status:** merged into `dev` (PR #34).
+
+The owner asked (the second of three changes):
+
+> [Menu Enhancement] Plese enhance the menu because it looks a bit basic. Give if a bit of effect but don't go overboard.
+
+*How the request was read:*
+- Keep the menu's layout, colours and text, and add quiet motion and depth around them.
+- Nothing flashes or loops fast. The slow effects (dust, haze, sheen) stay in the background or on the logo.
+- No image files, as everywhere else in the game: the dust is drawn on a canvas, and the grain is an inline SVG noise filter.
+- Everything stands still when the system asks for reduced motion.
+
+**What changed** (`src/components/MenuDust.tsx` new, `src/components/MainMenu.tsx`, `src/styles.css`)
+- *Background:*
+  - Dust drifts slowly through the light. A canvas draws 45 specks per million screen pixels, at most 110 (about 40 on a 1280 × 720 window). One in eight is a big, soft, out-of-focus speck.
+  - The specks drift right and upwards on a light breeze, sway, and twinkle a little. Nearer specks are bigger, brighter and faster.
+  - A warm haze drifts across the light (38 s each way).
+  - The edges are darker (a vignette), with a faint film grain.
+- *Logo:*
+  - It settles in on load: it fades in, its letters close up and it comes into focus (0.9 s).
+  - A slow sheen crosses "DUST" every 9 s.
+  - A thin line under the subtitle draws itself in.
+- *Menu items:*
+  - They slide in one after another when the menu opens. The Options entries slide in when Options opens.
+  - On hover, a highlight wipes across the item, the text glows faintly, and a glowing bar grows on the left: half height on hover, full height for the selected item. The bar and highlight are red on Exit.
+  - The text sits where it did before; the bar replaces the old 3 px left border.
+- *Panels:*
+  - Sight-like corner brackets at the top left and bottom right.
+  - A soft top highlight and a shadow.
+  - A slightly longer slide-in (0.3 s).
+- *Controls:*
+  - Deploy and Connect glow on hover, with a sweep of light across them.
+  - Text boxes get a soft ring when focused.
+  - The segment and stepper buttons fade between states.
+- *Reduced motion:* with the system's reduce-motion setting on, no animation or transition runs in the menu, and the dust is drawn once, still.
+
+Files: `src/components/MenuDust.tsx` (new), `src/components/MainMenu.tsx`, `src/styles.css`, `README.md` (file list), `dustline.md` (§6, this entry). Also marks `fix/menu-tidy-up` (PR #33) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- `dev` (with `feat/crosshair-types` and `fix/menu-tidy-up`) was merged into the branch without conflicts.
+- **Headless Chrome** (software rendering), before and after, at 1280 × 720 and 1280 × 900. The landing page, nav hover, Options, Play Online, Deploy hover, Options > Crosshair and Options > Graphics all look right.
+- **Animations:**
+  - Just after the menu appears, 10 animations run: haze, logo, sheen, subtitle, line, 4 menu items, panel.
+  - The dust canvas changes from one half second to the next.
+  - With reduced motion emulated, no animations run and the canvas stays the same.
+- **Cost:** with the menu open for 5 s, the page used 13 ms of script time and 88 ms of tasks in all (the old menu: 0). Software rendering is slower than a real GPU.
+- No console errors or warnings.
+- **Not checked:**
+  - Not seen by hand on a real screen.
+  - The dust and grain may look a little different on a high-DPI display: the canvas is capped at 1.5 × the pixel ratio.
+
+### 2026-12-08 · `fix/menu-tidy-up`
+**Status:** merged into `dev` (PR #33).
+
+The owner asked (second of two changes, after `feat/crosshair-types`):
+
+> [Menu Tidy-Up]
+> - From the main meu please remove the 'move - Enter Select' text including the up and down arrows
+> - Options -> Controls please remove the descriptive text. The 'click on action...' , remove that
+> - Options -> Croshair just remove the whole text from there
+> - Options -> Graphics. Remove all of of the extra text from all from all 3 options
+
+What was removed (`src/components/MainMenu.tsx`, `src/styles.css`):
+- **Main menu:** the "↑ ↓ move · Enter select" line under Exit, and its `.menu-hint` style. Only the text is gone: the Up and Down arrows still move between entries and Enter still selects (the README still says so).
+- **Options → Controls:** the paragraph above the key list ("Click an action, then press a key or mouse button for it…"). The page now opens on the key list. The messages that appear when something happens stay: the note when a key is swapped, the Ctrl / Cmd warning, and the "Press a key or mouse button / Esc cancels" box while binding.
+- **Options → Crosshair:** the paragraph under the preview. The labels of the controls stay ("Type Cross", "Size 100%").
+- **Options → Graphics:** the explanation under each of the three switches (VSync, Show FPS counter, Show frame time). Each row is now its label and the Off / On buttons, centred on one line. *Kept:* the page's one-line "Changes are saved automatically and apply from the next match." It isn't part of any of the three options, and it says when the change takes effect. It is one line to remove if it should go too. (The owner asked for it to go too: removed in `fix/graphics-line`.)
+
+Files: `src/components/MainMenu.tsx`, `src/styles.css`, `dustline.md` (this entry). Also marks `feat/crosshair-types` (PR #32) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Preview** (a page outside the project built from the branch's real `MainMenu`, in headless Chrome): screenshots of the main menu, Options → Controls, Options → Crosshair and Options → Graphics show none of the removed text, and nothing else moved apart from the Graphics rows, now one line each.
+- **Not checked:** not play-tested by hand.
+
+### 2026-12-08 · `feat/crosshair-types`
+**Status:** merged into `dev` (PR #32, merge commit `8add5cf`), after merging `dev` into the branch for PR #31 (`feat/match-settings`; only a comment in `App.tsx` and this change log conflicted).
+
+The owner asked (first of two changes, each merged into `dev` before the next):
+
+> [Crosshair] - Add multiple crosshair types that the player ccan choose from
+
+*Interpretation:* the owner was away and asked for the recommended choice wherever something was open. The owner had earlier asked for the centre dot to be removed (`feat/crosshair-size-body`), so the default stays the four lines with no dot, and the dot types are opt-in.
+
+**Six types (`src/game/crosshair.ts`)**
+- **Cross** (the default, unchanged), **Cross + Dot**, **T** (no top line), **Circle**, **Circle + Dot** and **Dot**.
+- Each type is a list of parts: four lines (`n`, `s`, `e`, `w`), a circle (`ring`) and a dot. The `Crosshair` component (`Hud.tsx`) draws the type's parts, so a new type is one line in `CROSSHAIR_TYPES`.
+- **Spread:** the circle sits on the edge of the gap, so it widens with the gun's spread exactly as the lines move apart. The dot stays put.
+- **Size** (the existing 33–100% slider) applies to every type: line length, gap and circle shrink with it. Lines and the circle stay 2 px thick. The dot is 4 px at full size and 3 px at the smallest, rounded to whole pixels; at 2.6 px (unrounded, 66%) it rendered faint.
+- **Look:** the circle is white with the same dark outline as the lines, inside and out, so it shows against sky and sand.
+
+**Options → Crosshair (`MainMenu.tsx`, `styles.css`)**
+- A **Type** row above the size slider: one square button per type, each showing that crosshair at a fixed size so they compare at a glance, with the chosen one outlined in sand. The row's label names the chosen type ("Type Circle + Dot"), like "Size 66%". Each button has its name as a tooltip and for screen readers (`role="radio"`).
+- The preview shows the chosen type at the chosen size. The page's text now mentions that the circle opens up too.
+
+**Saving (`App.tsx`):** the type is saved straight away as `crosshairType`, next to `crosshairSize`. `parseCrosshairType` gives an old save without it (or a hand-edited unknown value) the Cross. `GameView.tsx` passes it to the HUD.
+
+Files: `src/game/crosshair.ts`, `src/components/Hud.tsx`, `src/components/MainMenu.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/styles.css`, `README.md` (Options, file list), `dustline.md` (§6 file map, §7 item 19, this entry). Also marks `fix/performance-findings` (PR #30) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Preview** (a page outside the project built from the branch's real `MainMenu` and `Crosshair`, in headless Chrome):
+  - *Options → Crosshair:* the six type buttons show their crosshairs. Clicking **T** outlines it, the label reads "Type T", and the preview switches to a T at the chosen 66%.
+  - *Every type at 100% (still and with a wide spread), 66% and 33%:* the lines and the circle open up together, the dot stays crisp at every size, and the default Cross looks exactly as before (10 px lines, no dot).
+- **Not checked:** not play-tested by hand, and not seen in a live match. The HUD uses the same `Crosshair` component as the preview, and the type reaches it through the same props as the size (type-checked).
+
+### 2026-12-08 · `feat/match-settings`
+**Status:** merged into `dev` (PR #31).
+
+The owner asked (the first of three changes, each merged into `dev` before the next starts):
+
+> [Game Mods] Under 'Play Offline' i would like to add the option add the time and also the kill limit. You can't go lover than 1 minute and more than 30 minutes. You can't select lower than 5 kills and no more than 100 kills
+
+*How the request was read:* these are two settings for the match you host with Play Offline, next to the bot setup. They are sent the same way as the bot list and apply in the same cases. Play Online keeps the server's rules.
+
+**What changed**
+- *Menu (`src/components/MainMenu.tsx`, `src/styles.css`):* Play Offline has two sliders under the callsign, side by side:
+  - **Time limit**, 1–30 minutes in whole minutes (default 5);
+  - **Kill limit**, 5–100 kills (default 20).
+
+  Each shows its value and its two ends. The header line under the logo now shows the chosen limits ("FIRST TO 45 KILLS OR 12 MINUTES"), and the bots note says the limits apply like the bot choices.
+- *Settings (`src/App.tsx`):*
+  - The new setting is `match: { minutes, killLimit }`, saved with the others.
+  - An old save without it gets the defaults.
+  - A broken value is rounded and kept within its limits; a missing or invalid one takes its default.
+- *Rules (`shared/constants.ts`):* `MatchRules`, `DEFAULT_RULES` (5 min, 20 kills, from the old `MATCH_TIME` and `KILL_LIMIT`), the limits `MIN_/MAX_MATCH_MINUTES` and `MIN_/MAX_KILL_LIMIT`, and `parseMatchRules`. The menu, the saved settings and the server all check values with `parseMatchRules`.
+- *Network (`shared/protocol.ts`, `src/game/Network.ts`):* `join` carries `rules?` next to `bots?`. `welcome {killLimit}` now sends the lobby's limit instead of the constant, so the HUD's "FIRST TO N" is right, also for a friend who joins later.
+- *Server (`server/game.ts`, `server/index.ts`):*
+  - The first human on an empty server sets the lobby's rules, as with the bot list. Anyone else's are ignored.
+  - Without rules (Play Online, or an older client) the lobby uses the defaults.
+  - The match timer and the kill check use the lobby's rules.
+  - The "new lobby" log line shows them.
+
+Files: `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `server/index.ts`, `src/game/Network.ts`, `src/App.tsx`, `src/components/MainMenu.tsx`, `src/styles.css`, `README.md`, `dustline.md` (§2, §4 Protocol and Match flow, §5 Match, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Checking values:** `parseMatchRules` was run on 11 inputs (run from outside the project).
+
+  | Input | Result |
+  |---|---|
+  | 0 min / 1 kill | 1 min / 5 kills |
+  | 45 min / 500 kills | 30 min / 100 kills |
+  | 7.6 min / 33.2 kills | 8 min / 33 kills |
+  | text, NaN or ±Infinity | the defaults |
+  | no object at all | none, so the server uses its defaults |
+
+- **The real server `Game`** with 8 Hard bots (run from outside the project):
+  - 1 min and 100 kills: the first snapshot says 60 s left, and the match ends at 60.0 s.
+  - 30 min and 5 kills: 1,800 s left, and the match ends when a bot reaches 5 kills, at 34.9 s.
+  - No rules sent: 20 kills and 300 s.
+  - A second human joining with other rules doesn't change the lobby's.
+- **The real game in headless Chrome:**
+  - A saved `{minutes: 99, killLimit: "x"}` loads as 30 min and 20 kills.
+  - Moving the sliders to 12 and 45 updates the labels and the header line and is saved; it is still there after a reload.
+  - Deploying starts a match whose timer shows 11:57 after about 3 s, with "FIRST TO 45" on the HUD. The server logged "first to 45 kills or 12 min".
+  - No console errors or warnings.
+- **Not checked:** not play-tested by hand.
+
+### 2026-12-08 · `fix/performance-findings`
+**Status:** merged into `dev` (PR #30, merge commit `64f785e`), after merging `dev` into the branch for PR #29 (only this file conflicted: both added a known issue 17, so this one's became 18, and a change log entry).
+
+The owner asked for a short performance review ("This shouldn't be a demanding game"). It found five issues. The owner then asked:
+
+> please fix all of them also plese include 6. When a bullet hits something the sound is the same no matter how far or close the object is.
+
+*What the review found:* the GPU had plenty of headroom (about 1.4 ms a frame here). The cost was on the CPU side: about 90% of a frame's CPU time went to three.js handing draw calls to the GPU. The sun's shadow map covers the whole arena, so every object that casts a shadow is drawn into it every frame, near or far.
+
+**1. Soldiers cast fewer shadows (`Soldier.ts`, `parts.ts`)**
+- **The problem:** each soldier is about 44 meshes, and every one of them cast a sun shadow, down to the glasses and the soles.
+- **The fix:** only the big shapes that make the silhouette cast one: the cloth, plate carrier, pack, boots, helmet, skin and the rifle's body.
+  - The face, glasses, patches, pads, gloves, soles and the like no longer cast. They are a few centimetres, a few texels of the sun's map at most.
+  - Shadow casters per soldier: 18, down from about 43. They still receive shadows as before.
+- `PartBuilder.build` now takes, instead of true or false, a choice per material for which meshes cast.
+- Your own body (PR #29) is the same model, so its shadow follows the same rule.
+
+**2. Shaders compile while the match loads (`Engine.ts`, `muzzleFlash.ts`, `Effects.ts`)**
+- **The problem:** three.js compiles a material's shader the first time it is drawn. So the first shot, the first blood, the first time a wall came into view or the first switch to the pistol each stalled a frame mid-match. Here that was 10 to 17 ms; it is longer where shaders compile slowly, as on Windows.
+- **The fix:**
+  - **At load:** every shader in the level and the first-person view is compiled while the match loads (`renderer.compile`). This includes hidden objects, so a hidden tracer and a hidden blood splatter are kept in the scene for it.
+  - **Soldiers:** each soldier's shaders are compiled when they join, and your own body's (PR #29) when it is made.
+  - **Muzzle flashes:** they now start with a flame texture. Without one, the shader compiled at load wasn't the one a shot uses.
+  - **Shadow shaders** aren't covered by `renderer.compile`, so the flash's light draws its shadow once, dark, over the whole map at load, and again around each soldier who joins.
+- **A bug fixed along the way:** the flash light's shadow range was never applied. three.js only updates the shadow camera when the light's distance changes it, so it kept its default range of 500 m instead of 10 m. Each flash drew more into its shadow than it needed. The range is now set properly.
+
+**3. VSync off no longer stalls (`graphics.ts`)**
+- **The problem:** uncapped, the game handed frames to the GPU faster than it drew them. They piled up until Chrome stopped the page for a whole refresh to catch up: about 40 stalls a second of up to 17–21 ms. The FPS counter looked high, but the game stuttered.
+- **The fix:** the loop puts a fence (a GPU marker) after each frame. At most 4 frames may wait for the GPU at once; past that, a turn is skipped until the oldest is drawn.
+  - A fence's state only changes between tasks, so this never spins or blocks.
+  - VSync on is unchanged.
+  - A first version waited for each frame to finish. That capped the game at about 121 FPS here, because Chrome only updates a fence's state about twice per refresh.
+
+**4. Bullet holes are one draw call (`Effects.ts`)**
+- **The problem:** each of up to 120 bullet holes was its own mesh, so its own draw call.
+- **The fix:** they are now one instanced mesh, which draws all of them in one call. They look the same, and the oldest are still reused first.
+
+**5. The level is merged (`World.ts`)**
+- **The problem:** the level never moves, but each of its 63 boxes, 64 container door bars, 26 hills and 14 ruins was its own mesh: 167 in all. Each was a draw call on screen, and the boxes another in the sun's shadow map.
+- **The fix:** the boxes are merged into one mesh per material (13: five kinds and eight container colours). The door bars, hills and ruins are merged into one mesh each. That makes 16 meshes in all.
+  - Hits and surfaces still come from `MAP_BOXES`, not from these meshes, so gameplay is unchanged.
+  - The boxes' shading uses world height, which merging doesn't change.
+
+**6. Bullet impacts sound near or far (`Audio.ts`)**
+- **The problem:** the impact sound faded in a straight line over its whole 60 m range. An impact 15 m away was only 4.4 dB quieter than one 2 m away, so near and far sounded alike.
+- **The fix:**
+  - **Loudness** (`impactLoudness`): full within 3 m, then half as loud each time the distance doubles, as sound spreads in open air (−6 dB). It fades out over the last quarter of the range. 2 m to 15 m is now 14 dB quieter.
+    - Within 3 m it is at most 0.9 dB louder than before, so close impacts don't clip.
+  - **Muffling** (`impactCutoff`): a low-pass filter takes the highs first, as air and ground do. Its cut-off halves every 18 m beyond 3 m.
+  - **Delay:** the delay of sound (3 ms a metre) is no longer capped at 0.15 s, so a far impact is heard as late as it should be.
+
+*Measured:* headless Chrome on the real GPU (Apple M4 Pro, ANGLE on Metal), 1920×1080, the built game against the real server. The comparison is with `dev` as it is now (`a5484fb`, with PR #29). The test scene: 8 scripted soldiers standing 6–25 m in front of a fixed camera, firing continuously.
+
+| | `dev` | this branch |
+|---|---|---|
+| CPU per frame, VSync on | 3.22 ms | 2.41 ms (−25%) |
+| Draw calls per frame, screen | 635 | 413 |
+| Draw calls per frame, sun shadow map | 454 | 177 |
+| Draw calls per frame, flash light's shadow | 320 | 45 |
+| JS memory allocated | 39 MB/s | 25 MB/s |
+| Shader compile stalls from match start, firefight | 1 (20.7 ms) | 0 |
+| Shader compile stalls in the first 10 s, 1 bot | 2 (10.8 ms, 9.2 ms) | 0 |
+| VSync off, firefight | 368 FPS | 574 FPS |
+| VSync off, 1 bot: frames over 8 ms in 10 s | 380 | 0 |
+| VSync off, 1 bot: slowest frame (HUD) | 30.0 ms | 2.3 ms |
+
+- With 1 bot and VSync off, the frame rate stays about the same (800–1,100 FPS on the HUD counter).
+
+Files: `src/game/Soldier.ts`, `src/game/parts.ts`, `src/game/Engine.ts`, `src/game/muzzleFlash.ts`, `src/game/Effects.ts`, `src/game/graphics.ts`, `src/game/World.ts`, `src/game/Audio.ts`, `dustline.md` (§6 file map, §7 item 18, this entry).
+
+*Verification:*
+- `npx tsc --noEmit` and `npm run build` pass on Node 24.23.0.
+- **Impact sound unit check** (outside the project), passing:
+  - the loudness never rises with distance;
+  - full (1) at 3 m and half at 6 m;
+  - silent from 60 m;
+  - 2 m to 15 m is −14 dB, against −4.4 dB before.
+- **Side-by-side screenshots of `dev` and this branch**, from the same spawn (the server's random numbers fixed): the same pictures.
+  - The level, container door bars and distant ruins are unchanged.
+  - A soldier's shadow on a wall keeps the same silhouette, with rifle, arm and helmet.
+  - Bullet holes appear and look the same.
+  - Blood splatters on walls and the ground still show and spread.
+  - The flash light's shadow still draws when soldiers fire nearby.
+  - No errors in the console.
+- **Not play-tested by hand**, and not measured on a weaker GPU or on Windows. The impact sound was checked by its levels, not by ear.
+### 2026-12-08 · `feat/crosshair-size-body`
+**Status:** merged into `dev` (PR #29).
+
+The owner asked:
+
+> [Crosshair] 1. Add the option to make the crosshar larger or smaller. The way it is now should be the largest and 1/3 of how it is now should be the smallest. 2. remove the center dot from the crosshair
+>
+> [Player] 1. The player should be able to see it's body when he looks down.
+
+*How the request was read:*
+- **Crosshair size** is a percentage: 100% is the crosshair as it was, and 33% (a third) is the smallest.
+- **The whole crosshair shrinks**: the line length and the gap between the lines. The gap still widens with the gun's spread, by a third as much at 33%.
+- **The lines stay 2 px thick** at every size. A third would be under a pixel, which looks faint and blurry.
+- **"See your body"** means your torso, legs and boots, as in shooters with full-body awareness. The arms and the gun you already see are the first-person ones.
+
+**Crosshair (`crosshair.ts`, new; `Hud.tsx`, `MainMenu.tsx`, `App.tsx`, `GameView.tsx`, `styles.css`)**
+- **The center dot is gone.** The crosshair is four lines around a gap.
+- **Options → Crosshair**, a new page between Field of View and Graphics. It has:
+  - a **Size** slider from 33% to 100% (default 100%);
+  - a **preview** of the crosshair at that size, over sky and sand, with the gap of a rifle held still on a 1080p screen.
+- **Saving:** the setting is saved straight away as `crosshairSize`. `parseCrosshairSize` gives an old save without it 100%, and keeps a hand-edited value within 33–100.
+- **The crosshair is now a `Crosshair` component**, shared by the HUD and the preview. Its line length and gap are CSS variables (`--len`, `--gap`) worked out by `crosshairStyle`.
+
+**Your body (`Soldier.ts`, `Engine.ts`, `World.ts`)**
+- **The model is the same soldier the other players see**, made from the first state message, which has your name and colour. So your skin tone, look and team colour match what they see.
+- **The torso and legs are drawn.** The legs walk, run, sprint, strafe, crouch and jump with your real movement. The model is placed exactly where you are each frame, with none of the smoothing other players get.
+- **Your head, arms and rifle cast your shadow without being drawn.** They sit on a new `SHADOW_ONLY_LAYER`, which the sun's shadow camera draws and the main camera doesn't. So your shadow is a whole soldier, head and rifle included, with no head or arms floating in front of you.
+- **Set back from the camera.**
+  - **The problem:** with the camera right over the chest, looking down showed mostly the top of the plate carrier and its pouches, very close, and the legs were hidden behind them.
+  - **The fix:** the body stands 0.06 m behind the camera, and up to 0.34 m as you look straight down (`OWN_BODY_BACK`, `OWN_BODY_TIP`), as if your head tipped forward on your neck. Your eyes are then over the front of the chest rig, so you see the rig at the bottom of the screen and your legs and boots beyond it.
+  - **Not read as walking:** the offset moves a holder (`ownRig`), not the model, so looking down doesn't count as moving backwards.
+- **Less lean.** Your own body leans into a run or a crouch 35% as much as other soldiers (`OWN_LEAN`). A full lean brought the chest up under the camera.
+- **Death and respawn:** the body is hidden while you are dead, because the death camera drops to where it stood. At the next spawn it appears standing, with no burst of speed from the jump to the new spot.
+- **Looking straight ahead you don't see it**, so the normal view is unchanged.
+
+Files: `src/game/crosshair.ts` (new), `src/game/Soldier.ts`, `src/game/Engine.ts`, `src/game/World.ts`, `src/components/Hud.tsx`, `src/components/MainMenu.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/styles.css`, `README.md`, `dustline.md` (§6 file map, §7 items 11, 13 and 17, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- **Renders** of the real `World`, `Weapon` and first-person `Soldier` at 1280×720 and the default 90° field of view, set up as the engine does:
+  - looking straight ahead: no body in view;
+  - 35° and 60° down: only your shadow (your feet are below the bottom of the screen);
+  - 83° down: your legs and boots, the chest rig at the bottom edge;
+  - walking, strafing and crouched, looking down: the striding legs, and the knees when crouched;
+  - your shadow has a head and a rifle in every view.
+- **Headless Chrome against the built game and the real server**, 12 checks, all passing:
+  - **Options:** there is a Crosshair page. Its slider runs from 33 to 100, and an old save starts at 100. The preview has 10 px lines and no dot. Dragging to 33 saves 33, the label reads 33%, and the lines shrink to 3.3 px while staying 2 px thick. 66 saves too. A saved 5 loads as 33.
+  - **In a match** at 50%: the crosshair has 5 px lines, four lines and no dot. Looking down shows your legs and boots and your shadow (screenshot).
+  - **Death and respawn:** after a second test client kills the player, the death camera shows no part of your body. After respawning, looking down shows the body again, standing.
+  - No errors on the page.
+- **Not play-tested by hand.**
+
+### 2026-12-08 · `feat/graphics-settings`
+**Status:** merged into `dev` (PR #28), after merging `dev` into the branch to resolve conflicts with PR #27 (only this file conflicted: both added a known issue 15 and a change log entry, and this one's item became 16).
+
+The owner asked:
+
+> [Graphics] Under Options please cratea a Graphics settings and there: 1. Add a vsync toggle 2. Ad a show fps counter and a frametime counter
+
+*How the request was read:*
+- **VSync in a browser.** A web page can't turn off the screen's vsync. Browsers always show whole frames, so the picture can't tear. What the game can control is its own frame cap. Until now it drew one frame per screen refresh (`requestAnimationFrame`).
+- So **VSync off removes the cap**: the game draws frames as fast as the computer can, and each refresh shows the newest one. This is the part of "vsync off" a browser allows: what you see is a little more up to date, at the cost of more power and heat. The menu says so.
+- **Two separate switches.** The FPS counter and the frame time counter can each be turned on alone.
+- **Frame time** is the time between frames: the average over half a second, plus the slowest frame in that half second, so a stutter shows even when the average looks fine.
+
+**Menu (`MainMenu.tsx`)**
+- A new **Options → Graphics** entry, between Field of View and Volume.
+- It has three Off / On switches, each explained under its name: **VSync** (default On), **Show FPS counter** (default Off) and **Show frame time** (default Off).
+- The settings are saved straight away as `graphics: { vsync, showFps, showFrameTime }`.
+- They apply from the next match, like the field of view (Options are only in the main menu).
+- `parseGraphics` sets anything missing or not true/false to its default, so old and hand-edited saves load safely.
+
+**Frame loop and counters (`graphics.ts`, new; `Engine.ts`, `Hud.tsx`)**
+- **`FrameLoop` runs the game's frames.**
+  - VSync on: once per refresh (`requestAnimationFrame`), as before.
+  - VSync off: the next frame is booked as soon as one ends, by a message to itself. Unlike `setTimeout(0)`, this isn't held back to 4 ms.
+  - A hidden tab always waits for a refresh, which the browser pauses there, so an uncapped game doesn't burn power in the background.
+  - Each frame is booked before it runs, as before, so an error in one frame doesn't stop the game.
+- **`FrameStats` measures frames** in half-second windows: FPS, average frame time and the slowest frame. A gap over 0.5 s (a hidden tab) starts a new window instead of counting as a frame.
+- **The HUD counters** show in a small panel in the top-left corner, for example `144 FPS` and `6.9 ms · max 9.8`. They show dashes until the first half second has been measured.
+
+**Weapon sway (`Weapon.ts`)**
+- **The problem:** sway followed the mouse movement *per frame*. At a higher frame rate each frame's movement is smaller, so sway shrank: at 300 FPS it would have been a fifth of what it is at 60. This already made it weaker on 144 Hz screens, and VSync off would have made it near zero.
+- **The fix:** sway now follows mouse *speed*. It is scaled so 60 FPS is exactly as before.
+
+Nothing else in a frame depends on the frame rate:
+- movement, recoil, aiming and the gun's motion are all scaled by the frame time;
+- ragdolls use a fixed step;
+- network input is sent at a fixed rate (`INPUT_RATE`), not once per frame;
+- the HUD updates 20 times a second whatever the frame rate.
+
+Files: `src/game/graphics.ts` (new), `src/game/Engine.ts`, `src/game/hud.ts`, `src/game/Weapon.ts`, `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/styles.css`, `README.md`, `dustline.md` (§6 file map, §7 item 16, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Unit checks** (outside the project), all passing:
+  - `parseGraphics`: missing, null, partial and non-boolean saves.
+  - `FrameStats` at a steady 60 FPS: reads 60 FPS and 16.7 ms.
+  - `FrameStats` with a 50 ms hitch: shows max 50.0.
+  - `FrameStats` after a 3 s pause: starts a fresh window, so 144 FPS reads as 144 with no 3 s "frame".
+- **Headless Chrome against the built game and the real server**, all 21 checks passing:
+  - **Menu:** Options lists Controls, Mouse Sensitivity, Field of View, Graphics, Volume. The panel opens with VSync on and both counters off. The switches change, are saved straight away, and are kept after a reload.
+  - **VSync off:** about 1,000 FPS at 1.0 ms, max about 16 ms (headless Chrome on this Mac). Both counters show.
+  - **Hidden tab:** the uncapped loop stops (0 frames a second while hidden) and resumes when the tab is shown again (about 970 a second). The counters keep updating.
+  - **Leave match:** the loop stops.
+  - **VSync on:** a steady 60 FPS with no uncapped loop. With only the FPS counter on, only it shows.
+  - **Counters off:** nothing in the corner.
+  - **Broken save:** a hand-edited save with invalid values loads the defaults.
+  - No errors in the console.
+- **Not play-tested by hand.** In particular, how much more responsive VSync off feels on a real screen isn't measured.
+
+### 2026-12-08 · `feat/heads-cocking-impact`
+**Status:** merged into `dev` (PR #27).
+
+The owner asked for everything below without questions (taking the recommended choice for any), then a commit, push, PR and merge into `dev`:
+
+> [Pre checks] check if dev is the same as main - if not create PR that targets merging dev into main - do the merge and close the PR - do a git pull on both the dev and main branches. [Graphic enhancements] 1. Make the heads look a bit more realistic. 2. When reloading, if ther wasn't any bullet in the chamber when reloading i would like to see cocking animation. Do the same for both the reifle and the pistol. [Bugs - Ragdoll] 1. Sometimes when a headshot happens the enem is direclty on he floor with no ragdoll effect. [Bullets] 1. Bullets need to have a slightly bigger impact when hitting an enemy. For example keep in mind that the pistol will hit a little lighter than the rifle. We will implement a caliber based impact in the fuutre so the damage is not done wby the actuall gun but by the bullet. [Code-Review] 1. When all of the above are done please use the skill /code-review and go ahead and fix the most feasable
+
+**Pre-checks.** `dev` was ahead of `main`, so `dev` was released into `main` with PR #26 (merge commit `0c48914`, PR closed by the merge). Both local branches were then brought up to date, and their trees were checked to be identical.
+
+*How the request was read:*
+- "Heads" means the other soldiers' heads (your own first-person view has none).
+- "Cocking" applies to a reload from empty, which is exactly when no round is chambered (the game counts the chambered round in the magazine). A tactical reload keeps its round and stays as it was.
+- "Impact" means how hard a hit visibly shoves a body, alive or dead. Damage stays as it is. The impact belongs to the round, not the gun, so the planned caliber-based damage can use the same table.
+
+**More realistic heads (`src/game/soldierHead.ts` new, `src/game/Soldier.ts`)**
+- *A sculpted head* replaces the boxes and spheres. It is one surface on a grid of azimuth × height, 44 × 50, with more columns round the face and more rows across it:
+  - the cross-section is squarer at the front than at the back, and the width follows a profile that narrows to the jaw and chin;
+  - the face is shaped by smooth bumps and hollows: brow ridge, eye sockets, nose with nostrils, philtrum, cheekbones and the hollows under them, lips, a mouth line, the fold under the lip, chin and temples.
+- *Eyes* sit deep in the sockets: off-white eyeballs, dark irises looking ahead, and upper and lower lids, so only an almond of each eye shows.
+- *Layers grown over the skin:* lips, eyebrows, short hair at the sides and nape, and facial hair. Each layer keeps only the triangles where it grows.
+- *A look per soldier, from the name* (`headLook`), so a player keeps theirs:
+  - facial hair: clean-shaven 30%, stubble 25%, short beard 25%, full beard 20%. Even a clean shave leaves a faint shadow.
+  - tinted wraparound glasses (45%), shaped with a notch for the nose;
+  - a headset with a boom mic (70%), otherwise ears;
+  - hair colour from 5 (dark skin tones get the two darkest).
+- *Helmet:* a high-cut shell clear of the skull, with a rolled rim, the team band, side rails, a night-vision mount and velcro patches, plus a chin strap and buckle.
+- *Cost:* the head is about 12,100 triangles, and a whole soldier about 22,200 (13,000 on `dev`). The first version was 19,900 for the head alone; the grid and the helmet were coarsened until a close-up showed no difference. A soldier has 46 meshes (40 on `dev`).
+- The hit flash on a wounded soldier is gentler (emissive 0.35, was 0.8), so a hit no longer washes the face out white.
+
+**Cocking from empty (`src/game/Weapon.ts`)**
+- *Rifle:* after seating the magazine, the hand reaches over the top of the receiver, hooks the charging handle and pulls it all the way back (6.5 cm). Then it lets go, and the bolt slams forward. This replaces the slap on the bolt catch, which could hardly be seen.
+- *Bolt carrier:* the carrier now shows in the ejection port as a moving part:
+  - it locks back when the magazine runs dry, leaving the port half open;
+  - the charging handle picks it up on the way back;
+  - it cycles with every shot.
+- *Pistol:* the hand hooks its fingers over the rear serrations of the locked-back slide. It pulls the slide to the end of its travel (4.2 cm; it locks at 2.4 cm), lets go with a flick, and the slide flies home.
+  - The slide now moves with the hand from where it is locked. Before, it stayed put until the hand had travelled 2.2 cm, and then moved only 8 mm.
+  - The barrel now shows out of the front of the slide when it is back.
+- *Seen from where you look:* while it is worked, the gun is turned and canted so the slide or charging handle moves across your view. Before, it moved along the line of sight, where its travel was a few pixels.
+- *Forearm:* reload keys can now set which way the forearm runs (`f`). A hand turned palm down over the gun would otherwise have swung the arm up and across the screen; this way the elbow stays low beside the body. Keys that don't set it turn the forearm with the hand, as before. The new blend between keys stays within 1.4° (rifle) and 4° (pistol) of the old one, so the magazine changes look the same.
+- The timing still matches the reload sounds (bolt back at 0.8, home at 0.88 of the reload).
+
+**Headshot ragdoll fix (`src/game/Soldier.ts`, `src/game/ragdoll.ts`)**
+- *What was wrong:* from the side the ragdoll was fine, but from the shooter's view a headshot victim fell straight away along the line of sight. It reached the floor in about 0.37 s, faster than free fall, so it seemed to drop. When the victim was walking towards the shooter, its own speed cancelled the push and the body folded in place.
+- *The fall now comes from the killing hit* (`deathVelocities`):
+  - The body topples along the bullet's path, turned 30–55° to one side: the side of the body the bullet struck, or a random side for a central hit.
+  - The near shoulder is driven back and the far one forward, so the body twists as it goes.
+  - A push is centred on the hit (the head, or the spine or legs at the hit's height), stronger for a headshot (3.8 against 2.8, × the round's impact).
+  - The knees buckle forward and the hips sink.
+  - The body's own speed still carries in (at most 7 m/s, × 0.85).
+- *Muscle tone* (`ragdoll.ts`): for the first 0.45 s the limbs are pulled gently back towards the pose at death, fading out. A body sags instead of dropping like a rope. The arms and the rifle get the full pull, the legs about half, the head none.
+- *Speed limit:* no point of a body moves faster than 12 m/s. A body that started inside a box used to be flung up to 400 m; the worst case is now about 10 m.
+
+**Bullet impact by caliber (`shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`)**
+- *Calibers:* each gun names its round, and the round has an impact: 5.56×45 mm (M4) 1, 9×19 mm (M9) 0.7. Damage is unchanged and still set per gun.
+- The server's `hit` message now carries where the bullet struck (`at`) and the round (`caliber`).
+- *Hit reactions:* a living soldier now reacts to each hit through damped springs (stiffness 110, damping 12) kicked by the hit, all scaled by the impact. The reactions:
+  - the trunk pitches away from the shot;
+  - it rolls and twists by where the bullet struck (a hit on the right shoulder turns that shoulder back);
+  - a headshot snaps the head back and to the side (and moves the trunk less than a body hit);
+  - the body dips (more for a leg hit) and is shoved a few centimetres along the shot.
+
+  This replaces the old flinch, which was the same for every hit.
+- *Kept on the hitbox:* the shoulders and head take back 65% of the trunk's jolt (`UPPER_STEADY`), so the torso shows the hit while the head stays near the server's head sphere, which doesn't move (radius 0.24 m). The drawn head moves at most 0.15 m from where it would be (rifle hit to the chest from the front; 0.11 m for the pistol, 0.15 m for a headshot that doesn't kill).
+- *Your own view:* when you are hit, it kicks up 0.014 rad × impact (× 1.5 for a headshot, was 0.012 for any hit) and a little to the side, within the recoil's 0.22 rad cap.
+- Death falls use the impact too, so a pistol kill shoves the body less than a rifle kill.
+
+**Code review (`/code-review`, as asked)** found 8 issues. All 8 were fixed:
+- *Important:* a soldier killed while a hit reaction was still playing kept that pose in its ragdoll for good. The ragdoll takes its neck and torso limits from the pose it starts in, so a head snapped back by an earlier hit stayed bent. The reactions are now dropped before the ragdoll reads the pose; the killing hit's push is in the death velocities.
+- *Important:* on a running target, the reaction and the fall followed the way it ran, not where it was hit. The hit point was measured from the drawn body, which trails the server's position by up to half a metre. It is now measured from the server's position.
+- *Important:* the drawn head moved up to 0.24 m off the server's head sphere on a rifle body hit, and 0.38 m on a headshot that didn't kill, so a shot at the head you saw could miss. It is now 0.15 m at most (*Kept on the hitbox*, above).
+- *Minor:*
+  - a flinch could push the view past the recoil cap;
+  - a client talking to an older server (no `at` or `caliber` in `hit`) would have thrown on every hit; it now treats the hit as unshoved, at impact 1;
+  - the bolt carrier's steel surface map was squeezed up to 50 times along its length;
+  - two comments were out of date.
+
+Files: `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `src/game/soldierHead.ts` (new), `src/game/ragdoll.ts`, `src/game/Weapon.ts`, `README.md` (gameplay, layout), `dustline.md` (§5 calibers, §6, §7 items 14 and 15, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- **Renders** in headless Chrome with software rendering, using the game's own modules at fixed time steps:
+  - *Heads:* four soldiers with different looks (clean-shaven, stubble, full beard, glasses or not, headset, skin tones), from the front, three-quarters, the side and 8 m away, compared after each change.
+  - *Hit reactions:* a rifle and a pistol hit to the right side of the chest, and a rifle headshot that doesn't kill, from the front and the side, before and after the hitbox fix. The pistol's reaction is visibly smaller. The head's drift was measured for rifle and pistol hits from the front and the side (numbers above).
+  - *Death falls:* headshots and body shots from the shooter's view and from the side, standing, walking towards the shooter and crouched. Before the fix they dropped away; now they fall with a visible twist to one side.
+  - *Reloads:* both guns through empty and tactical reloads, in the first-person view at the game's 75° viewmodel field of view, and from outside cameras to check the hand on the charging handle and the slide, and the bolt carrier in the port (locked back, pulled back, home).
+- **Ragdoll probes:**
+  - 260 deaths right behind sandbags, crates and barriers and next to walls (standing and crouched, head and body shots, two distances from the cover). None was suspect: no head below 0.5 m above its floor within 0.2 s, no jump in the first frames, all ragdolls. Standing victims' heads took 0.40–0.52 s to fall to 0.5 m. Crouched victims took 0.23–0.25 s after a headshot (they start low) and 0.52–0.68 s after a body shot.
+  - A body killed 0.1 s after a headshot that didn't kill starts its ragdoll with the same neck length as one killed by a single shot (0.2302 m both).
+  - A target running sideways at 5.5 m/s (drawn 0.30 m behind the server's position), hit on its left shoulder, twists that shoulder back like a standing target does (0.19 against 0.27 rad, the same way).
+  - Starting inside a box: about 10 m at most (was 400 m).
+- **Not checked:**
+  - Not play-tested by hand.
+  - Not tried on a real GPU: the 22,000-triangle soldiers' cost wasn't measured.
+  - The hit reactions and falls were judged from renders, not in a live match against moving players.
 
 ### 2026-12-07 · `feat/realism-pack`
 **Status:** merged into `dev` (PR #25).

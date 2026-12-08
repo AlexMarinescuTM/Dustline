@@ -54,14 +54,18 @@ export class PartBuilder {
     this.byMat.set(mat, list);
   }
 
-  /** Adds one merged mesh per material to `parent`. `shadows`: cast and receive shadows. */
-  build(parent: THREE.Object3D, shadows = true) {
+  /**
+   * Adds one merged mesh per material to `parent`. `shadows`: whether they cast and receive shadows;
+   * or which materials' meshes cast them (all still receive), to keep small details out of the
+   * shadow maps.
+   */
+  build(parent: THREE.Object3D, shadows: boolean | ((mat: THREE.Material) => boolean) = true) {
     for (const [mat, list] of this.byMat) {
       const geo = mergeGeometries(list);
       for (const g of list) g.dispose();
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = shadows;
-      mesh.receiveShadow = shadows;
+      mesh.castShadow = typeof shadows === 'function' ? shadows(mat) : shadows;
+      mesh.receiveShadow = shadows !== false;
       parent.add(mesh);
     }
     this.byMat.clear();

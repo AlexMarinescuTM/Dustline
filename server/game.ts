@@ -3,9 +3,8 @@
 import type { WebSocket } from 'ws';
 import {
   BOT_NAMES,
+  DEFAULT_RULES,
   INTERMISSION,
-  KILL_LIMIT,
-  MATCH_TIME,
   MAX_HP,
   NO_BOTS_LOBBY,
   PLAYER_COLORS,
@@ -16,6 +15,8 @@ import {
   eyeHeight,
   isWeaponId,
   type BotSkill,
+  type CaliberId,
+  type MatchRules,
   type WeaponId,
 } from '../shared/constants';
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
@@ -68,7 +69,9 @@ export class Game {
   players = new Map<string, Player>();
   phase: Phase = 'playing';
   time = 0;
-  private matchEndsAt = MATCH_TIME;
+  /** Match length and kill limit for the current lobby, set by its first human. */
+  private rules: MatchRules = { ...DEFAULT_RULES };
+  private matchEndsAt = DEFAULT_RULES.minutes * 60;
   private restartAt = 0;
   /** Difficulty per bot slot for the current lobby. Empty means no bots. */
   private botSkills: BotSkill[] = [];
@@ -94,6 +97,11 @@ export class Game {
     return this.botSkills.length > 0 ? this.botSkills.length + 1 : NO_BOTS_LOBBY;
   }
 
+  /** Kills that win the current lobby's matches. */
+  get killLimit() {
+    return this.rules.killLimit;
+  }
+
   private humans() {
     return [...this.players.values()].filter((p) => !p.bot);
   }
@@ -102,13 +110,18 @@ export class Game {
   }
 
   // ---- Joining / leaving --------------------------------------------------
-  /** `bots` is the joining player's bot list. It only applies when they are the first human (the host). */
-  addHuman(ws: WebSocket, rawName: string, bots: BotSkill[] | null = null): Player | null {
+  /**
+   * `bots` and `rules` are the joining player's bot list and match rules (length, kill limit). They
+   * only apply when they are the first human (the host); otherwise the lobby keeps its own.
+   */
+  addHuman(ws: WebSocket, rawName: string, bots: BotSkill[] | null = null, rules: MatchRules | null = null): Player | null {
     const humans = this.humans();
     if (humans.length === 0) {
       // Empty server: this player sets up the lobby. (The last human leaving removed every bot.)
       this.botSkills = bots ?? [...this.defaultBots];
-      console.log(`[game] new lobby: ${this.botSkills.length ? `${this.botSkills.length} bots (${this.botSkills.join(', ')})` : 'no bots'}`);
+      this.rules = { ...(rules ?? DEFAULT_RULES) };
+      const botText = this.botSkills.length ? `${this.botSkills.length} bots (${this.botSkills.join(', ')})` : 'no bots';
+      console.log(`[game] new lobby: ${botText}; first to ${this.rules.killLimit} kills or ${this.rules.minutes} min`);
     }
     if (humans.length >= this.capacity) return null;
     if (humans.length === 0) this.resetMatch(false);
@@ -219,15 +232,16 @@ export class Game {
       hitPlayer: wounded,
       head: wounded && head,
     });
-    if (victim && wounded) this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head);
+    if (victim && wounded) this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head, end, w.caliber);
   }
 
-  private damage(victim: Player, attacker: Player, amount: number, head: boolean) {
+  /** `at`: where the bullet struck; `caliber`: the round (how hard the hit shoves the body, on clients). */
+  private damage(victim: Player, attacker: Player, amount: number, head: boolean, at: Vec3, caliber: CaliberId) {
     if (this.time < victim.shieldUntil) return;
     const dealt = Math.min(amount, victim.hp); // the health actually taken: no credit for overkill
     victim.hp -= dealt;
     const from: Vec3 = [attacker.pos[0], attacker.pos[1] + eyeHeight(attacker.crouching), attacker.pos[2]];
-    this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from });
+    this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from, at: [round(at[0]), round(at[1]), round(at[2])], caliber });
     victim.bot?.onHurt(attacker, this.time, dealt);
     attacker.bot?.onDealt(victim, dealt, victim.hp <= 0);
     if (victim.hp <= 0) {
@@ -239,7 +253,7 @@ export class Game {
       victim.bot?.onDeath(attacker, this.time);
       this.brain.onKill(attacker, victim);
       this.broadcast({ t: 'kill', killer: attacker.id, victim: victim.id, head });
-      if (attacker.kills >= KILL_LIMIT) this.endMatch();
+      if (attacker.kills >= this.rules.killLimit) this.endMatch();
     }
   }
 
@@ -295,7 +309,7 @@ export class Game {
 
   private resetMatch(announce = true) {
     this.phase = 'playing';
-    this.matchEndsAt = this.time + MATCH_TIME;
+    this.matchEndsAt = this.time + this.rules.minutes * 60;
     for (const p of this.players.values()) {
       p.kills = 0;
       p.deaths = 0;

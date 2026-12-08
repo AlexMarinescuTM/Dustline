@@ -1,5 +1,7 @@
 import type { MouseEvent } from 'react';
 import { ACTIONS, actionName, keyLabel, type Bindings, type Toggles } from '../game/controls';
+import { crosshairParts, crosshairStyle, type CrosshairType } from '../game/crosshair';
+import type { GraphicsSettings } from '../game/graphics';
 import type { HudState } from '../game/hud';
 import { hex } from './util';
 import { Scoreboard } from './Scoreboard';
@@ -13,10 +15,16 @@ interface Props {
   hud: HudState;
   bindings: Bindings;
   toggles: Toggles;
+  /** Which frame counters to show. */
+  graphics: Pick<GraphicsSettings, 'showFps' | 'showFrameTime'>;
+  /** Crosshair type, color ("#rrggbb") and size, a percentage of the full size (src/game/crosshair.ts). */
+  crosshairType: CrosshairType;
+  crosshairColor: string;
+  crosshairSize: number;
   onLeave: () => void;
 }
 
-export function Hud({ hud, bindings, toggles, onLeave }: Props) {
+export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshairColor, crosshairSize, onLeave }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
@@ -47,6 +55,8 @@ export function Hud({ hud, bindings, toggles, onLeave }: Props) {
         </div>
       </div>
 
+      {(graphics.showFps || graphics.showFrameTime) && <FrameCounters hud={hud} graphics={graphics} />}
+
       {/* Kill feed */}
       <div className="killfeed">
         {hud.killFeed.map((k) => (
@@ -62,13 +72,7 @@ export function Hud({ hud, bindings, toggles, onLeave }: Props) {
 
       {/* Crosshair + hit markers */}
       {hud.alive && !hud.ads && (
-        <div className="crosshair" style={{ ['--gap' as string]: `${Math.min(80, 4 + hud.crosshairGap)}px` }}>
-          <i className="n" />
-          <i className="s" />
-          <i className="e" />
-          <i className="w" />
-          <b />
-        </div>
+        <Crosshair type={crosshairType} color={crosshairColor} size={crosshairSize} spreadGap={hud.crosshairGap} />
       )}
       {hud.hitMarker && (
         <div key={hud.hitMarker.key} className={`hitmarker ${hud.hitMarker.head ? 'head' : ''} ${hud.hitMarker.kill ? 'kill' : ''}`}>
@@ -170,6 +174,49 @@ export function Hud({ hud, bindings, toggles, onLeave }: Props) {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** FPS and frame time in the top-left corner (Options → Graphics). Dashes until the first half second is measured. */
+function FrameCounters({ hud, graphics }: Pick<Props, 'hud' | 'graphics'>) {
+  const f = hud.frames;
+  return (
+    <div className="frame-counters">
+      {graphics.showFps && (
+        <div>
+          <b>{f ? Math.round(f.fps) : '–'}</b> FPS
+        </div>
+      )}
+      {graphics.showFrameTime && (
+        <div>
+          <b>{f ? f.frameMs.toFixed(1) : '–'}</b> ms <span>· max {f ? f.maxMs.toFixed(1) : '–'}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The crosshair of a type and color: lines around a gap and a circle on the gap's edge, which widen
+ * with the gun's spread (`spreadGap`, in pixels), and a dot in the middle.
+ */
+export function Crosshair({
+  type,
+  color,
+  size,
+  spreadGap,
+}: {
+  type: CrosshairType;
+  color: string;
+  size: number;
+  spreadGap: number;
+}) {
+  return (
+    <div className="crosshair" style={crosshairStyle(size, spreadGap, color)}>
+      {crosshairParts(type).map((part) => (
+        <i key={part} className={part} />
+      ))}
     </div>
   );
 }

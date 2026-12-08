@@ -68,9 +68,63 @@ export const chestHeight = (crouching: boolean) => (crouching ? 0.8 : 1.2);
 export const MAX_HP = 100;
 export const RESPAWN_TIME = 5; // seconds (the body lies there until then)
 export const SPAWN_PROTECTION = 1.5; // seconds of invulnerability after spawning
-export const KILL_LIMIT = 20;
-export const MATCH_TIME = 5 * 60; // seconds
+export const KILL_LIMIT = 20; // the default; a Play Offline host can pick MIN_KILL_LIMIT..MAX_KILL_LIMIT
+export const MATCH_TIME = 5 * 60; // seconds; the default, a host can pick MIN_MATCH_MINUTES..MAX_MATCH_MINUTES
+export const MIN_KILL_LIMIT = 5;
+export const MAX_KILL_LIMIT = 100;
+export const MIN_MATCH_MINUTES = 1;
+export const MAX_MATCH_MINUTES = 30;
+
+/** How a match ends: after `minutes`, or when someone reaches `killLimit` kills. */
+export interface MatchRules {
+  minutes: number;
+  killLimit: number;
+}
+export const DEFAULT_RULES: Readonly<MatchRules> = { minutes: MATCH_TIME / 60, killLimit: KILL_LIMIT };
+
+/** A whole number in lo..hi, or `fallback` when `v` isn't a number. */
+function wholeIn(v: unknown, lo: number, hi: number, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : fallback;
+}
+
+/**
+ * Valid match rules from network input or saved settings: each value is rounded and kept within
+ * its limits, and a missing or broken one takes its default. Null when `v` isn't an object at all.
+ */
+export function parseMatchRules(v: unknown): MatchRules | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const r = v as Partial<Record<keyof MatchRules, unknown>>;
+  return {
+    minutes: wholeIn(r.minutes, MIN_MATCH_MINUTES, MAX_MATCH_MINUTES, DEFAULT_RULES.minutes),
+    killLimit: wholeIn(r.killLimit, MIN_KILL_LIMIT, MAX_KILL_LIMIT, DEFAULT_RULES.killLimit),
+  };
+}
 export const INTERMISSION = 10; // seconds between matches
+
+// Ammunition. How hard a hit shoves a body comes from the round (its caliber), not from the gun
+// that fires it. Damage is still set per weapon for now; it is meant to move here later
+// (caliber-based damage), so that the bullet, not the gun, decides what a hit does.
+export type CaliberId = '5.56x45' | '9x19';
+
+export interface CaliberStats {
+  readonly name: string;
+  /**
+   * How hard a hit shoves the body, 1 = a rifle round: scales the flinch and stagger of a soldier
+   * that is hit, the view kick when you are hit, and the push that throws a dead body.
+   */
+  readonly impact: number;
+}
+
+export const CALIBERS: Record<CaliberId, CaliberStats> = {
+  '5.56x45': { name: '5.56×45mm NATO', impact: 1 },
+  '9x19': { name: '9×19mm Parabellum', impact: 0.7 }, // a pistol round hits a little lighter
+};
+
+/**
+ * How hard a hit with this round shoves a body (CaliberStats.impact): 1 for a round this build
+ * doesn't know, as a message from an older or newer server may carry.
+ */
+export const impactOf = (caliber: CaliberId) => (Object.hasOwn(CALIBERS, caliber) ? CALIBERS[caliber].impact : 1);
 
 // Weapons. Every player carries both. Medium and Hard bots draw the pistol when the rifle runs
 // dry in a fight (server/bot.ts, manageWeapons); Easy bots only use the rifle.
@@ -78,11 +132,13 @@ export type WeaponId = 'rifle' | 'pistol';
 
 export interface WeaponStats {
   readonly name: string;
+  readonly caliber: CaliberId; // the round it fires
   readonly auto: boolean; // true: keeps firing while the trigger is held
   readonly damage: number;
   readonly headshotMultiplier: number;
   readonly fireInterval: number; // seconds between shots
   readonly magSize: number;
+  /** Spare rounds you spawn with, and the most you can carry: a kill's spare magazine never takes you past it. */
   readonly reserveAmmo: number;
   /** Tactical reload (rounds left): the round in the chamber stays, so the gun ends up with magSize + 1. */
   readonly reloadTime: number;
@@ -100,6 +156,7 @@ export interface WeaponStats {
 
 export const RIFLE = {
   name: 'M4 Carbine',
+  caliber: '5.56x45',
   auto: true,
   damage: 25,
   headshotMultiplier: 2,
@@ -122,6 +179,7 @@ export const RIFLE = {
 // Placeholder numbers, to be tuned in the gunplay update.
 export const PISTOL = {
   name: 'M9 Pistol',
+  caliber: '9x19',
   auto: false,
   damage: 30,
   headshotMultiplier: 2,

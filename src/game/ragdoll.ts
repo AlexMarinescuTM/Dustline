@@ -3,7 +3,9 @@
 // enforced a few times per step. The limits keep knees and elbows bending the natural way, the
 // head nodding within reason and the hips from folding too far. Points collide with the ground
 // and the level's boxes, with friction. Each body part mesh is then placed from the points it
-// hangs on. The rifle is a separate rigid body of three points that falls on its own.
+// hangs on. The rifle is a separate rigid body of three points that falls on its own. For the
+// first moment the limbs keep some muscle tone (they hold their pose against the torso, fading
+// out), so a body tips over before it goes limp; no point moves faster than MAX_SPEED.
 import * as THREE from 'three';
 import { MAP_BOXES, type Box } from '../../shared/map';
 import { raycastWorld } from '../../shared/physics';
@@ -39,6 +41,17 @@ const JOINT_DAMPING = 0.02; // share of a knee's or elbow's swing (against its n
 const SLEEP_SPEED = 0.05; // m/s: once every point is slower than this for SLEEP_TIME, the body rests
 const SLEEP_TIME = 0.5;
 const MAX_AGE = 8; // seconds; rests after this anyway
+// m/s: no point moves faster. A body that starts partly inside a box (it can't from a normal
+// stance) is pushed out, and that push used to fling it across the map.
+const MAX_SPEED = 12;
+// Muscle tone: for a moment after death the limbs keep their pose against the torso, fading out,
+// so the body tips over as a whole before it goes limp. Fully limp from the first moment, the legs
+// folded under it while the shot pushed the upper body away, and a body was on the floor in about
+// 0.35 s: too fast to see it fall, above all from the shooter's side.
+const TONE_TIME = 0.45; // seconds until fully limp
+const TONE = 0.3; // share of a limb's way back to its pose made each step, at first
+// How much tone each point keeps: none in the head (it flops), less in the legs (the knees give)
+const TONE_OF = [0, 0, 0, 1, 1, 1, 1, 0, 0, 0.55, 0.55, 0.55, 0.55, 0.55, 0.55, 0, 0, 1, 1, 1];
 const TORSO_RADIUS = 0.13; // arms and the rifle are kept out of a capsule this thick along the spine
 
 /** A point, or the midpoint of two points. */
@@ -85,8 +98,10 @@ export class Ragdoll {
   private torsoTouch: (THREE.Vector3 | null)[] = new Array(JOINT_COUNT).fill(null); // resting against the torso
   private torsoNormals = Array.from({ length: JOINT_COUNT }, () => new THREE.Vector3());
   private bound: Bound[] = [];
+  private pose: THREE.Vector3[] = []; // each point in the torso's frame at the start (muscle tone)
   private acc = 0;
   private age = 0;
+  private simTime = 0; // seconds simulated
   private still = 0;
   asleep = false;
 
@@ -157,6 +172,45 @@ export class Ragdoll {
     rigid(J.GUN_REAR, J.GUN_FRONT);
     rigid(J.GUN_REAR, J.GUN_LOW);
     rigid(J.GUN_FRONT, J.GUN_LOW);
+
+    // The pose the limbs keep for a moment (muscle tone), in the torso's frame
+    const hipsMid = new THREE.Vector3();
+    this.toneFrame(hipsMid);
+    this.pose = this.p.map((p) => {
+      const d = p.clone().sub(hipsMid);
+      return new THREE.Vector3(d.dot(this.tr), d.dot(this.tu), d.dot(this.tf));
+    });
+  }
+
+  // The torso's frame for the muscle tone, square (unlike `frame`'s): right, up, forwards
+  private tr = new THREE.Vector3();
+  private tu = new THREE.Vector3();
+  private tf = new THREE.Vector3();
+
+  /** Sets `tr`, `tu` and `tf` from the torso, and `o` to the middle of the hips. */
+  private toneFrame(o: THREE.Vector3) {
+    const p = this.p;
+    o.addVectors(p[J.HIP_L], p[J.HIP_R]).multiplyScalar(0.5);
+    this.tu.addVectors(p[J.SH_L], p[J.SH_R]).multiplyScalar(0.5).sub(o).normalize();
+    this.tr.subVectors(p[J.SH_R], p[J.SH_L]).add(p[J.HIP_R]).sub(p[J.HIP_L]);
+    this.tr.addScaledVector(this.tu, -this.tr.dot(this.tu)).normalize();
+    this.tf.crossVectors(this.tu, this.tr);
+  }
+
+  /** Muscle tone: pulls the limbs towards their starting pose in the torso's frame, fading out. */
+  private holdPose() {
+    if (this.simTime >= TONE_TIME) return;
+    const fade = 1 - this.simTime / TONE_TIME;
+    const k = TONE * fade * fade;
+    const o = this.v3;
+    this.toneFrame(o);
+    for (let i = 0; i < JOINT_COUNT; i++) {
+      const s = TONE_OF[i] * k;
+      if (s === 0) continue;
+      const l = this.pose[i];
+      const target = this.v2.copy(o).addScaledVector(this.tr, l.x).addScaledVector(this.tu, l.y).addScaledVector(this.tf, l.z);
+      this.p[i].lerp(target, s);
+    }
   }
 
   update(dt: number) {
@@ -224,7 +278,7 @@ export class Ragdoll {
       q[h.j].addScaledVector(swing, 0.5 * JOINT_DAMPING);
     }
     for (let i = 0; i < JOINT_COUNT; i++) {
-      this.v.subVectors(p[i], q[i]).multiplyScalar(DRAG);
+      this.v.subVectors(p[i], q[i]).multiplyScalar(DRAG).clampLength(0, MAX_SPEED * STEP);
       q[i].copy(p[i]);
       p[i].add(this.v);
       p[i].y -= g;
@@ -232,6 +286,7 @@ export class Ragdoll {
       this.torsoTouch[i] = null;
     }
     this.frame();
+    this.holdPose();
     for (let it = 0; it < ITERATIONS; it++) {
       for (const l of this.links) this.solveLink(l);
       for (const h of this.hinges) this.solveHinge(h);
@@ -259,6 +314,7 @@ export class Ragdoll {
       }
       fastest = Math.max(fastest, v.lengthSq());
     }
+    this.simTime += STEP;
     this.still = Math.sqrt(fastest) / STEP < SLEEP_SPEED ? this.still + STEP : 0;
     if (this.still > SLEEP_TIME) this.asleep = true;
   }

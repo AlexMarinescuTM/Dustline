@@ -7,11 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   DEFAULT_BOTS,
-  KILL_LIMIT,
   MAX_BOTS,
   MIN_BOTS,
   TICK_RATE,
   parseBotList,
+  parseMatchRules,
   type BotSkill,
 } from '../shared/constants';
 import { clamp } from '../shared/math';
@@ -141,14 +141,14 @@ wss.on('connection', (ws) => {
     try {
       if (!player) {
         if (msg.t !== 'join') return;
-        player = game.addHuman(ws, String(msg.name ?? ''), parseBotList(msg.bots));
+        player = game.addHuman(ws, String(msg.name ?? ''), parseBotList(msg.bots), parseMatchRules(msg.rules));
         if (!player) {
           const full: ServerMsg = { t: 'full', max: game.capacity };
           ws.send(JSON.stringify(full));
           ws.close();
           return;
         }
-        const welcome: ServerMsg = { t: 'welcome', id: player.id, killLimit: KILL_LIMIT };
+        const welcome: ServerMsg = { t: 'welcome', id: player.id, killLimit: game.killLimit };
         ws.send(JSON.stringify(welcome));
         return;
       }

@@ -16,6 +16,7 @@ import {
   WALK_SPEED,
   WEAPON_SWITCH_TIME,
   WEAPONS,
+  impactOf,
   reloadPlan,
   type WeaponId,
 } from '../../shared/constants';
@@ -29,6 +30,7 @@ import { Effects } from './Effects';
 import type { DebrisKind } from './debris';
 import { MuzzleLight } from './muzzleFlash';
 import { parseFov, verticalFov, zoomedFov } from './fov';
+import { FrameLoop, FrameStats, type GraphicsSettings } from './graphics';
 import type { Network } from './Network';
 import { SHADOW_MAP_TYPE } from './softShadows';
 import { Soldier } from './Soldier';
@@ -45,8 +47,16 @@ const VIEWMODEL_ADS_FOV = 50;
 /** How much aiming down sights magnifies the view: as much as 75° → 50° vertical always did. */
 const ADS_ZOOM = Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((VIEWMODEL_ADS_FOV * Math.PI) / 360);
 const MOUSE_BASE = 0.0022; // radians per pixel at sensitivity 1
+const MAX_RECOIL_PITCH = 0.22; // radians: how far recoil (and a flinch when hit) can push the view up
 /** Blood closer than this to the camera (m) is only a few drops: you being hit, or point-blank. */
 const BLOOD_NEAR = 1.5;
+/**
+ * Your own body stands this far behind the camera (m), and up to OWN_BODY_TIP further as you look
+ * straight down, as if your head tipped forward on your neck. Your eyes are then over the front of
+ * your chest rig, so you see it, your legs and your boots rather than the inside of your collar.
+ */
+const OWN_BODY_BACK = 0.06;
+const OWN_BODY_TIP = 0.28;
 
 interface GunAmmo {
   ammo: number; // rounds in the magazine
@@ -65,6 +75,8 @@ export interface EngineOptions {
   bindings: Bindings;
   /** Sprint, crouch and aim: toggle (true) or hold (false). */
   toggles: Toggles;
+  /** VSync and the FPS / frame time counters (src/game/graphics.ts). */
+  graphics: GraphicsSettings;
 }
 
 export class Engine {
@@ -83,6 +95,10 @@ export class Engine {
   private ownFlashUntil = 0; // your own shot's flash has the light until then
   private soldiers = new Map<string, Soldier>();
   private players = new Map<string, PlayerSnapshot>();
+  // Your own body, seen when you look down: made from the first state message (it has your name
+  // and colour), and held by ownRig a little behind the camera (updateOwnBody)
+  private ownBody: Soldier | null = null;
+  private ownRig = new THREE.Group();
 
   // Local player
   private body: Body = { pos: [0, 0, 0], vel: [0, 0, 0], onGround: true };
@@ -111,6 +127,8 @@ export class Engine {
   private actionFor = new Map<string, Action>(); // key or mouse button -> action
   private held = new Set<Action>();
   private toggled = new Set<ToggleAction>(); // sprint / crouch / aim switched on, for those set to toggle
+  /** Set by a weapon switch: aiming waits for a new press of the aim key, so the new gun comes up at the hip. */
+  private aimNeedsPress = false;
   private locked = false;
   private showScores = false;
   private lookDX = 0;
@@ -142,7 +160,8 @@ export class Engine {
   private lastFrame = 0;
   private lastInput = 0;
   private lastHud = 0;
-  private raf = 0;
+  private loop: FrameLoop;
+  private frameStats = new FrameStats();
   private disposed = false;
   private tmp = new THREE.Vector3();
   private seg = new THREE.Line3();
@@ -170,7 +189,7 @@ export class Engine {
     }
 
     this.camera.rotation.order = 'YXZ';
-    this.scene.add(this.camera);
+    this.scene.add(this.camera, this.ownRig);
     const world = buildWorld(this.scene, this.renderer);
     this.sky = world.sky;
     this.muzzleLight = new MuzzleLight(this.scene);
@@ -184,6 +203,14 @@ export class Engine {
     this.effects.debris.onImpact = this.onDebrisImpact;
     this.audio = new GameAudio(opts.volume);
     this.resize();
+    // Compile every shader now, while the match loads. three.js compiles a material the first time
+    // it is drawn, so a wall first coming into view, the first shot, the first blood or switching
+    // to the pistol each stalled a frame mid-match (up to ~20 ms here, longer where shaders compile
+    // slowly, as on Windows). This covers hidden objects too; soldiers are done as they join.
+    // Shadow shaders aren't covered: a first, dark flash over the whole map does those.
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.compile(this.weapon.scene, this.weapon.camera);
+    this.muzzleLight.warmUp(this.camera.position, 400);
 
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
@@ -197,7 +224,7 @@ export class Engine {
 
     net.setHandler((m) => this.onMessage(m));
     this.lastFrame = performance.now() / 1000;
-    this.raf = requestAnimationFrame(this.frame);
+    this.loop = new FrameLoop(this.frame, opts.graphics.vsync, this.renderer.getContext() as WebGL2RenderingContext);
   }
 
   /** Called from a click: grabs the mouse and unlocks audio. */
@@ -214,7 +241,7 @@ export class Engine {
 
   dispose() {
     this.disposed = true;
-    cancelAnimationFrame(this.raf);
+    this.loop.stop();
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);
@@ -286,6 +313,9 @@ export class Engine {
     this.held.add(action);
     if (isToggleAction(action) && this.opts.toggles[action] && !this.toggled.delete(action)) this.toggled.add(action);
     switch (action) {
+      case 'aim':
+        this.aimNeedsPress = false; // a new press aims again, even during the switch (it waits it out)
+        break;
       case 'fire':
         this.triggerFresh = true; // a new press is a new trigger pull, even if we missed the last release
         break;
@@ -322,7 +352,7 @@ export class Engine {
   }
   /** Aiming down sights is wanted (it still waits out sprinting, reloads and weapon switches). */
   private get adsHeld() {
-    return this.isOn('aim');
+    return !this.aimNeedsPress && this.isOn('aim');
   }
   /** Sprint, crouch or aim is on: its key is held, or it was toggled on. */
   private isOn(a: ToggleAction) {
@@ -369,11 +399,11 @@ export class Engine {
   // ---- Main loop ----------------------------------------------------------------
   private frame = () => {
     if (this.disposed) return;
-    this.raf = requestAnimationFrame(this.frame);
     const now = performance.now() / 1000;
     const dt = Math.min(0.05, Math.max(0, now - this.lastFrame));
     this.lastFrame = now;
     this.now = now;
+    this.frameStats.frame(now);
 
     this.updateMovement(dt);
     // Camera before gun: shots read the camera to place the muzzle, so it must already
@@ -381,6 +411,7 @@ export class Engine {
     this.updateCamera(dt);
     this.updateGun(dt);
     for (const s of this.soldiers.values()) s.update(dt);
+    this.updateOwnBody(dt);
     this.effects.update(dt);
     this.muzzleLight.update(dt);
     const b = this.body;
@@ -437,6 +468,17 @@ export class Engine {
     const target = sunVisibility(this.weapon.getSunProbes(this.camera));
     this.sunlight += (target - this.sunlight) * (1 - Math.exp(-dt * 12));
     this.weapon.setSunlight(this.sunlight, SUN_DIR, this.camera);
+  }
+
+  /** Your own body: where you are, facing where you look, a little behind the camera (OWN_BODY_BACK). */
+  private updateOwnBody(dt: number) {
+    if (!this.ownBody) return;
+    const yaw = this.yaw + this.recoilYaw;
+    const pitch = this.pitch + this.recoilPitch;
+    // The rig, not the body, is moved back, so looking down doesn't read as walking backwards
+    const back = OWN_BODY_BACK + OWN_BODY_TIP * Math.sin(Math.max(0, -pitch));
+    this.ownRig.position.set(Math.sin(yaw) * back, 0, Math.cos(yaw) * back);
+    this.ownBody.follow(dt, this.alive, this.body.pos, yaw, pitch, this.crouching);
   }
 
   private updateMovement(dt: number) {
@@ -515,6 +557,10 @@ export class Engine {
       this.audio.cancelReload();
     }
     this.switchedAt = this.now;
+    // The aim ends with the gun that was aimed: the new gun comes up at the hip. A held aim key
+    // needs a new press, and a toggled aim is switched off.
+    this.toggled.delete('aim');
+    this.aimNeedsPress = true;
     this.weapon.setGun(id);
     this.audio.weaponSwitch();
     this.emitHud();
@@ -667,7 +713,7 @@ export class Engine {
     this.audio.shot(true, 0, 0, this.weaponId);
 
     const ads = this.adsT > 0.5 ? 0.6 : 1;
-    this.recoilPitch = Math.min(0.22, this.recoilPitch + (w.recoil + Math.random() * w.recoilRandom) * ads);
+    this.recoilPitch = Math.min(MAX_RECOIL_PITCH, this.recoilPitch + (w.recoil + Math.random() * w.recoilRandom) * ads);
     this.recoilYaw += (Math.random() - 0.5) * 0.012 * ads;
     this.bloom = Math.min(0.03, this.bloom + w.bloom);
     if (this.gun.ammo === 0) this.startReload();
@@ -724,6 +770,7 @@ export class Engine {
         this.crouching = false;
         this.crouchT = 0;
         this.toggled.clear(); // respawn standing, at walking pace, not aiming
+        this.aimNeedsPress = false;
         this.reloading = false;
         this.audio.cancelReload();
         this.killedBy = null;
@@ -761,18 +808,26 @@ export class Engine {
       seen.add(p.id);
       this.players.set(p.id, p);
       if (p.id === this.myId) {
+        if (!this.ownBody) {
+          this.ownBody = new Soldier(p.name, p.color, true);
+          this.ownRig.add(this.ownBody.root);
+          this.renderer.compile(this.ownBody.root, this.camera, this.scene); // made after the scene was compiled
+        }
         this.hp = p.hp;
         this.shielded = p.shielded;
         if (!p.alive && this.alive) this.die(null);
         continue;
       }
       let s = this.soldiers.get(p.id);
+      const fresh = !s;
       if (!s) {
         s = new Soldier(p.name, p.color);
         this.soldiers.set(p.id, s);
         this.scene.add(s.root);
+        this.renderer.compile(s.root, this.camera, this.scene); // its shaders now (see the constructor)
       }
       s.setState(p);
+      if (fresh) this.muzzleLight.warmUp(s.root.position); // and its shadow's, once it's in place
     }
     for (const [id, s] of this.soldiers) {
       if (seen.has(id)) continue;
@@ -828,14 +883,19 @@ export class Engine {
       this.hitMarkerUntil = this.now + 0.3;
       this.audio.hitmarker(m.head);
     }
+    const impact = impactOf(m.caliber);
     if (m.victim === this.myId) {
       this.damageSources.push({ key: ++this.uid, from: m.from, time: this.now });
       this.lastDamageAt = this.now;
       this.hp = Math.max(0, this.hp - m.damage);
-      this.recoilPitch += 0.012; // flinch
+      // Flinch: the view kicks up, harder for a heavier round, and a little to the side (within
+      // the recoil's cap, or the next shot would snap the view back down)
+      this.recoilPitch = Math.min(MAX_RECOIL_PITCH, this.recoilPitch + 0.014 * impact * (m.head ? 1.5 : 1));
+      this.recoilYaw += (Math.random() - 0.5) * 0.012 * impact;
       this.audio.hurt();
     } else {
-      this.soldiers.get(m.victim)?.hit(new THREE.Vector3(...m.from), m.head);
+      // (a server older than this client sends no `at`: the hit then has no direction and shoves nothing)
+      this.soldiers.get(m.victim)?.hit(new THREE.Vector3(...m.from), new THREE.Vector3(...(m.at ?? m.from)), m.head, impact);
     }
     this.emitHud();
   }
@@ -861,11 +921,12 @@ export class Engine {
       // made React keep adding copies of the hit marker (it flashed again and again)
       this.killPopup = { key: ++this.uid, name: v?.name ?? '', head: m.head };
       this.killPopupUntil = this.now + 1.8;
-      // Scavenge ammo: one magazine for each gun, up to 3 magazines over the starting reserve
+      // Scavenge ammo: one magazine for each gun, but never more spare rounds than you spawn with
+      // (rifle 120, pistol 48)
       for (const id of Object.keys(this.guns) as WeaponId[]) {
         const g = this.guns[id];
         const w = WEAPONS[id];
-        g.reserve = Math.min(g.reserve + w.magSize, w.reserveAmmo + 3 * w.magSize);
+        g.reserve = Math.min(g.reserve + w.magSize, w.reserveAmmo);
       }
       this.audio.killConfirm();
     }
@@ -935,6 +996,7 @@ export class Engine {
         : null,
       locked: this.locked,
       showScores: this.showScores,
+      frames: this.frameStats.report,
     });
   }
 }
