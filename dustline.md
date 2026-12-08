@@ -269,7 +269,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-08 · `feat/menu-polish`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #34).
 
 The owner asked (the second of three changes):
 
