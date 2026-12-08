@@ -39,7 +39,8 @@ export type ServerMsg =
   | { t: 'full'; max: number }
   | { t: 'state'; players: PlayerSnapshot[]; timeLeft: number; phase: Phase }
   | { t: 'spawn'; pos: Vec3; yaw: number; seq: number }
-  | { t: 'shot'; from: string; weapon: WeaponId; origin: Vec3; end: Vec3; normal: Vec3 | null; hitPlayer: boolean }
+  /** `hitPlayer`: the bullet wounded someone (so there is blood); `head`: in the head (only with hitPlayer) */
+  | { t: 'shot'; from: string; weapon: WeaponId; origin: Vec3; end: Vec3; normal: Vec3 | null; hitPlayer: boolean; head: boolean }
   | { t: 'hit'; attacker: string; victim: string; damage: number; head: boolean; from: Vec3 }
   | { t: 'kill'; killer: string; victim: string; head: boolean }
   | { t: 'matchEnd'; winner: string | null; standings: Standing[]; restartIn: number }

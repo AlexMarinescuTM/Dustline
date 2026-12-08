@@ -30,9 +30,12 @@ import type { DebrisKind } from './debris';
 import { MuzzleLight } from './muzzleFlash';
 import { parseFov, verticalFov, zoomedFov } from './fov';
 import type { Network } from './Network';
+import { SHADOW_MAP_TYPE } from './softShadows';
 import { Soldier } from './Soldier';
-import { Weapon } from './Weapon';
-import { buildWorld } from './World';
+import { sunVisibility } from './sunlight';
+import { surfaceAt } from './surfaces';
+import { SIGHTS_UP, Weapon } from './Weapon';
+import { buildWorld, SUN_DIR } from './World';
 import type { DamageIndicator, HudState, KillFeedItem } from './hud';
 
 // The first-person gun is drawn with its own camera, always at these (vertical) FOVs, so it
@@ -42,6 +45,8 @@ const VIEWMODEL_ADS_FOV = 50;
 /** How much aiming down sights magnifies the view: as much as 75° → 50° vertical always did. */
 const ADS_ZOOM = Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((VIEWMODEL_ADS_FOV * Math.PI) / 360);
 const MOUSE_BASE = 0.0022; // radians per pixel at sensitivity 1
+/** Blood closer than this to the camera (m) is only a few drops: you being hit, or point-blank. */
+const BLOOD_NEAR = 1.5;
 
 interface GunAmmo {
   ammo: number; // rounds in the magazine
@@ -74,6 +79,7 @@ export class Engine {
   private effects: Effects;
   private audio: GameAudio;
   private muzzleLight: MuzzleLight; // one shadow-casting light, shared by every shot near you
+  private sunlight = 1; // how much sun reaches the first-person gun and hands (0 = in shadow)
   private ownFlashUntil = 0; // your own shot's flash has the light until then
   private soldiers = new Map<string, Soldier>();
   private players = new Map<string, PlayerSnapshot>();
@@ -152,7 +158,7 @@ export class Engine {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = SHADOW_MAP_TYPE; // contact-hardening soft shadows (softShadows.ts)
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.autoClear = false;
@@ -394,6 +400,7 @@ export class Engine {
     this.lookDX = this.lookDY = 0;
     const dropped = this.weapon.takeMagDrop();
     if (dropped) this.dropMagazine(dropped);
+    if (this.alive) this.updateSunlight(dt);
 
     const inputInterval = 1 / INPUT_RATE;
     if (this.alive && this.phase === 'playing' && now - this.lastInput >= inputInterval) {
@@ -419,6 +426,18 @@ export class Engine {
       this.renderer.render(this.weapon.scene, this.weapon.camera);
     }
   };
+
+  /**
+   * Shade on the first-person gun and hands. They are drawn in their own scene, so the world's
+   * shadows can't fall on them: test points on them against the level for sunlight instead, and
+   * light them to match. Eased, so walking into a shadow darkens them quickly but not abruptly.
+   */
+  private updateSunlight(dt: number) {
+    this.camera.updateMatrixWorld();
+    const target = sunVisibility(this.weapon.getSunProbes(this.camera));
+    this.sunlight += (target - this.sunlight) * (1 - Math.exp(-dt * 12));
+    this.weapon.setSunlight(this.sunlight, SUN_DIR, this.camera);
+  }
 
   private updateMovement(dt: number) {
     const b = this.body;
@@ -595,6 +614,16 @@ export class Engine {
     this.audio.casing(dist, pan, kind === 'pistol');
   };
 
+  /** A bullet hitting the level: particles and a hole, and the sound of what it hit (surfaces.ts). */
+  private bulletImpact(end: Vec3, normal: Vec3) {
+    const surface = surfaceAt(end, normal);
+    this.effects.impact(end, normal, surface);
+    const cam = this.camera.position;
+    const dx = end[0] - cam.x, dz = end[2] - cam.z;
+    const pan = -Math.sin(angleDiff(this.yaw, yawTowards(dx, dz))) * 0.8;
+    this.audio.impact(surface, Math.hypot(dx, end[1] - cam.y, dz), pan);
+  }
+
   private shoot(now: number) {
     const w = this.stats;
     this.nextFireAt = (now - this.nextFireAt < 0.05 ? this.nextFireAt : now) + w.fireInterval;
@@ -612,12 +641,14 @@ export class Engine {
     let t = world ? world.t : w.range;
     let hitSoldier = false;
     let hitShielded = false;
+    let hitHead = false;
     for (const [id, s] of this.soldiers) {
       if (!s.alive) continue;
       const h = rayPlayer(origin, dir, s.position, t, !!this.players.get(id)?.crouching);
       if (h) {
         t = h.t;
         hitSoldier = true;
+        hitHead = h.head;
         hitShielded = !!this.players.get(id)?.shielded; // protected: no damage, so no blood
       }
     }
@@ -625,8 +656,8 @@ export class Engine {
     const muzzle = this.muzzleWorld();
     this.effects.tracer(muzzle, new THREE.Vector3(...end));
     if (hitSoldier) {
-      if (!hitShielded) this.effects.blood(end);
-    } else if (world) this.effects.impact(end, world.normal);
+      if (!hitShielded) this.effects.blood(end, dir, hitHead, t < BLOOD_NEAR);
+    } else if (world) this.bulletImpact(end, world.normal);
     const fireDir = new THREE.Vector3(...dir);
     this.muzzleLight.flash(muzzle, fireDir);
     this.ownFlashUntil = this.now + 0.06;
@@ -769,8 +800,12 @@ export class Engine {
       // The flash lights up the area around the shooter, unless your own shot has the light
       if (this.now >= this.ownFlashUntil && from.distanceTo(this.camera.position) < 40) this.muzzleLight.flash(from, dir, 0.85);
     }
-    if (m.normal) this.effects.impact(m.end, m.normal);
-    else if (m.hitPlayer) this.effects.blood(m.end);
+    if (m.normal) this.bulletImpact(m.end, m.normal);
+    else if (m.hitPlayer) {
+      // Right by the camera means you were hit (or it was point-blank): keep the view clear
+      const shotDir: Vec3 = [m.end[0] - m.origin[0], m.end[1] - m.origin[1], m.end[2] - m.origin[2]];
+      this.effects.blood(m.end, shotDir, !!m.head, end.distanceTo(this.camera.position) < BLOOD_NEAR);
+    }
 
     const cam = this.camera.position;
     const dx = m.origin[0] - cam.x;
@@ -883,7 +918,7 @@ export class Engine {
       reloading: this.reloading,
       reloadProgress: this.reloading ? clamp((now - this.reloadStart) / this.reloadJob.time, 0, 1) : 0,
       crosshairGap: gap,
-      ads: this.adsT > 0.6,
+      ads: this.adsT > SIGHTS_UP, // crosshair hides as the red dot appears
       timeLeft: this.timeLeft,
       phase: this.phase,
       killLimit: this.killLimit,

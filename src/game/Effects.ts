@@ -1,11 +1,79 @@
-// Bullet tracers, impact particles and bullet-hole decals.
+// Bullet tracers, impact particles, blood, and bullet-hole and blood decals.
 import * as THREE from 'three';
+import { MAP_BOXES, type Box } from '../../shared/map';
 import type { Vec3 } from '../../shared/math';
-import { bulletHoleTexture } from './textures';
+import { raycastWorld } from '../../shared/physics';
+import { bloodDripTexture, bloodSplatTexture, bulletHoleTexture } from './textures';
+import { boxAt, type Surface } from './surfaces';
 import { Debris } from './debris';
 
 const TRACER_SPEED = 380;
 const TRACER_LENGTH = 4;
+
+/** How far behind a hit soldier blood can land on a wall or crate (m): body hit, headshot. */
+const SPLAT_REACH_BODY = 2;
+const SPLAT_REACH_HEAD = 3;
+/** How fast the spray reaches a wall behind (m/s), so its splatter shows when the blood gets there. */
+const SPRAY_SPEED = 6;
+/** Blood splatters on walls and floors: how many at once, how long they stay, how long they fade (s). */
+const SPLAT_MAX = 64;
+const SPLAT_LIFE = 30;
+const SPLAT_FADE = 5;
+const SPLAT_OPACITY = 0.95;
+/** How far the drawn blood reaches from a splatter's centre, as a fraction of its size. */
+const SPLAT_RADIUS = 0.45;
+/**
+ * Fresh blood is glossy and dark red. Over DRY_TIME seconds it darkens to a dull brown (its colour
+ * times DRY_TINT), and its gloss goes over DULL_TIME seconds.
+ */
+const DRY_TIME = 20;
+const DRY_TINT = new THREE.Color(0.5, 0.36, 0.32);
+const DULL_TIME = 12;
+const WET_ROUGHNESS = 0.38;
+const DRY_ROUGHNESS = 0.85;
+/** How much of the sky the blood reflects: wet blood shines, but a full sky reflection turns it purple. */
+const BLOOD_ENV = 0.45;
+/** Blood hitting a surface at a shallow angle smears along its path, up to this long for its width. */
+const MAX_STRETCH = 2.2;
+/** A pool on the floor spreads from this share of its size to all of it over POOL_SPREAD seconds. */
+const POOL_START = 0.75;
+const POOL_SPREAD = 1.2;
+/** Drips running down from a wall splatter: at most this many, slowing as they go (time constant, s). */
+const DRIPS_MAX = 3;
+const DRIP_SLOW = 1.3;
+
+type Range = readonly [number, number];
+const rand = ([lo, hi]: Range) => lo + Math.random() * (hi - lo);
+
+/**
+ * What a bullet throws up from each kind of surface (surfaces.ts): sparks off hard surfaces only,
+ * a puff of dust in the surface's colour, and chips or grains that fall (wood splinters, sand).
+ */
+const IMPACT_LOOK: Record<Surface, { sparks: number; dust: number; color: [number, number, number]; puff: number; chips: number }> = {
+  metal: { sparks: 9, dust: 2, color: [0.42, 0.4, 0.37], puff: 0.14, chips: 0 },
+  stone: { sparks: 5, dust: 5, color: [0.62, 0.6, 0.56], puff: 0.18, chips: 3 },
+  masonry: { sparks: 3, dust: 6, color: [0.66, 0.61, 0.52], puff: 0.2, chips: 4 },
+  wood: { sparks: 0, dust: 3, color: [0.5, 0.37, 0.22], puff: 0.15, chips: 7 },
+  sand: { sparks: 0, dust: 8, color: [0.78, 0.66, 0.47], puff: 0.26, chips: 6 },
+};
+
+interface Drip {
+  mesh: THREE.Mesh;
+  len: number; // how far it runs in the end (m)
+  delay: number; // seconds after the splatter lands before it starts to run
+}
+
+interface Splat {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshStandardMaterial;
+  born: number;
+  width: number; // across the way the blood flew (m)
+  length: number; // along it (m)
+  pool: boolean; // on the floor: it spreads as it lands
+  drips: Drip[]; // its drip meshes (made when first needed)
+  dripCount: number; // how many of them this splatter uses
+  dripMat: THREE.MeshStandardMaterial | null;
+}
 
 interface Tracer {
   mesh: THREE.Mesh;
@@ -32,7 +100,11 @@ class Particles {
   private next = 0;
   readonly material: THREE.ShaderMaterial;
 
-  constructor(private cap: number, additive: boolean) {
+  /**
+   * `minSize`: a particle is never drawn smaller than one of this size 1 m away (0 = no limit).
+   * `soft`: fades all the way from the centre (for mist) instead of being a disc with a soft rim.
+   */
+  constructor(private cap: number, additive: boolean, minSize = 0, soft = false) {
     this.pos = new Float32Array(cap * 3);
     this.col = new Float32Array(cap * 3);
     this.alpha = new Float32Array(cap);
@@ -53,27 +125,29 @@ class Particles {
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      uniforms: { uScale: { value: 600 } },
+      uniforms: { uScale: { value: 600 }, uMinSize: { value: minSize }, uEdge: { value: soft ? 0 : 0.25 } },
       vertexShader: /* glsl */ `
         attribute float alpha;
         attribute float size;
         attribute vec3 color;
         uniform float uScale;
+        uniform float uMinSize;
         varying float vAlpha;
         varying vec3 vColor;
         void main() {
           vAlpha = alpha;
           vColor = color;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = size * uScale / max(0.1, -mv.z);
+          gl_PointSize = max(size * uScale / max(0.1, -mv.z), uMinSize * uScale);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
+        uniform float uEdge;
         varying float vAlpha;
         varying vec3 vColor;
         void main() {
           float d = length(gl_PointCoord - 0.5);
-          float a = vAlpha * (1.0 - smoothstep(0.25, 0.5, d));
+          float a = vAlpha * (1.0 - smoothstep(uEdge, 0.5, d));
           if (a < 0.01) discard;
           gl_FragColor = vec4(vColor, a);
           #include <colorspace_fragment>
@@ -136,6 +210,23 @@ export class Effects {
   });
   private sparks = new Particles(400, true);
   private dust = new Particles(500, false);
+  /** Blood drops, and soft blood mist. Their own pools, so heavy gunfire can't cut a blood burst
+   * short. They stay at least a few pixels wide, so hits still read at long range. */
+  private gore = new Particles(600, false, 0.004);
+  private goreMist = new Particles(300, false, 0.004, true);
+  private splats: Splat[] = [];
+  private splatIndex = 0;
+  /** Splatters waiting for the blood to get there. `dir`: the way the blood was flying. */
+  private pendingSplats: { at: THREE.Vector3; normal: Vec3; size: number; due: number; dir: THREE.Vector3 }[] = [];
+  private splatGeo = new THREE.PlaneGeometry(1, 1);
+  private splatTextures = [1, 2, 3, 4].map((seed) => bloodSplatTexture(seed));
+  private dripGeo = new THREE.PlaneGeometry(1, 1).translate(0, -0.5, 0); // hangs down from its origin
+  private dripTexture = bloodDripTexture();
+  private basis = new THREE.Matrix4();
+  private axisX = new THREE.Vector3();
+  private axisY = new THREE.Vector3();
+  private time = 0;
+  private vel = new THREE.Vector3();
   private decals: THREE.Mesh[] = [];
   private decalGeo = new THREE.PlaneGeometry(0.11, 0.11);
   private decalMat = new THREE.MeshBasicMaterial({
@@ -152,13 +243,15 @@ export class Effects {
   private tmpColor = new THREE.Color();
 
   constructor(private scene: THREE.Scene) {
-    scene.add(this.sparks.points, this.dust.points);
+    scene.add(this.sparks.points, this.dust.points, this.gore.points, this.goreMist.points);
     this.debris = new Debris(scene);
   }
 
   setPointScale(scale: number) {
     this.sparks.material.uniforms.uScale.value = scale;
     this.dust.material.uniforms.uScale.value = scale;
+    this.gore.material.uniforms.uScale.value = scale;
+    this.goreMist.material.uniforms.uScale.value = scale;
   }
 
   tracer(from: THREE.Vector3, to: THREE.Vector3) {
@@ -179,18 +272,26 @@ export class Effects {
     this.tracers.push({ mesh, start: from.clone(), dir, length, traveled: 1.5 });
   }
 
-  /** Bullet hitting the level: sparks, a dust puff and a bullet hole. */
-  impact(at: Vec3, normal: Vec3) {
+  /** Bullet hitting the level: sparks, dust and chips that depend on the `surface`, and a bullet hole. */
+  impact(at: Vec3, normal: Vec3, surface: Surface = 'masonry') {
     const p = new THREE.Vector3(...at);
     const n = new THREE.Vector3(...normal);
-    for (let i = 0; i < 6; i++) {
+    const look = IMPACT_LOOK[surface];
+    const [r, g, b] = look.color;
+    for (let i = 0; i < look.sparks; i++) {
       const v = this.randomHemi(n).multiplyScalar(3 + Math.random() * 5);
       this.sparks.emit(p, v, this.tmpColor.setRGB(1, 0.75, 0.35), 0.18 + Math.random() * 0.12, 0.035, 0, 9);
     }
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < look.dust; i++) {
       const v = this.randomHemi(n).multiplyScalar(0.4 + Math.random() * 1.2);
-      const shade = 0.55 + Math.random() * 0.15;
-      this.dust.emit(p, v, this.tmpColor.setRGB(shade, shade * 0.9, shade * 0.72), 0.5 + Math.random() * 0.4, 0.18, 2.5, -0.4);
+      const shade = 0.85 + Math.random() * 0.25;
+      this.dust.emit(p, v, this.tmpColor.setRGB(r * shade, g * shade, b * shade), 0.5 + Math.random() * 0.4, look.puff, 2.5, -0.4);
+    }
+    // Chips, splinters and grains: thrown out, then they fall
+    for (let i = 0; i < look.chips; i++) {
+      const v = this.randomHemi(n).multiplyScalar(1.5 + Math.random() * 3);
+      const shade = 0.6 + Math.random() * 0.3;
+      this.dust.emit(p, v, this.tmpColor.setRGB(r * shade, g * shade, b * shade), 0.4 + Math.random() * 0.3, 0.025 + Math.random() * 0.02, 0, 9.8);
     }
     // decal
     let d = this.decals[this.decalIndex];
@@ -229,13 +330,247 @@ export class Effects {
     }
   }
 
-  /** Bullet hitting a soldier. */
-  blood(at: Vec3) {
+  /**
+   * A bullet hitting a soldier. `dir`: the way the bullet was going. Blood splashes back towards
+   * the shooter and sprays out of the far side, with a puff of fine blood mist that hangs for a
+   * moment, and lands on the level: on the floor around the soldier's feet, and on a wall or crate
+   * close behind them. A headshot is a much bigger burst with a larger mist cloud, and throws more
+   * blood further. `near`: the hit is right by the camera (you being hit, or point-blank): only a
+   * few drops in the air, so blood never fills the screen (it still lands on the level).
+   */
+  blood(at: Vec3, dir: Vec3, head = false, near = false) {
     const p = new THREE.Vector3(...at);
-    for (let i = 0; i < 9; i++) {
-      const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).multiplyScalar(3);
-      this.dust.emit(p, v, this.tmpColor.setRGB(0.45 + Math.random() * 0.15, 0.03, 0.03), 0.35 + Math.random() * 0.2, 0.07, 0.5, 7);
+    const fwd = new THREE.Vector3(...dir).normalize();
+    const back = fwd.clone().negate();
+    this.splatter(p, fwd, head && !near);
+    if (near) {
+      this.drops(p, back, { n: 6, speed: [0.6, 1.8], scatter: 0.9, lift: 0.5, size: [0.03, 0.045] });
+      return;
     }
+    if (!head) {
+      this.drops(p, back, { n: 5, speed: [0.8, 2.2], scatter: 0.9, lift: 0.6, size: [0.04, 0.065] });
+      this.drops(p, fwd, { n: 10, speed: [2, 5], scatter: 1.1, lift: 0.4, size: [0.04, 0.065] });
+      this.mist(p, fwd, { n: 5, reach: [0.02, 0.15], drift: [0.2, 0.7], size: [0.16, 0.24], grow: 2.2, life: [0.6, 0.9], opacity: [0.5, 0.65] });
+      return;
+    }
+    this.drops(p, back, { n: 10, speed: [1, 3], scatter: 1.2, lift: 0.8, size: [0.045, 0.07] });
+    this.drops(p, fwd, { n: 28, speed: [2.5, 7], scatter: 1.6, lift: 0.6, size: [0.045, 0.08] });
+    this.drops(p, fwd, { n: 12, speed: [7, 11], scatter: 0.8, lift: 0.3, size: [0.02, 0.03], life: [0.2, 0.35] }); // a fast, fine jet
+    this.mist(p, fwd, { n: 6, reach: [0, 0.12], drift: [0.3, 0.8], size: [0.28, 0.38], grow: 2.6, life: [0.9, 1.3], opacity: [0.65, 0.8] });
+    this.mist(p, fwd, { n: 6, reach: [0.15, 0.5], drift: [0.6, 1.4], size: [0.3, 0.42], grow: 2.8, life: [1, 1.4], opacity: [0.55, 0.7] }); // the exit cloud
+  }
+
+  /** Blood drops thrown along `axis` at `speed` m/s, scattered by up to `scatter` m/s, plus `lift` upwards. They fall. */
+  private drops(p: THREE.Vector3, axis: THREE.Vector3, o: { n: number; speed: Range; scatter: number; lift: number; size: Range; life?: Range }) {
+    const life = o.life ?? [0.35, 0.7];
+    for (let i = 0; i < o.n; i++) {
+      const v = this.spray(axis, o.speed, o.scatter, o.lift);
+      const shade = Math.random();
+      this.tmpColor.setRGB(0.1 + shade * 0.07, 0.004 + shade * 0.004, 0.004 + shade * 0.003);
+      this.gore.emit(p, v, this.tmpColor, rand(life), rand(o.size), 0, 9.8);
+    }
+  }
+
+  /** Puffs of fine blood mist, `reach` m along `axis` from `p`, drifting that way at `drift` m/s. They spread, thin out and slowly sink. */
+  private mist(p: THREE.Vector3, axis: THREE.Vector3, o: { n: number; reach: Range; drift: Range; size: Range; grow: number; life: Range; opacity: Range }) {
+    for (let i = 0; i < o.n; i++) {
+      const at = this.tmp.copy(p).addScaledVector(axis, rand(o.reach));
+      at.x += (Math.random() - 0.5) * 0.08;
+      at.y += (Math.random() - 0.5) * 0.08;
+      at.z += (Math.random() - 0.5) * 0.08;
+      const v = this.spray(axis, o.drift, 0.25, 0.05);
+      const shade = Math.random();
+      this.tmpColor.setRGB(0.13 + shade * 0.05, 0.006 + shade * 0.005, 0.006 + shade * 0.004);
+      this.goreMist.emit(at, v, this.tmpColor, rand(o.life), rand(o.size), o.grow, 0.15, rand(o.opacity));
+    }
+  }
+
+  /** A velocity along `axis`, scattered in every direction, plus `lift` upwards (reuses one vector). */
+  private spray(axis: THREE.Vector3, speed: Range, scatter: number, lift: number) {
+    const v = this.vel.copy(axis).multiplyScalar(rand(speed));
+    v.x += (Math.random() - 0.5) * 2 * scatter;
+    v.y += (Math.random() - 0.5) * 2 * scatter + lift;
+    v.z += (Math.random() - 0.5) * 2 * scatter;
+    return v;
+  }
+
+  /**
+   * Blood landing on the level. A splatter on whatever is close behind the soldier: a wall, a
+   * crate, or the floor when the bullet was going down. And drops on the floor a little way past
+   * their feet, short of any wall. A headshot throws more blood, further.
+   */
+  private splatter(p: THREE.Vector3, fwd: THREE.Vector3, head: boolean) {
+    const o: Vec3 = [p.x, p.y, p.z];
+    const reach = head ? SPLAT_REACH_HEAD : SPLAT_REACH_BODY;
+    const behind = raycastWorld(o, [fwd.x, fwd.y, fwd.z], reach, MAP_BOXES);
+    if (behind) {
+      // The further the blood flies, the wider it spreads. It shows when the spray gets there.
+      const spread = behind.t / reach;
+      const size = head ? 0.8 + 0.4 * spread + Math.random() * 0.2 : 0.45 + 0.2 * spread + Math.random() * 0.12;
+      const due = this.time + behind.t / SPRAY_SPEED;
+      this.pendingSplats.push({ at: p.clone().addScaledVector(fwd, behind.t), normal: behind.normal, size, due, dir: fwd.clone() });
+      if (behind.normal[1] > 0.5) return; // it landed on the floor: that is the floor's blood too
+    }
+    const flat = new THREE.Vector3(fwd.x, 0, fwd.z);
+    let past = 0;
+    if (flat.lengthSq() > 1e-4) {
+      flat.normalize();
+      past = head ? 0.3 + Math.random() * 0.8 : 0.15 + Math.random() * 0.55;
+      const wall = raycastWorld(o, [flat.x, 0, flat.z], past, MAP_BOXES);
+      if (wall) past = Math.max(0, wall.t - 0.1);
+    }
+    const from: Vec3 = [p.x + flat.x * past, p.y, p.z + flat.z * past];
+    const floor = raycastWorld(from, [0, -1, 0], 10, MAP_BOXES);
+    if (!floor) return;
+    const size = head ? 0.65 + Math.random() * 0.3 : 0.38 + Math.random() * 0.18;
+    const fall = Math.sqrt((2 * floor.t) / 9.8); // as long as a drop takes to fall there
+    // The drops come down steeply, still carried a little along the bullet's way
+    const dir = new THREE.Vector3(flat.x * 0.45, -1, flat.z * 0.45).normalize();
+    this.pendingSplats.push({ at: new THREE.Vector3(from[0], from[1] - floor.t, from[2]), normal: floor.normal, size, due: this.time + fall, dir });
+  }
+
+  /**
+   * Puts a blood splatter on a surface facing `normal`, at `at` (which may be moved to keep it on
+   * the face). `dir`: the way the blood was flying. Blood that hits at a shallow angle smears out
+   * along its path (length / width = 1 / sine of the angle to the surface, as in real spatter) and
+   * lands a little further on; head-on it is round. On a wall, heavier blood runs down in drips.
+   */
+  private placeSplat(at: THREE.Vector3, normal: Vec3, size: number, dir: THREE.Vector3) {
+    const n = new THREE.Vector3(...normal);
+    const box = boxAt([at.x, at.y, at.z], normal); // before moving it: fitToFace puts it back on this face
+    const along = this.axisX.copy(dir).addScaledVector(n, -dir.dot(n)); // the part along the surface
+    const slide = along.length();
+    let stretch = 1;
+    if (slide > 1e-3) {
+      along.divideScalar(slide);
+      stretch = Math.min(MAX_STRETCH, 1 / Math.max(Math.abs(dir.dot(n)), 1 / MAX_STRETCH));
+      at.addScaledVector(along, size * 0.12 * (stretch - 1));
+    } else {
+      // Head-on: any direction across the surface (round anyway)
+      if (Math.abs(n.y) > 0.9) along.set(1, 0, 0);
+      else along.set(0, 1, 0);
+      along.cross(n).normalize().applyAxisAngle(n, Math.random() * Math.PI * 2);
+    }
+    const fitted = this.fitToFace(at, normal, size * stretch, box);
+    const k = fitted / (size * stretch);
+
+    let s = this.splats[this.splatIndex];
+    if (!s) {
+      const mat = new THREE.MeshStandardMaterial({
+        map: this.splatTextures[0],
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        metalness: 0,
+        roughness: WET_ROUGHNESS,
+        envMapIntensity: BLOOD_ENV,
+      });
+      const mesh = new THREE.Mesh(this.splatGeo, mat);
+      this.scene.add(mesh);
+      s = { mesh, mat, born: 0, width: 1, length: 1, pool: false, drips: [], dripCount: 0, dripMat: null };
+      this.splats[this.splatIndex] = s;
+    }
+    this.splatIndex = (this.splatIndex + 1) % SPLAT_MAX;
+    s.mat.map = this.splatTextures[Math.floor(Math.random() * this.splatTextures.length)];
+    s.born = this.time;
+    s.width = size * k;
+    s.length = size * stretch * k;
+    s.pool = normal[1] > 0.5;
+    s.mesh.visible = true;
+    s.mesh.scale.set(s.length, s.width, 1);
+    // Just under the bullet holes (0.004), so a hole in the blood still shows
+    s.mesh.position.copy(at).addScaledVector(n, 0.003);
+    this.axisY.crossVectors(n, along);
+    s.mesh.quaternion.setFromRotationMatrix(this.basis.makeBasis(along, this.axisY, n));
+    this.addDrips(s, at, n, box);
+    this.fadeSplat(s, 0);
+  }
+
+  /** Drips running down from a splatter on a wall: none on floors or the tops of boxes. */
+  private addDrips(s: Splat, at: THREE.Vector3, n: THREE.Vector3, box: Box | null) {
+    s.dripCount = 0;
+    for (const d of s.drips) d.mesh.visible = false;
+    if (Math.abs(n.y) > 0.3 || s.width < 0.35) return;
+    const bottom = (box ? box.min[1] : 0) + 0.03; // they stop at the foot of the wall
+    const across = this.axisX.set(0, 1, 0).cross(n).normalize(); // horizontal, along the wall
+    const count = Math.min(DRIPS_MAX, Math.floor(Math.random() * (s.width > 0.6 ? 4 : 3)));
+    if (count > 0 && !s.dripMat) {
+      s.dripMat = new THREE.MeshStandardMaterial({
+        map: this.dripTexture,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        metalness: 0,
+        roughness: WET_ROUGHNESS,
+        envMapIntensity: BLOOD_ENV,
+      });
+    }
+    for (let i = 0; i < count; i++) {
+      // From the thick part of the splatter, down the wall, stopping short of its foot
+      const start = this.tmp
+        .copy(at)
+        .addScaledVector(across, (Math.random() - 0.5) * 0.36 * s.width)
+        .addScaledVector(n, 0.0035);
+      start.y -= Math.random() * 0.08 * s.width;
+      const len = Math.min(0.12 + Math.random() * 0.4 * s.width, start.y - bottom);
+      if (len < 0.06) continue;
+      let d = s.drips[s.dripCount];
+      if (!d) {
+        d = { mesh: new THREE.Mesh(this.dripGeo, s.dripMat!), len: 0, delay: 0 };
+        this.scene.add(d.mesh);
+        s.drips.push(d);
+      }
+      d.len = len;
+      d.delay = 0.3 + Math.random() * 0.9;
+      d.mesh.position.copy(start);
+      d.mesh.quaternion.setFromRotationMatrix(this.basis.makeBasis(across, this.axisY.set(0, 1, 0), n));
+      d.mesh.scale.set(0.012 + Math.random() * 0.016, 0.001, 1);
+      d.mesh.visible = false;
+      s.dripCount++;
+    }
+  }
+
+  /** Ages a splatter: it dries darker and duller, pools spread, drips run, and it fades at the end of its life. */
+  private fadeSplat(s: Splat, age: number) {
+    const left = SPLAT_LIFE - age;
+    const opacity = SPLAT_OPACITY * Math.min(1, left / SPLAT_FADE);
+    const dry = Math.min(1, age / DRY_TIME);
+    s.mat.opacity = opacity;
+    s.mat.color.setRGB(1, 1, 1).lerp(DRY_TINT, 1 - (1 - dry) * (1 - dry));
+    s.mat.roughness = WET_ROUGHNESS + (DRY_ROUGHNESS - WET_ROUGHNESS) * Math.min(1, age / DULL_TIME);
+    if (s.pool) {
+      const t = Math.min(1, age / POOL_SPREAD);
+      const grow = POOL_START + (1 - POOL_START) * (1 - (1 - t) * (1 - t));
+      s.mesh.scale.set(s.length * grow, s.width * grow, 1);
+    }
+    if (!s.dripMat) return;
+    s.dripMat.opacity = opacity;
+    s.dripMat.color.copy(s.mat.color);
+    s.dripMat.roughness = s.mat.roughness;
+    for (let i = 0; i < s.dripCount; i++) {
+      const d = s.drips[i];
+      const t = age - d.delay;
+      d.mesh.visible = t > 0;
+      if (t > 0) d.mesh.scale.y = d.len * (1 - Math.exp(-t / DRIP_SLOW));
+    }
+  }
+
+  /**
+   * Shrinks and moves a splatter so it stays on the face of `box` (the box it landed on), instead
+   * of hanging over the edge into the air. Returns the new size. The ground has no edge, so a
+   * splatter there is left as it is.
+   */
+  private fitToFace(at: THREE.Vector3, normal: Vec3, size: number, box: Box | null) {
+    if (!box) return size;
+    const k = Math.abs(normal[0]) > 0.5 ? 0 : Math.abs(normal[1]) > 0.5 ? 1 : 2;
+    const pos: Vec3 = [at.x, at.y, at.z];
+    let half = size * SPLAT_RADIUS;
+    for (let i = 0; i < 3; i++) if (i !== k) half = Math.min(half, (box.max[i] - box.min[i]) / 2);
+    for (let i = 0; i < 3; i++) if (i !== k) pos[i] = Math.min(Math.max(pos[i], box.min[i] + half), box.max[i] - half);
+    at.set(pos[0], pos[1], pos[2]);
+    return half / SPLAT_RADIUS;
   }
 
   private randomHemi(n: THREE.Vector3) {
@@ -245,7 +580,21 @@ export class Effects {
   }
 
   update(dt: number) {
+    this.time += dt;
     this.debris.update(dt);
+    if (this.pendingSplats.length) {
+      for (const s of this.pendingSplats) if (s.due <= this.time) this.placeSplat(s.at, s.normal, s.size, s.dir);
+      this.pendingSplats = this.pendingSplats.filter((s) => s.due > this.time);
+    }
+    for (const s of this.splats) {
+      if (!s.mesh.visible) continue;
+      const age = this.time - s.born;
+      if (age < SPLAT_LIFE) this.fadeSplat(s, age);
+      else {
+        s.mesh.visible = false;
+        for (const d of s.drips) d.mesh.visible = false;
+      }
+    }
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
       t.traveled += TRACER_SPEED * dt;
@@ -264,5 +613,7 @@ export class Effects {
     }
     this.sparks.update(dt);
     this.dust.update(dt);
+    this.gore.update(dt);
+    this.goreMist.update(dt);
   }
 }

@@ -72,7 +72,8 @@ export const KILL_LIMIT = 20;
 export const MATCH_TIME = 5 * 60; // seconds
 export const INTERMISSION = 10; // seconds between matches
 
-// Weapons. Every player carries both; bots use only the rifle.
+// Weapons. Every player carries both. Medium and Hard bots draw the pistol when the rifle runs
+// dry in a fight (server/bot.ts, manageWeapons); Easy bots only use the rifle.
 export type WeaponId = 'rifle' | 'pistol';
 
 export interface WeaponStats {

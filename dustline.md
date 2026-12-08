@@ -104,7 +104,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | Direction | Messages |
 |---|---|
 | Client → Server | `join {name, bots?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
-| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
 Each player in a `state` snapshot carries `crouching` (false while dead), so other clients can show the pose and predict hits on the smaller hitbox.
 
@@ -121,11 +121,24 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 - Navigation uses a 1 m grid over the arena with A* path finding. The grid is built at startup from map boxes lower than 1 m, so map edits need no extra work.
 - Each bot has its own difficulty (`SKILLS` in `server/bot.ts`):
 
-| Skill | Spread | Reaction (s) | Turn (rad/s) | View (m) | Burst pause (s) | Initial aim error | Dodges / chases |
-|---|---|---|---|---|---|---|---|
-| easy | 0.10 | 1.1–1.8 | 2.4 | 30 | 0.9–1.6 | 0.55 | no / no (and moves at 80%) |
-| medium | 0.0462 | 0.495–0.99 | 3.78 | 45 | 0.44–0.99 | 0.33 | yes / yes |
-| hard | 0.028 | 0.3–0.6 | 5.5 | 60 | 0.25–0.6 | 0.30 | yes / yes |
+| Skill | Spread | Reaction (s) | Turn (rad/s) | View (m) | Burst pause (s) | Initial aim error | Dodges / chases | Sprints / pistol |
+|---|---|---|---|---|---|---|---|---|
+| easy | 0.10 | 1.1–1.8 | 2.4 | 30 | 0.9–1.6 | 0.55 | no / no (and moves at 80%) | yes / no |
+| medium | 0.0462 | 0.495–0.99 | 3.78 | 45 | 0.44–0.99 | 0.33 | yes / yes | yes / yes |
+| hard | 0.028 | 0.3–0.6 | 5.5 | 60 | 0.25–0.6 | 0.30 | yes / yes | yes / yes |
+
+- **Movement:** bots walk at 4.6 m/s (`BOT_SPEED`) and sprint at about 7.1 m/s (`BOT_SPRINT_SPEED`: as much faster as a player's sprint, 5.5 → 8.5). Easy moves at 80% of both. Like a player, a sprinting bot faces where it runs and doesn't shoot. Easy and Medium sprint along a path of 15 m or more when wandering, or 6 m or more when chasing where an enemy was last seen or heard. Hard bots: see their tactics below.
+- **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries both guns, with endless reserve ammo and the players' reload rules (`reloadPlan`, tactical vs empty).
+  - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the rifle runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the rifle (2.6 s). Shot while reloading the rifle (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
+  - *In the clear* (neither of those): back to the rifle, and only now is the rifle reloaded. When it is also quiet (Hard: nothing seen or heard for 2 s, or holding in cover after a retreat), they top up the pistol below half a magazine once the rifle is loaded.
+  - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (30 per hit, 100 m).
+- **Crouching** (`postureFor` in `server/bot.ts`):
+  - *Low cover:* the bot's spot is low cover when a crouched body (0.9 m) is hidden from every enemy it knows about, but standing (chest at 1.2 m) it can see over to at least one of them.
+  - *In low cover:* every bot crouches and holds still there while it can't shoot (reloading, switching, empty), facing the threat. Medium and Hard also fight from it, crouched, when the target can be seen from a crouch (eyes at 1.12 m), and stand up to shoot otherwise.
+  - *Kneeling:* in a fight at 25 m or more in the open, not under fire, with the target visible from a crouch, a bot may kneel for that target (Medium 35% of targets, Hard 60%, Easy never). It stands again under 21 m.
+  - Crouched, a bot holds still and its spread is 20% less, like a player's. It stands up to walk a path.
+  - A crouch lasts at least 0.8 s, and the posture is rechecked at most every 0.7 s (Easy), 0.4 s (Medium) or 0.25 s (Hard).
+  - *Hard:* when backing off, it takes low cover instead of full cover if that is under half as far. There it reloads early (below 10 rounds) crouched. When holding an angle with nobody in view, it crouches behind low cover facing the spot it watches.
 
 - **Hard** has the old `hard` numbers above, plus tactics and learning (`HardBot` in `server/hardBot.ts`, which extends `Bot`). Easy and Medium bots are plain `Bot`s and behave as before.
 - **Medium** is the old `normal` with every number 10% worse. Over 100 simulated matches it got **18% fewer kills** head-to-head against the old `normal`, matching the "about 20% weaker" target. Making every number 20% worse compounded to about 35% fewer kills, which was too much.
@@ -134,7 +147,8 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 **Hard bot tactics (`server/hardBot.ts`).** It thinks 10 times a second.
 - *Awareness:* hears gunfire within 45 m, through walls (`Game.noises`, kept for 3 s). Remembers each enemy's last sighting or shot for 12 s, with an estimate of how they were moving.
 - *Target choice by threat:* nearest first, but favours whoever just shot it, enemies at 50 HP or less, enemies busy shooting someone else, and the player who killed it last.
-- *Fighting:* leads its aim (lower on a crouched target), stands still while firing a burst and strafes between bursts. A target that appears where it was already looking (within 0.3 rad) gets a faster, steadier first shot (reaction and aim error × 0.4). When it is losing, it backs off to the nearest spot no enemy can see (`coverNear` in `nav.ts`). It reloads there and holds the angle for whoever follows, then commits to the fight. It reloads early when nobody has been seen or heard for 2 s.
+- *Fighting:* leads its aim (lower on a crouched target), stands still while firing a burst and strafes between bursts. A target that appears where it was already looking (within 0.3 rad) gets a faster, steadier first shot (reaction and aim error × 0.4). When it is losing, it backs off to the nearest spot no enemy can see (`coverNear` in `nav.ts`), shooting as it goes, or turning to sprint when it can't shoot (reloading, raising the pistol, or empty). It tops up there once no enemy is in sight and holds the angle for whoever follows, then commits to the fight. It reloads early, below half a magazine, when nobody has been seen or heard for 2 s.
+- *Moving:* sprints along a path of 12 m or more when nothing has been seen or heard for 3 s, and the rest of the way to cover once nobody is in sight. Otherwise it walks, watching likely spots.
 - *Hunting:* goes after whoever killed it (for 60 s), otherwise the leader (2 or more kills). First it goes where they were last noticed, aiming for where they should be by now, and stops to hold the angle once that spot is in view. Without a lead, it picks a **vantage point** 10–28 m from the places they (or anyone) usually are, one that sees as many of them as possible, and watches from there. It does not walk into those places. It may flank, looks towards the hunted player's usual spot while walking, and its paths avoid ground where fighters keep dying.
 - *Free-for-all:* Hard bots hunt and fight each other too.
 
@@ -163,7 +177,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
-| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots use only the rifle, with the same tactical and empty reload rules (`reloadPlan`) |
+| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
 | Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
 **Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
@@ -200,16 +214,20 @@ src/
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
-    World.ts          level meshes, lights (sun with soft shadows, sky environment map), sky, ground contact shadows
-    Soldier.ts        models for the other players: merged parts per body part, procedural gait (two-bone IK legs), crouch, jump; on death hands the body parts to a ragdoll, and puts them back on respawn
+    World.ts          level meshes, lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows
+    softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
+    sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
+    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, helmet, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; on death hands the body parts to a ragdoll, and puts them back on respawn
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes); places the body parts from the points
-    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses); keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
+    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light)
-    parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material
+    parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres)
+    gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness)
     debris.ts         spent casings and dropped magazines: instanced, with bounce physics against the level
-    Effects.ts        tracers, particles, impacts, blood, gun smoke; owns the debris
-    Audio.ts          synthesized sound effects
-    textures.ts       canvas-drawn textures
+    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); owns the debris
+    surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
+    Audio.ts          synthesized sound effects, including bullet impacts per material with ricochets, distance delay and muffling
+    textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip and the soldiers' desert camouflage)
     hud.ts            HudState types
   styles.css
 ```
@@ -227,10 +245,13 @@ src/
 | 5 | The installed Node is 22.23.2. Security releases 22.23.4 and 22.23.5 are available. This is an update on the local machine, not a code change. | Open |
 | 6 | **Play Online** doesn't accept a full `http://` or `https://` URL, such as a tunnel link. `Network.connect` (`src/game/Network.ts`) turns `https://example.com` into `ws://https://example.com/ws` and fails with "Invalid server address". The README suggests tunnels, so this should map `http(s)://` to `ws(s)://`. | Open |
 | 7 | **Hard bots: adaptive AI (PR 2 of the bot work).** Done in `feat/hard-bot-ai`. The tactics clearly help. The learning works, but in simulation it shows **no measurable gain** over tactics alone (see that change log entry). It needs play-testing against real players, whose habits may be easier to exploit than the scripted test player's, and tuning after that. | Partly done |
-| 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), the kill feed shows the same gun icon for both weapons, bots never use the pistol, and there is no mouse-wheel switching. | Open |
-| 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound); bots never crouch. | Open |
+| 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), and the same goes for bots, which now use the pistol too (its shots sound like a pistol and throw pistol casings, from the rifle the model holds); the kill feed shows the same gun icon for both weapons; and there is no mouse-wheel switching. | Open |
+| 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound). Bots never crouched: resolved in `feat/realism-pack` (they crouch behind low cover and kneel at long range, §4). | Open |
 | 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
 | 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own body (your death camera still drops to the ground and turns to the killer, as before); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
+| 12 | Blood leftovers from `feat/blood-effects`: each client places its splatters with its own randomness, so they differ a little between screens; splatters were unlit like the bullet holes (resolved in `feat/realism-pack`: they are lit and dry); a splatter that lands where two boxes meet is shrunk to fit one box's face; a dead body leaves no pool of its own beyond the splatters of its hits; there are no wound marks on the soldier models. | Open |
+| 13 | Shadow leftovers from `feat/realistic-shadows`: only the level's boxes shade your own gun and hands, so another soldier standing between you and the sun (or a ragdoll, or a dropped magazine) doesn't darken them, and the muzzle flash light doesn't reach them either; the gun is shaded as a whole from 4 points, so a shadow's edge doesn't show as a line across the gun; you have no body, so you cast no shadow of your own; sun shadows cover the 80 m arena square only (as before); the softer shadows cost more on the GPU (33 shadow-map reads per pixel, against 5) and this was not measured on real hardware. | Open |
+| 14 | Leftovers from `feat/realism-pack`: bullets that hit a player make no impact sound (only the blood shows); bots don't crouch-walk, lean or peek around corners; the ground always sounds like sand; two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
 
 ---
 
@@ -238,8 +259,421 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-07 · `feat/realism-pack`
+**Status:** merged into `dev` (PR #25).
+
+The owner asked, while away for a few hours, for the recommended choice on any open question, then commit, push, a PR and a merge into `dev`:
+
+> [Bot inteligence] 1. Crounching capabilities when it's necessary. [Blood effects] 1. the blood looks good but i would like for a bit darker blood 2. the splashes i would like for them to be a bit more real [Effects] 1. bullets sounds for when hitting diferent objects. Diferent sounds for when hitting the the wall, stone, metal, lumber [Players] 1. I would like for the players to look even more realistic. 2. The running effect should be bit more real
+
+*How the request was read:*
+- Crouching is "necessary" when it gains something. That means hiding behind low cover (sandbags are 1.0 m, crates and barriers 1.1 m) while unable to shoot, shooting over that cover, and kneeling to steady the aim in a long fight in the open. Bots stand to move, and they stand to fight up close, where moving matters more.
+- The level's materials map to the four sounds asked for:
+  - the perimeter's block walls are "wall" (masonry);
+  - concrete walls and jersey barriers are "stone";
+  - containers are "metal";
+  - crates are "lumber".
+
+  Sandbags and the ground get a fifth, soft sound.
+- "Players" means how other players and bots look and move. Your own first-person gun and hands are unchanged.
+
+**Bots crouch (`server/bot.ts`, `server/hardBot.ts`, `server/nav.ts`)**
+- *Low cover:* the bot's spot counts as low cover when two things hold:
+  - a crouched body (0.9 m) is hidden from every enemy it knows about;
+  - standing (chest at 1.2 m), it can see over to at least one of them.
+- *In low cover:*
+  - When it can't shoot (reloading, switching guns, empty), it crouches and holds still, facing the threat, until it can shoot again. Easy, Medium and Hard all do this.
+  - Medium and Hard also fight from it. They stay crouched and shoot over it when the target can be seen from a crouch (eyes at 1.12 m). Otherwise they stand up to shoot.
+- *Kneeling in the open:* in a fight at 25 m or more, a bot may kneel for that target, on three conditions:
+  - it isn't under fire;
+  - the target can be seen from a crouch;
+  - it rolled a kneel for this target: Medium 35% of targets, Hard 60%, Easy never.
+
+  It stands again under 21 m. Crouched, a bot holds still and its spread is 20% less, as a player's is.
+- *Hard extras:*
+  - When backing off, it takes the nearest low cover instead of full cover if that is under half as far (`coverNear` takes the height to hide).
+  - It reloads early there, below 10 rounds, crouched, instead of leaving cover to reload.
+  - When it holds an angle with nobody in view, it crouches behind low cover facing the spot it watches.
+- *No flicker:* a crouch lasts at least 0.8 s. The posture is rechecked at most every 0.7 s (Easy), 0.4 s (Medium) or 0.25 s (Hard).
+- *Moving:* a bot always stands up to walk a path. If a crouched bot ever moves, it goes at crouch speed (`BOT_CROUCH_SPEED`, the player's crouch-to-walk ratio applied to the bot's walk).
+- The server already used `crouching` for hitboxes and snapshots, so a crouched bot is harder to hit and others see it crouch.
+
+**Darker, more real blood (`src/game/Effects.ts`, `src/game/textures.ts`)**
+- *Darker:*
+  - Drops in the air are about half as bright as before (red 0.22–0.36 → 0.10–0.17).
+  - The mist is darker too.
+  - The splatter textures run from deep red at the thin edges to almost black-red where thick.
+- *Lit:* splatters now use `MeshStandardMaterial`, so they darken in shade like everything else. Wet blood has a slight sheen (roughness 0.38).
+- *Drying:* over 20 s a splatter turns darker and browner (colour × 0.5 / 0.36 / 0.32), and from 12 s it loses its sheen (roughness rises to 0.85).
+- *Shape follows the hit:*
+  - A splatter is stretched along the direction the blood was flying, by 1 / sin of the angle it struck at (at most 2.2×), and shifted downstream.
+  - A head-on hit stays round, turned at random.
+  - There are 4 new splatter textures at 256 px (was 3): fine spray dots, tailed drops pointing outwards, spines and a dense core.
+- *Floor:* blood on the ground spreads into a pool over about 1.2 s, starting at 75% of its size.
+- *Walls:* up to 3 drips run down from a wall splatter 0.35 m wide or more. They slow as they go and stop at the bottom of the box.
+- *Unchanged:* splatters still fade out after 30 s.
+
+**Impact sounds by material (`src/game/surfaces.ts`, `src/game/Audio.ts`, `src/game/Engine.ts`, `src/game/Effects.ts`)**
+- The new `surfaces.ts` finds the box face a bullet hit (`boxAt`) and what it is made of (`surfaceAt`). Sounds, impact particles and blood all use it. Blood uses it to keep a splatter on one face.
+- Five synthesized sounds:
+
+  | Material | Where | Sound | Length |
+  |---|---|---|---|
+  | metal | containers | a ringing clang (inharmonic partials) | 375 ms |
+  | wood | crates | a hollow knock with splinter clicks | 85 ms |
+  | stone | concrete walls, barriers | a sharp crack with a ping and falling grit | 222 ms |
+  | masonry | block walls | a duller crack and crumble | 392 ms |
+  | sand | sandbags, the ground | a soft thud and puff | 74 ms |
+
+- Some hits ricochet with a whine: 30% on metal, 15% on stone, 8% on masonry.
+- *Distance:*
+  - the sound arrives late (343 m/s, at most 0.15 s);
+  - it gets quieter (squared falloff, silent at 60 m);
+  - it gets duller further away;
+  - it is panned left or right.
+
+  You hear your own hits and other players' (their shots already carry the hit point and normal).
+- The impact particles match the material: sparks on metal and stone, wood chips and brown dust on crates, sand puffs, and grey chips on concrete and blocks.
+
+**More realistic players (`src/game/Soldier.ts`, `src/game/parts.ts`, `src/game/textures.ts`)**
+- *Uniform:* desert camouflage (drawn on a canvas, shared by all soldiers) with a fabric-weave surface.
+- *Skin:* one of 5 skin tones per player, picked from the name, so a player keeps theirs.
+- *Gear:*
+  - a plate carrier with plates, a cummerbund, mag pouches with flaps, a radio with antenna, and an assault pack;
+  - a belt, cargo pockets, knee and elbow pads, and gloves;
+  - desert boots with soles and laces;
+  - a shemagh scarf and wraparound glasses;
+  - a high-cut helmet with rails and a night-vision mount.
+- *Team colour:* only on the helmet band, the armbands and a chest patch. Everything else stays in desert colours (the plate carrier is no longer tinted).
+- *Body and gun:* tapered limbs, a waist and chest, a jaw, nose and ears. The rifle is an M4 with a rail, an optic, a curved magazine and a stock.
+- `PartBuilder` can lay textures out in metres (`metreUVs`), so the camouflage is the same size on every part.
+- *Cost:* about 13,000 triangles per soldier (was 4,200), still merged into one mesh per material.
+
+**More real running (`src/game/Soldier.ts`)**
+- *Cadence like a person's:* about 1.9 steps/s at a slow walk, 2.9 at a bot's walk, 3.1 at a player's run and 3.4–3.6 sprinting. It was 4–7 steps/s at every speed, which looked like scurrying.
+- *Strides and feet:*
+  - longer strides, limited by how far the legs reach from the hip;
+  - when running, both feet leave the ground for part of each stride (each foot is down 20–30% of the time);
+  - the heel kicks up behind.
+- *Body:*
+  - it sinks lower the faster it goes;
+  - it bobs twice per stride, shifts and rolls over the standing leg, and twists with the stride;
+  - the trunk leans further forward when sprinting.
+- *Sprint carry:* the arms and rifle move as one group, so a sprinting soldier carries the rifle low across the chest, swinging with the stride. The ragdoll takes the arms from the same group.
+
+Files: `server/bot.ts`, `server/hardBot.ts`, `server/nav.ts`, `src/game/surfaces.ts` (new), `src/game/Audio.ts`, `src/game/Effects.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `src/game/parts.ts`, `src/game/textures.ts`, `README.md` (bots, files), `dustline.md` (§4 Bots, §6, §7 items 9, 12 and 14, this entry). Also marks `feat/bot-sprint-pistol` (PR #24) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Bot scenarios** on the real server `Game`:
+  - the bot 1 m behind sandbags, with an enemy 19 m away that can't die;
+  - open ground at 30 m (40 runs each) and at 8 m;
+  - a Hard bot behind a tall wall with the enemy unseen.
+
+  | Scenario | Easy | Medium | Hard |
+  |---|---|---|---|
+  | Fighting behind sandbags | stands (crouched 0%) | crouched 100%, 22 shots in 6 s | crouched 100%, 25 shots |
+  | Reloading behind sandbags | crouched for all of the reload | crouched for all of the reload | crouched for all of the reload |
+  | Open ground at 30 m: fights where it kneels | 0 of 40 | 19 of 40 | 25 of 40 |
+  | Open ground at 8 m | stands | stands | stands |
+  | Behind a tall wall, enemy unseen | – | – | stands and walks on |
+
+- **Whole matches** with bots only: 6 matches in a lobby of 2 Easy, 2 Medium and 2 Hard bots, `dev`'s bots against this branch's:
+
+  | | `dev` | This branch |
+  |---|---|---|
+  | Time crouched (Easy / Medium / Hard) | 0 / 0 / 0 | 0% / 28% / 27% |
+  | K/D (Easy / Medium / Hard) | 0.02 / 0.88 / 2.67 | 0.02 / 0.85 / 2.92 |
+
+  - Easy bots hardly ever empty a magazine before they die, so they rarely crouch in a match.
+  - The K/D changes are within the noise of 6 matches (about 220 kills per skill).
+  - An earlier version flickered: 77 Hard crouches shorter than 0.5 s. With the 0.8 s minimum and the kneel's 25 m / 21 m thresholds there are none; a final 3-match run had 0 crouches under 0.5 s and 229 longer ones.
+- **Blood and soldiers:** rendered in headless Chrome with software rendering, using the game's own modules and fixed random numbers, and compared before and after. The scenes were: four hits in front of a container, seen 1, 6 and 25 s later; a soldier idle, walking, running, sprinting and crouching, from three sides; and a ragdoll from a run.
+- **Sounds:** each material rendered offline, all with no invalid samples (NaN):
+
+  | | metal | stone | wood | masonry | sand | metal at 40 m |
+  |---|---|---|---|---|---|---|
+  | Peak level | 0.45 | 0.25 | 0.16 | 0.14 | 0.12 | 0.06 |
+
+  Eight test shots at the level's boxes each found the right material.
+- **The real game** in headless Chrome: an offline match against 3 bots, with three bursts fired at a wall. It gave no console errors or warnings. The game made 90 new oscillators and 173 new filters for the shots and impacts, and the bots fought each other.
+- **Not checked:**
+  - Not play-tested by hand.
+  - Not tried on a real GPU: the lit splatters, the camouflage and the 13,000-triangle soldiers were only seen in software rendering, and their cost wasn't measured.
+  - The sounds were checked by their levels, not by ear.
+  - Not measured against human players.
+
+### 2026-12-07 · `feat/bot-sprint-pistol`
+**Status:** merged into `dev` (PR #24).
+
+The owner asked: "[Bot inteligence] 1. capability of sprint 2. use the sidearm (pistol) when it's necesary. if they are under fire during combat they should switch to the pistol. They should reload the main weapon only when they are in the clear."
+
+*How the request was read:* the pistol is "necessary" when the rifle can't shoot in a fight: it ran dry, or the bot is shot while reloading it. A bot with rounds left in its rifle keeps the rifle, which is the stronger gun. Easy bots get sprinting but not the pistol, since they are meant to be no real challenge.
+
+**Sprinting (`server/bot.ts`, `server/hardBot.ts`)**
+- Bots sprint at about 7.1 m/s (walk 4.6). That is as much faster as a player's sprint (5.5 → 8.5), so bots stay a little slower than players, as before. Easy moves at 80% of both.
+- Like a player, a sprinting bot faces where it runs and doesn't shoot.
+- Easy and Medium: when wandering along a path of 15 m or more, or when chasing where an enemy was last seen or heard, along 6 m or more.
+- Hard: along a path of 12 m or more when nothing has been seen or heard for 3 s. Otherwise it walks and keeps watching likely spots, as before. On a retreat to cover it shoots as it backs off, but turns and sprints when it can't shoot (reloading, raising the pistol, or empty), and sprints the rest of the way once nobody is in sight.
+
+**Pistol and reloads (`manageWeapons` in `server/bot.ts`)**
+- Bots now track both guns: the gun in hand, each magazine, reloads, and the 0.35 s weapon switch. The reserve is still endless. A reload no longer empties the magazine while it runs (the old "ammo 0 = reloading" marker), so a reload cancelled by drawing the pistol keeps its rounds, as it does for a player.
+- *In combat* (an enemy in sight, or hit in the last 2.5 s):
+  - the rifle runs dry → draw the pistol instead of reloading the rifle (Medium and Hard);
+  - shot while reloading the rifle (hit in the last 1.5 s, with more than 0.65 s of the reload left) → draw the pistol, which cancels the reload;
+  - the pistol runs dry too → reload the pistol (1.8 s from empty).
+- *In the clear* (neither): back to the rifle, and only now is it reloaded. When it is also quiet, the pistol is topped up below half, after the rifle.
+- Hard bots no longer reload in cover while an enemy can still see them. They top up there once no enemy is in sight.
+- Pistol fire: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. It uses the pistol's damage and range (`game.fire` is given the weapon), so other players hear a pistol and see pistol casings.
+
+Files: `server/bot.ts`, `server/hardBot.ts`, `shared/constants.ts` (comment), `README.md` (bots), `dustline.md` (§4 Bots, §5 Weapons, §7 item 8, this entry). Also marks `feat/blood-effects` (PR #22) and `feat/realistic-shadows` (PR #23) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2. The game server starts with the change.
+- **Simulation:** run from outside the project against the real `Game`, with bots only. A placeholder human slot keeps the bots in the lobby and stays dead.
+- **Behaviour**, 20 matches each, lobby of 2 easy, 2 medium and 2 hard bots, `dev`'s bots against this branch's:
+
+  | | `dev` | This branch |
+  |---|---|---|
+  | Rifle reloads started in combat (Medium) | 58 of 60 (97%) | **0** of 23 |
+  | Rifle reloads started in combat (Hard) | 177 of 368 (48%) | **0** of 265 |
+  | Rifle reloads started while another bot could see it (Medium / Hard) | 95% / 45% | 57% / 31% |
+  | Time spent sprinting, as a share of moving time (Easy / Medium / Hard) | 0 | 52% / 36% / 17% |
+  | Pistol drawn: rifle empty / caught reloading (Medium) | – | 75 / 5 |
+  | Pistol drawn: rifle empty / caught reloading (Hard) | – | 84 / 30 |
+  | Pistol shots, and kills with it (Medium / Hard) | – | 222, 16 / 464, 36 |
+
+  "Could see it" counts any enemy bot with a clear line to it, including ones behind it that it has no way of knowing about, so it can't reach zero. Easy bots almost never empty a magazine before dying (0–2 reloads in 20 matches).
+- **Strength:** 2 `dev` bots against 2 bots from this branch, of the same skill, in one lobby. The new bots' share of all kills:
+  - Easy (sprint only): 49.0% (30 matches);
+  - Medium: 53.3% (30 matches) and 53.5% (60 matches), so slightly stronger: less time unable to shoot;
+  - Hard: 49.3% (30 matches) and 50.6% (60 matches), even.
+  - With about 1,800 kills per 30 matches, the noise is about ±1.2 points.
+- **Not checked:**
+  - Not play-tested by hand.
+  - Not measured against human players: real players may punish a sprinting bot, or a bot with a pistol, differently from bots.
+  - The bots' models still hold a rifle while they fire the pistol (§7, item 8).
+
+### 2026-12-07 · `feat/realistic-shadows`
+**Status:** merged into `dev` (PR #23, merge commit `d6a6827`).
+
+The owner asked: "i would like for the shadoes to be a more realsitic and for them to reflect in the other plaey and the other players. For example if hide behind a crate and it casts a shadow i would like for it to be realsitically reflected."
+
+What was there before:
+- Every sun shadow edge had the same blur (PCF, 3 texels, about 6 cm), whether it was right at the foot of a crate or 3 m away from it.
+- Other players already received shadows (since `feat/graphics`): a soldier standing in a container's shadow is darker. That is unchanged, and the renders below confirm it.
+- **Your own gun and hands never went into shadow.** They are drawn in their own scene (so they never poke into walls) with their own light, so the world's shadows can't fall on them. Behind a crate, your gun stayed lit as if you were in full sun.
+
+**Shadows that are sharp at the base and soft further out (`src/game/softShadows.ts`, new)**
+- Real sun shadows are sharp where an object touches the ground and get softer the further the shadow falls from it, because the sun is a disc, not a point. The shadows now do the same. The technique is known as PCSS, or contact-hardening shadows.
+- How it works:
+  - The game now renders shadows with three.js's `BasicShadowMap`, which stores plain depth values.
+  - It replaces the shader function that reads them. For each point, that function searches the shadow map nearby for whatever blocks the sun.
+  - It then measures how far the blocker is from the point and blurs over a width that grows with that distance.
+- **Sun size for the softness: 2°** (`SUN_ANGLE_DEG`). The sun's disc is 0.53°, but hazy desert air spreads its light. At 0.53–1° the effect was too small to notice at normal distances (renders at 1° looked almost the same as before).
+- **Edge width:** at least 1.5 texels (3 cm on the 4096 map), at most 12 texels (24 cm).
+- **Examples:**
+  - Where a container meets the ground, the shadow edge is about 3 cm wide.
+  - At the far end of the container's shadow it is about 12 cm.
+  - A soldier's shadow is sharp at the boots and soft at the head.
+- **Muzzle flash shadows stay soft.** In this mode three.js would draw point-light shadows with hard edges, so the same patch gives them a soft filter (8 samples).
+- The first-person gun's own light uses the same contact-hardening, on its own scale.
+- **Fallback:** the shader is patched once, when the module loads. If a future three.js version changes that shader so the patch no longer fits, nothing is patched, a warning is logged, and the game keeps the old PCF shadows exactly as before.
+
+**Your gun and hands in shade (`src/game/sunlight.ts` new, `src/game/Weapon.ts`, `src/game/Engine.ts`)**
+- **Test:**
+  - Every frame, 4 points on the gun (muzzle, receiver, hand, grip) are placed where the gun appears in the world.
+  - Each point is tested towards the sun against the level's boxes, with 5 rays: one to the sun's centre and 4 to points around its disc.
+  - These are the same boxes that cast the shadows on the ground, so the result matches what you see.
+- **Smoothing:** the result (0 = all in shadow, 1 = full sun) is eased over about 80 ms. Walking into shade darkens the gun quickly, without a sudden jump.
+- **Lighting:**
+  - *In shadow:* the gun's sun light goes off, and its sky and surroundings light drop to 55% (`SHADE_FILL`), so it matches the shaded sand and walls.
+  - *Part in shadow* (on a shadow's edge, or with the muzzle out past cover): somewhere in between.
+- **Direction:**
+  - The gun's sun light now comes from the sun's real direction relative to where you look. Before, it was fixed to the camera. Turning around now changes which side of the gun is lit.
+  - The sky light's "up" also follows when you look up or down.
+
+Files: `src/game/softShadows.ts` (new), `src/game/sunlight.ts` (new), `src/game/World.ts`, `src/game/Weapon.ts`, `src/game/Engine.ts`, `README.md` (file list), `dustline.md` (§6 file map, §7 item 13, this entry). Also marks `feat/blood-effects` (PR #22) as merged.
+
+*Cost:*
+- **Sun shadows:**
+  - Now: 33 shadow-map reads per pixel (1 + 16 to find blockers, 16 to filter).
+  - Before: 5 reads filtered by the GPU.
+  - This is the part most likely to cost frame rate on weak integrated GPUs. It has not been measured on a real GPU.
+- **Muzzle flash light:** 8 reads per pixel, only while it is lit.
+- **Gun shade:** 20 rays against the level's boxes per frame, on the CPU. Negligible.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Shader patch check** (in Node, against the installed three.js 0.187):
+  - the patch applies;
+  - three's PCF and VSM shadow code is left unchanged;
+  - the penumbra scales come out as expected (sun 250 on the 4096 map, 125 on the 2048 map; gun light 89).
+- **Renders, before and after.** A preview page outside the project uses the real `World`, `Soldier` and `Weapon`. It is built once against `dev` (`b19bba4`) and once against this branch, then rendered in headless Chrome:
+  - *Soldiers beside the red container:* the one in its shadow is darker on both builds, as before.
+  - *Standing in the container's shadow:*
+    - `dev`: the gun and sleeve are lit as if in full sun.
+    - This branch: they are shaded like the ground around them (measured sunlight 0).
+  - *Standing in sun:* sunlight 1, and the gun is lit from the sun's side.
+  - *Close-up of the container's shadow:*
+    - `dev`: the same blur all round.
+    - This branch: sharp along the container's base and visibly softer at the far end.
+    - A soldier's shadow is sharp at the boots and soft at the head.
+    - No shadow acne or banding.
+  - *Console:* no errors or warnings in any render.
+- **Not checked:**
+  - **not play-tested by hand**;
+  - not checked on a real GPU (headless Chrome renders in software);
+  - frame rate not measured.
+
+Leftovers are listed in §7 item 13.
+
+### 2026-12-07 · `feat/blood-effects`
+**Status:** merged into `dev` (PR #22, merge commit `b19bba4`).
+
+The owner asked, in two messages:
+1. "[Enemies and Effects] 1. A little bit more blood efects on bullet impacts. Some blood smoke effects. 2. Regarding point 1, i would headshot to feel a bit more significant. More blood effects on the headshot."
+2. "[Blood Effects] 1. add blood splat effects. Blood on the floor and also blood on the walls"
+
+Before, a hit on a soldier threw 9 red dots in random directions. They were gone in half a second, nothing was left behind, and a headshot looked the same as a body shot.
+
+**In the air (`Effects.blood`)**
+- Blood now follows the bullet. A few drops splash back towards the shooter, and a larger spray comes out of the far side. The drops fall under gravity.
+- **Blood mist ("blood smoke"):** every hit leaves a puff of fine, dark-red mist that spreads, thins out and slowly sinks over about a second. It uses its own soft particles that fade all the way from the centre, so it reads as a cloud, not a disc.
+- **Headshots** are much bigger: about 3 times the drops (50 against 15), a fast fine jet out of the exit side, and two mist clouds (one at the head, a larger one drifting out behind it) that last up to 1.4 s.
+- Blood particles have their own pools (600 drops, 300 mist), so heavy gunfire can't cut a burst short by reusing them. They are never drawn smaller than a few pixels, so a hit still shows at long range.
+- **Hits right by the camera** (closer than 1.5 m: you being hit, or point-blank) only throw a few drops in the air, so mist never fills the screen. Their blood still lands on the level.
+
+**On the level (splatters)**
+- Every hit leaves blood:
+  - **on the floor**, a little way past the soldier's feet (short of any wall), when the drops would have fallen there (about 0.5 s);
+  - **on a wall, crate or container** close behind the soldier (within 2 m, or 3 m for a headshot), when the spray would have got there (at 6 m/s, so about 0.2 s for a wall 1.2 m behind).
+- If the bullet was going down and the floor is what is behind, that one splatter is the floor's blood.
+- Sizes:
+  - body hits: wall 0.45–0.77 m, floor 0.38–0.56 m;
+  - headshots: wall 0.8–1.4 m, floor 0.65–0.95 m.
+  - A wall further behind the soldier gets a wider splatter.
+- A splatter stays on the face of the box it lands on: it is moved in and shrunk if needed, so it never hangs over an edge into the air. The ground has no edge.
+- 3 splatter shapes (`bloodSplatTexture` in `textures.ts`): a dark pool with streaks and drops thrown out from it, turned at random.
+- Up to 64 splatters at once, the oldest reused first. Each stays 30 s and fades out over the last 5 s.
+- Drawn like the bullet holes (unlit, depth-tested, polygon offset) and just under them, so a bullet hole in the blood still shows. They use the same kind of material as the bullet holes, so they add no new shader to compile.
+
+**Network (`shared/protocol.ts`, `server/game.ts`)**
+- The `shot` message has a new field, `head`: the bullet wounded someone in the head. Other players' headshots now show the headshot burst on your screen too.
+- A spawn-protected target still shows no blood (`hitPlayer` and `head` are both false).
+- An older client ignores the field. A new client with an older server shows every hit as a body hit.
+- Your own shots use the local prediction, which already knew whether it hit the head (`rayPlayer`).
+
+Files: `src/game/Effects.ts`, `src/game/textures.ts`, `src/game/Engine.ts`, `shared/protocol.ts`, `server/game.ts`, `README.md` (file list), `dustline.md` (§4 protocol, §6 file map, §7 item 12, this entry). Also marks `feat/weapon-detail` (PR #20) and `fix/red-dot-hip-visibility` (PR #21) as merged.
+
+*Cost:*
+- Two more particle systems: 2 draw calls, and 900 more particle slots updated per frame, like the existing dust and sparks.
+- Splatters: one mesh each, so at most 64 more draw calls in a long fight, usually far fewer.
+- At start: 3 small canvas textures (128²).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Renders, before and after:** a preview page outside the project, using the real `World`, `Soldier`, `Effects` and `rayPlayer`. It builds once against this branch and once against `dev`, and renders 12 views in headless Chrome, with the same random seed for both:
+  - a body shot and a headshot on a soldier 1.2 m in front of the compound wall, at 0.08, 0.25 and 0.6 s from the shooter's side, and at 3 s from the side;
+  - 4 body shots and a headshot on open ground, at 3 s, from behind;
+  - a headshot seen from 15 m, at 0.12 and 0.4 s.
+- **What the renders show:**
+  - *`dev`:* a few red dots that are gone by 0.6 s, with nothing on the wall or floor. The headshot looks like the body shot.
+  - *This branch:* a spray and a dark-red mist cloud; the headshot cloud is clearly bigger and redder. By 3 s the air is clear, and the splatters remain on the wall behind (large for the headshot, with streaks) and on the floor at the feet. The 15 m headshot shows as a red puff at the head.
+  - *Timing:* splatters are counted at each moment. At 0.08 s there are none. At 0.25 s the headshot's wall splatter has appeared, while the body shot's (1.56 m away, due at 0.26 s) has not. From 0.6 s both wall and floor show.
+- **Server check:** run against the real `Game` with two fake clients on open ground, 3/3 passing:
+  - headshot: `hitPlayer` true, `head` true, 50 damage;
+  - body shot: `hitPlayer` true, `head` false, 25 damage;
+  - headshot on a spawn-protected player: `hitPlayer` false, `head` false, no damage.
+- **Not checked:**
+  - The engine wiring (which hit counts as a headshot or as near the camera) is type-checked but was not run in the real game: no browser automation library was available this time.
+  - **Not play-tested by hand**, and not checked on a real GPU (headless Chrome renders in software).
+
+*Merged with `dev` after `fix/red-dot-hip-visibility` (PR #21):* the only conflict was in this file (both change log entries kept). `Engine.ts` and `Weapon.ts` merged without conflicts. `npm run build` passes after the merge.
+
+### 2026-12-07 · `fix/red-dot-hip-visibility`
+**Status:** merged into `dev` (PR #21, merge commit `0c41db4`).
+
+The owner reported: "the red dot sight is visible when the gun is not aimed down sight."
+
+- **Cause:** the rifle's red dot (`Weapon.ts`, in `buildRifle`) used a material with `depthTest: false`, so it was drawn on top of everything in the gun scene. That included the sight's own housing. At the hip you look at the sight from behind, to the side and above, and the dot at the front of the tube should be hidden by the tube wall. Instead it showed through as a red speck floating on the sight. The setting dates back to the first commit.
+- **Fix (`src/game/Weapon.ts`, `src/game/Engine.ts`):**
+  - The dot is **depth-tested** again, so the sight's housing hides it whenever you aren't looking through the tube. The lens doesn't write depth, so the dot still shows through the glass.
+  - The dot is shown **only while aiming down sights** (`gun.reticle.visible = ads > SIGHTS_UP`). The new `reticle` field on `GunModel` is the rifle's dot, and `null` for the pistol (iron sights).
+  - `SIGHTS_UP = 0.6` is now one shared constant. The HUD crosshair hides at the same point (`Engine.ts`, it was a literal `0.6`), so the crosshair goes away exactly as the red dot appears.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Geometry check:** at the hip pose (gun at `(0.2, -0.16, -0.44)` from the camera), the line from the eye to the dot crosses the sight tube's outside wall (about 30 mm from the axis, against an outer radius of 30–32 mm). The housing alone now hides the dot at the hip.
+- **Headless Chrome, old build (`dev` at `2310b9a`) against the fixed build**, each against its own real server: offline match with 1 easy bot, pointer lock faked, looking up at the sky so nothing else red is in view. The red dot's pixels (`#ff2a1a`, unlit) were counted in each screenshot, ignoring the top HUD band:
+
+  | Shot | Old build | Fixed build |
+  |---|---|---|
+  | Hip fire | **3 px** on the sight housing, at (794, 442) | **0 px** |
+  | Aiming (right click held) | 16 px at screen centre (632, 312) | 16 px at screen centre (632, 312) |
+  | After releasing | **3 px** on the housing again | **0 px** |
+
+  The screenshots match the counts. At the hip the old build shows the red speck on the sight and the fixed build shows a clean sight. When aimed, both show the dot centred in the tube with the crosshair hidden. No console errors.
+- **Not yet play-tested by hand**, and not checked on a real GPU (headless Chrome renders in software).
+
+### 2026-12-07 · `feat/weapon-detail`
+**Status:** merged into `dev` (PR #20, merge commit `2310b9a`).
+
+The owner asked: "i need the weapon details to look even better." This reworks the first-person rifle and pistol (`Weapon.ts`): shapes, surfaces and light. Poses, animations and reloads are unchanged, and so is every anchor: hands, magazine, muzzle, casing ejection and sights.
+
+**Shapes (`gunParts.ts`, new)**
+
+Most parts used to be plain boxes and cylinders. They are now built from profiles:
+- side outlines extruded with small rounded edges (`side`, `along`), with holes cut right through (trigger guards, the stock's sling slot, handguard slots);
+- turned parts (`lathe`): barrel, flash hider, buffer tube, castle nut, sight tube and turrets;
+- rounded boxes (`rbox`) for small parts;
+- a Picatinny rail with real teeth (`picatinny`) and handguard sides with M-LOK slots cut through (`slottedPanel`).
+
+Sharp edges stay sharp and curved faces stay smooth (normals creased at 40°).
+
+**Rifle**
+- **Upper receiver:** toothed top rail; ejection port with the bolt showing; brass deflector; forward assist; shaped charging handle.
+- **Lower receiver:** flared magwell with a dark opening; cut-out trigger guard; curved trigger; pins; selector levers on both sides; magazine release; bolt catch.
+- **Furniture:** stippled pistol grip; stock with a sling slot and a rubber butt pad; buffer tube with castle nut.
+- **Front end:** octagonal handguard with M-LOK slots, with the barrel visible through them; low-profile gas block and gas tube; folded front sight; three-prong flash hider with a bore.
+- **Magazine:** curved, with ribs and a base plate.
+- **Red dot:** hollow tube, turrets, and a mount with a throw lever.
+
+**Pistol**
+- **Slide:** chamfered top; slanted serrations front and rear; ejection port; striker cover plate; narrower nose with a bore.
+- **Sights:** rear sight with two white dots. The front post is unchanged, so the aim point is the same.
+- **Frame:** cut-out trigger guard and undercut; stippled grip; rail slots; slide stop; takedown lever.
+- **Magazine:** has a base plate.
+
+**Surfaces and light**
+- **Surface maps:** each material gets a fine procedural normal and roughness map: anodised aluminium, steel, polymer, grip stippling, and fabric for gloves and sleeves. The maps are 256 px, generated once at start (`withSurface`). UVs are projected in metres, so the grain is the same size on every part.
+- **Shadows:** the viewmodel's key light now casts shadows on the gun and hands, for example fingers on the handguard and the sight on the rail.
+- **Colours:** metal and the dark parts are a little lighter, so detail still reads in shadow.
+
+**Cost**
+- **Rifle:** 21 → 20 meshes, 6.6k → 24.4k triangles.
+- **Pistol:** 19 → 20 meshes, 4.4k → 9.1k triangles.
+- Only one gun is drawn at a time.
+- Added: one 1024² shadow map for the viewmodel, and 10 small textures (5 surfaces × 2 maps, 256²).
+
+Files: `src/game/gunParts.ts` (new), `src/game/Weapon.ts`, `README.md`, `dustline.md` (§6 file map, this entry). Also marks `fix/code-review-findings` (PR #18) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Renders**, before and after, from a preview page outside the project:
+  - **Close-ups:** both guns from several sides.
+  - **First person:** hip and aiming.
+  - **Reloads:** rifle at 17, 40, 60 and 87% of the reload; pistol at 45 and 78%.
+- **Aiming:** the rifle's red dot sits at the screen centre, and the pistol's front post sits in the rear notch between the white dots.
+- **Reloads:** the hands and magazines still meet the new magwell and grips.
+- **In-game showcase** (built client against the real server):
+  - no errors in the console;
+  - rifle and pistol reloads complete (18 → 31 rounds);
+  - the pistol fires.
+- **Not play-tested by hand.**
+
 ### 2026-12-07 · `fix/code-review-findings`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #18, merge commit `cb6425f`).
 
 The owner ran `/code-review` over the whole project (on `dev` at `f9d725c`) and asked to "fix all" 7 findings. Each one was confirmed by reading the code and reproduced by a check that fails on `dev` and passes after the fix (see *Verification*).
 

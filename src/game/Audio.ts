@@ -1,5 +1,10 @@
 // All sounds are synthesized with the Web Audio API – no audio files needed.
 import type { WeaponId } from '../../shared/constants';
+import type { Surface } from './surfaces';
+
+/** Bullet impacts are heard up to this far away (m). */
+const IMPACT_RANGE = 60;
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
 export class GameAudio {
   private ctx: AudioContext | null = null;
@@ -217,6 +222,75 @@ export class GameAudio {
     if (vol < 0.01) return;
     this.noiseBurst(dest, t, 0.1, vol, 'lowpass', 900, 250);
     this.tone(dest, t, 0.06, vol * 0.4, 'triangle', 1400, 1100);
+  }
+
+  /**
+   * A bullet hitting the level, by what it hit (surfaces.ts). `distance` (m) from the listener:
+   * quieter, duller and a moment later further away (sound takes 3 ms a metre); `pan`: -1 left
+   * .. 1 right.
+   * - metal (containers): a bright tick, then the steel rings (inharmonic partials, the higher ones
+   *   dying first) over the container's hollow boom; sometimes a ricochet whines off
+   * - wood (crates): a dull thunk with splinters crackling
+   * - stone (concrete walls, barriers): a hard crack and a short ping, then grit trickling down;
+   *   now and then a ricochet
+   * - masonry (block walls): a duller crack and a thud, and a longer crumble of falling bits
+   * - sand (sandbags, the ground): a soft thud and a puff
+   */
+  impact(surface: Surface, distance: number, pan: number) {
+    const near = 1 - distance / IMPACT_RANGE;
+    if (near <= 0) return;
+    const dest = this.out(pan);
+    if (!dest) return;
+    const t = this.ctx!.currentTime + Math.min(0.15, distance / 343);
+    const vol = 0.34 * near * near;
+    const dull = 1 - 0.6 * Math.min(1, distance / 40); // the high end fades first with distance
+    const grit = (count: number, over: number, v: number, lo: number, hi: number) => {
+      for (let i = 0; i < count; i++) this.noiseBurst(dest, t + rnd(0.01, over), rnd(0.008, 0.02), v * rnd(0.5, 1), 'bandpass', rnd(lo, hi) * dull, undefined, 4);
+    };
+    switch (surface) {
+      case 'metal': {
+        this.noiseBurst(dest, t, 0.012, vol * 0.9, 'highpass', 3200 * dull);
+        const f0 = rnd(360, 620);
+        const modes: [number, number, number][] = [[1, 0.5, 0.5], [2.32, 0.32, 0.34], [4.25, 0.22 * dull, 0.22], [6.63, 0.12 * dull, 0.13]];
+        for (const [ratio, gain, len] of modes) this.tone(dest, t, len * rnd(0.8, 1.2), vol * gain, 'sine', f0 * ratio * rnd(0.98, 1.02));
+        this.tone(dest, t, 0.24, vol * 0.45, 'sine', rnd(95, 140), rnd(65, 85));
+        if (Math.random() < 0.3) this.ricochet(dest, t + 0.008, vol);
+        break;
+      }
+      case 'wood':
+        this.noiseBurst(dest, t, 0.09, vol * 0.95, 'lowpass', 1300 * dull, 300);
+        this.tone(dest, t, 0.1, vol * 0.6, 'sine', rnd(170, 240), rnd(105, 140));
+        grit(4, 0.06, vol * 0.28, 2600, 5200);
+        break;
+      case 'stone':
+        this.noiseBurst(dest, t, 0.03, vol, 'highpass', 1900 * dull);
+        this.noiseBurst(dest, t, 0.045, vol * 0.45, 'bandpass', rnd(2300, 3000) * dull, undefined, 6);
+        this.noiseBurst(dest, t + 0.02, 0.26, vol * 0.2, 'lowpass', 2600 * dull, 600);
+        grit(5, 0.28, vol * 0.1, 1500, 4200);
+        if (Math.random() < 0.15) this.ricochet(dest, t + 0.006, vol * 0.8);
+        break;
+      case 'masonry':
+        this.noiseBurst(dest, t, 0.045, vol * 1.9, 'bandpass', 1400 * dull, undefined, 1.2);
+        this.noiseBurst(dest, t, 0.08, vol * 0.7, 'lowpass', 600, 200);
+        this.noiseBurst(dest, t + 0.03, 0.32, vol * 0.24, 'lowpass', 1800 * dull, 400);
+        grit(7, 0.38, vol * 0.1, 1200, 3600);
+        if (Math.random() < 0.08) this.ricochet(dest, t + 0.006, vol * 0.7);
+        break;
+      case 'sand':
+        this.noiseBurst(dest, t, 0.12, vol * 1.3, 'lowpass', 380, 120);
+        this.noiseBurst(dest, t, 0.1, vol * 0.55, 'bandpass', 900, undefined, 0.8);
+        this.noiseBurst(dest, t + 0.01, 0.07, vol * 0.08 * dull, 'highpass', 2500);
+        break;
+    }
+  }
+
+  /** A bullet glancing off and flying on: a falling whine with a slight wobble, and a hiss. */
+  private ricochet(dest: AudioNode, at: number, vol: number) {
+    const f = rnd(2600, 3900);
+    const len = rnd(0.3, 0.5);
+    this.tone(dest, at, len, vol * 0.35, 'sine', f, f * rnd(0.25, 0.35));
+    this.tone(dest, at, len * 0.9, vol * 0.18, 'sine', f * 1.03, f * rnd(0.26, 0.34));
+    this.noiseBurst(dest, at, len * 0.7, vol * 0.12, 'bandpass', f * 0.8, f * 0.3, 3);
   }
 
   whiz(pan: number) {

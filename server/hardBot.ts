@@ -4,8 +4,14 @@
 // - Picks targets by threat: whoever is shooting at it, enemies who are hurt or busy fighting
 //   someone else, and the player who killed it last.
 // - Leads its aim, stands still while firing a burst (moving widens the spread) and strafes
-//   between bursts, reloads when nobody is around, backs off to cover when it is losing and
+//   between bursts, backs off to cover when it is losing (sprinting when it can't shoot) and
 //   ambushes whoever follows. A pre-aimed angle means a faster, steadier first shot.
+// - Weapons (server/bot.ts, manageWeapons): draws the pistol when the rifle runs dry in a fight
+//   or it is shot while reloading, and reloads the rifle only in the clear (or in cover).
+// - Crouches (server/bot.ts, postureFor): fights from behind low cover with only its head
+//   showing, ducks there to reload (early, before the rifle runs dry), kneels for long fights in
+//   the open, retreats to low cover when that is much closer than full cover, and holds spots
+//   crouched behind it.
 // - Hunts whoever killed it, otherwise the leader: first where they were last noticed (it
 //   stops once it can see that spot and holds the angle), then where they usually are
 //   (learned), which it watches from a vantage point instead of walking into it. It may flank
@@ -18,7 +24,7 @@ import { CROUCH_HEAD_CENTER_Y, EYE_HEIGHT, HEAD_CENTER_Y, RIFLE, chestHeight, ey
 import { angleDiff, dist3, yawTowards, type Vec3 } from '../shared/math';
 import { lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
-import { Bot, HALF_FOV, rand } from './bot';
+import { Bot, COMBAT_MEMORY, COVER_Y_CROUCHED, HALF_FOV, rand } from './bot';
 import type { BotBrain, Style } from './brain';
 import { coverNear, freePointNear, randomFreePoint } from './nav';
 import type { Game, Player } from './game';
@@ -30,6 +36,9 @@ const SEARCH_MEMORY = 25; // s: don't search the same heat-map cell again this s
 const GRUDGE_TIME = 60; // s: how long it hunts the player who killed it
 const OVERLOOK = 20; // m: stops this close to a searched spot once it can see it, and holds the angle
 const VANTAGE_TRIES = 16; // candidate spots tried when looking for one that overlooks likely places
+const SPRINT_MIN = 12; // m: sprints along a path at least this long, when nothing was seen or heard lately
+const EARLY_RELOAD = 10; // rounds: crouched behind low cover in a fight, it reloads the rifle below this
+const WATCH_DISTANCE = 15; // m: holding an angle, it takes cover from an enemy this far along it
 
 interface Contact {
   pos: Vec3;
@@ -55,6 +64,7 @@ export class HardBot extends Bot {
   private vantageLook: Vec3 | null = null; // heading to a vantage point: the place it overlooks
   private searched = new Map<number, number>(); // heat-map cell → when it was searched
   private nextCoverCheck = 0;
+  private coverUntil = 0; // holding in cover after a retreat: safe to top up, even with fresh noise
   private noRetreatUntil = 0;
   private retreatFrom: Vec3 = [0, 0, 0];
   private threatEyes: Vec3[] = [];
@@ -118,20 +128,29 @@ export class HardBot extends Bot {
       me.body.vel[0] = me.body.vel[2] = 0;
       return;
     }
-    // First, so nothing this tick mistakes a reload that has just finished for an empty gun
-    // (exploring would start another one, and so on for as long as nobody is in sight)
+    // First, so everything this tick sees a reload that has just finished as done
     this.finishReload(now);
-    const eye: Vec3 = [me.pos[0], me.pos[1] + EYE_HEIGHT, me.pos[2]];
+    let eye = this.eyeOf(me);
     if (now >= this.nextThink) {
       this.nextThink = now + 0.1;
       this.think(me, game, eye, now);
+      const t = this.targetId ? game.players.get(this.targetId) : undefined;
+      this.choosePostureHard(me, game, t?.alive ? t : null, now);
+      eye = this.eyeOf(me);
     }
     const target = this.targetId ? game.players.get(this.targetId) : undefined;
-    if (target && target.alive) this.engage(me, target, game, eye, dt, now);
+    const fighting = !!target && target.alive;
+    if (fighting) this.engage(me, target, game, eye, dt, now);
     else {
       this.targetId = null;
       this.explore(me, game, dt, now);
     }
+    // In the clear, it tops up below half a magazine when nothing was seen or heard for 2 s;
+    // in cover after a retreat, it fills up whatever it heard
+    const inCombat = fighting || now - this.lastHurtAt < COMBAT_MEMORY;
+    const inCover = now < this.coverUntil;
+    const quiet = !inCombat && (inCover || !this.freshContact(game, now, 2));
+    this.manageWeapons(now, inCombat, quiet, inCover ? RIFLE.magSize : RIFLE.magSize / 2);
   }
 
   /** Remembers where an enemy is, and estimates how it is moving from the previous sighting. */
@@ -225,14 +244,20 @@ export class HardBot extends Bot {
     const aim: Vec3 = [target.pos[0] + v[0] * LEAD, target.pos[1] + this.aimY(target), target.pos[2] + v[2] * LEAD];
 
     // Losing? Break line of sight, then wait for the chaser around the corner
-    if (this.mode !== 'retreat' && now >= this.nextCoverCheck && now >= this.noRetreatUntil && this.shouldRetreat(me, target, now)) {
+    if (this.mode !== 'retreat' && now >= this.nextCoverCheck && now >= this.noRetreatUntil && this.shouldRetreat(me, target)) {
       this.nextCoverCheck = now + 1;
-      const cover = coverNear(me.pos, this.threatEyes, 12);
+      const cover = this.retreatCover(me);
       if (cover) {
         this.mode = 'retreat';
         this.retreatFrom = [...target.pos] as Vec3;
         this.setPath(me, cover, now);
       }
+    }
+
+    // Retreating and can't shoot (reloading, raising the pistol, or empty): turn and sprint for cover
+    if (this.mode === 'retreat' && !this.canFire(now)) {
+      if (!this.followPath(me, dt, now, null, this.s.sprint)) this.arriveInCover(me, now);
+      return;
     }
 
     // Stand still to shoot (moving widens the spread); strafe while reacting and between bursts
@@ -241,9 +266,8 @@ export class HardBot extends Bot {
       this.mode !== 'retreat' &&
       onTarget &&
       now >= this.reactAt - 0.1 &&
-      this.nextShot - now <= RIFLE.fireInterval + 0.01 && // the next shot is part of this burst, not a pause
-      now >= this.reloadUntil &&
-      this.ammo > 0;
+      this.nextShot - now <= this.shotGap() + 0.01 && // the next shot is part of this burst, not a pause
+      this.canFire(now);
     if (firing) me.body.vel[0] = me.body.vel[2] = 0;
 
     this.aimAndShoot(me, game, eye, aim, dt, now);
@@ -251,7 +275,16 @@ export class HardBot extends Bot {
       if (!this.followPath(me, dt, now, false)) this.arriveInCover(me, now);
       return;
     }
+    // Crouched behind low cover: reload before the rifle runs dry, while only the head shows
+    if (this.inCover && this.weapon === 'rifle' && !this.reloading && this.mags.rifle < EARLY_RELOAD && !firing) {
+      this.startReload(now);
+    }
     if (firing) return;
+    // Crouched in cover or kneeling: hold the spot instead of strafing
+    if (me.crouching) {
+      me.body.vel[0] = me.body.vel[2] = 0;
+      return;
+    }
     // A player who keeps beating Hard bots is fought from further away
     const range = this.style.engageRange + (!target.bot && this.brain.respect(target.name) > 0.6 ? 6 : 0);
     this.fightMove(me, target.pos, now, Math.max(4, range - 7), range + 7);
@@ -268,13 +301,60 @@ export class HardBot extends Bot {
     return chestHeight(true) + t * (CROUCH_HEAD_CENTER_Y - chestHeight(true));
   }
 
-  private shouldRetreat(me: Player, target: Player, now: number): boolean {
+  private shouldRetreat(me: Player, target: Player): boolean {
     if (me.hp < this.style.retreatHp) return true;
     // Outnumbered, and this style doesn't like that
     if (this.threatEyes.length >= 2 && this.style.aggression < 0.5 && me.hp < 80) return true;
-    // Nearly empty magazine and the enemy isn't close: reload behind cover
+    // Rifle nearly empty (or empty, pistol in hand) and the enemy isn't close: reload behind cover
     const far = Math.hypot(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]) > 12;
-    return this.ammo <= 4 && now >= this.reloadUntil && far;
+    // (Already crouched behind low cover: it reloads right here instead)
+    return this.mags.rifle <= 4 && !this.reloading && far && !this.inCover;
+  }
+
+  /**
+   * Where to back off to: the nearest spot that breaks line of sight, or the nearest spot behind
+   * low cover (it crouches there) when that is less than half as far.
+   */
+  private retreatCover(me: Player): Vec3 | null {
+    const full = coverNear(me.pos, this.threatEyes, 12);
+    const low = coverNear(me.pos, this.threatEyes, 12, COVER_Y_CROUCHED);
+    if (!low || !full) return low ?? full;
+    const away = (p: Vec3) => Math.hypot(p[0] - me.pos[0], p[2] - me.pos[2]);
+    return away(low) < away(full) * 0.5 ? low : full;
+  }
+
+  /**
+   * Crouch or stand (the rules in Bot.postureFor), against the enemies it can see, whoever shot it
+   * lately, or else the freshest enemy it saw or heard. Holding a spot (an ambush after a
+   * retreat, or watching an angle) it crouches if low cover hides it from where the enemy would
+   * come: the enemy it retreated from, or a point along the angle it watches. On the move, it stands.
+   */
+  private choosePostureHard(me: Player, game: Game, target: Player | null, now: number) {
+    if (this.mode === 'retreat') {
+      this.inCover = false;
+      return; // running for cover: followPath stands it up
+    }
+    const eyes = [...this.threatEyes];
+    const attacker = this.lastAttacker ? game.players.get(this.lastAttacker) : undefined;
+    if (attacker?.alive && now - this.lastHurtAt < COMBAT_MEMORY && attacker !== target) eyes.push(this.eyeOf(attacker));
+    if (eyes.length === 0) {
+      const c = this.freshContact(game, now, 3);
+      if (c) eyes.push([c[1].pos[0], c[1].pos[1] + EYE_HEIGHT, c[1].pos[2]]);
+    }
+    if (this.mode === 'hold' && !target) {
+      if (eyes.length === 0) {
+        const r = now < this.coverUntil ? this.retreatFrom : null;
+        eyes.push(
+          r
+            ? [r[0], EYE_HEIGHT, r[2]]
+            : [me.pos[0] - Math.sin(this.holdYaw) * WATCH_DISTANCE, EYE_HEIGHT, me.pos[2] - Math.cos(this.holdYaw) * WATCH_DISTANCE],
+        );
+      }
+      this.inCover = this.lowCover(me, eyes);
+      this.setCrouch(me, this.inCover, now);
+      return;
+    }
+    this.postureFor(me, eyes, target, now);
   }
 
   private arriveInCover(me: Player, now: number) {
@@ -282,16 +362,20 @@ export class HardBot extends Bot {
     this.holdUntil = now + Math.max(1.5, this.style.holdTime);
     this.holdYaw = yawTowards(this.retreatFrom[0] - me.pos[0], this.retreatFrom[2] - me.pos[2]);
     this.noRetreatUntil = this.holdUntil + 6; // after the ambush, commit to the fight
-    // Top up in cover (a tactical reload when rounds are left), unless a reload is already running
-    if (this.ammo < RIFLE.magSize && now >= this.reloadUntil) this.startReload(now);
+    // Top up while it holds here, once no enemy is in sight (manageWeapons)
+    this.coverUntil = this.holdUntil;
   }
 
   // ---- No enemy in sight ------------------------------------------------------------
   private explore(me: Player, game: Game, dt: number, now: number) {
-    if (this.ammo < RIFLE.magSize / 2 && now >= this.reloadUntil && !this.freshContact(game, now, 2)) this.startReload(now);
-
     if (this.mode === 'retreat') {
-      if (!this.followPath(me, dt, now, this.lookAt(me, game, now))) this.arriveInCover(me, now);
+      // Nobody in sight: sprint the rest of the way
+      if (!this.followPath(me, dt, now, null, this.s.sprint)) this.arriveInCover(me, now);
+      return;
+    }
+    if (this.mode === 'move' && this.inCover) {
+      // Ducked behind low cover to reload, with the enemy out of sight: stay down until done
+      this.holdCover(me, game, dt);
       return;
     }
     if (this.mode === 'hold') {
@@ -303,7 +387,9 @@ export class HardBot extends Bot {
       this.mode = 'move';
     }
     if (this.path.length === 0) this.plan(me, game, now);
-    if (!this.followPath(me, dt, now, this.lookAt(me, game, now))) {
+    // Far to go and nothing seen or heard lately: sprint. Otherwise walk, watching likely spots.
+    const sprint = this.s.sprint && !this.freshContact(game, now, 3) && this.pathLeft(me) > SPRINT_MIN;
+    if (!this.followPath(me, dt, now, sprint ? null : this.lookAt(me, game, now), sprint)) {
       if (this.flankGoal) {
         // Reached the side point of a flank: now go in
         this.setPath(me, this.flankGoal, now, this.brain.danger);

@@ -52,9 +52,11 @@ export function freePointNear(x: number, z: number, radius: number): Vec3 {
 
 /**
  * The nearest walkable spot (by walking distance, up to `maxDist` steps) where no threat can see
- * a player's chest, or null. Used by bots to break line of sight when they are losing a fight.
+ * the point `height` m above the ground (default: a standing player's chest), or null. Used by bots
+ * to break line of sight when they are losing a fight; with a crouched body's height, it also
+ * finds spots behind low cover (sandbags, crates).
  */
-export function coverNear(from: Vec3, threatEyes: Vec3[], maxDist: number): Vec3 | null {
+export function coverNear(from: Vec3, threatEyes: Vec3[], maxDist: number, height = 1.2): Vec3 | null {
   const start = nearestFree(toCell(from[0]), toCell(from[2]));
   if (start < 0) return null;
   const dist = new Map<number, number>([[start, 0]]);
@@ -65,7 +67,7 @@ export function coverNear(from: Vec3, threatEyes: Vec3[], maxDist: number): Vec3
     const d = dist.get(cur)!;
     const x = cellX(cur % N), z = cellX(Math.floor(cur / N));
     if (d >= 2) {
-      const chest: Vec3 = [x, 1.2, z];
+      const chest: Vec3 = [x, height, z];
       if (threatEyes.every((e) => !lineOfSight(e, chest, MAP_BOXES))) return [x, 0, z];
       if (++checks > 250) return null; // keep the cost bounded
     }
