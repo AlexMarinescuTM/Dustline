@@ -208,18 +208,19 @@ server/
 data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
-  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV and graphics) saved to localStorage ("dustline-settings") on every change
-  components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor and the graphics switches / Exit), GameView, Hud (including the FPS and frame time counters), Scoreboard, util
+  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair size and graphics) saved to localStorage ("dustline-settings") on every change
+  components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair size slider and preview, and the graphics switches / Exit), GameView, Hud (including the crosshair, also used by the Options preview, and the FPS and frame time counters), Scoreboard, util
   game/
     controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
+    crosshair.ts      crosshair size setting (33–100% of the full size): limits, parseCrosshairSize (validates saved values), crosshairStyle (line length and gap as CSS variables)
     graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off; waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
-    Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
+    Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
-    World.ts          level meshes, lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows
+    World.ts          level meshes, lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
-    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn
+    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
     Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim); from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point
@@ -251,18 +252,71 @@ src/
 | 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), and the same goes for bots, which now use the pistol too (its shots sound like a pistol and throw pistol casings, from the rifle the model holds); the kill feed shows the same gun icon for both weapons; and there is no mouse-wheel switching. | Open |
 | 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound). Bots never crouched: resolved in `feat/realism-pack` (they crouch behind low cover and kneel at long range, §4). | Open |
 | 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
-| 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own body (your death camera still drops to the ground and turns to the killer, as before); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
+| 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own dead body (your death camera still drops to the ground and turns to the killer, as before; since `feat/crosshair-size-body` you see your living body when you look down, item 17); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
 | 12 | Blood leftovers from `feat/blood-effects`: each client places its splatters with its own randomness, so they differ a little between screens; splatters were unlit like the bullet holes (resolved in `feat/realism-pack`: they are lit and dry); a splatter that lands where two boxes meet is shrunk to fit one box's face; a dead body leaves no pool of its own beyond the splatters of its hits; there are no wound marks on the soldier models. | Open |
-| 13 | Shadow leftovers from `feat/realistic-shadows`: only the level's boxes shade your own gun and hands, so another soldier standing between you and the sun (or a ragdoll, or a dropped magazine) doesn't darken them, and the muzzle flash light doesn't reach them either; the gun is shaded as a whole from 4 points, so a shadow's edge doesn't show as a line across the gun; you have no body, so you cast no shadow of your own; sun shadows cover the 80 m arena square only (as before); the softer shadows cost more on the GPU (33 shadow-map reads per pixel, against 5) and this was not measured on real hardware. | Open |
+| 13 | Shadow leftovers from `feat/realistic-shadows`: only the level's boxes shade your own gun and hands, so another soldier standing between you and the sun (or a ragdoll, or a dropped magazine) doesn't darken them, and the muzzle flash light doesn't reach them either; the gun is shaded as a whole from 4 points, so a shadow's edge doesn't show as a line across the gun; you had no body, so you cast no shadow of your own (resolved in `feat/crosshair-size-body`: your body casts a full shadow, item 17); sun shadows cover the 80 m arena square only (as before); the softer shadows cost more on the GPU (33 shadow-map reads per pixel, against 5) and this was not measured on real hardware. | Open |
 | 14 | Leftovers from `feat/realism-pack`: bullets that hit a player make no impact sound (only the blood shows); bots don't crouch-walk, lean or peek around corners; the ground always sounds like sand; two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200; about 22,000 since `feat/heads-cocking-impact`, item 15), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
 | 15 | Leftovers from `feat/heads-cocking-impact`: damage is still set per gun, and the caliber sets only the impact (caliber-based damage is planned); each client works out hit reactions and death falls from the hit message with its own randomness, so they differ a little between screens; faces don't move (no blinking, no talking); a soldier's look (glasses, facial hair, headset, hair colour) comes from their name, so two players can look alike; the head is about 12,000 of a soldier's 22,000 triangles (13,000 before) and adds 6 meshes per soldier (46, was 40), not measured on a real GPU; the left hand has one rigid shape, so its fingers only roughly meet the charging handle and the slide; other players still don't show reloads (item 10). Not play-tested by hand. | Open |
 | 16 | Graphics leftovers from `feat/graphics-settings`: the graphics settings can be changed only from the main menu, not from the pause screen, and apply from the next match; VSync off has no frame rate limit to choose (such as 144 or 240); the frame time counter measures the time between frames, not how long the GPU takes. | Open |
+| 17 | Leftovers from `feat/crosshair-size-body`. **Your body:** the arms and rifle you see are the first-person ones, so your shadow holds the rifle the way other players see it: it shows no reload, and it shows a rifle even with the pistol out (item 8); the body turns with your view at once, so its feet don't stay planted when you turn on the spot; it doesn't flinch when you are hit (your view does, as before); to show your legs rather than the top of your chest rig, it stands up to 0.34 m behind the camera as you look down (as if your head tipped forward), so with your back to a wall its back (out of sight) is partly inside the wall; it costs one more soldier per frame (about 22,000 triangles, drawn into the sun's shadow map too), not measured on a real GPU. **Crosshair:** the size can be changed only from the main menu, not from the pause screen; the lines stay 2 px thick at every size; the hit markers keep their size. Not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-08 · `feat/crosshair-size-body`
+**Status:** staged
+
+The owner asked:
+
+> [Crosshair] 1. Add the option to make the crosshar larger or smaller. The way it is now should be the largest and 1/3 of how it is now should be the smallest. 2. remove the center dot from the crosshair
+>
+> [Player] 1. The player should be able to see it's body when he looks down.
+
+*How the request was read:*
+- **Crosshair size** is a percentage: 100% is the crosshair as it was, and 33% (a third) is the smallest.
+- **The whole crosshair shrinks**: the line length and the gap between the lines. The gap still widens with the gun's spread, by a third as much at 33%.
+- **The lines stay 2 px thick** at every size. A third would be under a pixel, which looks faint and blurry.
+- **"See your body"** means your torso, legs and boots, as in shooters with full-body awareness. The arms and the gun you already see are the first-person ones.
+
+**Crosshair (`crosshair.ts`, new; `Hud.tsx`, `MainMenu.tsx`, `App.tsx`, `GameView.tsx`, `styles.css`)**
+- **The center dot is gone.** The crosshair is four lines around a gap.
+- **Options → Crosshair**, a new page between Field of View and Graphics. It has:
+  - a **Size** slider from 33% to 100% (default 100%);
+  - a **preview** of the crosshair at that size, over sky and sand, with the gap of a rifle held still on a 1080p screen.
+- **Saving:** the setting is saved straight away as `crosshairSize`. `parseCrosshairSize` gives an old save without it 100%, and keeps a hand-edited value within 33–100.
+- **The crosshair is now a `Crosshair` component**, shared by the HUD and the preview. Its line length and gap are CSS variables (`--len`, `--gap`) worked out by `crosshairStyle`.
+
+**Your body (`Soldier.ts`, `Engine.ts`, `World.ts`)**
+- **The model is the same soldier the other players see**, made from the first state message, which has your name and colour. So your skin tone, look and team colour match what they see.
+- **The torso and legs are drawn.** The legs walk, run, sprint, strafe, crouch and jump with your real movement. The model is placed exactly where you are each frame, with none of the smoothing other players get.
+- **Your head, arms and rifle cast your shadow without being drawn.** They sit on a new `SHADOW_ONLY_LAYER`, which the sun's shadow camera draws and the main camera doesn't. So your shadow is a whole soldier, head and rifle included, with no head or arms floating in front of you.
+- **Set back from the camera.**
+  - **The problem:** with the camera right over the chest, looking down showed mostly the top of the plate carrier and its pouches, very close, and the legs were hidden behind them.
+  - **The fix:** the body stands 0.06 m behind the camera, and up to 0.34 m as you look straight down (`OWN_BODY_BACK`, `OWN_BODY_TIP`), as if your head tipped forward on your neck. Your eyes are then over the front of the chest rig, so you see the rig at the bottom of the screen and your legs and boots beyond it.
+  - **Not read as walking:** the offset moves a holder (`ownRig`), not the model, so looking down doesn't count as moving backwards.
+- **Less lean.** Your own body leans into a run or a crouch 35% as much as other soldiers (`OWN_LEAN`). A full lean brought the chest up under the camera.
+- **Death and respawn:** the body is hidden while you are dead, because the death camera drops to where it stood. At the next spawn it appears standing, with no burst of speed from the jump to the new spot.
+- **Looking straight ahead you don't see it**, so the normal view is unchanged.
+
+Files: `src/game/crosshair.ts` (new), `src/game/Soldier.ts`, `src/game/Engine.ts`, `src/game/World.ts`, `src/components/Hud.tsx`, `src/components/MainMenu.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/styles.css`, `README.md`, `dustline.md` (§6 file map, §7 items 11, 13 and 17, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- **Renders** of the real `World`, `Weapon` and first-person `Soldier` at 1280×720 and the default 90° field of view, set up as the engine does:
+  - looking straight ahead: no body in view;
+  - 35° and 60° down: only your shadow (your feet are below the bottom of the screen);
+  - 83° down: your legs and boots, the chest rig at the bottom edge;
+  - walking, strafing and crouched, looking down: the striding legs, and the knees when crouched;
+  - your shadow has a head and a rifle in every view.
+- **Headless Chrome against the built game and the real server**, 12 checks, all passing:
+  - **Options:** there is a Crosshair page. Its slider runs from 33 to 100, and an old save starts at 100. The preview has 10 px lines and no dot. Dragging to 33 saves 33, the label reads 33%, and the lines shrink to 3.3 px while staying 2 px thick. 66 saves too. A saved 5 loads as 33.
+  - **In a match** at 50%: the crosshair has 5 px lines, four lines and no dot. Looking down shows your legs and boots and your shadow (screenshot).
+  - **Death and respawn:** after a second test client kills the player, the death camera shows no part of your body. After respawning, looking down shows the body again, standing.
+  - No errors on the page.
+- **Not play-tested by hand.**
 
 ### 2026-12-08 · `feat/graphics-settings`
 **Status:** merged into `dev` (PR #28), after merging `dev` into the branch to resolve conflicts with PR #27 (only this file conflicted: both added a known issue 15 and a change log entry, and this one's item became 16).

@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { GameView } from './components/GameView';
 import { MainMenu, type PlayMode, type Settings } from './components/MainMenu';
 import { DEFAULT_BINDINGS, DEFAULT_TOGGLES, parseBindings, parseToggles } from './game/controls';
+import { CROSSHAIR_DEFAULT, parseCrosshairSize } from './game/crosshair';
 import { FOV_DEFAULT, parseFov } from './game/fov';
 import { DEFAULT_GRAPHICS, parseGraphics } from './game/graphics';
 import { Network, type Welcome } from './game/Network';
@@ -13,6 +14,7 @@ const DEFAULTS: Settings = {
   sensitivity: 1,
   volume: 0.7,
   fov: FOV_DEFAULT,
+  crosshairSize: CROSSHAIR_DEFAULT,
   server: '',
   bots: Array<BotSkill>(DEFAULT_BOTS).fill('medium'),
   bindings: { ...DEFAULT_BINDINGS },
@@ -23,7 +25,8 @@ const DEFAULTS: Settings = {
 function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    // Older saves have no bot list, key bindings, toggles, FOV or graphics, and a hand-edited one may be invalid
+    // Older saves have no bot list, key bindings, toggles, FOV, crosshair size or graphics, and a
+    // hand-edited one may be invalid
     return {
       ...DEFAULTS,
       ...saved,
@@ -31,6 +34,7 @@ function loadSettings(): Settings {
       bindings: parseBindings(saved?.bindings),
       toggles: parseToggles(saved?.toggles),
       fov: parseFov(saved?.fov),
+      crosshairSize: parseCrosshairSize(saved?.crosshairSize),
       graphics: parseGraphics(saved?.graphics),
     };
   } catch {
@@ -97,6 +101,7 @@ export default function App() {
           toggles: settings.toggles,
           graphics: settings.graphics,
         }}
+        crosshairSize={settings.crosshairSize}
         onExit={exit}
       />
     );

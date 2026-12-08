@@ -26,8 +26,10 @@ import {
   type Bindings,
   type Toggles,
 } from '../game/controls';
+import { CROSSHAIR_MAX, CROSSHAIR_MIN, parseCrosshairSize } from '../game/crosshair';
 import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
 import type { GraphicsSettings } from '../game/graphics';
+import { Crosshair } from './Hud';
 
 export interface Settings {
   name: string;
@@ -35,6 +37,8 @@ export interface Settings {
   volume: number;
   /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
   fov: number;
+  /** Crosshair size, a percentage of the full size (src/game/crosshair.ts). */
+  crosshairSize: number;
   server: string;
   /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
   bots: BotSkill[];
@@ -54,13 +58,14 @@ const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium',
  */
 export type PlayMode = 'offline' | 'online';
 
-type OptionView = 'controls' | 'sensitivity' | 'fov' | 'graphics' | 'volume';
+type OptionView = 'controls' | 'sensitivity' | 'fov' | 'crosshair' | 'graphics' | 'volume';
 type View = PlayMode | OptionView | 'exit';
 
 const OPTIONS: { view: OptionView; label: string }[] = [
   { view: 'controls', label: 'Controls' },
   { view: 'sensitivity', label: 'Mouse Sensitivity' },
   { view: 'fov', label: 'Field of View' },
+  { view: 'crosshair', label: 'Crosshair' },
   { view: 'graphics', label: 'Graphics' },
   { view: 'volume', label: 'Volume' },
 ];
@@ -512,6 +517,33 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             How wide you see, measured across a 16:9 screen ({FOV_MIN}°–{FOV_MAX}°, default {FOV_DEFAULT}°).
             Wider shows more around you; narrower makes distant targets bigger. Changes are saved automatically
             and apply from the next match.
+          </p>
+        </div>
+      );
+      break;
+    case 'crosshair':
+      panel = (
+        <div className="panel menu-panel">
+          <div className="eyebrow">OPTIONS</div>
+          <h2>Crosshair</h2>
+          <label>
+            Size <em>{settings.crosshairSize}%</em>
+            <input
+              type="range"
+              min={CROSSHAIR_MIN}
+              max={CROSSHAIR_MAX}
+              step={1}
+              value={settings.crosshairSize}
+              onChange={(e) => set({ crosshairSize: parseCrosshairSize(Number(e.target.value)) })}
+            />
+          </label>
+          {/* The gap of a rifle held still, on a 1080p screen at the default field of view */}
+          <div className="crosshair-preview" aria-hidden="true">
+            <Crosshair size={settings.crosshairSize} spreadGap={13} />
+          </div>
+          <p className="lead">
+            {CROSSHAIR_MAX}% is the full size, {CROSSHAIR_MIN}% a third of it. The gap still opens up as you move
+            and shoot. Changes are saved automatically.
           </p>
         </div>
       );

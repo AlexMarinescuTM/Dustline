@@ -649,6 +649,16 @@ kbd {
   color: #f0c27a;
 }
 
+/* Options → Crosshair: the crosshair at the chosen size, over sky and sand like in a match */
+.crosshair-preview {
+  position: relative;
+  height: 120px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: linear-gradient(#9fb6c8 0%, #c9c6b4 48%, #b89a6a 52%, #a3855a 100%);
+  overflow: hidden;
+}
+
 .btn.ghost.revert {
   align-self: flex-start;
   margin-top: 0;
@@ -859,6 +869,8 @@ kbd {
   position: absolute;
   left: 50%;
   top: 50%;
+  /* Line length and gap: set from the crosshair size setting (src/game/crosshair.ts) */
+  --len: 10px;
   --gap: 8px;
 }
 
@@ -872,13 +884,13 @@ kbd {
 .crosshair .n,
 .crosshair .s {
   width: 2px;
-  height: 10px;
+  height: var(--len);
   left: -1px;
 }
 
 .crosshair .e,
 .crosshair .w {
-  width: 10px;
+  width: var(--len);
   height: 2px;
   top: -1px;
 }
@@ -897,15 +909,6 @@ kbd {
 
 .crosshair .w {
   right: var(--gap);
-}
-
-.crosshair b {
-  position: absolute;
-  width: 2px;
-  height: 2px;
-  left: -1px;
-  top: -1px;
-  background: #fff;
 }
 
 .hitmarker {
