@@ -1,4 +1,4 @@
-import type { BotSkill, CaliberId, WeaponId } from './constants';
+import type { BotSkill, CaliberId, MatchRules, WeaponId } from './constants';
 import type { Vec3 } from './math';
 
 /** Network messages (JSON over a WebSocket). `t` is the message type. */
@@ -35,6 +35,7 @@ export interface Standing {
 export type Phase = 'playing' | 'ended';
 
 export type ServerMsg =
+  /** `killLimit`: the lobby's, which its first player may have chosen */
   | { t: 'welcome'; id: string; killLimit: number }
   | { t: 'full'; max: number }
   | { t: 'state'; players: PlayerSnapshot[]; timeLeft: number; phase: Phase }
@@ -48,7 +49,10 @@ export type ServerMsg =
   | { t: 'matchStart' };
 
 export type ClientMsg =
-  /** `bots`: difficulty per bot. Only used by the first human on an empty server; otherwise ignored. */
-  | { t: 'join'; name: string; bots?: BotSkill[] }
+  /**
+   * `bots`: difficulty per bot; `rules`: match length and kill limit. Both are only used by the
+   * first human on an empty server; otherwise ignored.
+   */
+  | { t: 'join'; name: string; bots?: BotSkill[]; rules?: MatchRules }
   | { t: 'input'; pos: Vec3; yaw: number; pitch: number; crouch: boolean; seq: number }
   | { t: 'shoot'; weapon: WeaponId; origin: Vec3; dir: Vec3; seq: number };
