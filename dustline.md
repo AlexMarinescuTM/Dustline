@@ -213,7 +213,7 @@ src/
   game/
     controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
-    crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; size (33–100% of the full size) with limits and parseCrosshairSize (both parsers validate saved values); crosshairStyle (line length, gap and circle radius, and dot size as CSS variables)
+    crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; color: CROSSHAIR_COLORS (6 presets), any "#rrggbb" as a custom color, parseCrosshairColor, crosshairColorName; size (33–100% of the full size) with limits and parseCrosshairSize (the parsers validate saved values); crosshairStyle (line length, gap and circle radius, dot size, and the fill and outline colors as CSS variables)
     graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
     Engine.ts         renderer (compiles every shader while the match loads, and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
@@ -231,6 +231,7 @@ src/
     Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); owns the debris
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
     Audio.ts          synthesized sound effects, including bullet impacts per material with ricochets; with distance they fade (half as loud per doubling: impactLoudness), are muffled (low-pass: impactCutoff) and come later
+    menuSound.ts      the main menu's synthesized click (buttons, sliders) and the heavier clack for Deploy and Connect; suspended during a match
     textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip and the soldiers' desert camouflage)
     hud.ts            HudState types
   styles.css
@@ -260,7 +261,8 @@ src/
 | 16 | Graphics leftovers from `feat/graphics-settings`: the graphics settings can be changed only from the main menu, not from the pause screen, and apply from the next match; VSync off has no frame rate limit to choose (such as 144 or 240); the frame time counter measures the time between frames, not how long the GPU takes. | Open |
 | 17 | Leftovers from `feat/crosshair-size-body`. **Your body:** the arms and rifle you see are the first-person ones, so your shadow holds the rifle the way other players see it: it shows no reload, and it shows a rifle even with the pistol out (item 8); the body turns with your view at once, so its feet don't stay planted when you turn on the spot; it doesn't flinch when you are hit (your view does, as before); to show your legs rather than the top of your chest rig, it stands up to 0.34 m behind the camera as you look down (as if your head tipped forward), so with your back to a wall its back (out of sight) is partly inside the wall; it costs one more soldier per frame (about 22,000 triangles, drawn into the sun's shadow map too), not measured on a real GPU. **Crosshair:** the size can be changed only from the main menu, not from the pause screen; the lines stay 2 px thick at every size; the hit markers keep their size. Not play-tested by hand. | Open |
 | 18 | Leftovers from `fix/performance-findings`: there is no shadow quality option for weaker GPUs (the soft sun shadows read the 4096 map 33 times per pixel, item 13); the sun's shadow map is still redrawn in full every frame, static level included; the flash light's shadow draws the merged level meshes whole on each of its 6 faces (they span the arena, so they can't be left out per face), which is cheap here but not measured on a weaker GPU; a soldier who joins while a flash is lit skips the shadow warm-up, so their shadow's shader (if new) compiles at the first shot near them; VSync off lets 4 frames wait for the GPU; all numbers come from one Mac (M4 Pro) in headless Chrome; the impact sound was checked by its levels, not by ear. Not play-tested by hand. | Open |
-| 19 | Leftovers from `feat/crosshair-types`: the crosshair's colour can't be changed (it is always white with a dark outline); the Dot type doesn't show the gun's spread (the lines and the circle do); the circle grows with spread exactly like the lines' gap, so with a lot of spread (sprinting, in the air) it gets large (up to 160 px across at full size); the type, like the size, can be changed only from the main menu, not from the pause screen. Not play-tested by hand. | Open |
+| 19 | Leftovers from `feat/crosshair-types`: the crosshair's colour couldn't be changed (resolved in `feat/crosshair-color`: 6 presets and any custom color); the Dot type doesn't show the gun's spread (the lines and the circle do); the circle grows with spread exactly like the lines' gap, so with a lot of spread (sprinting, in the air) it gets large (up to 160 px across at full size); the type, like the size and the color, can be changed only from the main menu, not from the pause screen. Not play-tested by hand. | Open |
+| 20 | Leftovers from `feat/match-settings`, `feat/menu-polish` and `feat/menu-click-sound`: a server that friends join with Play Online always uses 5 minutes and 20 kills unless its first player came through Play Offline (there is no environment variable for the rules); the rules are set when a lobby is created and can't be changed mid-match or from the pause screen; the pause screen's Leave match button doesn't click; the menu's motion and click were only seen and measured in headless Chrome, not on a real screen or by ear. | Open |
 
 ---
 
@@ -269,7 +271,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-08 · `fix/bugs-holes-ammo-aim`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** committed, pushed, PR open into `dev`, after merging `dev` into the branch for PRs #36 and #37 (`feat/menu-click-sound`, `feat/crosshair-color`; only this change log conflicted).
 
 The owner reported three bugs (and asked for the recommended choice wherever something was open):
 
@@ -302,7 +304,7 @@ The owner reported three bugs (and asked for the recommended choice wherever som
   - Pressing aim during the 0.35 s switch counts: the new gun goes to its sights as soon as it is raised.
 - Respawning resets it, so aiming on respawn works as before.
 
-Files: `src/game/Effects.ts`, `src/game/Engine.ts`, `shared/constants.ts` (comment on `reserveAmmo`), `README.md` (Gameplay: switching ends aiming, the kill reward's limit), `dustline.md` (§5 Weapons row, this entry). Also marks `fix/graphics-line` (PR #35) as merged.
+Files: `src/game/Effects.ts`, `src/game/Engine.ts`, `shared/constants.ts` (comment on `reserveAmmo`), `README.md` (Gameplay: switching ends aiming, the kill reward's limit), `dustline.md` (§5 Weapons row, this entry). Also marks `fix/graphics-line` (PR #35) and `feat/crosshair-color` (PR #37) as merged.
 
 *Verification:*
 - `npm run build` (type-check and production build) passes on Node 22.23.2.
@@ -322,6 +324,98 @@ Files: `src/game/Effects.ts`, `src/game/Engine.ts`, `shared/constants.ts` (comme
   | After 1 kill, from 20 / 5 | 50 / 17 | 50 / 17 |
 - **Not checked:** not play-tested by hand, and not seen in a live match.
 - *Small side effect of bug 1's fix:* particles are now drawn after every other see-through thing at the default order, including the faint spawn-protection bubble (16% opacity, 1.5 s). Smoke behind the bubble can show over it. Before, that order depended on distances too.
+
+### 2026-12-08 · `feat/crosshair-color`
+**Status:** merged into `dev` (PR #37, merge commit `6eddf07`).
+
+The owner asked: "[Crosshair] 1. Add the option to select the color of your crosshair."
+
+*How the request was read:* a color setting in Options → Crosshair, next to the type and size. It offers a few presets that show well on sand and sky, and a custom color for anything else. The default stays white, so nothing changes until a player picks a color.
+
+**What changed**
+- *Options → Crosshair (`src/components/MainMenu.tsx`, `src/styles.css`):* a new **Color** row between Type and Size.
+  - Six presets as round swatches: White (the default), Green, Yellow, Cyan, Red and Pink.
+  - A seventh swatch with a rainbow ring opens the system's color picker for any color. While a custom color is in use, it is lit and its middle shows that color.
+  - The row's label names the choice ("Green", or "Custom #FF8800").
+  - The type buttons and the preview show the crosshair in the chosen color.
+  - Choosing a swatch clicks like any menu button. A custom color clicks when the picker closes with a choice.
+- *Settings (`src/App.tsx`):*
+  - The new setting is `crosshairColor`, as "#rrggbb", saved with the others.
+  - An old save without it, or a broken value, gets white (`parseCrosshairColor`).
+- *Crosshair (`src/game/crosshair.ts`):*
+  - New: `CROSSHAIR_COLORS`, `CROSSHAIR_COLOR_DEFAULT`, `parseCrosshairColor` and `crosshairColorName`.
+  - `crosshairStyle` now also sets the fill (`--color`) and the outline (`--outline`).
+  - The fill keeps the old 92% opacity, so white looks exactly as before.
+  - The outline stays dark, but turns light for a dark color (luminance under 0.2), which a dark outline would hide.
+- *HUD (`src/components/Hud.tsx`, `src/components/GameView.tsx`):*
+  - The crosshair is drawn in the chosen color, for every type.
+  - The hit markers keep their own colors.
+
+Files: `src/game/crosshair.ts`, `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/styles.css`, `README.md` (Options, file list), `dustline.md` (§6, §7 item 19, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **The real game in headless Chrome**, with real mouse presses:
+  - A broken saved color (`"#12345"`) loads as White.
+  - Clicking Green makes the preview, the type buttons and the label green (77, 255, 94 at 92%) and saves `#4dff5e`.
+  - A custom `#1a1a1a` turns the outline light (white at 75%), and the label reads "Custom #1A1A1A".
+  - A custom `#ff8800` is still chosen after a reload.
+  - In a match, all 5 parts of the Cross + Dot crosshair are orange.
+  - Each swatch click and each custom choice made one menu click.
+  - No console errors or warnings.
+- **Not checked:** not play-tested by hand. The system color picker itself (its window) wasn't opened in the test; the test set the input's value.
+
+### 2026-12-08 · `feat/menu-click-sound`
+**Status:** merged into `dev` (PR #36).
+
+The owner asked (the last of three changes):
+
+> [Menu Sounds] Add a cool click sound when clicking in the menu
+
+*How the request was read:*
+- A short mechanical click, like a rifle's selector switch, for every button in the main menu. Deploy and Connect, the buttons that start something, get a heavier clack, like a bolt going home.
+- Sliders click once when you let go, not on every step.
+- Nothing plays on hover.
+- The sound is synthesized like every other sound in the game, with no audio files.
+- It follows the Volume setting.
+
+**What changed**
+- *`src/game/menuSound.ts` (new):* `playMenuSound(volume, 'click' | 'confirm')`.
+  - **Click** (about 30 ms): a band-passed noise tick at about 3.4 kHz, a short metallic ring falling from 2.3 to 1.4 kHz, and a small knock at about 190 Hz. Then, 22 ms later, a quieter, higher tick as the lever settles.
+  - **Confirm** (about 130 ms): the click, then 75 ms later a lower clack, with a 1.5 kHz noise burst, a ring falling from 900 to 500 Hz, a 130→70 Hz thump and a bright tail.
+  - Each sound's pitch varies by ±6%, so repeated clicks don't sound like a loop.
+  - The menu has one audio context, made on the first click (browsers allow sound only after one).
+  - `sleepMenuSound()` suspends that context 0.5 s after the menu closes, so it doesn't keep an audio thread busy during a match. The next click wakes it again.
+- *`src/components/MainMenu.tsx`:*
+  - One click listener on the menu's root plays the sound for any enabled button: the click, or the clack for a submit button. That covers the nav, Options entries, segment and stepper buttons, key binding buttons, the crosshair type picker, Revert, Exit, Deploy and Connect.
+  - Pressing Enter in the callsign box submits the form, and the browser then clicks Deploy, so it clacks as well.
+  - A native `change` listener plays a click when a slider is let go. The Volume slider clicks at its new value, as a preview.
+  - The press that the key-binding editor captures is kept from reaching the page, so it makes no sound.
+
+Files: `src/game/menuSound.ts` (new), `src/components/MainMenu.tsx`, `README.md` (file list), `dustline.md` (§6, §7 item 20, this entry). Also marks `feat/menu-polish` (PR #34) and `fix/graphics-line` (PR #35) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Rendered offline** with the game's module (an `OfflineAudioContext` in headless Chrome), with no invalid samples:
+
+  | | Peak at volume 1 | Length | Energy below 400 Hz / 1.5–16 kHz |
+  |---|---|---|---|
+  | Click | 0.24 | 31 ms | 43% / 57% |
+  | Confirm | 0.38 | 132 ms | 66% / 13% (21% at 0.4–1.5 kHz) |
+
+  - The click at volume 0.35 peaks at 0.085, and at volume 0 nothing is made.
+  - The first version of the clack was 80% low end; it was rebalanced to sound less boomy.
+- **The real game in headless Chrome**, counting the sound nodes made, with real mouse presses:
+  - Play Offline, a difficulty button, More bots, Options, a key binding button and Volume each make one click (2 noise sources and 2 tones).
+  - A disabled button (Fewer bots at 1 bot) makes none.
+  - Dragging the time-limit slider makes one click, when it is let go.
+  - The mouse press captured as a key binding makes none.
+  - At volume 0 nothing plays. Setting the Volume slider back to 70% plays its preview click.
+  - Deploy makes the clack (3 and 3) and starts the match.
+  - In the match, the menu's audio context is suspended and the game's runs. After Leave match, the next menu click wakes it.
+  - Only one menu audio context is made.
+  - No console errors or warnings.
+- **Not checked:** not heard by a person: the sounds were checked by their levels and spectrum, not by ear. WAV renders of both were saved for listening.
 
 ### 2026-12-08 · `fix/graphics-line`
 **Status:** merged into `dev` (PR #35, merge commit `f1c84de`).
