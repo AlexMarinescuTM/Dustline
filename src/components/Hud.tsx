@@ -17,13 +17,14 @@ interface Props {
   toggles: Toggles;
   /** Which frame counters to show. */
   graphics: Pick<GraphicsSettings, 'showFps' | 'showFrameTime'>;
-  /** Crosshair type and size, a percentage of the full size (src/game/crosshair.ts). */
+  /** Crosshair type, color ("#rrggbb") and size, a percentage of the full size (src/game/crosshair.ts). */
   crosshairType: CrosshairType;
+  crosshairColor: string;
   crosshairSize: number;
   onLeave: () => void;
 }
 
-export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshairSize, onLeave }: Props) {
+export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshairColor, crosshairSize, onLeave }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
@@ -70,7 +71,9 @@ export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshair
       </div>
 
       {/* Crosshair + hit markers */}
-      {hud.alive && !hud.ads && <Crosshair type={crosshairType} size={crosshairSize} spreadGap={hud.crosshairGap} />}
+      {hud.alive && !hud.ads && (
+        <Crosshair type={crosshairType} color={crosshairColor} size={crosshairSize} spreadGap={hud.crosshairGap} />
+      )}
       {hud.hitMarker && (
         <div key={hud.hitMarker.key} className={`hitmarker ${hud.hitMarker.head ? 'head' : ''} ${hud.hitMarker.kill ? 'kill' : ''}`}>
           <i /><i /><i /><i />
@@ -195,12 +198,22 @@ function FrameCounters({ hud, graphics }: Pick<Props, 'hud' | 'graphics'>) {
 }
 
 /**
- * The crosshair of a type: lines around a gap and a circle on the gap's edge, which widen with the
- * gun's spread (`spreadGap`, in pixels), and a dot in the middle.
+ * The crosshair of a type and color: lines around a gap and a circle on the gap's edge, which widen
+ * with the gun's spread (`spreadGap`, in pixels), and a dot in the middle.
  */
-export function Crosshair({ type, size, spreadGap }: { type: CrosshairType; size: number; spreadGap: number }) {
+export function Crosshair({
+  type,
+  color,
+  size,
+  spreadGap,
+}: {
+  type: CrosshairType;
+  color: string;
+  size: number;
+  spreadGap: number;
+}) {
   return (
-    <div className="crosshair" style={crosshairStyle(size, spreadGap)}>
+    <div className="crosshair" style={crosshairStyle(size, spreadGap, color)}>
       {crosshairParts(type).map((part) => (
         <i key={part} className={part} />
       ))}

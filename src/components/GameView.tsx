@@ -9,13 +9,14 @@ interface Props {
   net: Network;
   welcome: Welcome;
   options: EngineOptions;
-  /** Crosshair type and size, a percentage of the full size (src/game/crosshair.ts). */
+  /** Crosshair type, color ("#rrggbb") and size, a percentage of the full size (src/game/crosshair.ts). */
   crosshairType: CrosshairType;
+  crosshairColor: string;
   crosshairSize: number;
   onExit: (error?: string) => void;
 }
 
-export function GameView({ net, welcome, options, crosshairType, crosshairSize, onExit }: Props) {
+export function GameView({ net, welcome, options, crosshairType, crosshairColor, crosshairSize, onExit }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine | null>(null);
   const exitRef = useRef(onExit);
@@ -45,6 +46,7 @@ export function GameView({ net, welcome, options, crosshairType, crosshairSize, 
           toggles={options.toggles}
           graphics={options.graphics}
           crosshairType={crosshairType}
+          crosshairColor={crosshairColor}
           crosshairSize={crosshairSize}
           onLeave={() => exitRef.current()}
         />

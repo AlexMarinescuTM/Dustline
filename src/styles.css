@@ -918,6 +918,73 @@ kbd {
   box-shadow: inset 0 0 0 1px var(--sand);
 }
 
+/* Options → Crosshair: color swatches, and a last one that opens the system's color picker */
+.xhair-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.xhair-swatch {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.xhair-swatch::after {
+  content: '';
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+/* Custom: a rainbow ring around the custom color */
+.xhair-swatch.custom::after {
+  width: 22px;
+  height: 22px;
+  background:
+    radial-gradient(circle, var(--swatch) 0 52%, transparent 56%),
+    conic-gradient(#ff4d4d, #ffe14d, #4dff5e, #4de8ff, #5c6bff, #ff5ce1, #ff4d4d);
+}
+
+.xhair-swatch.custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.xhair-swatch:hover {
+  border-color: var(--sand-dim);
+}
+
+.xhair-swatch:focus-visible,
+.xhair-swatch.custom:focus-within {
+  outline: 2px solid var(--sand);
+  outline-offset: 2px;
+}
+
+.xhair-swatch.on {
+  border-color: var(--sand);
+  background: rgba(232, 195, 106, 0.14);
+  box-shadow: inset 0 0 0 1px var(--sand);
+}
+
 /* Options → Crosshair: the crosshair at the chosen type and size, over sky and sand like in a match */
 .crosshair-preview {
   position: relative;
@@ -1142,12 +1209,15 @@ kbd {
   --len: 10px;
   --gap: 8px;
   --dot: 4px;
+  /* Fill and outline: set from the crosshair color (crosshairStyle) */
+  --color: rgba(255, 255, 255, 0.92);
+  --outline: rgba(0, 0, 0, 0.9);
 }
 
 .crosshair i {
   position: absolute;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+  background: var(--color);
+  box-shadow: 0 0 2px var(--outline);
   transition: transform 0.05s linear;
 }
 
@@ -1187,12 +1257,12 @@ kbd {
   top: calc(var(--gap) * -1);
   width: calc(var(--gap) * 2);
   height: calc(var(--gap) * 2);
-  border: 2px solid rgba(255, 255, 255, 0.92);
+  border: 2px solid var(--color);
   border-radius: 50%;
   background: none;
   box-shadow:
-    0 0 2px rgba(0, 0, 0, 0.9),
-    inset 0 0 2px rgba(0, 0, 0, 0.9);
+    0 0 2px var(--outline),
+    inset 0 0 2px var(--outline);
 }
 
 .crosshair .dot {

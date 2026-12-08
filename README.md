@@ -61,7 +61,7 @@ Examples: `BOTS=6 BOT_SKILL=hard npm start` (macOS/Linux) or `set BOTS=6&& set B
 |--------------|--------------|
 | Play Offline | Joins the game server on this computer or your local network. Choose the time limit (1–30 minutes), the kill limit (5–100), 1–8 bots and each bot's difficulty. |
 | Play Online  | Joins a game server at an address you type in |
-| Options      | Controls (remap any key or mouse button), Mouse Sensitivity, Field of View (60°–120°, default 90°), Crosshair (type: Cross, the default, Cross + Dot, T, Circle, Circle + Dot or Dot; size from 33%, a third, to 100%, the default; with a preview), Graphics (VSync, and an FPS counter and a frame time counter in the top-left corner during a match) and Volume. Changes are saved automatically. |
+| Options      | Controls (remap any key or mouse button), Mouse Sensitivity, Field of View (60°–120°, default 90°), Crosshair (type: Cross, the default, Cross + Dot, T, Circle, Circle + Dot or Dot; color: White, the default, Green, Yellow, Cyan, Red, Pink or any custom color; size from 33%, a third, to 100%, the default; with a preview), Graphics (VSync, and an FPS counter and a frame time counter in the top-left corner during a match) and Volume. Changes are saved automatically. |
 | Exit         | Closes the tab if the browser allows it; otherwise asks you to close it |
 
 Use the mouse, or the Up and Down arrows and Enter.
@@ -128,7 +128,7 @@ src/
     Engine.ts      renderer, input, movement, shooting, net handling
     controls.ts    actions, default keys, remapping, hold/toggle (sprint, crouch, aim), key names
     graphics.ts    graphics settings, the frame loop (VSync on or off) and the FPS / frame time measurements
-    crosshair.ts   crosshair type and size settings
+    crosshair.ts   crosshair type, color and size settings
     World.ts       builds the level, lights, sky
     softShadows.ts soft sun shadows: sharp where things touch the ground, softer further out
     sunlight.ts    shade on your own gun and hands when you stand in a shadow
