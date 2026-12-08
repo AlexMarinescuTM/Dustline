@@ -143,6 +143,7 @@ src/
     Effects.ts     tracers, impacts, bullet holes, gun smoke, blood (spray, mist, splatters that dry, pools, drips)
     surfaces.ts    what a bullet hit and its material (block wall, concrete, metal, wood, sand)
     Audio.ts       synthesized sounds, including a bullet impact sound for each material
+    menuSound.ts   the main menu's click sound
     textures.ts    procedural textures (surfaces, blood, camouflage)
 ```
 
