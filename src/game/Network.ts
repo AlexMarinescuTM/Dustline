@@ -1,5 +1,5 @@
 // Thin WebSocket wrapper. Messages that arrive before the game view attaches are queued.
-import type { BotSkill } from '../../shared/constants';
+import type { BotSkill, MatchRules } from '../../shared/constants';
 import type { ClientMsg, ServerMsg } from '../../shared/protocol';
 
 export interface Welcome {
@@ -46,9 +46,15 @@ export class Network {
 
   /**
    * Connects and joins. `server` is an optional "host:port"; default is the page's own host.
-   * `bots` is the bot list to ask for; the server uses it only if nobody else is playing yet.
+   * `bots` and `rules` are the bot list and match rules (length, kill limit) to ask for; the server
+   * uses them only if nobody else is playing yet.
    */
-  static connect(name: string, server?: string, bots?: BotSkill[]): Promise<{ net: Network; welcome: Welcome }> {
+  static connect(
+    name: string,
+    server?: string,
+    bots?: BotSkill[],
+    rules?: MatchRules,
+  ): Promise<{ net: Network; welcome: Welcome }> {
     const secure = location.protocol === 'https:';
     let url: string;
     if (server && server.trim()) {
@@ -77,7 +83,7 @@ export class Network {
         reject(new Error(`Could not connect to ${url}. Make sure the server is running ("npm run dev").`));
       };
       ws.addEventListener('error', onError);
-      ws.addEventListener('open', () => ws.send(JSON.stringify({ t: 'join', name, bots } satisfies ClientMsg)));
+      ws.addEventListener('open', () => ws.send(JSON.stringify({ t: 'join', name, bots, rules } satisfies ClientMsg)));
       net.handler = (m) => {
         if (m.t === 'welcome') {
           clearTimeout(timer);

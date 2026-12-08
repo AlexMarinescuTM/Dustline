@@ -68,8 +68,37 @@ export const chestHeight = (crouching: boolean) => (crouching ? 0.8 : 1.2);
 export const MAX_HP = 100;
 export const RESPAWN_TIME = 5; // seconds (the body lies there until then)
 export const SPAWN_PROTECTION = 1.5; // seconds of invulnerability after spawning
-export const KILL_LIMIT = 20;
-export const MATCH_TIME = 5 * 60; // seconds
+export const KILL_LIMIT = 20; // the default; a Play Offline host can pick MIN_KILL_LIMIT..MAX_KILL_LIMIT
+export const MATCH_TIME = 5 * 60; // seconds; the default, a host can pick MIN_MATCH_MINUTES..MAX_MATCH_MINUTES
+export const MIN_KILL_LIMIT = 5;
+export const MAX_KILL_LIMIT = 100;
+export const MIN_MATCH_MINUTES = 1;
+export const MAX_MATCH_MINUTES = 30;
+
+/** How a match ends: after `minutes`, or when someone reaches `killLimit` kills. */
+export interface MatchRules {
+  minutes: number;
+  killLimit: number;
+}
+export const DEFAULT_RULES: Readonly<MatchRules> = { minutes: MATCH_TIME / 60, killLimit: KILL_LIMIT };
+
+/** A whole number in lo..hi, or `fallback` when `v` isn't a number. */
+function wholeIn(v: unknown, lo: number, hi: number, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : fallback;
+}
+
+/**
+ * Valid match rules from network input or saved settings: each value is rounded and kept within
+ * its limits, and a missing or broken one takes its default. Null when `v` isn't an object at all.
+ */
+export function parseMatchRules(v: unknown): MatchRules | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const r = v as Partial<Record<keyof MatchRules, unknown>>;
+  return {
+    minutes: wholeIn(r.minutes, MIN_MATCH_MINUTES, MAX_MATCH_MINUTES, DEFAULT_RULES.minutes),
+    killLimit: wholeIn(r.killLimit, MIN_KILL_LIMIT, MAX_KILL_LIMIT, DEFAULT_RULES.killLimit),
+  };
+}
 export const INTERMISSION = 10; // seconds between matches
 
 // Ammunition. How hard a hit shoves a body comes from the round (its caliber), not from the gun
