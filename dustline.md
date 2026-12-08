@@ -208,12 +208,12 @@ server/
 data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
-  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair size and graphics) saved to localStorage ("dustline-settings") on every change
-  components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair size slider and preview, and the graphics switches / Exit), GameView, Hud (including the crosshair, also used by the Options preview, and the FPS and frame time counters), Scoreboard, util
+  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type and size, and graphics) saved to localStorage ("dustline-settings") on every change
+  components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, and the graphics switches / Exit), GameView, Hud (including the crosshair, also used by the Options preview, and the FPS and frame time counters), Scoreboard, util
   game/
     controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
-    crosshair.ts      crosshair size setting (33–100% of the full size): limits, parseCrosshairSize (validates saved values), crosshairStyle (line length and gap as CSS variables)
+    crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; size (33–100% of the full size) with limits and parseCrosshairSize (both parsers validate saved values); crosshairStyle (line length, gap and circle radius, and dot size as CSS variables)
     graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
     Engine.ts         renderer (compiles every shader while the match loads, and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
@@ -260,12 +260,68 @@ src/
 | 16 | Graphics leftovers from `feat/graphics-settings`: the graphics settings can be changed only from the main menu, not from the pause screen, and apply from the next match; VSync off has no frame rate limit to choose (such as 144 or 240); the frame time counter measures the time between frames, not how long the GPU takes. | Open |
 | 17 | Leftovers from `feat/crosshair-size-body`. **Your body:** the arms and rifle you see are the first-person ones, so your shadow holds the rifle the way other players see it: it shows no reload, and it shows a rifle even with the pistol out (item 8); the body turns with your view at once, so its feet don't stay planted when you turn on the spot; it doesn't flinch when you are hit (your view does, as before); to show your legs rather than the top of your chest rig, it stands up to 0.34 m behind the camera as you look down (as if your head tipped forward), so with your back to a wall its back (out of sight) is partly inside the wall; it costs one more soldier per frame (about 22,000 triangles, drawn into the sun's shadow map too), not measured on a real GPU. **Crosshair:** the size can be changed only from the main menu, not from the pause screen; the lines stay 2 px thick at every size; the hit markers keep their size. Not play-tested by hand. | Open |
 | 18 | Leftovers from `fix/performance-findings`: there is no shadow quality option for weaker GPUs (the soft sun shadows read the 4096 map 33 times per pixel, item 13); the sun's shadow map is still redrawn in full every frame, static level included; the flash light's shadow draws the merged level meshes whole on each of its 6 faces (they span the arena, so they can't be left out per face), which is cheap here but not measured on a weaker GPU; a soldier who joins while a flash is lit skips the shadow warm-up, so their shadow's shader (if new) compiles at the first shot near them; VSync off lets 4 frames wait for the GPU; all numbers come from one Mac (M4 Pro) in headless Chrome; the impact sound was checked by its levels, not by ear. Not play-tested by hand. | Open |
+| 19 | Leftovers from `feat/crosshair-types`: the crosshair's colour can't be changed (it is always white with a dark outline); the Dot type doesn't show the gun's spread (the lines and the circle do); the circle grows with spread exactly like the lines' gap, so with a lot of spread (sprinting, in the air) it gets large (up to 160 px across at full size); the type, like the size, can be changed only from the main menu, not from the pause screen. Not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-08 · `fix/menu-tidy-up`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked (second of two changes, after `feat/crosshair-types`):
+
+> [Menu Tidy-Up]
+> - From the main meu please remove the 'move - Enter Select' text including the up and down arrows
+> - Options -> Controls please remove the descriptive text. The 'click on action...' , remove that
+> - Options -> Croshair just remove the whole text from there
+> - Options -> Graphics. Remove all of of the extra text from all from all 3 options
+
+What was removed (`src/components/MainMenu.tsx`, `src/styles.css`):
+- **Main menu:** the "↑ ↓ move · Enter select" line under Exit, and its `.menu-hint` style. Only the text is gone: the Up and Down arrows still move between entries and Enter still selects (the README still says so).
+- **Options → Controls:** the paragraph above the key list ("Click an action, then press a key or mouse button for it…"). The page now opens on the key list. The messages that appear when something happens stay: the note when a key is swapped, the Ctrl / Cmd warning, and the "Press a key or mouse button / Esc cancels" box while binding.
+- **Options → Crosshair:** the paragraph under the preview. The labels of the controls stay ("Type Cross", "Size 100%").
+- **Options → Graphics:** the explanation under each of the three switches (VSync, Show FPS counter, Show frame time). Each row is now its label and the Off / On buttons, centred on one line. *Kept:* the page's one-line "Changes are saved automatically and apply from the next match." It isn't part of any of the three options, and it says when the change takes effect. It is one line to remove if it should go too.
+
+Files: `src/components/MainMenu.tsx`, `src/styles.css`, `dustline.md` (this entry). Also marks `feat/crosshair-types` (PR #32) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Preview** (a page outside the project built from the branch's real `MainMenu`, in headless Chrome): screenshots of the main menu, Options → Controls, Options → Crosshair and Options → Graphics show none of the removed text, and nothing else moved apart from the Graphics rows, now one line each.
+- **Not checked:** not play-tested by hand.
+
+### 2026-12-08 · `feat/crosshair-types`
+**Status:** merged into `dev` (PR #32, merge commit `8add5cf`), after merging `dev` into the branch for PR #31 (`feat/match-settings`; only a comment in `App.tsx` and this change log conflicted).
+
+The owner asked (first of two changes, each merged into `dev` before the next):
+
+> [Crosshair] - Add multiple crosshair types that the player ccan choose from
+
+*Interpretation:* the owner was away and asked for the recommended choice wherever something was open. The owner had earlier asked for the centre dot to be removed (`feat/crosshair-size-body`), so the default stays the four lines with no dot, and the dot types are opt-in.
+
+**Six types (`src/game/crosshair.ts`)**
+- **Cross** (the default, unchanged), **Cross + Dot**, **T** (no top line), **Circle**, **Circle + Dot** and **Dot**.
+- Each type is a list of parts: four lines (`n`, `s`, `e`, `w`), a circle (`ring`) and a dot. The `Crosshair` component (`Hud.tsx`) draws the type's parts, so a new type is one line in `CROSSHAIR_TYPES`.
+- **Spread:** the circle sits on the edge of the gap, so it widens with the gun's spread exactly as the lines move apart. The dot stays put.
+- **Size** (the existing 33–100% slider) applies to every type: line length, gap and circle shrink with it. Lines and the circle stay 2 px thick. The dot is 4 px at full size and 3 px at the smallest, rounded to whole pixels; at 2.6 px (unrounded, 66%) it rendered faint.
+- **Look:** the circle is white with the same dark outline as the lines, inside and out, so it shows against sky and sand.
+
+**Options → Crosshair (`MainMenu.tsx`, `styles.css`)**
+- A **Type** row above the size slider: one square button per type, each showing that crosshair at a fixed size so they compare at a glance, with the chosen one outlined in sand. The row's label names the chosen type ("Type Circle + Dot"), like "Size 66%". Each button has its name as a tooltip and for screen readers (`role="radio"`).
+- The preview shows the chosen type at the chosen size. The page's text now mentions that the circle opens up too.
+
+**Saving (`App.tsx`):** the type is saved straight away as `crosshairType`, next to `crosshairSize`. `parseCrosshairType` gives an old save without it (or a hand-edited unknown value) the Cross. `GameView.tsx` passes it to the HUD.
+
+Files: `src/game/crosshair.ts`, `src/components/Hud.tsx`, `src/components/MainMenu.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/styles.css`, `README.md` (Options, file list), `dustline.md` (§6 file map, §7 item 19, this entry). Also marks `fix/performance-findings` (PR #30) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Preview** (a page outside the project built from the branch's real `MainMenu` and `Crosshair`, in headless Chrome):
+  - *Options → Crosshair:* the six type buttons show their crosshairs. Clicking **T** outlines it, the label reads "Type T", and the preview switches to a T at the chosen 66%.
+  - *Every type at 100% (still and with a wide spread), 66% and 33%:* the lines and the circle open up together, the dot stays crisp at every size, and the default Cross looks exactly as before (10 px lines, no dot).
+- **Not checked:** not play-tested by hand, and not seen in a live match. The HUD uses the same `Crosshair` component as the preview, and the type reaches it through the same props as the size (type-checked).
 
 ### 2026-12-08 · `feat/match-settings`
 **Status:** merged into `dev` (PR #31).
@@ -321,7 +377,7 @@ Files: `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `server/in
 - **Not checked:** not play-tested by hand.
 
 ### 2026-12-08 · `fix/performance-findings`
-**Status:** committed, pushed, PR open into `dev`, after merging `dev` into the branch for PR #29 (only this file conflicted: both added a known issue 17, so this one's became 18, and a change log entry).
+**Status:** merged into `dev` (PR #30, merge commit `64f785e`), after merging `dev` into the branch for PR #29 (only this file conflicted: both added a known issue 17, so this one's became 18, and a change log entry).
 
 The owner asked for a short performance review ("This shouldn't be a demanding game"). It found five issues. The owner then asked:
 

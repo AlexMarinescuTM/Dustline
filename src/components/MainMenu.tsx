@@ -30,7 +30,13 @@ import {
   type Bindings,
   type Toggles,
 } from '../game/controls';
-import { CROSSHAIR_MAX, CROSSHAIR_MIN, parseCrosshairSize } from '../game/crosshair';
+import {
+  CROSSHAIR_MAX,
+  CROSSHAIR_MIN,
+  CROSSHAIR_TYPES,
+  parseCrosshairSize,
+  type CrosshairType,
+} from '../game/crosshair';
 import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
 import type { GraphicsSettings } from '../game/graphics';
 import { Crosshair } from './Hud';
@@ -42,7 +48,8 @@ export interface Settings {
   volume: number;
   /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
   fov: number;
-  /** Crosshair size, a percentage of the full size (src/game/crosshair.ts). */
+  /** Crosshair type and size, a percentage of the full size (src/game/crosshair.ts). */
+  crosshairType: CrosshairType;
   crosshairSize: number;
   server: string;
   /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
@@ -77,21 +84,10 @@ const OPTIONS: { view: OptionView; label: string }[] = [
   { view: 'volume', label: 'Volume' },
 ];
 
-const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string; help: string }[] = [
-  {
-    key: 'vsync',
-    label: 'VSync',
-    help:
-      'On: one frame per screen refresh (60 a second on a 60 Hz screen). Off: no limit, so what you see is a little ' +
-      'more up to date, but the game uses more power and can make a laptop warm and loud. The picture never tears ' +
-      'either way.',
-  },
-  { key: 'showFps', label: 'Show FPS counter', help: 'Frames per second, in the top-left corner during a match.' },
-  {
-    key: 'showFrameTime',
-    label: 'Show frame time',
-    help: 'The average time per frame in milliseconds, and the slowest frame in each half second. A max far above the average means a stutter.',
-  },
+const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string }[] = [
+  { key: 'vsync', label: 'VSync' },
+  { key: 'showFps', label: 'Show FPS counter' },
+  { key: 'showFrameTime', label: 'Show frame time' },
 ];
 
 interface Props {
@@ -295,12 +291,9 @@ function captureInput(onInput: (code: string | null) => void): () => void {
 function GraphicsEditor({ graphics, onChange }: { graphics: GraphicsSettings; onChange: (g: GraphicsSettings) => void }) {
   return (
     <div className="switches">
-      {GRAPHICS_SWITCHES.map(({ key, label, help }) => (
+      {GRAPHICS_SWITCHES.map(({ key, label }) => (
         <div className="switch-row" key={key}>
-          <div className="switch-text">
-            <span>{label}</span>
-            <p className="note">{help}</p>
-          </div>
+          <span className="switch-label">{label}</span>
           <div className="seg" role="group" aria-label={label}>
             {[false, true].map((on) => (
               <button
@@ -315,6 +308,28 @@ function GraphicsEditor({ graphics, onChange }: { graphics: GraphicsSettings; on
             ))}
           </div>
         </div>
+      ))}
+    </div>
+  );
+}
+
+/** One button per crosshair type, each showing that crosshair (at a fixed size, so they compare). */
+function CrosshairTypePicker({ value, onChange }: { value: CrosshairType; onChange: (t: CrosshairType) => void }) {
+  return (
+    <div className="xhair-types" role="radiogroup" aria-label="Crosshair type">
+      {CROSSHAIR_TYPES.map(({ id, label }) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={value === id}
+          aria-label={label}
+          title={label}
+          className={`xhair-type${value === id ? ' on' : ''}`}
+          onClick={() => onChange(id)}
+        >
+          <Crosshair type={id} size={CROSSHAIR_MAX} spreadGap={6} />
+        </button>
       ))}
     </div>
   );
@@ -362,10 +377,6 @@ function ControlsEditor({
 
   return (
     <>
-      <p className="lead">
-        Click an action, then press a key or mouse button for it. Sprint, crouch and aim can be held, or toggled: press once
-        to start and again to stop. Changes are saved automatically.
-      </p>
       <div className="bindings" style={{ gridTemplateRows: `repeat(${Math.ceil((ACTIONS.length + 2) / 2)}, auto)` }}>
         <div className="binding fixed">
           <span>Look around</span>
@@ -582,6 +593,12 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <div className="panel menu-panel">
           <div className="eyebrow">OPTIONS</div>
           <h2>Crosshair</h2>
+          <div className="xhair-field">
+            <span className="field-label">
+              Type <em>{CROSSHAIR_TYPES.find((t) => t.id === settings.crosshairType)?.label}</em>
+            </span>
+            <CrosshairTypePicker value={settings.crosshairType} onChange={(crosshairType) => set({ crosshairType })} />
+          </div>
           <label>
             Size <em>{settings.crosshairSize}%</em>
             <input
@@ -595,12 +612,8 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
           </label>
           {/* The gap of a rifle held still, on a 1080p screen at the default field of view */}
           <div className="crosshair-preview" aria-hidden="true">
-            <Crosshair size={settings.crosshairSize} spreadGap={13} />
+            <Crosshair type={settings.crosshairType} size={settings.crosshairSize} spreadGap={13} />
           </div>
-          <p className="lead">
-            {CROSSHAIR_MAX}% is the full size, {CROSSHAIR_MIN}% a third of it. The gap still opens up as you move
-            and shoot. Changes are saved automatically.
-          </p>
         </div>
       );
       break;
@@ -687,7 +700,6 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             <button type="button" className={itemClass('exit', ' exit')} onClick={exit}>
               Exit
             </button>
-            <div className="menu-hint">↑ ↓ move · Enter select</div>
           </nav>
 
           {/* key: remount on every switch, so the panel animates in and the callsign gets focus */}
