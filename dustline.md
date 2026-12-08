@@ -263,7 +263,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-08 · `feat/heads-cocking-impact`
-**Status:** committed.
+**Status:** merged into `dev` (PR #27).
 
 The owner asked for everything below without questions (taking the recommended choice for any), then a commit, push, PR and merge into `dev`:
 
