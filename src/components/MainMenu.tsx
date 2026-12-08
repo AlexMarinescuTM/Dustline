@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react';
 import {
   BOT_NAMES,
   BOT_SKILLS,
@@ -39,6 +47,7 @@ import {
 } from '../game/crosshair';
 import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
 import type { GraphicsSettings } from '../game/graphics';
+import { playMenuSound, sleepMenuSound } from '../game/menuSound';
 import { Crosshair } from './Hud';
 import { MenuDust } from './MenuDust';
 
@@ -467,6 +476,32 @@ function ControlsEditor({
 export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy }: Props) {
   const [view, setView] = useState<View>(mode);
   const set = (patch: Partial<Settings>) => onChange({ ...settings, ...patch });
+  const root = useRef<HTMLDivElement>(null);
+  const volume = useRef(settings.volume);
+  volume.current = settings.volume;
+
+  // A slider clicks when it is let go: the native change event. (React's onChange fires on every
+  // step.) The Volume slider clicks at its new volume, as a preview.
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const onSliderSet = (e: Event) => {
+      const input = e.target as HTMLInputElement;
+      if (input.type !== 'range') return;
+      playMenuSound(input.dataset.volume !== undefined ? Number(input.value) : volume.current);
+    };
+    el.addEventListener('change', onSliderSet);
+    return () => {
+      el.removeEventListener('change', onSliderSet);
+      sleepMenuSound();
+    };
+  }, []);
+
+  /** Every button in the menu clicks; Deploy and Connect (the submit buttons) clack. */
+  const clickSound = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const button = (e.target as HTMLElement).closest('button');
+    if (button && !button.disabled) playMenuSound(volume.current, button.type === 'submit' ? 'confirm' : 'click');
+  };
   const optionsOpen = OPTIONS.some((o) => o.view === view);
   const errorBox = view === mode && error ? <div className="error">{error}</div> : null;
 
@@ -640,6 +675,7 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
               max={1}
               step={0.05}
               value={settings.volume}
+              data-volume=""
               onChange={(e) => set({ volume: Number(e.target.value) })}
             />
           </label>
@@ -660,7 +696,7 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
   }
 
   return (
-    <div className="menu">
+    <div className="menu" ref={root} onClick={clickSound}>
       <div className="menu-bg">
         <MenuDust />
       </div>
