@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { GameView } from './components/GameView';
 import { MainMenu, type PlayMode, type Settings } from './components/MainMenu';
 import { DEFAULT_BINDINGS, DEFAULT_TOGGLES, parseBindings, parseToggles } from './game/controls';
-import { CROSSHAIR_DEFAULT, parseCrosshairSize } from './game/crosshair';
+import { CROSSHAIR_DEFAULT, CROSSHAIR_TYPE_DEFAULT, parseCrosshairSize, parseCrosshairType } from './game/crosshair';
 import { FOV_DEFAULT, parseFov } from './game/fov';
 import { DEFAULT_GRAPHICS, parseGraphics } from './game/graphics';
 import { Network, type Welcome } from './game/Network';
@@ -14,6 +14,7 @@ const DEFAULTS: Settings = {
   sensitivity: 1,
   volume: 0.7,
   fov: FOV_DEFAULT,
+  crosshairType: CROSSHAIR_TYPE_DEFAULT,
   crosshairSize: CROSSHAIR_DEFAULT,
   server: '',
   bots: Array<BotSkill>(DEFAULT_BOTS).fill('medium'),
@@ -26,8 +27,8 @@ const DEFAULTS: Settings = {
 function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    // Older saves have no bot list, match rules, key bindings, toggles, FOV, crosshair size or
-    // graphics, and a hand-edited one may be invalid
+    // Older saves have no bot list, match rules, key bindings, toggles, FOV, crosshair type or size,
+    // or graphics, and a hand-edited one may be invalid
     return {
       ...DEFAULTS,
       ...saved,
@@ -36,6 +37,7 @@ function loadSettings(): Settings {
       bindings: parseBindings(saved?.bindings),
       toggles: parseToggles(saved?.toggles),
       fov: parseFov(saved?.fov),
+      crosshairType: parseCrosshairType(saved?.crosshairType),
       crosshairSize: parseCrosshairSize(saved?.crosshairSize),
       graphics: parseGraphics(saved?.graphics),
     };
@@ -103,6 +105,7 @@ export default function App() {
           toggles: settings.toggles,
           graphics: settings.graphics,
         }}
+        crosshairType={settings.crosshairType}
         crosshairSize={settings.crosshairSize}
         onExit={exit}
       />

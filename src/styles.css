@@ -674,7 +674,47 @@ kbd {
   color: #f0c27a;
 }
 
-/* Options → Crosshair: the crosshair at the chosen size, over sky and sand like in a match */
+/* Options → Crosshair: a button per type, each drawn with its own crosshair */
+.xhair-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-label em {
+  font-style: normal;
+  color: var(--sand);
+  margin-left: 6px;
+}
+
+.xhair-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.xhair-type {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+}
+
+.xhair-type:hover {
+  border-color: var(--sand-dim);
+}
+
+.xhair-type.on {
+  border-color: var(--sand);
+  background: rgba(232, 195, 106, 0.14);
+  box-shadow: inset 0 0 0 1px var(--sand);
+}
+
+/* Options → Crosshair: the crosshair at the chosen type and size, over sky and sand like in a match */
 .crosshair-preview {
   position: relative;
   height: 120px;
@@ -894,9 +934,10 @@ kbd {
   position: absolute;
   left: 50%;
   top: 50%;
-  /* Line length and gap: set from the crosshair size setting (src/game/crosshair.ts) */
+  /* Line length, gap (the circle's radius) and dot size: set from the crosshair settings (src/game/crosshair.ts) */
   --len: 10px;
   --gap: 8px;
+  --dot: 4px;
 }
 
 .crosshair i {
@@ -934,6 +975,28 @@ kbd {
 
 .crosshair .w {
   right: var(--gap);
+}
+
+/* Circle types: a 2 px ring on the gap's edge, outlined inside and out like the lines */
+.crosshair .ring {
+  left: calc(var(--gap) * -1);
+  top: calc(var(--gap) * -1);
+  width: calc(var(--gap) * 2);
+  height: calc(var(--gap) * 2);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  border-radius: 50%;
+  background: none;
+  box-shadow:
+    0 0 2px rgba(0, 0, 0, 0.9),
+    inset 0 0 2px rgba(0, 0, 0, 0.9);
+}
+
+.crosshair .dot {
+  left: calc(var(--dot) / -2);
+  top: calc(var(--dot) / -2);
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
 }
 
 .hitmarker {

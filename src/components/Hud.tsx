@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react';
 import { ACTIONS, actionName, keyLabel, type Bindings, type Toggles } from '../game/controls';
-import { crosshairStyle } from '../game/crosshair';
+import { crosshairParts, crosshairStyle, type CrosshairType } from '../game/crosshair';
 import type { GraphicsSettings } from '../game/graphics';
 import type { HudState } from '../game/hud';
 import { hex } from './util';
@@ -17,12 +17,13 @@ interface Props {
   toggles: Toggles;
   /** Which frame counters to show. */
   graphics: Pick<GraphicsSettings, 'showFps' | 'showFrameTime'>;
-  /** Crosshair size, a percentage of the full size (src/game/crosshair.ts). */
+  /** Crosshair type and size, a percentage of the full size (src/game/crosshair.ts). */
+  crosshairType: CrosshairType;
   crosshairSize: number;
   onLeave: () => void;
 }
 
-export function Hud({ hud, bindings, toggles, graphics, crosshairSize, onLeave }: Props) {
+export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshairSize, onLeave }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
@@ -69,7 +70,7 @@ export function Hud({ hud, bindings, toggles, graphics, crosshairSize, onLeave }
       </div>
 
       {/* Crosshair + hit markers */}
-      {hud.alive && !hud.ads && <Crosshair size={crosshairSize} spreadGap={hud.crosshairGap} />}
+      {hud.alive && !hud.ads && <Crosshair type={crosshairType} size={crosshairSize} spreadGap={hud.crosshairGap} />}
       {hud.hitMarker && (
         <div key={hud.hitMarker.key} className={`hitmarker ${hud.hitMarker.head ? 'head' : ''} ${hud.hitMarker.kill ? 'kill' : ''}`}>
           <i /><i /><i /><i />
@@ -193,14 +194,16 @@ function FrameCounters({ hud, graphics }: Pick<Props, 'hud' | 'graphics'>) {
   );
 }
 
-/** The crosshair: four lines around a gap that widens with the gun's spread (`spreadGap`, in pixels). */
-export function Crosshair({ size, spreadGap }: { size: number; spreadGap: number }) {
+/**
+ * The crosshair of a type: lines around a gap and a circle on the gap's edge, which widen with the
+ * gun's spread (`spreadGap`, in pixels), and a dot in the middle.
+ */
+export function Crosshair({ type, size, spreadGap }: { type: CrosshairType; size: number; spreadGap: number }) {
   return (
     <div className="crosshair" style={crosshairStyle(size, spreadGap)}>
-      <i className="n" />
-      <i className="s" />
-      <i className="e" />
-      <i className="w" />
+      {crosshairParts(type).map((part) => (
+        <i key={part} className={part} />
+      ))}
     </div>
   );
 }
