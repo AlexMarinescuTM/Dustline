@@ -16,6 +16,11 @@ import { penumbraScale } from './softShadows';
 export const SKY_HORIZON = 0xd9cbb0;
 const SKY_TOP = 0x5b8fc7;
 export const SUN_DIR = new THREE.Vector3(0.55, 0.75, 0.35).normalize();
+/**
+ * Objects on this layer cast the sun's shadow but aren't drawn: the camera only sees layer 0, while
+ * the sun's shadow camera sees both. The player's own head, arms and rifle are on it (Soldier).
+ */
+export const SHADOW_ONLY_LAYER = 1;
 const GROUND_BOUNCE = 0x8f7a58; // the colour of sunlight bounced off the sand
 const AO_EXTENT = 34; // metres either side of the centre covered by the ground contact shadows
 const AO_REACH = 2.5; // how far from a box its contact shadow can reach
@@ -163,6 +168,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   sun.shadow.radius = penumbraScale(sc, size, size === 4096 ? 3 : 2);
   sun.shadow.bias = -0.0002;
   sun.shadow.normalBias = 0.025;
+  sc.layers.enable(SHADOW_ONLY_LAYER); // the sun draws what the camera doesn't: your own head, arms and rifle
   scene.add(sun);
   scene.add(sun.target);
 

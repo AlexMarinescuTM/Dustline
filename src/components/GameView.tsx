@@ -8,10 +8,12 @@ interface Props {
   net: Network;
   welcome: Welcome;
   options: EngineOptions;
+  /** Crosshair size, a percentage of the full size (src/game/crosshair.ts). */
+  crosshairSize: number;
   onExit: (error?: string) => void;
 }
 
-export function GameView({ net, welcome, options, onExit }: Props) {
+export function GameView({ net, welcome, options, crosshairSize, onExit }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine | null>(null);
   const exitRef = useRef(onExit);
@@ -40,6 +42,7 @@ export function GameView({ net, welcome, options, onExit }: Props) {
           bindings={options.bindings}
           toggles={options.toggles}
           graphics={options.graphics}
+          crosshairSize={crosshairSize}
           onLeave={() => exitRef.current()}
         />
       )}
