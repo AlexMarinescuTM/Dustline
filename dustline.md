@@ -178,7 +178,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
 | Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): M4 5.56×45 mm NATO impact 1 · M9 9×19 mm Parabellum impact 0.7 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
-| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
+| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 120, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
 | Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
 **Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
@@ -270,8 +270,63 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-08 · `fix/bugs-holes-ammo-aim`
+**Status:** committed, pushed, PR open into `dev`, after merging `dev` into the branch for PRs #36 and #37 (`feat/menu-click-sound`, `feat/crosshair-color`; only this change log conflicted).
+
+The owner reported three bugs (and asked for the recommended choice wherever something was open):
+
+> Bug 1: it seems that the bullet hole overlaps the smoke.
+> Bug 2: After a kill it seems that the ammo you have replenished. Pistol should have a max of 48 rounds and the rifle shound have a max of 120.
+> Bug 3: if the gun is aimed down sights and you switch to another weapons then that weapons is aimed down sights.
+
+**Bug 1: bullet holes drawn over smoke (`src/game/Effects.ts`)**
+- *Cause:*
+  - Bullet holes, blood on surfaces and all the particles (impact dust, gun smoke, sparks, blood drops and mist) are see-through. three.js draws see-through objects far to near, by the distance to the centre of each object's bounding sphere.
+  - It works that sphere out the first time an object is drawn. At the start of a match the particle systems and the bullet holes are still empty, so all their centres stay at the world origin for the whole match.
+  - That sort always tied, and a tie goes to the object made first. The particles are made before the bullet holes, so the holes were always drawn over the dust puff of their own impact and over any gun smoke in front of them.
+- *Same cause, also fixed:* a blood splatter is a mesh of its own, sorted by where it is. Whenever you stood nearer the splatter than the map's centre, it was drawn over the bullet holes in it. A code comment said holes should show in blood, but that depended on where you stood.
+- *Fix:* a fixed draw order (`renderOrder`), lowest first:
+  - 0: blood on surfaces (splatters, pools, drips), the default;
+  - 1: bullet holes (`HOLE_ORDER`), so a hole in blood shows;
+  - 2: things in the air (`AIR_ORDER`): the particles and the tracers, so smoke and dust in front of a hole or a splatter shade it.
+  - The muzzle flash stays at 3, after all of them, as before. Within each group the distance sort still applies.
+
+**Bug 2: kills refilled ammo past the starting amount (`src/game/Engine.ts`)**
+- A kill still gives a spare magazine for each gun (30 rifle rounds, 12 pistol rounds), but the reserve now stops at what you spawn with: **120 for the rifle, 48 for the pistol** (`reserveAmmo`). Before, it could reach 3 magazines more: 210 and 84.
+- With a reserve of 100 the rifle goes to 120, not 130. With 20 it goes to 50, the full magazine.
+- Ammo is tracked by the client only; the server and the bots don't count reserve rounds (bots have endless reserves), so nothing changes there.
+
+**Bug 3: aiming carried over to the other gun (`src/game/Engine.ts`)**
+- *Before:* the switch paused aiming for its 0.35 s. The aim key was still held (Hold) or still switched on (Toggle), so the new gun went straight to its sights once raised.
+- *Now:* a weapon switch ends aiming. The new gun comes up at the hip.
+  - Hold: keep the key down and nothing happens; let go and press again to aim. (`aimNeedsPress`, cleared by any press of the aim key.)
+  - Toggle: the aim is switched off; one press aims again.
+  - Pressing aim during the 0.35 s switch counts: the new gun goes to its sights as soon as it is raised.
+- Respawning resets it, so aiming on respawn works as before.
+
+Files: `src/game/Effects.ts`, `src/game/Engine.ts`, `shared/constants.ts` (comment on `reserveAmmo`), `README.md` (Gameplay: switching ends aiming, the kill reward's limit), `dustline.md` (§5 Weapons row, this entry). Also marks `fix/graphics-line` (PR #35) and `feat/crosshair-color` (PR #37) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Bug 1, renders.** A preview page outside the project uses the real `World` and `Effects`. It is built once against `dev` (`f1c84de`) and once against this branch, and rendered in headless Chrome. Each scene is drawn once before anything happens, like a match's first frame, so the sort works as in the game.
+  - *8 hits on a wall, 0.12 s later:* on `dev` every hole shows crisply on top of its own dust puff. On this branch the puffs cover the holes.
+  - *Gun smoke drifting in front of holes:* on `dev` a hole shows through the smoke cloud. On this branch the smoke covers it.
+  - *3 holes shot into a blood splatter:* on `dev` the blood covers all three holes completely. On this branch they show in the blood.
+- **Bugs 2 and 3, the real code.** A script runs the real `Engine` methods (`press`, `release`, `switchWeapon`, `updateGun`, `onKill`) on a bare Engine object in Node, against `dev` and this branch:
+
+  | | `dev` | This branch |
+  |---|---|---|
+  | Aim (Hold), 1 s after switching to the pistol | 1.00 (aimed) | 0.00 (at the hip); a new press aims (1.00) |
+  | Aim (Toggle), 1 s after switching | 1.00 | 0.00; one press aims |
+  | Spare rounds (rifle / pistol) after 1 kill, from full | 150 / 60 | 120 / 48 |
+  | After 10 kills, from full | 210 / 84 | 120 / 48 |
+  | After 1 kill, from 100 / 40 | 130 / 52 | 120 / 48 |
+  | After 1 kill, from 20 / 5 | 50 / 17 | 50 / 17 |
+- **Not checked:** not play-tested by hand, and not seen in a live match.
+- *Small side effect of bug 1's fix:* particles are now drawn after every other see-through thing at the default order, including the faint spawn-protection bubble (16% opacity, 1.5 s). Smoke behind the bubble can show over it. Before, that order depended on distances too.
+
 ### 2026-12-08 · `feat/crosshair-color`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #37, merge commit `6eddf07`).
 
 The owner asked: "[Crosshair] 1. Add the option to select the color of your crosshair."
 
@@ -363,7 +418,7 @@ Files: `src/game/menuSound.ts` (new), `src/components/MainMenu.tsx`, `README.md`
 - **Not checked:** not heard by a person: the sounds were checked by their levels and spectrum, not by ear. WAV renders of both were saved for listening.
 
 ### 2026-12-08 · `fix/graphics-line`
-**Status:** merged into `dev` (PR #35).
+**Status:** merged into `dev` (PR #35, merge commit `f1c84de`).
 
 A follow-up to `fix/menu-tidy-up`, which had kept one line on Options → Graphics. The owner asked: "remove the graphics line too".
 

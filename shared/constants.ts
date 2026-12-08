@@ -138,6 +138,7 @@ export interface WeaponStats {
   readonly headshotMultiplier: number;
   readonly fireInterval: number; // seconds between shots
   readonly magSize: number;
+  /** Spare rounds you spawn with, and the most you can carry: a kill's spare magazine never takes you past it. */
   readonly reserveAmmo: number;
   /** Tactical reload (rounds left): the round in the chamber stays, so the gun ends up with magSize + 1. */
   readonly reloadTime: number;

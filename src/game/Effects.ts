@@ -84,6 +84,20 @@ interface Tracer {
   traveled: number;
 }
 
+/**
+ * Draw order of the see-through effects (renderOrder), lowest first. Blood on surfaces (splatters,
+ * pools and drips) keeps the default 0. Bullet holes come next, so a hole in the blood shows.
+ * Things in the air (particles: smoke, dust, sparks, blood drops and mist; and tracers) come last,
+ * so smoke in front of a hole or a splatter shades it. Without this, three.js sorts see-through
+ * objects by how far away the centre of their bounding sphere is, and works that sphere out the
+ * first time each one is drawn. At the start of a match the particle systems and the bullet holes
+ * are still empty, so their centres stay at the world origin for good: that sort always tied and
+ * the holes (made later) were drawn over the smoke, and a splatter nearer the camera than the map's
+ * centre was drawn over the holes in it.
+ */
+const HOLE_ORDER = 1;
+const AIR_ORDER = 2;
+
 /** GPU particles with per-particle colour, alpha and size. */
 class Particles {
   readonly points: THREE.Points;
@@ -156,6 +170,7 @@ class Particles {
     });
     this.points = new THREE.Points(g, this.material);
     this.points.frustumCulled = false;
+    this.points.renderOrder = AIR_ORDER;
   }
 
   emit(p: THREE.Vector3, v: THREE.Vector3, color: THREE.Color, life: number, size: number, grow: number, gravity: number, opacity = 1) {
@@ -250,6 +265,7 @@ export class Effects {
   constructor(private scene: THREE.Scene) {
     scene.add(this.sparks.points, this.dust.points, this.gore.points, this.goreMist.points);
     this.decals.count = 0;
+    this.decals.renderOrder = HOLE_ORDER;
     this.decals.frustumCulled = false; // holes are spread over the whole level; the bounds would go stale
     this.decals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.decals);
@@ -257,6 +273,7 @@ export class Effects {
     // compiling the scene while the match loads (Engine) covers their shaders too
     const tracer = new THREE.Mesh(this.tracerGeo, this.tracerMat);
     tracer.frustumCulled = false;
+    tracer.renderOrder = AIR_ORDER;
     tracer.visible = false;
     this.tracerPool.push(tracer);
     const blood = new THREE.Mesh(this.splatGeo, this.bloodMaterial(this.splatTextures[0]));
@@ -283,6 +300,7 @@ export class Effects {
       else {
         mesh = new THREE.Mesh(this.tracerGeo, this.tracerMat);
         mesh.frustumCulled = false;
+        mesh.renderOrder = AIR_ORDER;
         this.scene.add(mesh);
       }
     }

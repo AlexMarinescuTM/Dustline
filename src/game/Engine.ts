@@ -127,6 +127,8 @@ export class Engine {
   private actionFor = new Map<string, Action>(); // key or mouse button -> action
   private held = new Set<Action>();
   private toggled = new Set<ToggleAction>(); // sprint / crouch / aim switched on, for those set to toggle
+  /** Set by a weapon switch: aiming waits for a new press of the aim key, so the new gun comes up at the hip. */
+  private aimNeedsPress = false;
   private locked = false;
   private showScores = false;
   private lookDX = 0;
@@ -311,6 +313,9 @@ export class Engine {
     this.held.add(action);
     if (isToggleAction(action) && this.opts.toggles[action] && !this.toggled.delete(action)) this.toggled.add(action);
     switch (action) {
+      case 'aim':
+        this.aimNeedsPress = false; // a new press aims again, even during the switch (it waits it out)
+        break;
       case 'fire':
         this.triggerFresh = true; // a new press is a new trigger pull, even if we missed the last release
         break;
@@ -347,7 +352,7 @@ export class Engine {
   }
   /** Aiming down sights is wanted (it still waits out sprinting, reloads and weapon switches). */
   private get adsHeld() {
-    return this.isOn('aim');
+    return !this.aimNeedsPress && this.isOn('aim');
   }
   /** Sprint, crouch or aim is on: its key is held, or it was toggled on. */
   private isOn(a: ToggleAction) {
@@ -552,6 +557,10 @@ export class Engine {
       this.audio.cancelReload();
     }
     this.switchedAt = this.now;
+    // The aim ends with the gun that was aimed: the new gun comes up at the hip. A held aim key
+    // needs a new press, and a toggled aim is switched off.
+    this.toggled.delete('aim');
+    this.aimNeedsPress = true;
     this.weapon.setGun(id);
     this.audio.weaponSwitch();
     this.emitHud();
@@ -761,6 +770,7 @@ export class Engine {
         this.crouching = false;
         this.crouchT = 0;
         this.toggled.clear(); // respawn standing, at walking pace, not aiming
+        this.aimNeedsPress = false;
         this.reloading = false;
         this.audio.cancelReload();
         this.killedBy = null;
@@ -911,11 +921,12 @@ export class Engine {
       // made React keep adding copies of the hit marker (it flashed again and again)
       this.killPopup = { key: ++this.uid, name: v?.name ?? '', head: m.head };
       this.killPopupUntil = this.now + 1.8;
-      // Scavenge ammo: one magazine for each gun, up to 3 magazines over the starting reserve
+      // Scavenge ammo: one magazine for each gun, but never more spare rounds than you spawn with
+      // (rifle 120, pistol 48)
       for (const id of Object.keys(this.guns) as WeaponId[]) {
         const g = this.guns[id];
         const w = WEAPONS[id];
-        g.reserve = Math.min(g.reserve + w.magSize, w.reserveAmmo + 3 * w.magSize);
+        g.reserve = Math.min(g.reserve + w.magSize, w.reserveAmmo);
       }
       this.audio.killConfirm();
     }

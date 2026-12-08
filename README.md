@@ -94,10 +94,10 @@ You can remap every control except Esc in **Options → Controls**. Click an act
   - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 30 damage per body hit, 60 per headshot.
 - Reload before you run dry. With rounds left, a reload is quicker (rifle 1.9 s, pistol 1.3 s) and you keep the round in the chamber, so you end up with 30 + 1 or 12 + 1. From empty it is slower (rifle 2.6 s, pistol 1.8 s), because you have to chamber a round: you pull the rifle's charging handle, or rack the pistol's slide, and let it slam home. Bots play by the same rules.
 - A hit shoves the body: soldiers flinch, twist and stagger where the bullet strikes, and a headshot snaps the head back. The rifle's 5.56 mm round hits harder than the pistol's 9 mm. Damage is still set per gun for now.
-- Switching weapons takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it.
+- Switching weapons takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it, and switching while aiming down sights stops aiming: the new gun comes up at the hip, and you press aim again to use its sights.
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
 - Press C to crouch: hold it, or set crouch to Toggle and tap it. Your view drops by half a metre, you move at about half walking speed, you can't sprint, and your shots spread 20% less. Your hitbox shrinks too, so behind sandbags only your head shows. Other players see you crouch.
-- Each kill gives you a spare magazine for each gun.
+- Each kill gives you a spare magazine for each gun, but never more spare rounds than you spawn with: 120 for the rifle, 48 for the pistol.
 - You respawn 5 s after dying (meanwhile your body lies where it fell, as a ragdoll), at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
 - Bots fight everyone, each other included. They sprint when they have far to go (and don't shoot while sprinting, like you). They duck behind low cover such as sandbags to reload, and Medium and Hard bots also shoot over it crouched and may kneel in a long fight in the open. Difficulty is set per bot:
   - **Easy** isn't meant to be a challenge: poor aim, slow reactions, and it doesn't dodge or chase you.
