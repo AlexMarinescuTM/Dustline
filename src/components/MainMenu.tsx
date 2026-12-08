@@ -2,12 +2,16 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type R
 import {
   BOT_NAMES,
   BOT_SKILLS,
-  KILL_LIMIT,
-  MATCH_TIME,
   MAX_BOTS,
+  MAX_KILL_LIMIT,
+  MAX_MATCH_MINUTES,
   MAX_PLAYERS,
   MIN_BOTS,
+  MIN_KILL_LIMIT,
+  MIN_MATCH_MINUTES,
+  parseMatchRules,
   type BotSkill,
+  type MatchRules,
 } from '../../shared/constants';
 import {
   ACTIONS,
@@ -49,6 +53,8 @@ export interface Settings {
   server: string;
   /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
   bots: BotSkill[];
+  /** Time limit and kill limit. Sent with Play Offline. */
+  match: MatchRules;
   /** Key or mouse button for each action. */
   bindings: Bindings;
   /** Sprint, crouch and aim: toggle (true) or hold (false). */
@@ -144,6 +150,53 @@ function SkillPicker({ value, label, onChange }: { value: BotSkill | null; label
   );
 }
 
+const minutes = (n: number) => `${n} ${n === 1 ? 'minute' : 'minutes'}`;
+
+/** Time limit (MIN_MATCH_MINUTES..MAX_MATCH_MINUTES) and kill limit (MIN_KILL_LIMIT..MAX_KILL_LIMIT). */
+function MatchSetup({ rules, onChange }: { rules: MatchRules; onChange: (rules: MatchRules) => void }) {
+  const set = (patch: Partial<MatchRules>) => onChange(parseMatchRules({ ...rules, ...patch }) ?? rules);
+  return (
+    <div className="match-rules">
+      <label>
+        <span>
+          Time limit <em>{rules.minutes} min</em>
+        </span>
+        <input
+          type="range"
+          min={MIN_MATCH_MINUTES}
+          max={MAX_MATCH_MINUTES}
+          step={1}
+          value={rules.minutes}
+          aria-valuetext={minutes(rules.minutes)}
+          onChange={(e) => set({ minutes: Number(e.target.value) })}
+        />
+        <small className="range-ends" aria-hidden="true">
+          <span>{MIN_MATCH_MINUTES} min</span>
+          <span>{MAX_MATCH_MINUTES} min</span>
+        </small>
+      </label>
+      <label>
+        <span>
+          Kill limit <em>{rules.killLimit} kills</em>
+        </span>
+        <input
+          type="range"
+          min={MIN_KILL_LIMIT}
+          max={MAX_KILL_LIMIT}
+          step={1}
+          value={rules.killLimit}
+          aria-valuetext={`${rules.killLimit} kills`}
+          onChange={(e) => set({ killLimit: Number(e.target.value) })}
+        />
+        <small className="range-ends" aria-hidden="true">
+          <span>{MIN_KILL_LIMIT}</span>
+          <span>{MAX_KILL_LIMIT}</span>
+        </small>
+      </label>
+    </div>
+  );
+}
+
 function BotSetup({ bots, onChange }: { bots: BotSkill[]; onChange: (bots: BotSkill[]) => void }) {
   const all = bots.every((b) => b === bots[0]) ? bots[0] : null;
   const setCount = (n: number) => {
@@ -185,7 +238,8 @@ function BotSetup({ bots, onChange }: { bots: BotSkill[]; onChange: (bots: BotSk
         ))}
       </div>
       <p className="note">
-        Friends who join take a bot's place. Your bot choices apply when you start a match on an empty server.
+        Friends who join take a bot's place. Your bot choices, time limit and kill limit apply when you start a match
+        on an empty server.
       </p>
     </div>
   );
@@ -456,6 +510,7 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             Play on the game server running on this computer or your local network. No internet needed.
           </p>
           <Callsign value={settings.name} onChange={(name) => set({ name })} />
+          <MatchSetup rules={settings.match} onChange={(match) => set({ match })} />
           <BotSetup bots={settings.bots} onChange={(bots) => set({ bots })} />
           {errorBox}
           <button className="btn" type="submit" disabled={connecting}>
@@ -634,7 +689,8 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             <span>DUST</span>LINE
           </div>
           <div className="subtitle">
-            FREE FOR ALL · UP TO {MAX_PLAYERS} PLAYERS · FIRST TO {KILL_LIMIT} KILLS OR {MATCH_TIME / 60} MINUTES
+            FREE FOR ALL · UP TO {MAX_PLAYERS} PLAYERS · FIRST TO {settings.match.killLimit} KILLS OR{' '}
+            {minutes(settings.match.minutes).toUpperCase()}
           </div>
         </header>
 

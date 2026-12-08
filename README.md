@@ -1,6 +1,6 @@
 # DUSTLINE – Free For All
 
-A simple browser military FPS. There is one mode: **free-for-all against 1–8 bots**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. You choose how many bots there are and how hard each one is. Friends who join take a bot's place, so you can play alone or with friends.
+A simple browser military FPS. There is one mode: **free-for-all against 1–8 bots**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. You choose how many bots there are, how hard each one is, the time limit (1–30 minutes) and the kill limit (5–100). Friends who join take a bot's place, so you can play alone or with friends.
 
 Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image or sound files: the textures are drawn on canvases and the sounds are made with the Web Audio API.
 
@@ -49,7 +49,7 @@ On the menu, **Play Online** lets a client join a game server at a different add
 | `BOT_SKILL` | `medium` | Bot difficulty: `easy`, `medium` or `hard` (`normal` also works and means `medium`) |
 | `BOT_BRAIN` | `data/bot-brain.json` | Where Hard bots keep what they have learned. Another file path, or `off` to learn only until the server stops. |
 
-`BOTS` and `BOT_SKILL` are the defaults for a lobby whose first player doesn't choose bots, for example a player who joins with **Play Online**. A player who starts a match with **Play Offline** picks their own bots instead.
+`BOTS` and `BOT_SKILL` are the defaults for a lobby whose first player doesn't choose bots, for example a player who joins with **Play Online**. A player who starts a match with **Play Offline** picks their own bots, time limit and kill limit instead (a lobby without a choice gets 5 minutes and 20 kills).
 
 Hard bots save what they learn at the end of every match and when the server is stopped. To make them start over, stop the server and delete `data/bot-brain.json`. The file stays on the computer that runs the server and isn't part of the repository.
 
@@ -59,7 +59,7 @@ Examples: `BOTS=6 BOT_SKILL=hard npm start` (macOS/Linux) or `set BOTS=6&& set B
 
 | Entry        | What it does |
 |--------------|--------------|
-| Play Offline | Joins the game server on this computer or your local network. Choose 1–8 bots and each bot's difficulty. |
+| Play Offline | Joins the game server on this computer or your local network. Choose the time limit (1–30 minutes), the kill limit (5–100), 1–8 bots and each bot's difficulty. |
 | Play Online  | Joins a game server at an address you type in |
 | Options      | Controls (remap any key or mouse button), Mouse Sensitivity, Field of View (60°–120°, default 90°), Crosshair (type: Cross, the default, Cross + Dot, T, Circle, Circle + Dot or Dot; size from 33%, a third, to 100%, the default; with a preview), Graphics (VSync, and an FPS counter and a frame time counter in the top-left corner during a match) and Volume. Changes are saved automatically. |
 | Exit         | Closes the tab if the browser allows it; otherwise asks you to close it |

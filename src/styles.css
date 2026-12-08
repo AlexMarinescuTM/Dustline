@@ -200,6 +200,31 @@ input {
   font-size: 15px;
 }
 
+/* Time limit and kill limit (Play Offline) */
+.match-rules {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 28px;
+}
+
+@media (max-width: 760px) {
+  .match-rules {
+    grid-template-columns: 1fr;
+  }
+}
+
+.match-rules label {
+  gap: 6px;
+}
+
+.range-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  opacity: 0.7;
+}
+
 /* Bot setup (Play Offline) */
 .field-label {
   font-size: 12px;

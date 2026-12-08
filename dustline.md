@@ -26,7 +26,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 |---|---|
 | **Name** | DUSTLINE: Free For All (`dustline-ffa` in `package.json`) |
 | **What it is** | A browser military FPS. Free-for-all against 1–8 bots, each with its own difficulty. Friends who join take a bot's place. |
-| **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends |
+| **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends. A Play Offline host can choose 1–30 minutes and 5–100 kills. |
 | **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
 | **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
 | **Assets** | None. Textures are drawn on canvases and sounds are made with the Web Audio API. |
@@ -103,17 +103,17 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name, bots?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
+| Client → Server | `join {name, bots?, rules?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
 | Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
 Each player in a `state` snapshot carries `crouching` (false while dead), so other clients can show the pose and predict hits on the smaller hitbox.
 
 ### Match flow (`server/game.ts`)
 
-- The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`), and it resets the match. Anyone else's bot list is ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`).
+- The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`) and the match rules (`{minutes, killLimit}`, 1–30 and 5–100, checked with `parseMatchRules`), and it resets the match. Anyone else's bot list and rules are ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`); without rules, 5 minutes and 20 kills. `welcome` sends the lobby's kill limit.
 - **Lobby size = bot count + 1** (4 humans with `BOTS=off`). Each bot has a fixed slot (its name and difficulty). Each human who joins takes the place of the highest-numbered bot, and that bot comes back when they leave. A human who would go over the lobby size gets `full {max}`. When the last human leaves, every bot is removed, so the next host's list applies cleanly.
 - Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires. A protected player still stops bullets, but takes no damage and shows no blood.
-- The match ends at 20 kills or when time runs out. If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
+- The match ends at the lobby's kill limit (default 20) or when its time runs out (default 5 minutes). If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
 ### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
 
@@ -172,7 +172,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
 | Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
-| Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
+| Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills (a Play Offline host can pick 5–100) · 5 min (1–30) · intermission 10 s |
 | M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
@@ -269,7 +269,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-08 · `feat/crosshair-types`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** committed, pushed, PR open into `dev`, after merging `dev` into the branch for PR #31 (`feat/match-settings`; only a comment in `App.tsx` and this change log conflicted).
 
 The owner asked (first of two changes, each merged into `dev` before the next):
 
@@ -298,6 +298,59 @@ Files: `src/game/crosshair.ts`, `src/components/Hud.tsx`, `src/components/MainMe
   - *Options → Crosshair:* the six type buttons show their crosshairs. Clicking **T** outlines it, the label reads "Type T", and the preview switches to a T at the chosen 66%.
   - *Every type at 100% (still and with a wide spread), 66% and 33%:* the lines and the circle open up together, the dot stays crisp at every size, and the default Cross looks exactly as before (10 px lines, no dot).
 - **Not checked:** not play-tested by hand, and not seen in a live match. The HUD uses the same `Crosshair` component as the preview, and the type reaches it through the same props as the size (type-checked).
+
+### 2026-12-08 · `feat/match-settings`
+**Status:** merged into `dev` (PR #31).
+
+The owner asked (the first of three changes, each merged into `dev` before the next starts):
+
+> [Game Mods] Under 'Play Offline' i would like to add the option add the time and also the kill limit. You can't go lover than 1 minute and more than 30 minutes. You can't select lower than 5 kills and no more than 100 kills
+
+*How the request was read:* these are two settings for the match you host with Play Offline, next to the bot setup. They are sent the same way as the bot list and apply in the same cases. Play Online keeps the server's rules.
+
+**What changed**
+- *Menu (`src/components/MainMenu.tsx`, `src/styles.css`):* Play Offline has two sliders under the callsign, side by side:
+  - **Time limit**, 1–30 minutes in whole minutes (default 5);
+  - **Kill limit**, 5–100 kills (default 20).
+
+  Each shows its value and its two ends. The header line under the logo now shows the chosen limits ("FIRST TO 45 KILLS OR 12 MINUTES"), and the bots note says the limits apply like the bot choices.
+- *Settings (`src/App.tsx`):*
+  - The new setting is `match: { minutes, killLimit }`, saved with the others.
+  - An old save without it gets the defaults.
+  - A broken value is rounded and kept within its limits; a missing or invalid one takes its default.
+- *Rules (`shared/constants.ts`):* `MatchRules`, `DEFAULT_RULES` (5 min, 20 kills, from the old `MATCH_TIME` and `KILL_LIMIT`), the limits `MIN_/MAX_MATCH_MINUTES` and `MIN_/MAX_KILL_LIMIT`, and `parseMatchRules`. The menu, the saved settings and the server all check values with `parseMatchRules`.
+- *Network (`shared/protocol.ts`, `src/game/Network.ts`):* `join` carries `rules?` next to `bots?`. `welcome {killLimit}` now sends the lobby's limit instead of the constant, so the HUD's "FIRST TO N" is right, also for a friend who joins later.
+- *Server (`server/game.ts`, `server/index.ts`):*
+  - The first human on an empty server sets the lobby's rules, as with the bot list. Anyone else's are ignored.
+  - Without rules (Play Online, or an older client) the lobby uses the defaults.
+  - The match timer and the kill check use the lobby's rules.
+  - The "new lobby" log line shows them.
+
+Files: `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `server/index.ts`, `src/game/Network.ts`, `src/App.tsx`, `src/components/MainMenu.tsx`, `src/styles.css`, `README.md`, `dustline.md` (§2, §4 Protocol and Match flow, §5 Match, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Checking values:** `parseMatchRules` was run on 11 inputs (run from outside the project).
+
+  | Input | Result |
+  |---|---|
+  | 0 min / 1 kill | 1 min / 5 kills |
+  | 45 min / 500 kills | 30 min / 100 kills |
+  | 7.6 min / 33.2 kills | 8 min / 33 kills |
+  | text, NaN or ±Infinity | the defaults |
+  | no object at all | none, so the server uses its defaults |
+
+- **The real server `Game`** with 8 Hard bots (run from outside the project):
+  - 1 min and 100 kills: the first snapshot says 60 s left, and the match ends at 60.0 s.
+  - 30 min and 5 kills: 1,800 s left, and the match ends when a bot reaches 5 kills, at 34.9 s.
+  - No rules sent: 20 kills and 300 s.
+  - A second human joining with other rules doesn't change the lobby's.
+- **The real game in headless Chrome:**
+  - A saved `{minutes: 99, killLimit: "x"}` loads as 30 min and 20 kills.
+  - Moving the sliders to 12 and 45 updates the labels and the header line and is saved; it is still there after a reload.
+  - Deploying starts a match whose timer shows 11:57 after about 3 s, with "FIRST TO 45" on the HUD. The server logged "first to 45 kills or 12 min".
+  - No console errors or warnings.
+- **Not checked:** not play-tested by hand.
 
 ### 2026-12-08 · `fix/performance-findings`
 **Status:** merged into `dev` (PR #30, merge commit `64f785e`), after merging `dev` into the branch for PR #29 (only this file conflicted: both added a known issue 17, so this one's became 18, and a change log entry).
