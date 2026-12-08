@@ -83,21 +83,10 @@ const OPTIONS: { view: OptionView; label: string }[] = [
   { view: 'volume', label: 'Volume' },
 ];
 
-const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string; help: string }[] = [
-  {
-    key: 'vsync',
-    label: 'VSync',
-    help:
-      'On: one frame per screen refresh (60 a second on a 60 Hz screen). Off: no limit, so what you see is a little ' +
-      'more up to date, but the game uses more power and can make a laptop warm and loud. The picture never tears ' +
-      'either way.',
-  },
-  { key: 'showFps', label: 'Show FPS counter', help: 'Frames per second, in the top-left corner during a match.' },
-  {
-    key: 'showFrameTime',
-    label: 'Show frame time',
-    help: 'The average time per frame in milliseconds, and the slowest frame in each half second. A max far above the average means a stutter.',
-  },
+const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string }[] = [
+  { key: 'vsync', label: 'VSync' },
+  { key: 'showFps', label: 'Show FPS counter' },
+  { key: 'showFrameTime', label: 'Show frame time' },
 ];
 
 interface Props {
@@ -301,12 +290,9 @@ function captureInput(onInput: (code: string | null) => void): () => void {
 function GraphicsEditor({ graphics, onChange }: { graphics: GraphicsSettings; onChange: (g: GraphicsSettings) => void }) {
   return (
     <div className="switches">
-      {GRAPHICS_SWITCHES.map(({ key, label, help }) => (
+      {GRAPHICS_SWITCHES.map(({ key, label }) => (
         <div className="switch-row" key={key}>
-          <div className="switch-text">
-            <span>{label}</span>
-            <p className="note">{help}</p>
-          </div>
+          <span className="switch-label">{label}</span>
           <div className="seg" role="group" aria-label={label}>
             {[false, true].map((on) => (
               <button
@@ -390,10 +376,6 @@ function ControlsEditor({
 
   return (
     <>
-      <p className="lead">
-        Click an action, then press a key or mouse button for it. Sprint, crouch and aim can be held, or toggled: press once
-        to start and again to stop. Changes are saved automatically.
-      </p>
       <div className="bindings" style={{ gridTemplateRows: `repeat(${Math.ceil((ACTIONS.length + 2) / 2)}, auto)` }}>
         <div className="binding fixed">
           <span>Look around</span>
@@ -631,10 +613,6 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
           <div className="crosshair-preview" aria-hidden="true">
             <Crosshair type={settings.crosshairType} size={settings.crosshairSize} spreadGap={13} />
           </div>
-          <p className="lead">
-            {CROSSHAIR_MAX}% is the full size, {CROSSHAIR_MIN}% a third of it. The lines and the circle still open up
-            as you move and shoot. Changes are saved automatically.
-          </p>
         </div>
       );
       break;
@@ -719,7 +697,6 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             <button type="button" className={itemClass('exit', ' exit')} onClick={exit}>
               Exit
             </button>
-            <div className="menu-hint">↑ ↓ move · Enter select</div>
           </nav>
 
           {/* key: remount on every switch, so the panel animates in and the callsign gets focus */}

@@ -268,8 +268,32 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-08 · `fix/menu-tidy-up`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked (second of two changes, after `feat/crosshair-types`):
+
+> [Menu Tidy-Up]
+> - From the main meu please remove the 'move - Enter Select' text including the up and down arrows
+> - Options -> Controls please remove the descriptive text. The 'click on action...' , remove that
+> - Options -> Croshair just remove the whole text from there
+> - Options -> Graphics. Remove all of of the extra text from all from all 3 options
+
+What was removed (`src/components/MainMenu.tsx`, `src/styles.css`):
+- **Main menu:** the "↑ ↓ move · Enter select" line under Exit, and its `.menu-hint` style. Only the text is gone: the Up and Down arrows still move between entries and Enter still selects (the README still says so).
+- **Options → Controls:** the paragraph above the key list ("Click an action, then press a key or mouse button for it…"). The page now opens on the key list. The messages that appear when something happens stay: the note when a key is swapped, the Ctrl / Cmd warning, and the "Press a key or mouse button / Esc cancels" box while binding.
+- **Options → Crosshair:** the paragraph under the preview. The labels of the controls stay ("Type Cross", "Size 100%").
+- **Options → Graphics:** the explanation under each of the three switches (VSync, Show FPS counter, Show frame time). Each row is now its label and the Off / On buttons, centred on one line. *Kept:* the page's one-line "Changes are saved automatically and apply from the next match." It isn't part of any of the three options, and it says when the change takes effect. It is one line to remove if it should go too.
+
+Files: `src/components/MainMenu.tsx`, `src/styles.css`, `dustline.md` (this entry). Also marks `feat/crosshair-types` (PR #32) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Preview** (a page outside the project built from the branch's real `MainMenu`, in headless Chrome): screenshots of the main menu, Options → Controls, Options → Crosshair and Options → Graphics show none of the removed text, and nothing else moved apart from the Graphics rows, now one line each.
+- **Not checked:** not play-tested by hand.
+
 ### 2026-12-08 · `feat/crosshair-types`
-**Status:** committed, pushed, PR open into `dev`, after merging `dev` into the branch for PR #31 (`feat/match-settings`; only a comment in `App.tsx` and this change log conflicted).
+**Status:** merged into `dev` (PR #32, merge commit `8add5cf`), after merging `dev` into the branch for PR #31 (`feat/match-settings`; only a comment in `App.tsx` and this change log conflicted).
 
 The owner asked (first of two changes, each merged into `dev` before the next):
 
