@@ -213,23 +213,23 @@ src/
   game/
     controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
-    graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off; waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
-    Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
+    graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
+    Engine.ts         renderer (compiles every shader while the match loads, and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
-    World.ts          level meshes, lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows
+    World.ts          level meshes (merged into one mesh per material: the level never moves), lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
     Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
     Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim); from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point
-    muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light)
-    parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres)
+    muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light; warmUp draws its shadow once, dark, so its shaders compile ahead of the first shot)
+    parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness)
     debris.ts         spent casings and dropped magazines: instanced, with bounce physics against the level
-    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); owns the debris
+    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); owns the debris
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
-    Audio.ts          synthesized sound effects, including bullet impacts per material with ricochets, distance delay and muffling
+    Audio.ts          synthesized sound effects, including bullet impacts per material with ricochets; with distance they fade (half as loud per doubling: impactLoudness), are muffled (low-pass: impactCutoff) and come later
     textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip and the soldiers' desert camouflage)
     hud.ts            HudState types
   styles.css
@@ -257,12 +257,98 @@ src/
 | 14 | Leftovers from `feat/realism-pack`: bullets that hit a player make no impact sound (only the blood shows); bots don't crouch-walk, lean or peek around corners; the ground always sounds like sand; two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200; about 22,000 since `feat/heads-cocking-impact`, item 15), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
 | 15 | Leftovers from `feat/heads-cocking-impact`: damage is still set per gun, and the caliber sets only the impact (caliber-based damage is planned); each client works out hit reactions and death falls from the hit message with its own randomness, so they differ a little between screens; faces don't move (no blinking, no talking); a soldier's look (glasses, facial hair, headset, hair colour) comes from their name, so two players can look alike; the head is about 12,000 of a soldier's 22,000 triangles (13,000 before) and adds 6 meshes per soldier (46, was 40), not measured on a real GPU; the left hand has one rigid shape, so its fingers only roughly meet the charging handle and the slide; other players still don't show reloads (item 10). Not play-tested by hand. | Open |
 | 16 | Graphics leftovers from `feat/graphics-settings`: the graphics settings can be changed only from the main menu, not from the pause screen, and apply from the next match; VSync off has no frame rate limit to choose (such as 144 or 240); the frame time counter measures the time between frames, not how long the GPU takes. | Open |
+| 17 | Leftovers from `fix/performance-findings`: there is no shadow quality option for weaker GPUs (the soft sun shadows read the 4096 map 33 times per pixel, item 13); the sun's shadow map is still redrawn in full every frame, static level included; the flash light's shadow draws the merged level meshes whole on each of its 6 faces (they span the arena, so they can't be left out per face), which is cheap here but not measured on a weaker GPU; a soldier who joins while a flash is lit skips the shadow warm-up, so their shadow's shader (if new) compiles at the first shot near them; VSync off lets 4 frames wait for the GPU; all numbers come from one Mac (M4 Pro) in headless Chrome; the impact sound was checked by its levels, not by ear. Not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-08 · `fix/performance-findings`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked for a short performance review ("This shouldn't be a demanding game"). It found five issues. The owner then asked:
+
+> please fix all of them also plese include 6. When a bullet hits something the sound is the same no matter how far or close the object is.
+
+*What the review found:* the GPU had plenty of headroom (about 1.4 ms a frame here). The cost was on the CPU side: about 90% of a frame's CPU time went to three.js handing draw calls to the GPU. The sun's shadow map covers the whole arena, so every object that casts a shadow is drawn into it every frame, near or far.
+
+**1. Soldiers cast fewer shadows (`Soldier.ts`, `parts.ts`)**
+- **The problem:** each soldier is about 44 meshes, and every one of them cast a sun shadow, down to the glasses and the soles.
+- **The fix:** only the big shapes that make the silhouette cast one: the cloth, plate carrier, pack, boots, helmet, skin and the rifle's body.
+  - The face, glasses, patches, pads, gloves, soles and the like no longer cast. They are a few centimetres, a few texels of the sun's map at most.
+  - Shadow casters per soldier: 18, down from about 43. They still receive shadows as before.
+- `PartBuilder.build` now takes, instead of true or false, a choice per material for which meshes cast.
+
+**2. Shaders compile while the match loads (`Engine.ts`, `muzzleFlash.ts`, `Effects.ts`)**
+- **The problem:** three.js compiles a material's shader the first time it is drawn. So the first shot, the first blood, the first time a wall came into view or the first switch to the pistol each stalled a frame mid-match. Here that was 10 to 17 ms; it is longer where shaders compile slowly, as on Windows.
+- **The fix:**
+  - **At load:** every shader in the level and the first-person view is compiled while the match loads (`renderer.compile`). This includes hidden objects, so a hidden tracer and a hidden blood splatter are kept in the scene for it.
+  - **Soldiers:** each soldier's shaders are compiled when they join.
+  - **Muzzle flashes:** they now start with a flame texture. Without one, the shader compiled at load wasn't the one a shot uses.
+  - **Shadow shaders** aren't covered by `renderer.compile`, so the flash's light draws its shadow once, dark, over the whole map at load, and again around each soldier who joins.
+- **A bug fixed along the way:** the flash light's shadow range was never applied. three.js only updates the shadow camera when the light's distance changes it, so it kept its default range of 500 m instead of 10 m. Each flash drew more into its shadow than it needed. The range is now set properly.
+
+**3. VSync off no longer stalls (`graphics.ts`)**
+- **The problem:** uncapped, the game handed frames to the GPU faster than it drew them. They piled up until Chrome stopped the page for a whole refresh to catch up: about 40 stalls a second of up to 17–21 ms. The FPS counter looked high, but the game stuttered.
+- **The fix:** the loop puts a fence (a GPU marker) after each frame. At most 4 frames may wait for the GPU at once; past that, a turn is skipped until the oldest is drawn.
+  - A fence's state only changes between tasks, so this never spins or blocks.
+  - VSync on is unchanged.
+  - A first version waited for each frame to finish. That capped the game at about 121 FPS here, because Chrome only updates a fence's state about twice per refresh.
+
+**4. Bullet holes are one draw call (`Effects.ts`)**
+- **The problem:** each of up to 120 bullet holes was its own mesh, so its own draw call.
+- **The fix:** they are now one instanced mesh, which draws all of them in one call. They look the same, and the oldest are still reused first.
+
+**5. The level is merged (`World.ts`)**
+- **The problem:** the level never moves, but each of its 63 boxes, 64 container door bars, 26 hills and 14 ruins was its own mesh: 167 in all. Each was a draw call on screen, and the boxes another in the sun's shadow map.
+- **The fix:** the boxes are merged into one mesh per material (13: five kinds and eight container colours). The door bars, hills and ruins are merged into one mesh each. That makes 16 meshes in all.
+  - Hits and surfaces still come from `MAP_BOXES`, not from these meshes, so gameplay is unchanged.
+  - The boxes' shading uses world height, which merging doesn't change.
+
+**6. Bullet impacts sound near or far (`Audio.ts`)**
+- **The problem:** the impact sound faded in a straight line over its whole 60 m range. An impact 15 m away was only 4.4 dB quieter than one 2 m away, so near and far sounded alike.
+- **The fix:**
+  - **Loudness** (`impactLoudness`): full within 3 m, then half as loud each time the distance doubles, as sound spreads in open air (−6 dB). It fades out over the last quarter of the range. 2 m to 15 m is now 14 dB quieter.
+    - Within 3 m it is at most 0.9 dB louder than before, so close impacts don't clip.
+  - **Muffling** (`impactCutoff`): a low-pass filter takes the highs first, as air and ground do. Its cut-off halves every 18 m beyond 3 m.
+  - **Delay:** the delay of sound (3 ms a metre) is no longer capped at 0.15 s, so a far impact is heard as late as it should be.
+
+*Measured:* headless Chrome on the real GPU (Apple M4 Pro, ANGLE on Metal), 1920×1080, the built game against the real server. The test scene: 8 scripted soldiers standing 6–25 m in front of a fixed camera, firing continuously.
+
+| | `dev` | this branch |
+|---|---|---|
+| CPU per frame, VSync on | 3.06 ms | 2.10 ms (−31%) |
+| Draw calls per frame, screen | 633 | 417 |
+| Draw calls per frame, sun shadow map | 411 | 159 |
+| JS memory allocated | 36 MB/s | 23 MB/s |
+| Shader compile stalls from match start, firefight | 1 (17.4 ms, the first shots) | 0 |
+| Shader compile stalls in the first 10 s, 1 bot | 2 (14.6 ms, 10.2 ms) | 0 |
+| VSync off, firefight | 379 FPS | 584 FPS |
+| VSync off, 1 bot: frames over 8 ms in 10 s | 415 | 0 |
+| VSync off, 1 bot: slowest frame (HUD) | 21.5 ms | under 5 ms |
+
+- The whole scene went from 710 objects drawn to 443, and from 409 shadow casters to 159.
+- With 1 bot and VSync off, the frame rate stays about the same (800–1,000 FPS on the HUD counter).
+
+Files: `src/game/Soldier.ts`, `src/game/parts.ts`, `src/game/Engine.ts`, `src/game/muzzleFlash.ts`, `src/game/Effects.ts`, `src/game/graphics.ts`, `src/game/World.ts`, `src/game/Audio.ts`, `dustline.md` (§6 file map, §7 item 17, this entry).
+
+*Verification:*
+- `npx tsc --noEmit` and `npm run build` pass on Node 24.23.0.
+- **Impact sound unit check** (outside the project), passing:
+  - the loudness never rises with distance;
+  - full (1) at 3 m and half at 6 m;
+  - silent from 60 m;
+  - 2 m to 15 m is −14 dB, against −4.4 dB before.
+- **Side-by-side screenshots of `dev` and this branch**, from the same spawn (the server's random numbers fixed): the same pictures.
+  - The level, container door bars and distant ruins are unchanged.
+  - A soldier's shadow on a wall keeps the same silhouette, with rifle, arm and helmet.
+  - Bullet holes appear and look the same.
+  - Blood splatters on walls and the ground still show and spread.
+  - The flash light's shadow still draws when soldiers fire nearby.
+  - No errors in the console.
+- **Not play-tested by hand**, and not measured on a weaker GPU or on Windows. The impact sound was checked by its levels, not by ear.
 
 ### 2026-12-08 · `feat/graphics-settings`
 **Status:** merged into `dev` (PR #28), after merging `dev` into the branch to resolve conflicts with PR #27 (only this file conflicted: both added a known issue 15 and a change log entry, and this one's item became 16).

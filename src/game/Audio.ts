@@ -4,7 +4,27 @@ import type { Surface } from './surfaces';
 
 /** Bullet impacts are heard up to this far away (m). */
 const IMPACT_RANGE = 60;
+/** ...at full loudness within this distance (m), then half as loud with each doubling of it. */
+const IMPACT_NEAR = 3;
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+
+/**
+ * How loud a bullet impact is at `distance` metres: 1 (as loud as before) within IMPACT_NEAR, then
+ * half as loud each time the distance doubles, as sound spreads in open air (-6 dB), fading out
+ * over the last quarter of the range. (It used to fade over the whole range, so an impact 15 m away
+ * was only 4.4 dB quieter than one 2 m away, and near and far sounded alike.)
+ */
+export function impactLoudness(distance: number): number {
+  if (distance >= IMPACT_RANGE) return 0;
+  const spread = IMPACT_NEAR / Math.max(distance, IMPACT_NEAR);
+  const edge = Math.min(1, (IMPACT_RANGE - distance) / (IMPACT_RANGE / 4));
+  return spread * edge;
+}
+
+/** The highest frequencies left in an impact `distance` metres away (Hz): halved every 18 m. */
+export function impactCutoff(distance: number): number {
+  return Math.min(18000, 18000 * Math.pow(0.5, Math.max(0, distance - IMPACT_NEAR) / 18));
+}
 
 export class GameAudio {
   private ctx: AudioContext | null = null;
@@ -42,16 +62,26 @@ export class GameAudio {
     this.ctx = null;
   }
 
-  private out(pan = 0): AudioNode | null {
+  /** Where a sound goes: panned left or right (`pan`), and through a low-pass filter if `lowpass` (Hz). */
+  private out(pan = 0, lowpass = 0): AudioNode | null {
     const ctx = this.ensure();
     if (!ctx || !this.master || ctx.state !== 'running') return null;
+    let dest: AudioNode = this.master;
     if (pan && typeof ctx.createStereoPanner === 'function') {
       const p = ctx.createStereoPanner();
       p.pan.value = Math.max(-1, Math.min(1, pan));
-      p.connect(this.master);
-      return p;
+      p.connect(dest);
+      dest = p;
     }
-    return this.master;
+    if (lowpass) {
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = lowpass;
+      f.Q.value = 0.5; // a gentle slope, no peak
+      f.connect(dest);
+      dest = f;
+    }
+    return dest;
   }
 
   private noiseBurst(dest: AudioNode, at: number, dur: number, vol: number, type: BiquadFilterType, freq: number, freqEnd?: number, q = 1) {
@@ -226,8 +256,8 @@ export class GameAudio {
 
   /**
    * A bullet hitting the level, by what it hit (surfaces.ts). `distance` (m) from the listener:
-   * quieter, duller and a moment later further away (sound takes 3 ms a metre); `pan`: -1 left
-   * .. 1 right.
+   * half as loud with each doubling of it (impactLoudness), duller (the air and the ground take
+   * the highs first: impactCutoff) and later (sound takes 3 ms a metre); `pan`: -1 left .. 1 right.
    * - metal (containers): a bright tick, then the steel rings (inharmonic partials, the higher ones
    *   dying first) over the container's hollow boom; sometimes a ricochet whines off
    * - wood (crates): a dull thunk with splinters crackling
@@ -237,12 +267,12 @@ export class GameAudio {
    * - sand (sandbags, the ground): a soft thud and a puff
    */
   impact(surface: Surface, distance: number, pan: number) {
-    const near = 1 - distance / IMPACT_RANGE;
-    if (near <= 0) return;
-    const dest = this.out(pan);
+    const loud = impactLoudness(distance);
+    if (loud <= 0) return;
+    const dest = this.out(pan, impactCutoff(distance));
     if (!dest) return;
-    const t = this.ctx!.currentTime + Math.min(0.15, distance / 343);
-    const vol = 0.34 * near * near;
+    const t = this.ctx!.currentTime + distance / 343;
+    const vol = 0.34 * loud;
     const dull = 1 - 0.6 * Math.min(1, distance / 40); // the high end fades first with distance
     const grit = (count: number, over: number, v: number, lo: number, hi: number) => {
       for (let i = 0; i < count; i++) this.noiseBurst(dest, t + rnd(0.01, over), rnd(0.008, 0.02), v * rnd(0.5, 1), 'bandpass', rnd(lo, hi) * dull, undefined, 4);

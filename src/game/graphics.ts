@@ -17,6 +17,8 @@ export function parseGraphics(saved: unknown): GraphicsSettings {
   return { vsync: flag('vsync'), showFps: flag('showFps'), showFrameTime: flag('showFrameTime') };
 }
 
+const IN_FLIGHT = 4; // uncapped: frames that may wait for the graphics card at once
+
 /**
  * Runs `frame` once per screen refresh (vsync on), or again as soon as the browser is free
  * (vsync off). A browser always shows whole frames, so off can't tear the picture: the game draws
@@ -24,15 +26,21 @@ export function parseGraphics(saved: unknown): GraphicsSettings {
  * waits for a refresh, which the browser pauses there, so an uncapped game doesn't run in the
  * background. The next frame is booked before this one runs, so an error in one frame doesn't stop
  * the game.
+ *
+ * Uncapped, at most a few frames may be waiting for the graphics card (`gl`, a fence after each
+ * frame). Without a limit, frames the card hadn't drawn yet piled up until the browser stopped the
+ * page for a whole refresh to catch up, about 40 times a second.
  */
 export class FrameLoop {
   private raf = 0;
   private channel: MessageChannel | null = null;
   private stopped = false;
+  private fences: WebGLSync[] = [];
 
   constructor(
     private frame: () => void,
     vsync: boolean,
+    private gl: WebGL2RenderingContext | null = null,
   ) {
     if (!vsync) {
       // A message to itself: unlike setTimeout(0), it isn't held back to 4 ms
@@ -46,12 +54,26 @@ export class FrameLoop {
     this.stopped = true;
     cancelAnimationFrame(this.raf);
     this.channel?.port1.close();
+    for (const f of this.fences) this.gl?.deleteSync(f);
+    this.fences = [];
   }
 
   private tick = () => {
     if (this.stopped) return;
     this.schedule();
+    const gl = this.gl;
+    if (this.channel && gl) {
+      // Let go of the frames the card has drawn (in order), then skip this turn if too many are
+      // still waiting. A fence's state only changes between tasks, so this can't spin within one.
+      while (this.fences.length && gl.clientWaitSync(this.fences[0], 0, 0) !== gl.TIMEOUT_EXPIRED) gl.deleteSync(this.fences.shift()!);
+      if (this.fences.length >= IN_FLIGHT) return;
+    }
     this.frame();
+    if (this.channel && gl && !document.hidden) {
+      const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (f) this.fences.push(f);
+      gl.flush(); // send it now, so it can signal
+    }
   };
 
   private schedule() {

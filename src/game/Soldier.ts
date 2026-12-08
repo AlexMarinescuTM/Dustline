@@ -191,6 +191,11 @@ export class Soldier {
     const gun = withSurface(mat(0x1c1d1f, 0.5, 0.35), 'polymer', 0.6);
     const band = mat(color, 0.55); // armbands, helmet band, chest patch: who this is
     const lens = mat(0x0b0f12, 0.12, 0.7);
+    // Which parts cast shadows. Every soldier is drawn into the sun's shadow map every frame (it
+    // covers the whole arena), so only the big shapes that make the silhouette cast one: cloth,
+    // plate carrier, pack, boots, helmet, skin and the rifle's body. The face, glasses, patches,
+    // pads, gloves, soles and the like are a few centimetres, about one texel of that map.
+    const only = (...keep: THREE.Material[]) => (m: THREE.Material) => keep.includes(m);
 
     // Hips: belt with a buckle, side pouches, a dump pouch at the back
     const hips = new PartBuilder(true);
@@ -199,7 +204,7 @@ export class Soldier {
     hips.add(rbox(0.055, 0.04, 0.012, 0.004), dark, [0, 0.12, -0.134]);
     for (const x of [-0.19, 0.19]) hips.add(rbox(0.075, 0.1, 0.075, 0.014), gear, [x, 0.06, 0.05]);
     hips.add(rbox(0.16, 0.1, 0.06, 0.018), gear, [0, 0.06, 0.155]);
-    hips.build(this.pelvis);
+    hips.build(this.pelvis, only(pants, gear));
 
     // Legs: thigh (hip joint), shin (knee joint), boot (ankle joint)
     for (const side of [-1, 1]) {
@@ -221,7 +226,7 @@ export class Soldier {
       shin.limb([0, 0, 0], [0, -SHIN, 0], 0.063, pants, 0.45, 0.9, 12);
       shin.add(rbox(0.115, 0.12, 0.05, 0.022), gear, [0, -0.03, -0.068], [0.1, 0, 0]); // knee pad
       shin.add(new THREE.CylinderGeometry(0.072, 0.068, 0.06, 12), pants, [0, -SHIN + 0.08, 0]); // trousers bunched over the boot
-      shin.build(knee);
+      shin.build(knee, only(pants));
 
       const ankle = new THREE.Group();
       ankle.position.y = -SHIN;
@@ -232,7 +237,7 @@ export class Soldier {
       boot.add(new THREE.SphereGeometry(0.06, 12, 8), boots, [0, -0.042, -0.15], [0, 0, 0], [1, 0.72, 1.15]); // toe
       boot.add(rbox(0.128, 0.026, 0.285, 0.008), dark, [0, -0.068, -0.058]); // sole
       boot.add(rbox(0.035, 0.012, 0.1, 0.004), dark, [0, 0.0, -0.09], [-0.55, 0, 0]); // laces
-      boot.build(ankle);
+      boot.build(ankle, only(boots));
 
       this.pelvis.add(hip);
       this.legs.push({ side, hip, knee, ankle });
@@ -258,7 +263,7 @@ export class Soldier {
     torso.add(rbox(0.26, 0.06, 0.13, 0.02), gear, [0, 0.54, 0.2]); // its top flap
     torso.add(new THREE.SphereGeometry(0.075, 12, 8), top, [-0.2, SHOULDER_Y - 0.02, 0.01]); // shoulders
     torso.add(new THREE.SphereGeometry(0.075, 12, 8), top, [0.2, SHOULDER_Y - 0.02, 0.01]);
-    torso.build(this.trunk);
+    torso.build(this.trunk, only(top, carrier, gear));
 
     // Upper body: head, arms and rifle pivot at the shoulders and follow the aim. Each is a
     // separate part (in the shoulder pivot's space) so that a ragdoll can move it on its own.
@@ -271,13 +276,13 @@ export class Soldier {
     hd.add(new THREE.SphereGeometry(0.055, 10, 8), scarf, [0.01, 0.045, -0.07], [0, 0, 0], [1.2, 0.8, 0.8]); // its knot
     // The head: a sculpted face with eyes, hair and facial hair, and the helmet (soldierHead.ts)
     addHead(hd, { skin, lips, eyeWhite, iris, hair, stubble, helmet, gear, dark, band, lens: shades, headset }, look, [0, HEAD_Y, 0.005]);
-    hd.build(this.head);
+    hd.build(this.head, only(skin, helmet));
     // Arms: upper arms and forearms (with elbow pads and gloved hands)
     const arm = (build: (b: PartBuilder) => void) => {
       const g = new THREE.Group();
       const b = new PartBuilder(true);
       build(b);
-      b.build(g);
+      b.build(g, only(top)); // the sleeves; the armband, elbow pad and glove are too small
       this.arms.push(g);
       return g;
     };
@@ -317,7 +322,7 @@ export class Soldier {
     rb.add(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 12), dark, [gx, -0.025, -0.3], [Math.PI / 2, 0, 0]); // optic
     rb.add(rbox(0.024, 0.02, 0.05, 0.004), dark, [gx, -0.045, -0.3]); // its mount
     rb.add(new THREE.CylinderGeometry(0.019, 0.019, 0.006, 12), lens, [gx, -0.025, -0.351], [Math.PI / 2, 0, 0]);
-    rb.build(this.rifle);
+    rb.build(this.rifle, only(gun));
     this.muzzle.position.set(gx, -0.09, -0.86);
     this.rifle.add(this.muzzle);
     this.eject.position.set(gx + 0.03, -0.09, -0.29);
