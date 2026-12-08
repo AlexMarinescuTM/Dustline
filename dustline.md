@@ -297,7 +297,7 @@ The owner asked (the last of three changes):
   - A native `change` listener plays a click when a slider is let go. The Volume slider clicks at its new value, as a preview.
   - The press that the key-binding editor captures is kept from reaching the page, so it makes no sound.
 
-Files: `src/game/menuSound.ts` (new), `src/components/MainMenu.tsx`, `README.md` (file list), `dustline.md` (§6, §7 item 20, this entry). Also marks `feat/menu-polish` (PR #34) as merged.
+Files: `src/game/menuSound.ts` (new), `src/components/MainMenu.tsx`, `README.md` (file list), `dustline.md` (§6, §7 item 20, this entry). Also marks `feat/menu-polish` (PR #34) and `fix/graphics-line` (PR #35) as merged.
 
 *Verification:*
 - `npm run build` (type-check and production build) passes on Node 22.23.2.
@@ -321,6 +321,17 @@ Files: `src/game/menuSound.ts` (new), `src/components/MainMenu.tsx`, `README.md`
   - Only one menu audio context is made.
   - No console errors or warnings.
 - **Not checked:** not heard by a person: the sounds were checked by their levels and spectrum, not by ear. WAV renders of both were saved for listening.
+
+### 2026-12-08 · `fix/graphics-line`
+**Status:** merged into `dev` (PR #35).
+
+A follow-up to `fix/menu-tidy-up`, which had kept one line on Options → Graphics. The owner asked: "remove the graphics line too".
+
+- **Options → Graphics:** removed the line "Changes are saved automatically and apply from the next match." The page is now its title and the three switches (VSync, Show FPS counter, Show frame time). The settings still apply from the next match (§7 item 16); only the line saying so is gone.
+
+Files: `src/components/MainMenu.tsx`, `dustline.md` (this entry, and a note on the `fix/menu-tidy-up` entry).
+
+*Verification:* `npm run build` (type-check and production build) passes on Node 22.23.2. Not play-tested by hand.
 
 ### 2026-12-08 · `feat/menu-polish`
 **Status:** merged into `dev` (PR #34).
@@ -390,7 +401,7 @@ What was removed (`src/components/MainMenu.tsx`, `src/styles.css`):
 - **Main menu:** the "↑ ↓ move · Enter select" line under Exit, and its `.menu-hint` style. Only the text is gone: the Up and Down arrows still move between entries and Enter still selects (the README still says so).
 - **Options → Controls:** the paragraph above the key list ("Click an action, then press a key or mouse button for it…"). The page now opens on the key list. The messages that appear when something happens stay: the note when a key is swapped, the Ctrl / Cmd warning, and the "Press a key or mouse button / Esc cancels" box while binding.
 - **Options → Crosshair:** the paragraph under the preview. The labels of the controls stay ("Type Cross", "Size 100%").
-- **Options → Graphics:** the explanation under each of the three switches (VSync, Show FPS counter, Show frame time). Each row is now its label and the Off / On buttons, centred on one line. *Kept:* the page's one-line "Changes are saved automatically and apply from the next match." It isn't part of any of the three options, and it says when the change takes effect. It is one line to remove if it should go too.
+- **Options → Graphics:** the explanation under each of the three switches (VSync, Show FPS counter, Show frame time). Each row is now its label and the Off / On buttons, centred on one line. *Kept:* the page's one-line "Changes are saved automatically and apply from the next match." It isn't part of any of the three options, and it says when the change takes effect. It is one line to remove if it should go too. (The owner asked for it to go too: removed in `fix/graphics-line`.)
 
 Files: `src/components/MainMenu.tsx`, `src/styles.css`, `dustline.md` (this entry). Also marks `feat/crosshair-types` (PR #32) as merged.
 
