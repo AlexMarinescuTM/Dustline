@@ -16,6 +16,7 @@ import {
   WALK_SPEED,
   WEAPON_SWITCH_TIME,
   WEAPONS,
+  impactOf,
   reloadPlan,
   type WeaponId,
 } from '../../shared/constants';
@@ -46,6 +47,7 @@ const VIEWMODEL_ADS_FOV = 50;
 /** How much aiming down sights magnifies the view: as much as 75° → 50° vertical always did. */
 const ADS_ZOOM = Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((VIEWMODEL_ADS_FOV * Math.PI) / 360);
 const MOUSE_BASE = 0.0022; // radians per pixel at sensitivity 1
+const MAX_RECOIL_PITCH = 0.22; // radians: how far recoil (and a flinch when hit) can push the view up
 /** Blood closer than this to the camera (m) is only a few drops: you being hit, or point-blank. */
 const BLOOD_NEAR = 1.5;
 
@@ -671,7 +673,7 @@ export class Engine {
     this.audio.shot(true, 0, 0, this.weaponId);
 
     const ads = this.adsT > 0.5 ? 0.6 : 1;
-    this.recoilPitch = Math.min(0.22, this.recoilPitch + (w.recoil + Math.random() * w.recoilRandom) * ads);
+    this.recoilPitch = Math.min(MAX_RECOIL_PITCH, this.recoilPitch + (w.recoil + Math.random() * w.recoilRandom) * ads);
     this.recoilYaw += (Math.random() - 0.5) * 0.012 * ads;
     this.bloom = Math.min(0.03, this.bloom + w.bloom);
     if (this.gun.ammo === 0) this.startReload();
@@ -832,14 +834,19 @@ export class Engine {
       this.hitMarkerUntil = this.now + 0.3;
       this.audio.hitmarker(m.head);
     }
+    const impact = impactOf(m.caliber);
     if (m.victim === this.myId) {
       this.damageSources.push({ key: ++this.uid, from: m.from, time: this.now });
       this.lastDamageAt = this.now;
       this.hp = Math.max(0, this.hp - m.damage);
-      this.recoilPitch += 0.012; // flinch
+      // Flinch: the view kicks up, harder for a heavier round, and a little to the side (within
+      // the recoil's cap, or the next shot would snap the view back down)
+      this.recoilPitch = Math.min(MAX_RECOIL_PITCH, this.recoilPitch + 0.014 * impact * (m.head ? 1.5 : 1));
+      this.recoilYaw += (Math.random() - 0.5) * 0.012 * impact;
       this.audio.hurt();
     } else {
-      this.soldiers.get(m.victim)?.hit(new THREE.Vector3(...m.from), m.head);
+      // (a server older than this client sends no `at`: the hit then has no direction and shoves nothing)
+      this.soldiers.get(m.victim)?.hit(new THREE.Vector3(...m.from), new THREE.Vector3(...(m.at ?? m.from)), m.head, impact);
     }
     this.emitHud();
   }

@@ -72,12 +72,38 @@ export const KILL_LIMIT = 20;
 export const MATCH_TIME = 5 * 60; // seconds
 export const INTERMISSION = 10; // seconds between matches
 
+// Ammunition. How hard a hit shoves a body comes from the round (its caliber), not from the gun
+// that fires it. Damage is still set per weapon for now; it is meant to move here later
+// (caliber-based damage), so that the bullet, not the gun, decides what a hit does.
+export type CaliberId = '5.56x45' | '9x19';
+
+export interface CaliberStats {
+  readonly name: string;
+  /**
+   * How hard a hit shoves the body, 1 = a rifle round: scales the flinch and stagger of a soldier
+   * that is hit, the view kick when you are hit, and the push that throws a dead body.
+   */
+  readonly impact: number;
+}
+
+export const CALIBERS: Record<CaliberId, CaliberStats> = {
+  '5.56x45': { name: '5.56×45mm NATO', impact: 1 },
+  '9x19': { name: '9×19mm Parabellum', impact: 0.7 }, // a pistol round hits a little lighter
+};
+
+/**
+ * How hard a hit with this round shoves a body (CaliberStats.impact): 1 for a round this build
+ * doesn't know, as a message from an older or newer server may carry.
+ */
+export const impactOf = (caliber: CaliberId) => (Object.hasOwn(CALIBERS, caliber) ? CALIBERS[caliber].impact : 1);
+
 // Weapons. Every player carries both. Medium and Hard bots draw the pistol when the rifle runs
 // dry in a fight (server/bot.ts, manageWeapons); Easy bots only use the rifle.
 export type WeaponId = 'rifle' | 'pistol';
 
 export interface WeaponStats {
   readonly name: string;
+  readonly caliber: CaliberId; // the round it fires
   readonly auto: boolean; // true: keeps firing while the trigger is held
   readonly damage: number;
   readonly headshotMultiplier: number;
@@ -100,6 +126,7 @@ export interface WeaponStats {
 
 export const RIFLE = {
   name: 'M4 Carbine',
+  caliber: '5.56x45',
   auto: true,
   damage: 25,
   headshotMultiplier: 2,
@@ -122,6 +149,7 @@ export const RIFLE = {
 // Placeholder numbers, to be tuned in the gunplay update.
 export const PISTOL = {
   name: 'M9 Pistol',
+  caliber: '9x19',
   auto: false,
   damage: 30,
   headshotMultiplier: 2,

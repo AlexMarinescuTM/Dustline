@@ -16,6 +16,7 @@ import {
   eyeHeight,
   isWeaponId,
   type BotSkill,
+  type CaliberId,
   type WeaponId,
 } from '../shared/constants';
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
@@ -219,15 +220,16 @@ export class Game {
       hitPlayer: wounded,
       head: wounded && head,
     });
-    if (victim && wounded) this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head);
+    if (victim && wounded) this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head, end, w.caliber);
   }
 
-  private damage(victim: Player, attacker: Player, amount: number, head: boolean) {
+  /** `at`: where the bullet struck; `caliber`: the round (how hard the hit shoves the body, on clients). */
+  private damage(victim: Player, attacker: Player, amount: number, head: boolean, at: Vec3, caliber: CaliberId) {
     if (this.time < victim.shieldUntil) return;
     const dealt = Math.min(amount, victim.hp); // the health actually taken: no credit for overkill
     victim.hp -= dealt;
     const from: Vec3 = [attacker.pos[0], attacker.pos[1] + eyeHeight(attacker.crouching), attacker.pos[2]];
-    this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from });
+    this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from, at: [round(at[0]), round(at[1]), round(at[2])], caliber });
     victim.bot?.onHurt(attacker, this.time, dealt);
     attacker.bot?.onDealt(victim, dealt, victim.hp <= 0);
     if (victim.hp <= 0) {
