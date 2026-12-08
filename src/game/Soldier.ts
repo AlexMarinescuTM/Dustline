@@ -15,6 +15,7 @@ import { rbox, withSurface } from './gunParts';
 import { MuzzleFlash } from './muzzleFlash';
 import { PartBuilder, type V3 } from './parts';
 import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
+import { addHead, headLook } from './soldierHead';
 
 // Proportions (metres). The head centre stays at 1.6 m standing and 1.1 m crouched, where the
 // server's hitboxes are (HEAD_CENTER_Y / CROUCH_HEAD_CENTER_Y).
@@ -52,6 +53,35 @@ const smoothstep = (a: number, b: number, x: number) => {
   const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
+
+/**
+ * One part of a hit reaction: a damped spring that a hit kicks (gives it speed) and that swings
+ * back to rest, with a little overshoot, in about half a second. `max` keeps a burst of hits from
+ * bending the body too far.
+ */
+class Spring {
+  x = 0;
+  v = 0;
+  constructor(private max: number) {}
+  update(dt: number) {
+    const n = Math.ceil(dt * 120); // small steps, so it stays steady at any frame rate
+    const h = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.v += (-REACT_STIFFNESS * this.x - REACT_DAMPING * this.v) * h;
+      this.x += this.v * h;
+      if (Math.abs(this.x) > this.max) {
+        this.x = Math.sign(this.x) * this.max;
+        if (this.v * this.x > 0) this.v = 0;
+      }
+    }
+  }
+  reset() {
+    this.x = this.v = 0;
+  }
+}
+const REACT_STIFFNESS = 110; // 1/s²: swings back in about a third of a second
+const REACT_DAMPING = 12; // 1/s: settles after one small overshoot
+const UPPER_STEADY = 0.65; // share of a hit's pitch and roll of the torso that the shoulders and head take back
 
 interface Leg {
   side: number; // -1 left, +1 right
@@ -99,12 +129,28 @@ export class Soldier {
   private hitT = 0;
   private tmp = new THREE.Vector3();
 
+  // Hit reactions (see hit): the torso shoved back or forwards, tipped sideways and twisted, the
+  // head snapped, the knees giving, and the whole body staggered (body space, metres)
+  private react = {
+    pitch: new Spring(0.5),
+    roll: new Spring(0.35),
+    twist: new Spring(0.6),
+    headPitch: new Spring(0.45),
+    headRoll: new Spring(0.3),
+    dip: new Spring(0.14),
+    shoveX: new Spring(0.1),
+    shoveZ: new Spring(0.1),
+  };
+
   // Ragdoll: the body parts it moves (and where they normally hang), the last hit, and whether
   // the body was already lying there when first seen
   private ragdoll: Ragdoll | null = null;
   private ragdollParts = new THREE.Group(); // the parts' parent while the ragdoll moves them
   private home: { obj: THREE.Object3D; parent: THREE.Object3D; pos: THREE.Vector3; quat: THREE.Quaternion }[] = [];
-  private lastHit: { from: THREE.Vector3; head: boolean; time: number } | null = null;
+  // The last hit: `dir` the bullet's way (from the shooter's eyes to where it struck), `at` where it
+  // struck relative to where the server had the body (the drawn body trails that by up to half a
+  // metre on the run, so measuring from it would mistake the side that was hit)
+  private lastHit: { dir: THREE.Vector3; at: THREE.Vector3; head: boolean; impact: number; time: number } | null = null;
   private settleRagdoll = false;
 
   constructor(name: string, color: number) {
@@ -125,7 +171,20 @@ export class Soldier {
     const gear = cloth(0x5d523e, false, 1.1, 0.88); // pouches, belt, pack, pads
     const scarf = cloth(0xb7a37b, false, 0.9); // shemagh round the neck
     const helmet = cloth(0x8e7f5e, false, 0.8, 0.8); // helmet cover
-    const skin = mat(SKIN_TONES[nameHash(name) % SKIN_TONES.length], 0.65);
+    // Skin and face: the tone and the look (glasses, facial hair, headset, hair) come from the name
+    const tone = nameHash(name) % SKIN_TONES.length;
+    const look = headLook(nameHash(name), tone);
+    const skinColour = new THREE.Color(SKIN_TONES[tone]);
+    const skin = mat(SKIN_TONES[tone], 0.66);
+    const lips = mat(skinColour.clone().multiply(new THREE.Color(0.8, 0.55, 0.52)).getHex(), 0.45);
+    const hair = mat(look.hair, 0.9);
+    const stubble = mat(skinColour.clone().lerp(new THREE.Color(look.hair), look.facialHair === 0 ? 0.16 : 0.42).getHex(), 0.8); // or a clean shave's shadow
+    const eyeWhite = mat(0xc4baab, 0.3);
+    const iris = mat(0x2a1c13, 0.2);
+    const headset = mat(0x3a3c33, 0.7); // comms headset, olive drab
+    const shades = mat(0x1d2a31, 0.08, 0.85); // shooting glasses: a dark mirror tint you can just see through
+    shades.transparent = true;
+    shades.opacity = 0.86;
     const boots = mat(0x88725a, 0.95); // suede desert boots
     const dark = mat(0x1e1c19, 0.6); // soles, rails, mounts, frames
     const glove = cloth(0x5c5847, false, 1.2, 0.9);
@@ -210,19 +269,8 @@ export class Soldier {
     hd.add(new THREE.CylinderGeometry(0.052, 0.062, 0.14, 10), skin, [0, 0.08, 0.005]); // neck
     hd.add(new THREE.TorusGeometry(0.068, 0.034, 8, 18), scarf, [0, 0.055, 0.005], [Math.PI / 2, 0, 0], [1, 1.12, 1]); // shemagh
     hd.add(new THREE.SphereGeometry(0.055, 10, 8), scarf, [0.01, 0.045, -0.07], [0, 0, 0], [1.2, 0.8, 0.8]); // its knot
-    hd.add(new THREE.SphereGeometry(0.112, 18, 14), skin, [0, HEAD_Y, 0.005], [0, 0, 0], [0.93, 1.08, 1]); // skull
-    hd.add(new THREE.SphereGeometry(0.084, 14, 10), skin, [0, HEAD_Y - 0.058, -0.024], [0, 0, 0], [0.95, 0.75, 0.95]); // jaw
-    hd.add(new THREE.SphereGeometry(0.022, 8, 6), skin, [0, HEAD_Y - 0.012, -0.11], [0, 0, 0], [0.8, 1.3, 1]); // nose
-    for (const x of [-0.106, 0.106]) hd.add(new THREE.SphereGeometry(0.03, 8, 6), skin, [x, HEAD_Y - 0.005, 0.008], [0, 0, 0], [0.45, 1, 0.8]); // ears
-    // Wraparound glasses: an arc of tinted lens across the eyes, thin arms to the ears
-    hd.add(new THREE.CylinderGeometry(0.117, 0.117, 0.03, 18, 1, true, Math.PI - 0.95, 1.9), lens, [0, HEAD_Y + 0.022, 0.005]);
-    for (const x of [-0.1, 0.1]) hd.add(rbox(0.008, 0.01, 0.1, 0.003), dark, [x, HEAD_Y + 0.024, 0.04]);
-    // High-cut helmet: the shell, its rim, side rails, a night-vision mount, the team band
-    hd.add(new THREE.SphereGeometry(0.142, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), helmet, [0, HEAD_Y + 0.022, 0.01], [0, 0, 0], [1, 0.95, 1.08]);
-    hd.add(new THREE.TorusGeometry(0.142, 0.008, 6, 26), helmet, [0, HEAD_Y + 0.022, 0.01], [Math.PI / 2, 0, 0], [1, 1.08, 1]);
-    for (const x of [-0.143, 0.143]) hd.add(rbox(0.014, 0.028, 0.12, 0.004), dark, [x, HEAD_Y + 0.045, 0.01]);
-    hd.add(rbox(0.05, 0.036, 0.022, 0.006), dark, [0, HEAD_Y + 0.088, -0.148], [0.35, 0, 0]);
-    hd.add(new THREE.CylinderGeometry(0.146, 0.146, 0.026, 22, 1, true), band, [0, HEAD_Y + 0.05, 0.01], [0, 0, 0], [1, 1, 1.08]);
+    // The head: a sculpted face with eyes, hair and facial hair, and the helmet (soldierHead.ts)
+    addHead(hd, { skin, lips, eyeWhite, iris, hair, stubble, helmet, gear, dark, band, lens: shades, headset }, look, [0, HEAD_Y, 0.005]);
     hd.build(this.head);
     // Arms: upper arms and forearms (with elbow pads and gloved hands)
     const arm = (build: (b: PartBuilder) => void) => {
@@ -332,10 +380,39 @@ export class Soldier {
     this.muzzleFlash.fire();
   }
 
-  /** A hit: a flinch and a red flash. `from` (where the shot came from) aims a ragdoll's fall. */
-  hit(from?: THREE.Vector3, head = false) {
+  /**
+   * A hit: a red flash, and a shove that depends on which way the bullet was going (`from` the
+   * shooter's eyes to `at`, where it struck) and how hard its round hits (`impact`, 1 = a rifle
+   * round). A hit from the front tips the torso back, one from the side tips it over, one off the
+   * middle twists it; a headshot snaps the head back; a hit in the legs makes the knees give; the
+   * whole body staggers a little. If the hit kills, it also aims the ragdoll's fall.
+   */
+  hit(from: THREE.Vector3, at: THREE.Vector3, head = false, impact = 1) {
     this.hitT = 0.15;
-    if (from) this.lastHit = { from: from.clone(), head, time: this.time };
+    const rel = at.clone().sub(this.target); // from where the server had the body (see lastHit)
+    this.lastHit = { dir: at.clone().sub(from), at: rel.clone(), head, impact, time: this.time };
+    if (!this.alive || this.ragdoll) return;
+    // The bullet's way and where it struck, in body space (x right, y up from the feet, z back)
+    const d = new THREE.Vector3().subVectors(at, from).setY(0);
+    if (d.lengthSq() < 1e-8) return;
+    d.normalize().applyAxisAngle(UP, -this.yaw);
+    const p = rel.applyAxisAngle(UP, -this.yaw);
+    const legs = !head && p.y < HIP_Y - CROUCH_DROP * this.crouch;
+    const torso = legs ? 0.35 : 1; // a hit in the legs hardly moves the upper body
+    const j = impact * (head ? 0.6 : 1); // a headshot mostly snaps the head
+    const r = this.react;
+    r.pitch.v += 4.2 * j * torso * d.z; // from the front (the bullet going towards +z) it tips back
+    r.roll.v -= 3.2 * j * torso * d.x; // and over the way the bullet went
+    // Twist: the side that was hit is pushed on (the torque about the spine), plus a little at random
+    const twist = (p.z * d.x - p.x * d.z) * 26 + (Math.random() - 0.5) * 2.5;
+    r.twist.v += j * torso * THREE.MathUtils.clamp(twist, -8, 8);
+    if (head) {
+      r.headPitch.v += 7 * impact * d.z;
+      r.headRoll.v -= 4.5 * impact * d.x + (Math.random() - 0.5) * 2 * impact;
+    }
+    r.dip.v += j * (legs ? 2.4 : 0.8); // the knees give a little (a lot when hit in the legs)
+    r.shoveX.v += 0.9 * j * d.x;
+    r.shoveZ.v += 0.9 * j * d.z;
   }
 
   getMuzzleWorld(out = new THREE.Vector3()) {
@@ -372,6 +449,7 @@ export class Soldier {
       this.ragdoll.update(dt);
       this.ragdoll.apply(this.ragdollParts);
     } else {
+      for (const s of Object.values(this.react)) s.update(dt);
       this.animate(dt);
       if (!this.alive) this.startRagdoll(); // from the pose it was in
     }
@@ -380,13 +458,14 @@ export class Soldier {
     this.shield.position.y = 0.95 - CROUCH_DROP * 0.5 * this.crouch;
     this.tag.visible = this.alive;
 
-    // Hit flash + muzzle flash
+    // Hit flash + muzzle flash. The flash is a tint, not a glow: what shows a hit is the body
+    // being shoved (see hit), and a full red glow hid that for the first tenth of a second.
     if (this.hitT > 0 || this.mats[0].emissiveIntensity > 0) {
       this.hitT = Math.max(0, this.hitT - dt);
       const v = this.hitT / 0.15;
       for (const m of this.mats) {
         m.emissive.setRGB(1, 0.15, 0.1);
-        m.emissiveIntensity = v * 0.8;
+        m.emissiveIntensity = v * 0.35;
       }
     }
     this.muzzleFlash.update(dt);
@@ -427,7 +506,9 @@ export class Soldier {
     let rate = THREE.MathUtils.lerp(walkRate, runRate, run);
     // How low the hips go: knees bend more for a run, a sprint and a crouch
     const sink = (0.05 + 0.03 * run + 0.03 * sprint) * g;
-    const hipBase = HIP_Y - CROUCH_DROP * this.crouch - sink;
+    const react = this.react;
+    const hipBase = HIP_Y - CROUCH_DROP * this.crouch - sink - react.dip.x; // a hit makes the knees give
+    this.body.position.set(react.shoveX.x, 0, react.shoveZ.x); // ...and the body stagger
     // Planted foot travel: what the gait wants (a long contact walking, a short one running),
     // but no more than the legs can reach from that hip height (the heel lifts at the end)
     const reachY = hipBase - ANKLE_Y - 0.04;
@@ -497,14 +578,19 @@ export class Soldier {
     });
 
     // Torso: lean into the run, the sprint and the crouch, turn against the hips, rock a little
-    // with each step, flinch when hit
+    // with each step; a hit shoves it back, tips it and twists it
     const lean = -(0.12 * run * Math.max(0, forward) + 0.12 * sprint * Math.max(0, forward) + 0.05 * g + 0.18 * this.crouch);
-    const flinch = this.hitT > 0 ? (this.hitT / 0.15) * 0.18 : 0;
     const rock = 0.025 * g * step * (1 - this.crouch);
+    const roll = -0.06 * g * dirX * run + rock + 0.01 * breathe * idle;
     this.trunk.position.set(sway * 0.6, hipY + bob * 0.3, 0);
-    this.trunk.rotation.set(lean + flinch, -hipYaw * 0.6, -0.06 * g * dirX * run + rock + 0.01 * breathe * idle);
-    // Aim: the head and rifle follow the view whatever the torso does (the head steadies itself)
-    this.upper.rotation.set(THREE.MathUtils.clamp(this.pitch, -1, 1) - this.trunk.rotation.x, hipYaw * 0.6, -this.trunk.rotation.z);
+    this.trunk.rotation.set(lean + react.pitch.x, -hipYaw * 0.6 + react.twist.x, roll + react.roll.x);
+    // Aim: the head and rifle follow the view whatever the torso does (the head steadies itself).
+    // A hit's jolt is mostly taken back here too (UPPER_STEADY): the torso shows it, while the head
+    // stays close to the server's head sphere, which doesn't move, so shots at the head you see
+    // still land.
+    const steady = UPPER_STEADY;
+    this.upper.rotation.set(THREE.MathUtils.clamp(this.pitch, -1, 1) - lean - steady * react.pitch.x, hipYaw * 0.6, -roll - steady * react.roll.x);
+    this.head.rotation.set(react.headPitch.x, 0, react.headRoll.x); // a headshot snaps the head
     this.upper.position.y = SHOULDER_Y + 0.006 * breathe * idle + 0.01 * g * Math.cos(4 * Math.PI * this.phase);
     // The rifle bounces a little with the steps; sprinting, it comes down across the chest
     // (muzzle low and to the left) and swings with the stride
@@ -518,11 +604,16 @@ export class Soldier {
 
   /** Hands the body to a ragdoll, starting from the current pose and pushed by the last hit. */
   private startRagdoll() {
+    // The hit reactions go first: the ragdoll takes the lengths and limits of its neck and torso
+    // from the pose it starts in, so a head still snapped back or a trunk still twisted by an
+    // earlier hit would stay that way for good. The killing hit's push is in deathVelocities.
+    for (const s of Object.values(this.react)) s.reset();
+    this.animate(0);
     this.root.updateMatrixWorld(true);
     const at = (o: THREE.Object3D, x: number, y: number, z: number) => o.localToWorld(new THREE.Vector3(x, y, z));
     const pts: THREE.Vector3[] = new Array(JOINT_COUNT);
-    const u = this.upper, a = this.hold; // the arms hang from `hold`, which a sprint turns
-    pts[J.HEAD] = at(u, 0, HEAD_Y, 0);
+    const a = this.hold; // the arms hang from `hold`, which a sprint turns
+    pts[J.HEAD] = at(this.head, 0, HEAD_Y, 0);
     pts[J.SH_L] = at(a, ...L_SHOULDER);
     pts[J.SH_R] = at(a, ...R_SHOULDER);
     pts[J.EL_L] = at(a, ...L_ELBOW);
@@ -574,26 +665,61 @@ export class Soldier {
 
   /**
    * How fast each point moves as the ragdoll takes over: the soldier's own movement, the knees
-   * giving way, and a push the way the killing shot travelled, strongest where it hit.
+   * giving way, a shove where the killing shot struck (harder for a heavier round) and the body
+   * tipping over after it.
+   *
+   * The body falls mostly the way the bullet went, but turned 30-55° towards the side it was hit
+   * on. Falling straight along the shooter's line of sight, a body only seemed to drop to the
+   * floor from where the shooter stood, above all after a headshot (it fell fast, and away).
    */
   private deathVelocities(pts: THREE.Vector3[]) {
     const base = this.vel.clone().clampLength(0, 7).multiplyScalar(0.85);
     const vel = pts.map(() => base.clone());
     const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(UP, this.yaw);
-    vel[J.KN_L].addScaledVector(forward, 0.25);
-    vel[J.KN_R].addScaledVector(forward, 0.25);
-    const chest = pts[J.SH_L].clone().add(pts[J.SH_R]).multiplyScalar(0.5);
+    // The knees give way: they buckle forwards and the hips start to sink
+    vel[J.KN_L].addScaledVector(forward, 0.6);
+    vel[J.KN_R].addScaledVector(forward, 0.6);
+    vel[J.HIP_L].y -= 0.5;
+    vel[J.HIP_R].y -= 0.5;
+    const mid = (a: number, b: number) => pts[a].clone().add(pts[b]).multiplyScalar(0.5);
+    const chest = mid(J.SH_L, J.SH_R);
+    const hips = mid(J.HIP_L, J.HIP_R);
     const feet = Math.min(pts[J.AN_L].y, pts[J.AN_R].y);
     const height = (p: THREE.Vector3) => THREE.MathUtils.clamp((p.y - feet) / 1.4, 0, 1); // topples about the feet
     const hit = this.lastHit && this.time - this.lastHit.time < 0.5 ? this.lastHit : null;
     if (hit) {
-      const dir = chest.clone().sub(hit.from);
+      const at = this.root.position.clone().add(hit.at); // where it struck, on the body as drawn
+      const dir = hit.dir.clone();
       dir.y *= 0.3;
       dir.normalize();
-      const hips = pts[J.HIP_L].clone().add(pts[J.HIP_R]).multiplyScalar(0.5);
-      const at = hit.head ? pts[J.HEAD] : hips.lerp(chest, 0.35 + Math.random() * 0.55);
-      const push = hit.head ? 3.2 : 2.2;
-      pts.forEach((p, i) => vel[i].addScaledVector(dir, push * Math.exp(-p.distanceToSquared(at) / 0.1) + 1.1 * height(p)));
+      const flat = new THREE.Vector3(dir.x, 0, dir.z);
+      if (flat.lengthSq() < 1e-6) flat.copy(forward).negate(); // shot from straight above
+      flat.normalize();
+      const right = new THREE.Vector3().crossVectors(flat, UP); // right of the bullet's way
+      // The side it struck, as the shooter saw it (at random when dead centre)
+      const off = at.clone().sub(hips).dot(right);
+      const side = Math.abs(off) > 0.04 ? Math.sign(off) : Math.random() < 0.5 ? -1 : 1;
+      const turn = side * (0.5 + Math.random() * 0.45);
+      const topple = flat.clone().multiplyScalar(Math.cos(turn)).addScaledVector(right, Math.sin(turn));
+      // ...and it twists: the shoulder on that side is thrown back, the other one comes round
+      const [near, far] = pts[J.SH_R].dot(right) * side > pts[J.SH_L].dot(right) * side ? [J.SH_R, J.SH_L] : [J.SH_L, J.SH_R];
+      vel[near].addScaledVector(flat, 1.1 * hit.impact);
+      vel[far].addScaledVector(flat, -0.5 * hit.impact);
+      // Where the shove lands: the head, or the spine (or the legs) at the height it struck, on
+      // the side it struck, so an off-centre hit also spins the body
+      const knees = mid(J.KN_L, J.KN_R);
+      const focus = hit.head
+        ? pts[J.HEAD].clone()
+        : at.y < hips.y
+          ? hips.clone().lerp(knees, THREE.MathUtils.clamp((hips.y - at.y) / Math.max(0.1, hips.y - knees.y), 0, 1))
+          : hips.clone().lerp(chest, THREE.MathUtils.clamp((at.y - hips.y) / Math.max(0.1, chest.y - hips.y), 0, 1));
+      focus.addScaledVector(right, THREE.MathUtils.clamp(off, -0.2, 0.2));
+      const push = (hit.head ? 3.8 : 2.8) * hit.impact;
+      const tip = 0.5 + 0.6 * hit.impact;
+      pts.forEach((p, i) => {
+        vel[i].addScaledVector(dir, push * Math.exp(-p.distanceToSquared(focus) / 0.08));
+        vel[i].addScaledVector(topple, tip * height(p));
+      });
     } else {
       // The shot wasn't seen: topple in a random direction, most often backwards
       const a = Math.random() < 0.55 ? (Math.random() - 0.5) * 1.6 : Math.random() * Math.PI * 2;

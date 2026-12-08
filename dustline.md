@@ -177,6 +177,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
+| Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): M4 5.56×45 mm NATO impact 1 · M9 9×19 mm Parabellum impact 0.7 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
 | Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
 | Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
@@ -192,7 +193,7 @@ vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001
 tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server
 public/favicon.svg
 shared/
-  constants.ts        every gameplay number
+  constants.ts        every gameplay number, including the calibers (impact per round)
   map.ts              level boxes, quadrant rotation, spawn points
   physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player; line of sight
   math.ts             Vec3, angles, yaw/pitch → direction, spread cone
@@ -217,9 +218,10 @@ src/
     World.ts          level meshes, lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
-    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, helmet, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; on death hands the body parts to a ragdoll, and puts them back on respawn
-    ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes); places the body parts from the points
-    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand; slide cycling and lock; casing ejection point
+    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn
+    soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
+    ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
+    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim); from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres)
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness)
@@ -251,13 +253,110 @@ src/
 | 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own body (your death camera still drops to the ground and turns to the killer, as before); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
 | 12 | Blood leftovers from `feat/blood-effects`: each client places its splatters with its own randomness, so they differ a little between screens; splatters were unlit like the bullet holes (resolved in `feat/realism-pack`: they are lit and dry); a splatter that lands where two boxes meet is shrunk to fit one box's face; a dead body leaves no pool of its own beyond the splatters of its hits; there are no wound marks on the soldier models. | Open |
 | 13 | Shadow leftovers from `feat/realistic-shadows`: only the level's boxes shade your own gun and hands, so another soldier standing between you and the sun (or a ragdoll, or a dropped magazine) doesn't darken them, and the muzzle flash light doesn't reach them either; the gun is shaded as a whole from 4 points, so a shadow's edge doesn't show as a line across the gun; you have no body, so you cast no shadow of your own; sun shadows cover the 80 m arena square only (as before); the softer shadows cost more on the GPU (33 shadow-map reads per pixel, against 5) and this was not measured on real hardware. | Open |
-| 14 | Leftovers from `feat/realism-pack`: bullets that hit a player make no impact sound (only the blood shows); bots don't crouch-walk, lean or peek around corners; the ground always sounds like sand; two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
+| 14 | Leftovers from `feat/realism-pack`: bullets that hit a player make no impact sound (only the blood shows); bots don't crouch-walk, lean or peek around corners; the ground always sounds like sand; two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200; about 22,000 since `feat/heads-cocking-impact`, item 15), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
+| 15 | Leftovers from `feat/heads-cocking-impact`: damage is still set per gun, and the caliber sets only the impact (caliber-based damage is planned); each client works out hit reactions and death falls from the hit message with its own randomness, so they differ a little between screens; faces don't move (no blinking, no talking); a soldier's look (glasses, facial hair, headset, hair colour) comes from their name, so two players can look alike; the head is about 12,000 of a soldier's 22,000 triangles (13,000 before) and adds 6 meshes per soldier (46, was 40), not measured on a real GPU; the left hand has one rigid shape, so its fingers only roughly meet the charging handle and the slide; other players still don't show reloads (item 10). Not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-08 · `feat/heads-cocking-impact`
+**Status:** committed.
+
+The owner asked for everything below without questions (taking the recommended choice for any), then a commit, push, PR and merge into `dev`:
+
+> [Pre checks] check if dev is the same as main - if not create PR that targets merging dev into main - do the merge and close the PR - do a git pull on both the dev and main branches. [Graphic enhancements] 1. Make the heads look a bit more realistic. 2. When reloading, if ther wasn't any bullet in the chamber when reloading i would like to see cocking animation. Do the same for both the reifle and the pistol. [Bugs - Ragdoll] 1. Sometimes when a headshot happens the enem is direclty on he floor with no ragdoll effect. [Bullets] 1. Bullets need to have a slightly bigger impact when hitting an enemy. For example keep in mind that the pistol will hit a little lighter than the rifle. We will implement a caliber based impact in the fuutre so the damage is not done wby the actuall gun but by the bullet. [Code-Review] 1. When all of the above are done please use the skill /code-review and go ahead and fix the most feasable
+
+**Pre-checks.** `dev` was ahead of `main`, so `dev` was released into `main` with PR #26 (merge commit `0c48914`, PR closed by the merge). Both local branches were then brought up to date, and their trees were checked to be identical.
+
+*How the request was read:*
+- "Heads" means the other soldiers' heads (your own first-person view has none).
+- "Cocking" applies to a reload from empty, which is exactly when no round is chambered (the game counts the chambered round in the magazine). A tactical reload keeps its round and stays as it was.
+- "Impact" means how hard a hit visibly shoves a body, alive or dead. Damage stays as it is. The impact belongs to the round, not the gun, so the planned caliber-based damage can use the same table.
+
+**More realistic heads (`src/game/soldierHead.ts` new, `src/game/Soldier.ts`)**
+- *A sculpted head* replaces the boxes and spheres. It is one surface on a grid of azimuth × height, 44 × 50, with more columns round the face and more rows across it:
+  - the cross-section is squarer at the front than at the back, and the width follows a profile that narrows to the jaw and chin;
+  - the face is shaped by smooth bumps and hollows: brow ridge, eye sockets, nose with nostrils, philtrum, cheekbones and the hollows under them, lips, a mouth line, the fold under the lip, chin and temples.
+- *Eyes* sit deep in the sockets: off-white eyeballs, dark irises looking ahead, and upper and lower lids, so only an almond of each eye shows.
+- *Layers grown over the skin:* lips, eyebrows, short hair at the sides and nape, and facial hair. Each layer keeps only the triangles where it grows.
+- *A look per soldier, from the name* (`headLook`), so a player keeps theirs:
+  - facial hair: clean-shaven 30%, stubble 25%, short beard 25%, full beard 20%. Even a clean shave leaves a faint shadow.
+  - tinted wraparound glasses (45%), shaped with a notch for the nose;
+  - a headset with a boom mic (70%), otherwise ears;
+  - hair colour from 5 (dark skin tones get the two darkest).
+- *Helmet:* a high-cut shell clear of the skull, with a rolled rim, the team band, side rails, a night-vision mount and velcro patches, plus a chin strap and buckle.
+- *Cost:* the head is about 12,100 triangles, and a whole soldier about 22,200 (13,000 on `dev`). The first version was 19,900 for the head alone; the grid and the helmet were coarsened until a close-up showed no difference. A soldier has 46 meshes (40 on `dev`).
+- The hit flash on a wounded soldier is gentler (emissive 0.35, was 0.8), so a hit no longer washes the face out white.
+
+**Cocking from empty (`src/game/Weapon.ts`)**
+- *Rifle:* after seating the magazine, the hand reaches over the top of the receiver, hooks the charging handle and pulls it all the way back (6.5 cm). Then it lets go, and the bolt slams forward. This replaces the slap on the bolt catch, which could hardly be seen.
+- *Bolt carrier:* the carrier now shows in the ejection port as a moving part:
+  - it locks back when the magazine runs dry, leaving the port half open;
+  - the charging handle picks it up on the way back;
+  - it cycles with every shot.
+- *Pistol:* the hand hooks its fingers over the rear serrations of the locked-back slide. It pulls the slide to the end of its travel (4.2 cm; it locks at 2.4 cm), lets go with a flick, and the slide flies home.
+  - The slide now moves with the hand from where it is locked. Before, it stayed put until the hand had travelled 2.2 cm, and then moved only 8 mm.
+  - The barrel now shows out of the front of the slide when it is back.
+- *Seen from where you look:* while it is worked, the gun is turned and canted so the slide or charging handle moves across your view. Before, it moved along the line of sight, where its travel was a few pixels.
+- *Forearm:* reload keys can now set which way the forearm runs (`f`). A hand turned palm down over the gun would otherwise have swung the arm up and across the screen; this way the elbow stays low beside the body. Keys that don't set it turn the forearm with the hand, as before. The new blend between keys stays within 1.4° (rifle) and 4° (pistol) of the old one, so the magazine changes look the same.
+- The timing still matches the reload sounds (bolt back at 0.8, home at 0.88 of the reload).
+
+**Headshot ragdoll fix (`src/game/Soldier.ts`, `src/game/ragdoll.ts`)**
+- *What was wrong:* from the side the ragdoll was fine, but from the shooter's view a headshot victim fell straight away along the line of sight. It reached the floor in about 0.37 s, faster than free fall, so it seemed to drop. When the victim was walking towards the shooter, its own speed cancelled the push and the body folded in place.
+- *The fall now comes from the killing hit* (`deathVelocities`):
+  - The body topples along the bullet's path, turned 30–55° to one side: the side of the body the bullet struck, or a random side for a central hit.
+  - The near shoulder is driven back and the far one forward, so the body twists as it goes.
+  - A push is centred on the hit (the head, or the spine or legs at the hit's height), stronger for a headshot (3.8 against 2.8, × the round's impact).
+  - The knees buckle forward and the hips sink.
+  - The body's own speed still carries in (at most 7 m/s, × 0.85).
+- *Muscle tone* (`ragdoll.ts`): for the first 0.45 s the limbs are pulled gently back towards the pose at death, fading out. A body sags instead of dropping like a rope. The arms and the rifle get the full pull, the legs about half, the head none.
+- *Speed limit:* no point of a body moves faster than 12 m/s. A body that started inside a box used to be flung up to 400 m; the worst case is now about 10 m.
+
+**Bullet impact by caliber (`shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`)**
+- *Calibers:* each gun names its round, and the round has an impact: 5.56×45 mm (M4) 1, 9×19 mm (M9) 0.7. Damage is unchanged and still set per gun.
+- The server's `hit` message now carries where the bullet struck (`at`) and the round (`caliber`).
+- *Hit reactions:* a living soldier now reacts to each hit through damped springs (stiffness 110, damping 12) kicked by the hit, all scaled by the impact. The reactions:
+  - the trunk pitches away from the shot;
+  - it rolls and twists by where the bullet struck (a hit on the right shoulder turns that shoulder back);
+  - a headshot snaps the head back and to the side (and moves the trunk less than a body hit);
+  - the body dips (more for a leg hit) and is shoved a few centimetres along the shot.
+
+  This replaces the old flinch, which was the same for every hit.
+- *Kept on the hitbox:* the shoulders and head take back 65% of the trunk's jolt (`UPPER_STEADY`), so the torso shows the hit while the head stays near the server's head sphere, which doesn't move (radius 0.24 m). The drawn head moves at most 0.15 m from where it would be (rifle hit to the chest from the front; 0.11 m for the pistol, 0.15 m for a headshot that doesn't kill).
+- *Your own view:* when you are hit, it kicks up 0.014 rad × impact (× 1.5 for a headshot, was 0.012 for any hit) and a little to the side, within the recoil's 0.22 rad cap.
+- Death falls use the impact too, so a pistol kill shoves the body less than a rifle kill.
+
+**Code review (`/code-review`, as asked)** found 8 issues. All 8 were fixed:
+- *Important:* a soldier killed while a hit reaction was still playing kept that pose in its ragdoll for good. The ragdoll takes its neck and torso limits from the pose it starts in, so a head snapped back by an earlier hit stayed bent. The reactions are now dropped before the ragdoll reads the pose; the killing hit's push is in the death velocities.
+- *Important:* on a running target, the reaction and the fall followed the way it ran, not where it was hit. The hit point was measured from the drawn body, which trails the server's position by up to half a metre. It is now measured from the server's position.
+- *Important:* the drawn head moved up to 0.24 m off the server's head sphere on a rifle body hit, and 0.38 m on a headshot that didn't kill, so a shot at the head you saw could miss. It is now 0.15 m at most (*Kept on the hitbox*, above).
+- *Minor:*
+  - a flinch could push the view past the recoil cap;
+  - a client talking to an older server (no `at` or `caliber` in `hit`) would have thrown on every hit; it now treats the hit as unshoved, at impact 1;
+  - the bolt carrier's steel surface map was squeezed up to 50 times along its length;
+  - two comments were out of date.
+
+Files: `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `src/game/soldierHead.ts` (new), `src/game/ragdoll.ts`, `src/game/Weapon.ts`, `README.md` (gameplay, layout), `dustline.md` (§5 calibers, §6, §7 items 14 and 15, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4.
+- **Renders** in headless Chrome with software rendering, using the game's own modules at fixed time steps:
+  - *Heads:* four soldiers with different looks (clean-shaven, stubble, full beard, glasses or not, headset, skin tones), from the front, three-quarters, the side and 8 m away, compared after each change.
+  - *Hit reactions:* a rifle and a pistol hit to the right side of the chest, and a rifle headshot that doesn't kill, from the front and the side, before and after the hitbox fix. The pistol's reaction is visibly smaller. The head's drift was measured for rifle and pistol hits from the front and the side (numbers above).
+  - *Death falls:* headshots and body shots from the shooter's view and from the side, standing, walking towards the shooter and crouched. Before the fix they dropped away; now they fall with a visible twist to one side.
+  - *Reloads:* both guns through empty and tactical reloads, in the first-person view at the game's 75° viewmodel field of view, and from outside cameras to check the hand on the charging handle and the slide, and the bolt carrier in the port (locked back, pulled back, home).
+- **Ragdoll probes:**
+  - 260 deaths right behind sandbags, crates and barriers and next to walls (standing and crouched, head and body shots, two distances from the cover). None was suspect: no head below 0.5 m above its floor within 0.2 s, no jump in the first frames, all ragdolls. Standing victims' heads took 0.40–0.52 s to fall to 0.5 m. Crouched victims took 0.23–0.25 s after a headshot (they start low) and 0.52–0.68 s after a body shot.
+  - A body killed 0.1 s after a headshot that didn't kill starts its ragdoll with the same neck length as one killed by a single shot (0.2302 m both).
+  - A target running sideways at 5.5 m/s (drawn 0.30 m behind the server's position), hit on its left shoulder, twists that shoulder back like a standing target does (0.19 against 0.27 rad, the same way).
+  - Starting inside a box: about 10 m at most (was 400 m).
+- **Not checked:**
+  - Not play-tested by hand.
+  - Not tried on a real GPU: the 22,000-triangle soldiers' cost wasn't measured.
+  - The hit reactions and falls were judged from renders, not in a live match against moving players.
 
 ### 2026-12-07 · `feat/realism-pack`
 **Status:** merged into `dev` (PR #25).
