@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -39,9 +40,12 @@ import {
   type Toggles,
 } from '../game/controls';
 import {
+  CROSSHAIR_COLORS,
   CROSSHAIR_MAX,
   CROSSHAIR_MIN,
   CROSSHAIR_TYPES,
+  crosshairColorName,
+  parseCrosshairColor,
   parseCrosshairSize,
   type CrosshairType,
 } from '../game/crosshair';
@@ -57,8 +61,9 @@ export interface Settings {
   volume: number;
   /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
   fov: number;
-  /** Crosshair type and size, a percentage of the full size (src/game/crosshair.ts). */
+  /** Crosshair type, color ("#rrggbb") and size, a percentage of the full size (src/game/crosshair.ts). */
   crosshairType: CrosshairType;
+  crosshairColor: string;
   crosshairSize: number;
   server: string;
   /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
@@ -322,8 +327,16 @@ function GraphicsEditor({ graphics, onChange }: { graphics: GraphicsSettings; on
   );
 }
 
-/** One button per crosshair type, each showing that crosshair (at a fixed size, so they compare). */
-function CrosshairTypePicker({ value, onChange }: { value: CrosshairType; onChange: (t: CrosshairType) => void }) {
+/** One button per crosshair type, each showing that crosshair in the chosen color (at a fixed size, so they compare). */
+function CrosshairTypePicker({
+  value,
+  color,
+  onChange,
+}: {
+  value: CrosshairType;
+  color: string;
+  onChange: (t: CrosshairType) => void;
+}) {
   return (
     <div className="xhair-types" role="radiogroup" aria-label="Crosshair type">
       {CROSSHAIR_TYPES.map(({ id, label }) => (
@@ -337,9 +350,43 @@ function CrosshairTypePicker({ value, onChange }: { value: CrosshairType; onChan
           className={`xhair-type${value === id ? ' on' : ''}`}
           onClick={() => onChange(id)}
         >
-          <Crosshair type={id} size={CROSSHAIR_MAX} spreadGap={6} />
+          <Crosshair type={id} color={color} size={CROSSHAIR_MAX} spreadGap={6} />
         </button>
       ))}
+    </div>
+  );
+}
+
+/** A swatch per color preset, and a last one that opens the system's color picker for any other color. */
+function CrosshairColorPicker({ value, onChange }: { value: string; onChange: (color: string) => void }) {
+  const custom = !CROSSHAIR_COLORS.some((c) => c.hex === value);
+  return (
+    <div className="xhair-colors" role="radiogroup" aria-label="Crosshair color">
+      {CROSSHAIR_COLORS.map(({ hex, label }) => (
+        <button
+          key={hex}
+          type="button"
+          role="radio"
+          aria-checked={value === hex}
+          aria-label={label}
+          title={label}
+          className={`xhair-swatch${value === hex ? ' on' : ''}`}
+          style={{ '--swatch': hex } as CSSProperties}
+          onClick={() => onChange(hex)}
+        />
+      ))}
+      <div
+        className={`xhair-swatch custom${custom ? ' on' : ''}`}
+        title="Custom color"
+        style={{ '--swatch': value } as CSSProperties}
+      >
+        <input
+          type="color"
+          aria-label="Custom crosshair color"
+          value={value}
+          onChange={(e) => onChange(parseCrosshairColor(e.target.value))}
+        />
+      </div>
     </div>
   );
 }
@@ -480,14 +527,15 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
   const volume = useRef(settings.volume);
   volume.current = settings.volume;
 
-  // A slider clicks when it is let go: the native change event. (React's onChange fires on every
-  // step.) The Volume slider clicks at its new volume, as a preview.
+  // A slider clicks when it is let go, and the custom crosshair color when its picker closes with a
+  // choice: the native change event. (React's onChange fires on every step.) The Volume slider
+  // clicks at its new volume, as a preview.
   useEffect(() => {
     const el = root.current;
     if (!el) return;
     const onSliderSet = (e: Event) => {
       const input = e.target as HTMLInputElement;
-      if (input.type !== 'range') return;
+      if (input.type !== 'range' && input.type !== 'color') return;
       playMenuSound(input.dataset.volume !== undefined ? Number(input.value) : volume.current);
     };
     el.addEventListener('change', onSliderSet);
@@ -632,7 +680,21 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             <span className="field-label">
               Type <em>{CROSSHAIR_TYPES.find((t) => t.id === settings.crosshairType)?.label}</em>
             </span>
-            <CrosshairTypePicker value={settings.crosshairType} onChange={(crosshairType) => set({ crosshairType })} />
+            <CrosshairTypePicker
+              value={settings.crosshairType}
+              color={settings.crosshairColor}
+              onChange={(crosshairType) => set({ crosshairType })}
+            />
+          </div>
+          <div className="xhair-field">
+            <span className="field-label">
+              Color{' '}
+              <em>
+                {crosshairColorName(settings.crosshairColor)}
+                {crosshairColorName(settings.crosshairColor) === 'Custom' && ` ${settings.crosshairColor.toUpperCase()}`}
+              </em>
+            </span>
+            <CrosshairColorPicker value={settings.crosshairColor} onChange={(crosshairColor) => set({ crosshairColor })} />
           </div>
           <label>
             Size <em>{settings.crosshairSize}%</em>
@@ -647,7 +709,12 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
           </label>
           {/* The gap of a rifle held still, on a 1080p screen at the default field of view */}
           <div className="crosshair-preview" aria-hidden="true">
-            <Crosshair type={settings.crosshairType} size={settings.crosshairSize} spreadGap={13} />
+            <Crosshair
+              type={settings.crosshairType}
+              color={settings.crosshairColor}
+              size={settings.crosshairSize}
+              spreadGap={13}
+            />
           </div>
         </div>
       );

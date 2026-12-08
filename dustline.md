@@ -213,7 +213,7 @@ src/
   game/
     controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
-    crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; size (33–100% of the full size) with limits and parseCrosshairSize (both parsers validate saved values); crosshairStyle (line length, gap and circle radius, and dot size as CSS variables)
+    crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; color: CROSSHAIR_COLORS (6 presets), any "#rrggbb" as a custom color, parseCrosshairColor, crosshairColorName; size (33–100% of the full size) with limits and parseCrosshairSize (the parsers validate saved values); crosshairStyle (line length, gap and circle radius, dot size, and the fill and outline colors as CSS variables)
     graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
     Engine.ts         renderer (compiles every shader while the match loads, and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
@@ -261,7 +261,7 @@ src/
 | 16 | Graphics leftovers from `feat/graphics-settings`: the graphics settings can be changed only from the main menu, not from the pause screen, and apply from the next match; VSync off has no frame rate limit to choose (such as 144 or 240); the frame time counter measures the time between frames, not how long the GPU takes. | Open |
 | 17 | Leftovers from `feat/crosshair-size-body`. **Your body:** the arms and rifle you see are the first-person ones, so your shadow holds the rifle the way other players see it: it shows no reload, and it shows a rifle even with the pistol out (item 8); the body turns with your view at once, so its feet don't stay planted when you turn on the spot; it doesn't flinch when you are hit (your view does, as before); to show your legs rather than the top of your chest rig, it stands up to 0.34 m behind the camera as you look down (as if your head tipped forward), so with your back to a wall its back (out of sight) is partly inside the wall; it costs one more soldier per frame (about 22,000 triangles, drawn into the sun's shadow map too), not measured on a real GPU. **Crosshair:** the size can be changed only from the main menu, not from the pause screen; the lines stay 2 px thick at every size; the hit markers keep their size. Not play-tested by hand. | Open |
 | 18 | Leftovers from `fix/performance-findings`: there is no shadow quality option for weaker GPUs (the soft sun shadows read the 4096 map 33 times per pixel, item 13); the sun's shadow map is still redrawn in full every frame, static level included; the flash light's shadow draws the merged level meshes whole on each of its 6 faces (they span the arena, so they can't be left out per face), which is cheap here but not measured on a weaker GPU; a soldier who joins while a flash is lit skips the shadow warm-up, so their shadow's shader (if new) compiles at the first shot near them; VSync off lets 4 frames wait for the GPU; all numbers come from one Mac (M4 Pro) in headless Chrome; the impact sound was checked by its levels, not by ear. Not play-tested by hand. | Open |
-| 19 | Leftovers from `feat/crosshair-types`: the crosshair's colour can't be changed (it is always white with a dark outline); the Dot type doesn't show the gun's spread (the lines and the circle do); the circle grows with spread exactly like the lines' gap, so with a lot of spread (sprinting, in the air) it gets large (up to 160 px across at full size); the type, like the size, can be changed only from the main menu, not from the pause screen. Not play-tested by hand. | Open |
+| 19 | Leftovers from `feat/crosshair-types`: the crosshair's colour couldn't be changed (resolved in `feat/crosshair-color`: 6 presets and any custom color); the Dot type doesn't show the gun's spread (the lines and the circle do); the circle grows with spread exactly like the lines' gap, so with a lot of spread (sprinting, in the air) it gets large (up to 160 px across at full size); the type, like the size and the color, can be changed only from the main menu, not from the pause screen. Not play-tested by hand. | Open |
 | 20 | Leftovers from `feat/match-settings`, `feat/menu-polish` and `feat/menu-click-sound`: a server that friends join with Play Online always uses 5 minutes and 20 kills unless its first player came through Play Offline (there is no environment variable for the rules); the rules are set when a lobby is created and can't be changed mid-match or from the pause screen; the pause screen's Leave match button doesn't click; the menu's motion and click were only seen and measured in headless Chrome, not on a real screen or by ear. | Open |
 
 ---
@@ -269,6 +269,46 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-08 · `feat/crosshair-color`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked: "[Crosshair] 1. Add the option to select the color of your crosshair."
+
+*How the request was read:* a color setting in Options → Crosshair, next to the type and size. It offers a few presets that show well on sand and sky, and a custom color for anything else. The default stays white, so nothing changes until a player picks a color.
+
+**What changed**
+- *Options → Crosshair (`src/components/MainMenu.tsx`, `src/styles.css`):* a new **Color** row between Type and Size.
+  - Six presets as round swatches: White (the default), Green, Yellow, Cyan, Red and Pink.
+  - A seventh swatch with a rainbow ring opens the system's color picker for any color. While a custom color is in use, it is lit and its middle shows that color.
+  - The row's label names the choice ("Green", or "Custom #FF8800").
+  - The type buttons and the preview show the crosshair in the chosen color.
+  - Choosing a swatch clicks like any menu button. A custom color clicks when the picker closes with a choice.
+- *Settings (`src/App.tsx`):*
+  - The new setting is `crosshairColor`, as "#rrggbb", saved with the others.
+  - An old save without it, or a broken value, gets white (`parseCrosshairColor`).
+- *Crosshair (`src/game/crosshair.ts`):*
+  - New: `CROSSHAIR_COLORS`, `CROSSHAIR_COLOR_DEFAULT`, `parseCrosshairColor` and `crosshairColorName`.
+  - `crosshairStyle` now also sets the fill (`--color`) and the outline (`--outline`).
+  - The fill keeps the old 92% opacity, so white looks exactly as before.
+  - The outline stays dark, but turns light for a dark color (luminance under 0.2), which a dark outline would hide.
+- *HUD (`src/components/Hud.tsx`, `src/components/GameView.tsx`):*
+  - The crosshair is drawn in the chosen color, for every type.
+  - The hit markers keep their own colors.
+
+Files: `src/game/crosshair.ts`, `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/styles.css`, `README.md` (Options, file list), `dustline.md` (§6, §7 item 19, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **The real game in headless Chrome**, with real mouse presses:
+  - A broken saved color (`"#12345"`) loads as White.
+  - Clicking Green makes the preview, the type buttons and the label green (77, 255, 94 at 92%) and saves `#4dff5e`.
+  - A custom `#1a1a1a` turns the outline light (white at 75%), and the label reads "Custom #1A1A1A".
+  - A custom `#ff8800` is still chosen after a reload.
+  - In a match, all 5 parts of the Cross + Dot crosshair are orange.
+  - Each swatch click and each custom choice made one menu click.
+  - No console errors or warnings.
+- **Not checked:** not play-tested by hand. The system color picker itself (its window) wasn't opened in the test; the test set the input's value.
 
 ### 2026-12-08 · `feat/menu-click-sound`
 **Status:** merged into `dev` (PR #36).
