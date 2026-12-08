@@ -27,6 +27,7 @@ import {
   type Toggles,
 } from '../game/controls';
 import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
+import type { GraphicsSettings } from '../game/graphics';
 
 export interface Settings {
   name: string;
@@ -41,6 +42,8 @@ export interface Settings {
   bindings: Bindings;
   /** Sprint, crouch and aim: toggle (true) or hold (false). */
   toggles: Toggles;
+  /** VSync and the FPS / frame time counters. */
+  graphics: GraphicsSettings;
 }
 
 const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
@@ -51,14 +54,32 @@ const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium',
  */
 export type PlayMode = 'offline' | 'online';
 
-type OptionView = 'controls' | 'sensitivity' | 'fov' | 'volume';
+type OptionView = 'controls' | 'sensitivity' | 'fov' | 'graphics' | 'volume';
 type View = PlayMode | OptionView | 'exit';
 
 const OPTIONS: { view: OptionView; label: string }[] = [
   { view: 'controls', label: 'Controls' },
   { view: 'sensitivity', label: 'Mouse Sensitivity' },
   { view: 'fov', label: 'Field of View' },
+  { view: 'graphics', label: 'Graphics' },
   { view: 'volume', label: 'Volume' },
+];
+
+const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string; help: string }[] = [
+  {
+    key: 'vsync',
+    label: 'VSync',
+    help:
+      'On: one frame per screen refresh (60 a second on a 60 Hz screen). Off: no limit, so what you see is a little ' +
+      'more up to date, but the game uses more power and can make a laptop warm and loud. The picture never tears ' +
+      'either way.',
+  },
+  { key: 'showFps', label: 'Show FPS counter', help: 'Frames per second, in the top-left corner during a match.' },
+  {
+    key: 'showFrameTime',
+    label: 'Show frame time',
+    help: 'The average time per frame in milliseconds, and the slowest frame in each half second. A max far above the average means a stutter.',
+  },
 ];
 
 interface Props {
@@ -208,6 +229,35 @@ function captureInput(onInput: (code: string | null) => void): () => void {
     done = true;
     stopListening();
   };
+}
+
+/** An Off / On switch for each graphics option. */
+function GraphicsEditor({ graphics, onChange }: { graphics: GraphicsSettings; onChange: (g: GraphicsSettings) => void }) {
+  return (
+    <div className="switches">
+      {GRAPHICS_SWITCHES.map(({ key, label, help }) => (
+        <div className="switch-row" key={key}>
+          <div className="switch-text">
+            <span>{label}</span>
+            <p className="note">{help}</p>
+          </div>
+          <div className="seg" role="group" aria-label={label}>
+            {[false, true].map((on) => (
+              <button
+                key={String(on)}
+                type="button"
+                aria-pressed={graphics[key] === on}
+                className={`seg-btn${graphics[key] === on ? ' on' : ''}`}
+                onClick={() => onChange({ ...graphics, [key]: on })}
+              >
+                {on ? 'On' : 'Off'}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 type ControlSettings = Pick<Settings, 'bindings' | 'toggles'>;
@@ -463,6 +513,16 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             Wider shows more around you; narrower makes distant targets bigger. Changes are saved automatically
             and apply from the next match.
           </p>
+        </div>
+      );
+      break;
+    case 'graphics':
+      panel = (
+        <div className="panel menu-panel">
+          <div className="eyebrow">OPTIONS</div>
+          <h2>Graphics</h2>
+          <p className="lead">Changes are saved automatically and apply from the next match.</p>
+          <GraphicsEditor graphics={settings.graphics} onChange={(graphics) => set({ graphics })} />
         </div>
       );
       break;

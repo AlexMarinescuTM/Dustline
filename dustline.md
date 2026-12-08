@@ -208,11 +208,12 @@ server/
 data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
-  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices and FOV) saved to localStorage ("dustline-settings") on every change
-  components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor / Exit), GameView, Hud, Scoreboard, util
+  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV and graphics) saved to localStorage ("dustline-settings") on every change
+  components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor and the graphics switches / Exit), GameView, Hud (including the FPS and frame time counters), Scoreboard, util
   game/
     controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
+    graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off; waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
     Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes, lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows
@@ -255,12 +256,72 @@ src/
 | 13 | Shadow leftovers from `feat/realistic-shadows`: only the level's boxes shade your own gun and hands, so another soldier standing between you and the sun (or a ragdoll, or a dropped magazine) doesn't darken them, and the muzzle flash light doesn't reach them either; the gun is shaded as a whole from 4 points, so a shadow's edge doesn't show as a line across the gun; you have no body, so you cast no shadow of your own; sun shadows cover the 80 m arena square only (as before); the softer shadows cost more on the GPU (33 shadow-map reads per pixel, against 5) and this was not measured on real hardware. | Open |
 | 14 | Leftovers from `feat/realism-pack`: bullets that hit a player make no impact sound (only the blood shows); bots don't crouch-walk, lean or peek around corners; the ground always sounds like sand; two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200; about 22,000 since `feat/heads-cocking-impact`, item 15), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
 | 15 | Leftovers from `feat/heads-cocking-impact`: damage is still set per gun, and the caliber sets only the impact (caliber-based damage is planned); each client works out hit reactions and death falls from the hit message with its own randomness, so they differ a little between screens; faces don't move (no blinking, no talking); a soldier's look (glasses, facial hair, headset, hair colour) comes from their name, so two players can look alike; the head is about 12,000 of a soldier's 22,000 triangles (13,000 before) and adds 6 meshes per soldier (46, was 40), not measured on a real GPU; the left hand has one rigid shape, so its fingers only roughly meet the charging handle and the slide; other players still don't show reloads (item 10). Not play-tested by hand. | Open |
+| 16 | Graphics leftovers from `feat/graphics-settings`: the graphics settings can be changed only from the main menu, not from the pause screen, and apply from the next match; VSync off has no frame rate limit to choose (such as 144 or 240); the frame time counter measures the time between frames, not how long the GPU takes. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-08 · `feat/graphics-settings`
+**Status:** merged into `dev` (PR #28), after merging `dev` into the branch to resolve conflicts with PR #27 (only this file conflicted: both added a known issue 15 and a change log entry, and this one's item became 16).
+
+The owner asked:
+
+> [Graphics] Under Options please cratea a Graphics settings and there: 1. Add a vsync toggle 2. Ad a show fps counter and a frametime counter
+
+*How the request was read:*
+- **VSync in a browser.** A web page can't turn off the screen's vsync. Browsers always show whole frames, so the picture can't tear. What the game can control is its own frame cap. Until now it drew one frame per screen refresh (`requestAnimationFrame`).
+- So **VSync off removes the cap**: the game draws frames as fast as the computer can, and each refresh shows the newest one. This is the part of "vsync off" a browser allows: what you see is a little more up to date, at the cost of more power and heat. The menu says so.
+- **Two separate switches.** The FPS counter and the frame time counter can each be turned on alone.
+- **Frame time** is the time between frames: the average over half a second, plus the slowest frame in that half second, so a stutter shows even when the average looks fine.
+
+**Menu (`MainMenu.tsx`)**
+- A new **Options → Graphics** entry, between Field of View and Volume.
+- It has three Off / On switches, each explained under its name: **VSync** (default On), **Show FPS counter** (default Off) and **Show frame time** (default Off).
+- The settings are saved straight away as `graphics: { vsync, showFps, showFrameTime }`.
+- They apply from the next match, like the field of view (Options are only in the main menu).
+- `parseGraphics` sets anything missing or not true/false to its default, so old and hand-edited saves load safely.
+
+**Frame loop and counters (`graphics.ts`, new; `Engine.ts`, `Hud.tsx`)**
+- **`FrameLoop` runs the game's frames.**
+  - VSync on: once per refresh (`requestAnimationFrame`), as before.
+  - VSync off: the next frame is booked as soon as one ends, by a message to itself. Unlike `setTimeout(0)`, this isn't held back to 4 ms.
+  - A hidden tab always waits for a refresh, which the browser pauses there, so an uncapped game doesn't burn power in the background.
+  - Each frame is booked before it runs, as before, so an error in one frame doesn't stop the game.
+- **`FrameStats` measures frames** in half-second windows: FPS, average frame time and the slowest frame. A gap over 0.5 s (a hidden tab) starts a new window instead of counting as a frame.
+- **The HUD counters** show in a small panel in the top-left corner, for example `144 FPS` and `6.9 ms · max 9.8`. They show dashes until the first half second has been measured.
+
+**Weapon sway (`Weapon.ts`)**
+- **The problem:** sway followed the mouse movement *per frame*. At a higher frame rate each frame's movement is smaller, so sway shrank: at 300 FPS it would have been a fifth of what it is at 60. This already made it weaker on 144 Hz screens, and VSync off would have made it near zero.
+- **The fix:** sway now follows mouse *speed*. It is scaled so 60 FPS is exactly as before.
+
+Nothing else in a frame depends on the frame rate:
+- movement, recoil, aiming and the gun's motion are all scaled by the frame time;
+- ragdolls use a fixed step;
+- network input is sent at a fixed rate (`INPUT_RATE`), not once per frame;
+- the HUD updates 20 times a second whatever the frame rate.
+
+Files: `src/game/graphics.ts` (new), `src/game/Engine.ts`, `src/game/hud.ts`, `src/game/Weapon.ts`, `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/styles.css`, `README.md`, `dustline.md` (§6 file map, §7 item 16, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 24.23.0.
+- **Unit checks** (outside the project), all passing:
+  - `parseGraphics`: missing, null, partial and non-boolean saves.
+  - `FrameStats` at a steady 60 FPS: reads 60 FPS and 16.7 ms.
+  - `FrameStats` with a 50 ms hitch: shows max 50.0.
+  - `FrameStats` after a 3 s pause: starts a fresh window, so 144 FPS reads as 144 with no 3 s "frame".
+- **Headless Chrome against the built game and the real server**, all 21 checks passing:
+  - **Menu:** Options lists Controls, Mouse Sensitivity, Field of View, Graphics, Volume. The panel opens with VSync on and both counters off. The switches change, are saved straight away, and are kept after a reload.
+  - **VSync off:** about 1,000 FPS at 1.0 ms, max about 16 ms (headless Chrome on this Mac). Both counters show.
+  - **Hidden tab:** the uncapped loop stops (0 frames a second while hidden) and resumes when the tab is shown again (about 970 a second). The counters keep updating.
+  - **Leave match:** the loop stops.
+  - **VSync on:** a steady 60 FPS with no uncapped loop. With only the FPS counter on, only it shows.
+  - **Counters off:** nothing in the corner.
+  - **Broken save:** a hand-edited save with invalid values loads the defaults.
+  - No errors in the console.
+- **Not play-tested by hand.** In particular, how much more responsive VSync off feels on a real screen isn't measured.
 
 ### 2026-12-08 · `feat/heads-cocking-impact`
 **Status:** merged into `dev` (PR #27).

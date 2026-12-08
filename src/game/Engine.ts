@@ -30,6 +30,7 @@ import { Effects } from './Effects';
 import type { DebrisKind } from './debris';
 import { MuzzleLight } from './muzzleFlash';
 import { parseFov, verticalFov, zoomedFov } from './fov';
+import { FrameLoop, FrameStats, type GraphicsSettings } from './graphics';
 import type { Network } from './Network';
 import { SHADOW_MAP_TYPE } from './softShadows';
 import { Soldier } from './Soldier';
@@ -67,6 +68,8 @@ export interface EngineOptions {
   bindings: Bindings;
   /** Sprint, crouch and aim: toggle (true) or hold (false). */
   toggles: Toggles;
+  /** VSync and the FPS / frame time counters (src/game/graphics.ts). */
+  graphics: GraphicsSettings;
 }
 
 export class Engine {
@@ -144,7 +147,8 @@ export class Engine {
   private lastFrame = 0;
   private lastInput = 0;
   private lastHud = 0;
-  private raf = 0;
+  private loop: FrameLoop;
+  private frameStats = new FrameStats();
   private disposed = false;
   private tmp = new THREE.Vector3();
   private seg = new THREE.Line3();
@@ -199,7 +203,7 @@ export class Engine {
 
     net.setHandler((m) => this.onMessage(m));
     this.lastFrame = performance.now() / 1000;
-    this.raf = requestAnimationFrame(this.frame);
+    this.loop = new FrameLoop(this.frame, opts.graphics.vsync);
   }
 
   /** Called from a click: grabs the mouse and unlocks audio. */
@@ -216,7 +220,7 @@ export class Engine {
 
   dispose() {
     this.disposed = true;
-    cancelAnimationFrame(this.raf);
+    this.loop.stop();
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);
@@ -371,11 +375,11 @@ export class Engine {
   // ---- Main loop ----------------------------------------------------------------
   private frame = () => {
     if (this.disposed) return;
-    this.raf = requestAnimationFrame(this.frame);
     const now = performance.now() / 1000;
     const dt = Math.min(0.05, Math.max(0, now - this.lastFrame));
     this.lastFrame = now;
     this.now = now;
+    this.frameStats.frame(now);
 
     this.updateMovement(dt);
     // Camera before gun: shots read the camera to place the muzzle, so it must already
@@ -942,6 +946,7 @@ export class Engine {
         : null,
       locked: this.locked,
       showScores: this.showScores,
+      frames: this.frameStats.report,
     });
   }
 }
