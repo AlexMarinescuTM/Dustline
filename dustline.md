@@ -268,6 +268,17 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-08 · `fix/graphics-line`
+**Status:** committed, pushed, PR open into `dev`.
+
+A follow-up to `fix/menu-tidy-up`, which had kept one line on Options → Graphics. The owner asked: "remove the graphics line too".
+
+- **Options → Graphics:** removed the line "Changes are saved automatically and apply from the next match." The page is now its title and the three switches (VSync, Show FPS counter, Show frame time). The settings still apply from the next match (§7 item 16); only the line saying so is gone.
+
+Files: `src/components/MainMenu.tsx`, `dustline.md` (this entry, and a note on the `fix/menu-tidy-up` entry).
+
+*Verification:* `npm run build` (type-check and production build) passes on Node 22.23.2. Not play-tested by hand.
+
 ### 2026-12-08 · `feat/menu-polish`
 **Status:** merged into `dev` (PR #34).
 
@@ -336,7 +347,7 @@ What was removed (`src/components/MainMenu.tsx`, `src/styles.css`):
 - **Main menu:** the "↑ ↓ move · Enter select" line under Exit, and its `.menu-hint` style. Only the text is gone: the Up and Down arrows still move between entries and Enter still selects (the README still says so).
 - **Options → Controls:** the paragraph above the key list ("Click an action, then press a key or mouse button for it…"). The page now opens on the key list. The messages that appear when something happens stay: the note when a key is swapped, the Ctrl / Cmd warning, and the "Press a key or mouse button / Esc cancels" box while binding.
 - **Options → Crosshair:** the paragraph under the preview. The labels of the controls stay ("Type Cross", "Size 100%").
-- **Options → Graphics:** the explanation under each of the three switches (VSync, Show FPS counter, Show frame time). Each row is now its label and the Off / On buttons, centred on one line. *Kept:* the page's one-line "Changes are saved automatically and apply from the next match." It isn't part of any of the three options, and it says when the change takes effect. It is one line to remove if it should go too.
+- **Options → Graphics:** the explanation under each of the three switches (VSync, Show FPS counter, Show frame time). Each row is now its label and the Off / On buttons, centred on one line. *Kept:* the page's one-line "Changes are saved automatically and apply from the next match." It isn't part of any of the three options, and it says when the change takes effect. It is one line to remove if it should go too. (The owner asked for it to go too: removed in `fix/graphics-line`.)
 
 Files: `src/components/MainMenu.tsx`, `src/styles.css`, `dustline.md` (this entry). Also marks `feat/crosshair-types` (PR #32) as merged.
 

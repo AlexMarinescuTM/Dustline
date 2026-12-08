@@ -622,7 +622,6 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <div className="panel menu-panel">
           <div className="eyebrow">OPTIONS</div>
           <h2>Graphics</h2>
-          <p className="lead">Changes are saved automatically and apply from the next match.</p>
           <GraphicsEditor graphics={settings.graphics} onChange={(graphics) => set({ graphics })} />
         </div>
       );
