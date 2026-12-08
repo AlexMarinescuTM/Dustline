@@ -972,7 +972,9 @@ export class Weapon {
     const by = -Math.abs(Math.cos(this.bob)) * 0.012 * bobAmt;
 
     // Sway lags behind mouse look
-    const swayScale = 1 - f.ads * 0.8;
+    // Sway follows how fast the mouse moves, so it is the same at any frame rate (the mouse
+    // movement per frame shrinks as the frame rate rises). Scaled so 60 FPS is as before.
+    const swayScale = (1 - f.ads * 0.8) * (dt > 0 ? 1 / (60 * dt) : 0);
     this.sway.x += (-f.lookDX * 0.0004 * swayScale - this.sway.x) * Math.min(1, dt * 8);
     this.sway.y += (f.lookDY * 0.0004 * swayScale - this.sway.y) * Math.min(1, dt * 8);
     this.sway.clampScalar(-0.04, 0.04);

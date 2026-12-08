@@ -3,6 +3,7 @@ import { GameView } from './components/GameView';
 import { MainMenu, type PlayMode, type Settings } from './components/MainMenu';
 import { DEFAULT_BINDINGS, DEFAULT_TOGGLES, parseBindings, parseToggles } from './game/controls';
 import { FOV_DEFAULT, parseFov } from './game/fov';
+import { DEFAULT_GRAPHICS, parseGraphics } from './game/graphics';
 import { Network, type Welcome } from './game/Network';
 import { DEFAULT_BOTS, parseBotList, type BotSkill } from '../shared/constants';
 
@@ -16,12 +17,13 @@ const DEFAULTS: Settings = {
   bots: Array<BotSkill>(DEFAULT_BOTS).fill('medium'),
   bindings: { ...DEFAULT_BINDINGS },
   toggles: { ...DEFAULT_TOGGLES },
+  graphics: { ...DEFAULT_GRAPHICS },
 };
 
 function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    // Older saves have no bot list, key bindings, toggles or FOV, and a hand-edited one may be invalid
+    // Older saves have no bot list, key bindings, toggles, FOV or graphics, and a hand-edited one may be invalid
     return {
       ...DEFAULTS,
       ...saved,
@@ -29,6 +31,7 @@ function loadSettings(): Settings {
       bindings: parseBindings(saved?.bindings),
       toggles: parseToggles(saved?.toggles),
       fov: parseFov(saved?.fov),
+      graphics: parseGraphics(saved?.graphics),
     };
   } catch {
     return DEFAULTS;
@@ -92,6 +95,7 @@ export default function App() {
           fov: settings.fov,
           bindings: settings.bindings,
           toggles: settings.toggles,
+          graphics: settings.graphics,
         }}
         onExit={exit}
       />

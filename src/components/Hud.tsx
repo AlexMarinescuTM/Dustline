@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react';
 import { ACTIONS, actionName, keyLabel, type Bindings, type Toggles } from '../game/controls';
+import type { GraphicsSettings } from '../game/graphics';
 import type { HudState } from '../game/hud';
 import { hex } from './util';
 import { Scoreboard } from './Scoreboard';
@@ -13,10 +14,12 @@ interface Props {
   hud: HudState;
   bindings: Bindings;
   toggles: Toggles;
+  /** Which frame counters to show. */
+  graphics: Pick<GraphicsSettings, 'showFps' | 'showFrameTime'>;
   onLeave: () => void;
 }
 
-export function Hud({ hud, bindings, toggles, onLeave }: Props) {
+export function Hud({ hud, bindings, toggles, graphics, onLeave }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
@@ -46,6 +49,8 @@ export function Hud({ hud, bindings, toggles, onLeave }: Props) {
           <span>BEST RIVAL</span>
         </div>
       </div>
+
+      {(graphics.showFps || graphics.showFrameTime) && <FrameCounters hud={hud} graphics={graphics} />}
 
       {/* Kill feed */}
       <div className="killfeed">
@@ -168,6 +173,25 @@ export function Hud({ hud, bindings, toggles, onLeave }: Props) {
               Leave match
             </button>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** FPS and frame time in the top-left corner (Options → Graphics). Dashes until the first half second is measured. */
+function FrameCounters({ hud, graphics }: Pick<Props, 'hud' | 'graphics'>) {
+  const f = hud.frames;
+  return (
+    <div className="frame-counters">
+      {graphics.showFps && (
+        <div>
+          <b>{f ? Math.round(f.fps) : '–'}</b> FPS
+        </div>
+      )}
+      {graphics.showFrameTime && (
+        <div>
+          <b>{f ? f.frameMs.toFixed(1) : '–'}</b> ms <span>· max {f ? f.maxMs.toFixed(1) : '–'}</span>
         </div>
       )}
     </div>

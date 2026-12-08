@@ -1,4 +1,5 @@
 import type { Phase, PlayerSnapshot, Standing } from '../../shared/protocol';
+import type { FrameReport } from './graphics';
 
 export interface KillFeedItem {
   key: number;
@@ -44,4 +45,6 @@ export interface HudState {
   matchEnd: { winner: string | null; standings: Standing[]; restartIn: number } | null;
   locked: boolean;
   showScores: boolean;
+  /** Frame rate and frame times, for the counters (null until the first half second is measured). */
+  frames: FrameReport | null;
 }
