@@ -123,7 +123,7 @@ server/
   nav.ts           grid path finding (A*), cover and free spots for bots
 src/
   App.tsx          menu <-> game screens, saved settings
-  components/      MainMenu, GameView, Hud, Scoreboard (.tsx)
+  components/      MainMenu (with MenuDust, its drifting dust), GameView, Hud, Scoreboard (.tsx)
   game/
     Engine.ts      renderer, input, movement, shooting, net handling
     controls.ts    actions, default keys, remapping, hold/toggle (sprint, crouch, aim), key names

@@ -209,7 +209,7 @@ data/                 bot-brain.json (Hard bots' learning; created by the server
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
   App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type and size, and graphics) saved to localStorage ("dustline-settings") on every change
-  components/         MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, and the graphics switches / Exit), GameView, Hud (including the crosshair, also used by the Options preview, and the FPS and frame time counters), Scoreboard, util
+  components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, and the graphics switches / Exit), GameView, Hud (including the crosshair, also used by the Options preview, and the FPS and frame time counters), Scoreboard, util
   game/
     controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
@@ -268,8 +268,61 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-08 · `fix/menu-tidy-up`
+### 2026-12-08 · `feat/menu-polish`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked (the second of three changes):
+
+> [Menu Enhancement] Plese enhance the menu because it looks a bit basic. Give if a bit of effect but don't go overboard.
+
+*How the request was read:*
+- Keep the menu's layout, colours and text, and add quiet motion and depth around them.
+- Nothing flashes or loops fast. The slow effects (dust, haze, sheen) stay in the background or on the logo.
+- No image files, as everywhere else in the game: the dust is drawn on a canvas, and the grain is an inline SVG noise filter.
+- Everything stands still when the system asks for reduced motion.
+
+**What changed** (`src/components/MenuDust.tsx` new, `src/components/MainMenu.tsx`, `src/styles.css`)
+- *Background:*
+  - Dust drifts slowly through the light. A canvas draws 45 specks per million screen pixels, at most 110 (about 40 on a 1280 × 720 window). One in eight is a big, soft, out-of-focus speck.
+  - The specks drift right and upwards on a light breeze, sway, and twinkle a little. Nearer specks are bigger, brighter and faster.
+  - A warm haze drifts across the light (38 s each way).
+  - The edges are darker (a vignette), with a faint film grain.
+- *Logo:*
+  - It settles in on load: it fades in, its letters close up and it comes into focus (0.9 s).
+  - A slow sheen crosses "DUST" every 9 s.
+  - A thin line under the subtitle draws itself in.
+- *Menu items:*
+  - They slide in one after another when the menu opens. The Options entries slide in when Options opens.
+  - On hover, a highlight wipes across the item, the text glows faintly, and a glowing bar grows on the left: half height on hover, full height for the selected item. The bar and highlight are red on Exit.
+  - The text sits where it did before; the bar replaces the old 3 px left border.
+- *Panels:*
+  - Sight-like corner brackets at the top left and bottom right.
+  - A soft top highlight and a shadow.
+  - A slightly longer slide-in (0.3 s).
+- *Controls:*
+  - Deploy and Connect glow on hover, with a sweep of light across them.
+  - Text boxes get a soft ring when focused.
+  - The segment and stepper buttons fade between states.
+- *Reduced motion:* with the system's reduce-motion setting on, no animation or transition runs in the menu, and the dust is drawn once, still.
+
+Files: `src/components/MenuDust.tsx` (new), `src/components/MainMenu.tsx`, `src/styles.css`, `README.md` (file list), `dustline.md` (§6, this entry). Also marks `fix/menu-tidy-up` (PR #33) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- `dev` (with `feat/crosshair-types` and `fix/menu-tidy-up`) was merged into the branch without conflicts.
+- **Headless Chrome** (software rendering), before and after, at 1280 × 720 and 1280 × 900. The landing page, nav hover, Options, Play Online, Deploy hover, Options > Crosshair and Options > Graphics all look right.
+- **Animations:**
+  - Just after the menu appears, 10 animations run: haze, logo, sheen, subtitle, line, 4 menu items, panel.
+  - The dust canvas changes from one half second to the next.
+  - With reduced motion emulated, no animations run and the canvas stays the same.
+- **Cost:** with the menu open for 5 s, the page used 13 ms of script time and 88 ms of tasks in all (the old menu: 0). Software rendering is slower than a real GPU.
+- No console errors or warnings.
+- **Not checked:**
+  - Not seen by hand on a real screen.
+  - The dust and grain may look a little different on a high-DPI display: the canvas is capped at 1.5 × the pixel ratio.
+
+### 2026-12-08 · `fix/menu-tidy-up`
+**Status:** merged into `dev` (PR #33).
 
 The owner asked (second of two changes, after `feat/crosshair-types`):
 
