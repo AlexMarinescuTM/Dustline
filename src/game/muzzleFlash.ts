@@ -134,8 +134,11 @@ export class MuzzleFlash {
   /** `size`: the flash's length in metres (it varies a little shot to shot). */
   constructor(private size: number) {
     const s = getShared();
-    const mat = () =>
+    // Each starts with a texture (fire() swaps it), so the shader compiled while the match loads
+    // is the one a shot uses; without one, the first shot compiled another and stalled a frame
+    const mat = (map: THREE.Texture) =>
       new THREE.MeshBasicMaterial({
+        map,
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -143,8 +146,8 @@ export class MuzzleFlash {
         toneMapped: false,
         fog: false,
       });
-    this.star = new THREE.Mesh(s.star, mat());
-    this.plume = new THREE.Mesh(s.plume, mat());
+    this.star = new THREE.Mesh(s.star, mat(s.stars[0]));
+    this.plume = new THREE.Mesh(s.plume, mat(s.plumes[0]));
     this.star.renderOrder = this.plume.renderOrder = 3;
     this.group.add(this.plume, this.star);
     this.group.visible = false;
@@ -189,15 +192,18 @@ export class MuzzleFlash {
   }
 }
 
+const LIGHT_RANGE = 10; // metres the flash lights and casts shadows
+
 /**
  * The flash of light from a shot. It casts shadows, but its shadow map is only redrawn
  * while it is lit, so it costs nothing between shots. The light stays in the scene even when
  * dark, so turning it on never recompiles shaders.
  */
 export class MuzzleLight {
-  readonly light = new THREE.PointLight(0xffa858, 0, 10, 1.6);
+  readonly light = new THREE.PointLight(0xffa858, 0, LIGHT_RANGE, 1.6);
   private peak = 0;
   private t = 0;
+  private warmFrames = 0;
   private static readonly LIFE = 0.06;
 
   constructor(scene: THREE.Scene) {
@@ -205,7 +211,7 @@ export class MuzzleLight {
     l.castShadow = true;
     l.shadow.mapSize.set(512, 512);
     l.shadow.camera.near = 0.2; // leaves out the gun itself
-    l.shadow.camera.far = 10;
+    this.setRange(LIGHT_RANGE);
     l.shadow.bias = -0.004;
     l.shadow.radius = 2;
     l.shadow.autoUpdate = false;
@@ -214,13 +220,38 @@ export class MuzzleLight {
 
   /** `at`: the muzzle; `dir`: the way the gun fires. The light sits in the fireball just ahead. */
   flash(at: THREE.Vector3, dir: THREE.Vector3, strength = 1) {
+    if (this.warmFrames > 0) {
+      this.warmFrames = 0;
+      this.setRange(LIGHT_RANGE);
+    }
     this.light.position.copy(at).addScaledVector(dir, 0.3);
     this.peak = (4 + Math.random() * 2) * strength;
     this.t = MuzzleLight.LIFE;
     this.light.color.setHSL(0.07 + Math.random() * 0.02, 1, 0.62);
   }
 
+  /**
+   * Draws the shadow map once with the light still dark, reaching `range` metres around `at`: the
+   * shaders for the shadows of what's there are compiled now instead of at the first shot near it.
+   * Skipped while a shot is lit (its own shadow is being drawn then).
+   */
+  warmUp(at: THREE.Vector3, range = LIGHT_RANGE) {
+    if (this.t > 0) return;
+    this.light.position.copy(at);
+    this.setRange(range);
+    this.light.shadow.needsUpdate = true;
+    this.warmFrames = 2; // this frame's update, the render, then back to normal at the next update
+  }
+
+  private setRange(r: number) {
+    this.light.distance = r;
+    const cam = this.light.shadow.camera;
+    cam.far = r;
+    cam.updateProjectionMatrix(); // three only does this itself when the light's distance changes it
+  }
+
   update(dt: number) {
+    if (this.warmFrames > 0 && --this.warmFrames === 0) this.setRange(LIGHT_RANGE);
     this.t = Math.max(0, this.t - dt);
     const f = this.t / MuzzleLight.LIFE;
     this.light.intensity = this.peak * f * f;

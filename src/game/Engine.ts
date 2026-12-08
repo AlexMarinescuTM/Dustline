@@ -201,6 +201,14 @@ export class Engine {
     this.effects.debris.onImpact = this.onDebrisImpact;
     this.audio = new GameAudio(opts.volume);
     this.resize();
+    // Compile every shader now, while the match loads. three.js compiles a material the first time
+    // it is drawn, so a wall first coming into view, the first shot, the first blood or switching
+    // to the pistol each stalled a frame mid-match (up to ~20 ms here, longer where shaders compile
+    // slowly, as on Windows). This covers hidden objects too; soldiers are done as they join.
+    // Shadow shaders aren't covered: a first, dark flash over the whole map does those.
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.compile(this.weapon.scene, this.weapon.camera);
+    this.muzzleLight.warmUp(this.camera.position, 400);
 
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
@@ -214,7 +222,7 @@ export class Engine {
 
     net.setHandler((m) => this.onMessage(m));
     this.lastFrame = performance.now() / 1000;
-    this.loop = new FrameLoop(this.frame, opts.graphics.vsync);
+    this.loop = new FrameLoop(this.frame, opts.graphics.vsync, this.renderer.getContext() as WebGL2RenderingContext);
   }
 
   /** Called from a click: grabs the mouse and unlocks audio. */
@@ -793,6 +801,7 @@ export class Engine {
         if (!this.ownBody) {
           this.ownBody = new Soldier(p.name, p.color, true);
           this.ownRig.add(this.ownBody.root);
+          this.renderer.compile(this.ownBody.root, this.camera, this.scene); // made after the scene was compiled
         }
         this.hp = p.hp;
         this.shielded = p.shielded;
@@ -800,12 +809,15 @@ export class Engine {
         continue;
       }
       let s = this.soldiers.get(p.id);
+      const fresh = !s;
       if (!s) {
         s = new Soldier(p.name, p.color);
         this.soldiers.set(p.id, s);
         this.scene.add(s.root);
+        this.renderer.compile(s.root, this.camera, this.scene); // its shaders now (see the constructor)
       }
       s.setState(p);
+      if (fresh) this.muzzleLight.warmUp(s.root.position); // and its shadow's, once it's in place
     }
     for (const [id, s] of this.soldiers) {
       if (seen.has(id)) continue;

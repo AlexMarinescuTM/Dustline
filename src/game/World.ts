@@ -1,5 +1,6 @@
 // Builds the level meshes, lights, sky and distant scenery.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MAP_BOXES, type Box } from '../../shared/map';
 import {
   barrierTexture,
@@ -228,20 +229,22 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     container: 2.6,
   };
 
+  // The level never moves, so its boxes are merged into one mesh per material: a dozen draw calls,
+  // for the screen and the sun's shadow map each, instead of one per box. (Hits and surfaces are
+  // worked out from MAP_BOXES, not from these meshes.)
+  const boxes = new MergedMeshes();
+  const doorBars: THREE.BufferGeometry[] = [];
   for (const b of MAP_BOXES) {
     const w = b.max[0] - b.min[0];
     const h = b.max[1] - b.min[1];
     const d = b.max[2] - b.min[2];
     const mat = b.kind === 'container' ? containerMat(b.color ?? 0x777777) : mats[b.kind];
-    const mesh = new THREE.Mesh(tiledBox(w, h, d, tileFor[b.kind]), mat);
-    mesh.position.set((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    scene.add(mesh);
-
+    boxes.add(mat, tiledBox(w, h, d, tileFor[b.kind]).translate((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2));
     // Container door details on the short ends
-    if (b.kind === 'container') addContainerDoors(scene, b);
+    if (b.kind === 'container') doorBars.push(...containerDoorBars(b));
   }
+  boxes.build(scene, true);
+  scene.add(merged(doorBars, new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.5, metalness: 0.6 })));
 
   for (const m of [...Object.values(mats), ...containerMats.values()]) addBaseShading(m);
 
@@ -249,47 +252,74 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   return { sky, sun, environment };
 }
 
-function addContainerDoors(scene: THREE.Scene, b: Box) {
-  const w = b.max[0] - b.min[0];
-  const d = b.max[2] - b.min[2];
-  const alongX = w > d;
-  const mat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.5, metalness: 0.6 });
-  const h = b.max[1] - b.min[1];
-  const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
-  for (const side of [-1, 1]) {
-    for (const off of [-0.45, -0.15, 0.15, 0.45]) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, h * 0.9, 0.05), mat);
-      if (alongX) bar.position.set(cx + side * (w / 2 + 0.02), h / 2, cz + off * d);
-      else bar.position.set(cx + off * w, h / 2, cz + side * (d / 2 + 0.02));
-      scene.add(bar);
+/** Geometries collected per material, then merged into one mesh each. */
+class MergedMeshes {
+  private byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+
+  add(mat: THREE.Material, geo: THREE.BufferGeometry) {
+    const list = this.byMat.get(mat);
+    if (list) list.push(geo);
+    else this.byMat.set(mat, [geo]);
+  }
+
+  build(scene: THREE.Scene, shadows: boolean) {
+    for (const [mat, list] of this.byMat) {
+      const mesh = merged(list, mat);
+      mesh.castShadow = mesh.receiveShadow = shadows;
+      scene.add(mesh);
     }
   }
 }
 
-/** Distant hills and ruined buildings outside the arena, for atmosphere. */
+/** One mesh from geometries already placed in world space (they are disposed). */
+function merged(list: THREE.BufferGeometry[], mat: THREE.Material) {
+  const mesh = new THREE.Mesh(mergeGeometries(list), mat);
+  for (const g of list) g.dispose();
+  return mesh;
+}
+
+/** The four vertical bars on each door end of a container, in world space. */
+function containerDoorBars(b: Box): THREE.BufferGeometry[] {
+  const w = b.max[0] - b.min[0];
+  const d = b.max[2] - b.min[2];
+  const alongX = w > d;
+  const h = b.max[1] - b.min[1];
+  const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+  const bars: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    for (const off of [-0.45, -0.15, 0.15, 0.45]) {
+      const bar = new THREE.BoxGeometry(0.05, h * 0.9, 0.05);
+      if (alongX) bar.translate(cx + side * (w / 2 + 0.02), h / 2, cz + off * d);
+      else bar.translate(cx + off * w, h / 2, cz + side * (d / 2 + 0.02));
+      bars.push(bar);
+    }
+  }
+  return bars;
+}
+
+/** Distant hills and ruined buildings outside the arena, for atmosphere (one mesh each). */
 function addScenery(scene: THREE.Scene) {
   const hillMat = new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 1, flatShading: true });
   let seed = 42;
   const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const hills: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 26; i++) {
     const a = (i / 26) * Math.PI * 2 + r() * 0.2;
     const dist = 120 + r() * 70;
     const rad = 25 + r() * 35;
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(rad, 10 + r() * 22, 7, 1), hillMat);
-    hill.position.set(Math.cos(a) * dist, 0, Math.sin(a) * dist);
-    hill.rotation.y = r() * Math.PI;
-    hill.scale.z = 0.6 + r() * 0.8;
-    scene.add(hill);
+    const hill = new THREE.ConeGeometry(rad, 10 + r() * 22, 7, 1);
+    const turn = r() * Math.PI;
+    hill.scale(1, 1, 0.6 + r() * 0.8).rotateY(turn).translate(Math.cos(a) * dist, 0, Math.sin(a) * dist);
+    hills.push(hill);
   }
+  scene.add(merged(hills, hillMat));
   const ruinMat = new THREE.MeshStandardMaterial({ map: concreteTexture(), roughness: 0.95 });
+  const ruins: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 14; i++) {
     const a = r() * Math.PI * 2;
     const dist = 48 + r() * 40;
     const w = 6 + r() * 10, h = 5 + r() * 12, d = 6 + r() * 10;
-    const g = tiledBox(w, h, d, 3);
-    const m = new THREE.Mesh(g, ruinMat);
-    m.position.set(Math.cos(a) * dist, h / 2, Math.sin(a) * dist);
-    m.rotation.y = r() * Math.PI;
-    scene.add(m);
+    ruins.push(tiledBox(w, h, d, 3).rotateY(r() * Math.PI).translate(Math.cos(a) * dist, h / 2, Math.sin(a) * dist));
   }
+  scene.add(merged(ruins, ruinMat));
 }
