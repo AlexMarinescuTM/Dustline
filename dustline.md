@@ -267,7 +267,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-08 · `feat/crosshair-size-body`
-**Status:** staged
+**Status:** merged into `dev` (PR #29).
 
 The owner asked:
 
