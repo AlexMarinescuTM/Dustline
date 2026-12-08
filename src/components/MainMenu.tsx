@@ -34,6 +34,7 @@ import { CROSSHAIR_MAX, CROSSHAIR_MIN, parseCrosshairSize } from '../game/crossh
 import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
 import type { GraphicsSettings } from '../game/graphics';
 import { Crosshair } from './Hud';
+import { MenuDust } from './MenuDust';
 
 export interface Settings {
   name: string;
@@ -647,7 +648,9 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
 
   return (
     <div className="menu">
-      <div className="menu-bg" />
+      <div className="menu-bg">
+        <MenuDust />
+      </div>
       <div className="menu-inner">
         <header>
           <div className="logo">
