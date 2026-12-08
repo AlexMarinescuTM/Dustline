@@ -271,7 +271,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-08 · `feat/menu-click-sound`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #36).
 
 The owner asked (the last of three changes):
 
