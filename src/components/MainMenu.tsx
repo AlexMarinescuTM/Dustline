@@ -26,7 +26,13 @@ import {
   type Bindings,
   type Toggles,
 } from '../game/controls';
-import { CROSSHAIR_MAX, CROSSHAIR_MIN, parseCrosshairSize } from '../game/crosshair';
+import {
+  CROSSHAIR_MAX,
+  CROSSHAIR_MIN,
+  CROSSHAIR_TYPES,
+  parseCrosshairSize,
+  type CrosshairType,
+} from '../game/crosshair';
 import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
 import type { GraphicsSettings } from '../game/graphics';
 import { Crosshair } from './Hud';
@@ -37,7 +43,8 @@ export interface Settings {
   volume: number;
   /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
   fov: number;
-  /** Crosshair size, a percentage of the full size (src/game/crosshair.ts). */
+  /** Crosshair type and size, a percentage of the full size (src/game/crosshair.ts). */
+  crosshairType: CrosshairType;
   crosshairSize: number;
   server: string;
   /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
@@ -260,6 +267,28 @@ function GraphicsEditor({ graphics, onChange }: { graphics: GraphicsSettings; on
             ))}
           </div>
         </div>
+      ))}
+    </div>
+  );
+}
+
+/** One button per crosshair type, each showing that crosshair (at a fixed size, so they compare). */
+function CrosshairTypePicker({ value, onChange }: { value: CrosshairType; onChange: (t: CrosshairType) => void }) {
+  return (
+    <div className="xhair-types" role="radiogroup" aria-label="Crosshair type">
+      {CROSSHAIR_TYPES.map(({ id, label }) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={value === id}
+          aria-label={label}
+          title={label}
+          className={`xhair-type${value === id ? ' on' : ''}`}
+          onClick={() => onChange(id)}
+        >
+          <Crosshair type={id} size={CROSSHAIR_MAX} spreadGap={6} />
+        </button>
       ))}
     </div>
   );
@@ -526,6 +555,12 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <div className="panel menu-panel">
           <div className="eyebrow">OPTIONS</div>
           <h2>Crosshair</h2>
+          <div className="xhair-field">
+            <span className="field-label">
+              Type <em>{CROSSHAIR_TYPES.find((t) => t.id === settings.crosshairType)?.label}</em>
+            </span>
+            <CrosshairTypePicker value={settings.crosshairType} onChange={(crosshairType) => set({ crosshairType })} />
+          </div>
           <label>
             Size <em>{settings.crosshairSize}%</em>
             <input
@@ -539,11 +574,11 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
           </label>
           {/* The gap of a rifle held still, on a 1080p screen at the default field of view */}
           <div className="crosshair-preview" aria-hidden="true">
-            <Crosshair size={settings.crosshairSize} spreadGap={13} />
+            <Crosshair type={settings.crosshairType} size={settings.crosshairSize} spreadGap={13} />
           </div>
           <p className="lead">
-            {CROSSHAIR_MAX}% is the full size, {CROSSHAIR_MIN}% a third of it. The gap still opens up as you move
-            and shoot. Changes are saved automatically.
+            {CROSSHAIR_MAX}% is the full size, {CROSSHAIR_MIN}% a third of it. The lines and the circle still open up
+            as you move and shoot. Changes are saved automatically.
           </p>
         </div>
       );
