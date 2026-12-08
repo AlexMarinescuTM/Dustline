@@ -7,6 +7,9 @@
 // so they don't skate, and the cycle follows the direction of travel (forwards, backwards,
 // strafing). The upper body keeps aiming where the player looks. On death the body parts are
 // handed to a ragdoll (`ragdoll.ts`), pushed the way the killing shot travelled.
+//
+// The same model is the player's own body in first person (`firstPerson`, driven by `follow`):
+// you see your torso, legs and boots when you look down, and the whole body casts your shadow.
 import * as THREE from 'three';
 import type { PlayerSnapshot } from '../../shared/protocol';
 import { angleDiff, type Vec3 } from '../../shared/math';
@@ -16,6 +19,7 @@ import { MuzzleFlash } from './muzzleFlash';
 import { PartBuilder, type V3 } from './parts';
 import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
 import { addHead, headLook } from './soldierHead';
+import { SHADOW_ONLY_LAYER } from './World';
 
 // Proportions (metres). The head centre stays at 1.6 m standing and 1.1 m crouched, where the
 // server's hitboxes are (HEAD_CENTER_Y / CROUCH_HEAD_CENTER_Y).
@@ -82,6 +86,7 @@ class Spring {
 const REACT_STIFFNESS = 110; // 1/s²: swings back in about a third of a second
 const REACT_DAMPING = 12; // 1/s: settles after one small overshoot
 const UPPER_STEADY = 0.65; // share of a hit's pitch and roll of the torso that the shoulders and head take back
+const OWN_LEAN = 0.35; // how far your own body (firstPerson) leans into a run or a crouch, of the full lean
 
 interface Leg {
   side: number; // -1 left, +1 right
@@ -153,8 +158,16 @@ export class Soldier {
   private lastHit: { dir: THREE.Vector3; at: THREE.Vector3; head: boolean; impact: number; time: number } | null = null;
   private settleRagdoll = false;
 
-  constructor(name: string, color: number) {
-    const mat = (c: number, rough = 0.85, metal = 0) => {
+  /**
+   * `firstPerson`: the player's own body. The first-person gun and hands stand in for the head, arms
+   * and rifle, so those only cast the body's shadow; there is no name tag or spawn bubble.
+   */
+  constructor(
+    name: string,
+    color: number,
+    private readonly firstPerson = false,
+  ) {
+    const mat =(c: number, rough = 0.85, metal = 0) => {
       const m = new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal });
       this.mats.push(m);
       return m;
@@ -346,7 +359,10 @@ export class Soldier {
     this.tag.scale.set(1.4, 0.35, 1);
     this.tag.position.y = 2.15;
 
-    this.root.add(this.body, this.ragdollParts, this.shield, this.tag);
+    if (firstPerson) {
+      this.upper.traverse((o) => o.layers.set(SHADOW_ONLY_LAYER));
+      this.root.add(this.body);
+    } else this.root.add(this.body, this.ragdollParts, this.shield, this.tag);
     this.root.rotation.order = 'YXZ';
 
     // Every part the ragdoll moves, and where it hangs while alive
@@ -374,6 +390,32 @@ export class Soldier {
     this.alive = p.alive;
     this.targetCrouch = p.alive && p.crouching ? 1 : 0;
     this.shield.visible = p.alive && p.shielded;
+  }
+
+  /**
+   * The player's own body (`firstPerson`) this frame: where the player is, with no smoothing since
+   * the camera is there too, then animated. Hidden while dead, as the death cam drops to where the
+   * body stood; it appears standing again at the next spawn.
+   */
+  follow(dt: number, alive: boolean, pos: Vec3, yaw: number, pitch: number, crouching: boolean) {
+    this.root.visible = alive;
+    if (!alive) {
+      this.alive = false;
+      return;
+    }
+    this.target.set(pos[0], pos[1], pos[2]);
+    this.targetYaw = this.yaw = yaw;
+    this.targetPitch = this.pitch = pitch;
+    this.targetCrouch = crouching ? 1 : 0;
+    if (!this.alive || this.target.distanceTo(this.root.position) > 4) {
+      // Just spawned: no burst of speed from the jump, and the crouch as it is
+      this.last.copy(this.target);
+      this.vel.set(0, 0, 0);
+      this.crouch = this.targetCrouch;
+      this.alive = true;
+    }
+    this.root.position.copy(this.target);
+    this.update(dt);
   }
 
   flash() {
@@ -578,8 +620,11 @@ export class Soldier {
     });
 
     // Torso: lean into the run, the sprint and the crouch, turn against the hips, rock a little
-    // with each step; a hit shoves it back, tips it and twists it
-    const lean = -(0.12 * run * Math.max(0, forward) + 0.12 * sprint * Math.max(0, forward) + 0.05 * g + 0.18 * this.crouch);
+    // with each step; a hit shoves it back, tips it and twists it. Your own body leans less, as a
+    // full lean would bring the chest up under the camera.
+    const lean =
+      -(0.12 * run * Math.max(0, forward) + 0.12 * sprint * Math.max(0, forward) + 0.05 * g + 0.18 * this.crouch) *
+      (this.firstPerson ? OWN_LEAN : 1);
     const rock = 0.025 * g * step * (1 - this.crouch);
     const roll = -0.06 * g * dirX * run + rock + 0.01 * breathe * idle;
     this.trunk.position.set(sway * 0.6, hipY + bob * 0.3, 0);

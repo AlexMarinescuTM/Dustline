@@ -50,6 +50,13 @@ const MOUSE_BASE = 0.0022; // radians per pixel at sensitivity 1
 const MAX_RECOIL_PITCH = 0.22; // radians: how far recoil (and a flinch when hit) can push the view up
 /** Blood closer than this to the camera (m) is only a few drops: you being hit, or point-blank. */
 const BLOOD_NEAR = 1.5;
+/**
+ * Your own body stands this far behind the camera (m), and up to OWN_BODY_TIP further as you look
+ * straight down, as if your head tipped forward on your neck. Your eyes are then over the front of
+ * your chest rig, so you see it, your legs and your boots rather than the inside of your collar.
+ */
+const OWN_BODY_BACK = 0.06;
+const OWN_BODY_TIP = 0.28;
 
 interface GunAmmo {
   ammo: number; // rounds in the magazine
@@ -88,6 +95,10 @@ export class Engine {
   private ownFlashUntil = 0; // your own shot's flash has the light until then
   private soldiers = new Map<string, Soldier>();
   private players = new Map<string, PlayerSnapshot>();
+  // Your own body, seen when you look down: made from the first state message (it has your name
+  // and colour), and held by ownRig a little behind the camera (updateOwnBody)
+  private ownBody: Soldier | null = null;
+  private ownRig = new THREE.Group();
 
   // Local player
   private body: Body = { pos: [0, 0, 0], vel: [0, 0, 0], onGround: true };
@@ -176,7 +187,7 @@ export class Engine {
     }
 
     this.camera.rotation.order = 'YXZ';
-    this.scene.add(this.camera);
+    this.scene.add(this.camera, this.ownRig);
     const world = buildWorld(this.scene, this.renderer);
     this.sky = world.sky;
     this.muzzleLight = new MuzzleLight(this.scene);
@@ -387,6 +398,7 @@ export class Engine {
     this.updateCamera(dt);
     this.updateGun(dt);
     for (const s of this.soldiers.values()) s.update(dt);
+    this.updateOwnBody(dt);
     this.effects.update(dt);
     this.muzzleLight.update(dt);
     const b = this.body;
@@ -443,6 +455,17 @@ export class Engine {
     const target = sunVisibility(this.weapon.getSunProbes(this.camera));
     this.sunlight += (target - this.sunlight) * (1 - Math.exp(-dt * 12));
     this.weapon.setSunlight(this.sunlight, SUN_DIR, this.camera);
+  }
+
+  /** Your own body: where you are, facing where you look, a little behind the camera (OWN_BODY_BACK). */
+  private updateOwnBody(dt: number) {
+    if (!this.ownBody) return;
+    const yaw = this.yaw + this.recoilYaw;
+    const pitch = this.pitch + this.recoilPitch;
+    // The rig, not the body, is moved back, so looking down doesn't read as walking backwards
+    const back = OWN_BODY_BACK + OWN_BODY_TIP * Math.sin(Math.max(0, -pitch));
+    this.ownRig.position.set(Math.sin(yaw) * back, 0, Math.cos(yaw) * back);
+    this.ownBody.follow(dt, this.alive, this.body.pos, yaw, pitch, this.crouching);
   }
 
   private updateMovement(dt: number) {
@@ -767,6 +790,10 @@ export class Engine {
       seen.add(p.id);
       this.players.set(p.id, p);
       if (p.id === this.myId) {
+        if (!this.ownBody) {
+          this.ownBody = new Soldier(p.name, p.color, true);
+          this.ownRig.add(this.ownBody.root);
+        }
         this.hp = p.hp;
         this.shielded = p.shielded;
         if (!p.alive && this.alive) this.die(null);
