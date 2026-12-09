@@ -216,16 +216,15 @@ export function posedHand(id: HandId): PosedHand {
   return h;
 }
 
-// What the worker sends back: each part's arrays
+// What the worker sends back, one message for each hand and then the boot: each part's arrays
 interface Arrays {
   position: Float32Array;
   normal: Float32Array;
   index: Uint32Array;
 }
-export interface Built {
-  hands: { id: HandId; pose: HandPose; glove: Arrays; guard: Arrays | null; trim: Arrays | null }[];
-  boot: { upper: Arrays; sole: Arrays; laces: Arrays };
-}
+export type Built =
+  | { hand: { id: HandId; pose: HandPose; glove: Arrays; guard: Arrays | null; trim: Arrays | null } }
+  | { boot: { upper: Arrays; sole: Arrays; laces: Arrays } };
 const toArrays = (g: THREE.BufferGeometry): Arrays => ({
   position: g.attributes.position.array as Float32Array,
   normal: g.attributes.normal.array as Float32Array,
@@ -239,33 +238,45 @@ const fromArrays = (a: Arrays): THREE.BufferGeometry => {
   return g;
 };
 
-/** Builds every hand and the boot (in the worker), as arrays to send back, and the buffers to hand over with them. */
-export function buildAll(): { built: Built; transfer: ArrayBuffer[] } {
-  const transfer: ArrayBuffer[] = [];
-  const out = (g: THREE.BufferGeometry | null) => {
-    if (!g) return null;
-    const a = toArrays(g);
-    transfer.push(a.position.buffer as ArrayBuffer, a.normal.buffer as ArrayBuffer, a.index.buffer as ArrayBuffer);
-    return a;
-  };
-  const list = (Object.keys(POSES) as HandId[]).map((id) => {
+/**
+ * Builds every hand and then the boot (in the worker), sending each as soon as it's built, with the
+ * buffers to hand over with it: the view's hands come first (POSES' order), so a match that starts
+ * early only builds what is still missing.
+ */
+export function buildEach(send: (part: Built, transfer: ArrayBuffer[]) => void) {
+  for (const id of Object.keys(POSES) as HandId[]) {
+    const transfer: ArrayBuffer[] = [];
+    const out = arraysOut(transfer);
     const h = posedHand(id);
-    return { id, pose: h.pose, glove: out(h.geo.glove)!, guard: out(h.geo.guard), trim: out(h.geo.trim) };
-  });
+    send({ hand: { id, pose: h.pose, glove: out(h.geo.glove)!, guard: out(h.geo.guard), trim: out(h.geo.trim) } }, transfer);
+  }
+  const transfer: ArrayBuffer[] = [];
+  const out = arraysOut(transfer);
   const b = bootGeometry();
-  return { built: { hands: list, boot: { upper: out(b.upper)!, sole: out(b.sole)!, laces: out(b.laces)! } }, transfer };
+  send({ boot: { upper: out(b.upper)!, sole: out(b.sole)!, laces: out(b.laces)! } }, transfer);
 }
 
-/** Keeps what the worker built (anything already built here stays as it is). */
-function accept(built: Built) {
-  for (const h of built.hands) {
-    if (hands.has(h.id)) continue;
+/** A part's arrays, their buffers added to `transfer`. */
+const arraysOut = (transfer: ArrayBuffer[]) => (g: THREE.BufferGeometry | null) => {
+  if (!g) return null;
+  const a = toArrays(g);
+  transfer.push(a.position.buffer as ArrayBuffer, a.normal.buffer as ArrayBuffer, a.index.buffer as ArrayBuffer);
+  return a;
+};
+
+/** Keeps a hand or the boot the worker built (one already built here stays as it is). Returns true for the boot, the last. */
+function accept(built: Built): boolean {
+  if ('hand' in built) {
+    const h = built.hand;
+    if (hands.has(h.id)) return false;
     poses.set(h.id, h.pose);
     const glove = fromArrays(h.glove);
     hands.set(h.id, { pose: h.pose, geo: { glove, guard: h.guard && fromArrays(h.guard), trim: h.trim && fromArrays(h.trim), skeleton: skeleton(h.pose) } });
+    return false;
   }
   const boot: BootGeometry = { upper: fromArrays(built.boot.upper), sole: fromArrays(built.boot.sole), laces: fromArrays(built.boot.laces) };
   primeBootGeometry(boot);
+  return true;
 }
 
 let started = false;
@@ -276,8 +287,7 @@ export function prewarmHands() {
   try {
     const worker = new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (e: MessageEvent<Built>) => {
-      accept(e.data);
-      worker.terminate();
+      if (accept(e.data)) worker.terminate();
     };
     worker.onerror = () => worker.terminate(); // they'll be built when wanted instead
     worker.postMessage('build');

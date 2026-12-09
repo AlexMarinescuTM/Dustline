@@ -46,8 +46,21 @@ export interface Bounce {
 
 const EPS = 1e-4;
 
-/** The first thing the moving centre hits from `p` over `d` (boxes grown by the radius, and the ground). */
-function sweep(p: Vec3, d: Vec3, boxes: Box[], r: number) {
+/** What sweep() found. One object, reused: it is read straight after each call. */
+interface Hit {
+  t: number;
+  axis: number;
+  sign: number;
+  kind: BoxKind | 'ground';
+}
+const HIT: Hit = { t: 0, axis: 0, sign: 0, kind: 'ground' };
+const MOVE: Vec3 = [0, 0, 0]; // stepGrenade's move for the rest of the step, reused
+
+/**
+ * The first thing the moving centre hits from `p` over `d` (boxes grown by the radius, and the
+ * ground), or null. The result is overwritten by the next call.
+ */
+function sweep(p: Vec3, d: Vec3, boxes: Box[], r: number): Hit | null {
   let best = 1;
   let axis = -1;
   let sign = 0;
@@ -62,17 +75,18 @@ function sweep(p: Vec3, d: Vec3, boxes: Box[], r: number) {
     let a = -1;
     let s = 0;
     let miss = false;
-    const lo = [x0, y0, z0], hi = [x1, y1, z1];
     for (let k = 0; k < 3; k++) {
+      const lo = k === 0 ? x0 : k === 1 ? y0 : z0;
+      const hi = k === 0 ? x1 : k === 1 ? y1 : z1;
       if (d[k] > -1e-12 && d[k] < 1e-12) {
-        if (p[k] < lo[k] || p[k] > hi[k]) {
+        if (p[k] < lo || p[k] > hi) {
           miss = true;
           break;
         }
         continue;
       }
-      let t1 = (lo[k] - p[k]) / d[k];
-      let t2 = (hi[k] - p[k]) / d[k];
+      let t1 = (lo - p[k]) / d[k];
+      let t2 = (hi - p[k]) / d[k];
       let sk = -1;
       if (t1 > t2) {
         const tmp = t1; t1 = t2; t2 = tmp;
@@ -105,7 +119,12 @@ function sweep(p: Vec3, d: Vec3, boxes: Box[], r: number) {
       kind = 'ground';
     }
   }
-  return axis < 0 ? null : { t: best, axis, sign, kind };
+  if (axis < 0) return null;
+  HIT.t = best;
+  HIT.axis = axis;
+  HIT.sign = sign;
+  HIT.kind = kind;
+  return HIT;
 }
 
 /** What the grenade is lying on (a floor right under it), or null in the air. */
@@ -132,7 +151,8 @@ export function stepGrenade(g: GrenadeState, boxes: Box[]): Bounce | null {
   let bounce: Bounce | null = null;
   let left = dt;
   for (let i = 0; i < 4 && left > 0; i++) {
-    const d: Vec3 = [v[0] * left, v[1] * left, v[2] * left];
+    const d = MOVE;
+    d[0] = v[0] * left; d[1] = v[1] * left; d[2] = v[2] * left;
     const hit = sweep(p, d, boxes, r);
     if (!hit) {
       p[0] += d[0]; p[1] += d[1]; p[2] += d[2];

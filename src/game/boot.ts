@@ -78,6 +78,7 @@ function soleSdf(): Sdf {
   const g = -ANKLE;
   const midsole = slab(0.006, g + 0.008, g + 0.028, 0.006);
   const heelBlock = new RoundBox([0, g + 0.012, 0.024], AXES, [0.046, 0.012, 0.044], 0.008);
+  const arch = new Ellipsoid([0.0, g, -0.035], AXES, [0.06, 0.009, 0.03]);
   return (x, y, z) => {
     let d = smin(midsole(x, y, z), heelBlock.d(x, y, z), 0.006);
     // Lugs: grooves across the tread (and the instep's gap between heel and forefoot)
@@ -87,7 +88,6 @@ function soleSdf(): Sdf {
       const groove = Math.max(Math.abs(u) - 0.0035, y - (g + 0.006));
       d = smax(d, -groove, 0.0015);
     }
-    const arch = new Ellipsoid([0.0, g, -0.035], AXES, [0.06, 0.009, 0.03]);
     d = smax(d, -arch.d(x, y, z), 0.004);
     return d;
   };

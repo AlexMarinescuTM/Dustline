@@ -129,7 +129,7 @@ export class Engine {
   private weapon: Weapon;
   private effects: Effects;
   private audio: GameAudio;
-  private muzzleLight: MuzzleLight; // one shadow-casting light, shared by every shot near you
+  private muzzleLight: MuzzleLight; // one shadow-casting light, shared by every shot near you and the grenade blasts
   private sunlight = 1; // how much sun reaches the first-person gun and hands (0 = in shadow)
   private ownFlashUntil = 0; // your own shot's flash has the light until then
   private soldiers = new Map<string, Soldier>();
@@ -265,7 +265,7 @@ export class Engine {
     this.effects.debris.onImpact = this.onDebrisImpact;
     this.audio = new GameAudio(opts.volume);
     this.audio.occluded = (a, b) => !lineOfSight(a, b, MAP_BOXES);
-    this.audio.reflect = (a, b) => reflections(a, b, MAP_BOXES);
+    this.audio.reflect = (a, b, max) => reflections(a, b, MAP_BOXES, max);
     this.grenades = new Grenades(this.scene);
     this.grenades.onBounce = (b) => this.audio.grenadeBounce(b.pos, b.speed, BOUNCE_SURFACE[b.kind]);
     this.resize();
@@ -526,7 +526,7 @@ export class Engine {
     this.updateOwnBody(dt);
     this.grenades.update(dt);
     this.effects.update(dt);
-    this.muzzleLight.update(dt);
+    this.muzzleLight.update(dt, this.camera.position);
     const b = this.body;
     this.weapon.update(dt, {
       ads: this.adsT,
@@ -1137,6 +1137,7 @@ export class Engine {
   private onExplode(m: Extract<ServerMsg, { t: 'explode' }>) {
     this.grenades.remove(m.id);
     this.effects.explosion(m.pos);
+    this.muzzleLight.blast(m.pos);
     this.audio.explosion(m.pos);
     const c = this.camera.position;
     const k = Math.max(0, 1 - Math.hypot(m.pos[0] - c.x, m.pos[1] - c.y, m.pos[2] - c.z) / 30);

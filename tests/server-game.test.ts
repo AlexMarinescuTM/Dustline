@@ -19,14 +19,16 @@ import {
   RESPAWN_TIME,
   RIFLE,
   blastDamage,
+  chestHeight,
   type BotSkill,
   type MatchRules,
 } from '../shared/constants';
 import { GRENADE_STEP, blastReach, stepGrenade, type GrenadeState } from '../shared/grenade';
 import { ARENA, MAP_BOXES } from '../shared/map';
 import { normalize, type Vec3 } from '../shared/math';
-import { lineOfSight } from '../shared/physics';
+import { bodyPoint, lineOfSight } from '../shared/physics';
 import type { ClientMsg, ServerMsg } from '../shared/protocol';
+import { Bot } from '../server/bot';
 import { Game, type Player } from '../server/game';
 
 const DROP: Vec3 = [-15.5, 0, -5];
@@ -481,6 +483,29 @@ describe('grenades', () => {
     run(GRENADE.fuse + 0.1);
     expect(socketOf(thrower).of('explode')).toHaveLength(1);
     expect(thrower.hp).toBe(MAX_HP);
+  });
+});
+
+describe('bot aim', () => {
+  it('aims mid-chest (5 cm over the chest point) at a soldier in plain sight, standing or crouched', () => {
+    const human = join('Tester', null, ['easy'])!;
+    run(1); // the bot spawns
+    const bot = [...game.players.values()].find((p) => p.bot)!;
+    const aims: Vec3[] = [];
+    type Aiming = { aimAndShoot: (me: Player, g: Game, eye: Vec3, aim: Vec3) => void };
+    vi.spyOn(Bot.prototype as unknown as Aiming, 'aimAndShoot').mockImplementation((_me, _g, _eye, at) => {
+      aims.push(at);
+    });
+    for (const crouching of [false, true]) {
+      place(bot, DROP);
+      place(human, OPEN_3); // 3 m away: seen whichever way the bot faces
+      human.crouching = crouching;
+      aims.length = 0;
+      (bot.bot as unknown as { nextThink: number }).nextThink = 0; // looks round now
+      bot.bot!.update(bot, game, TICK);
+      const chest = bodyPoint(human.pos, chestHeight(crouching), crouching, human.yaw, human.lean);
+      expect(aims, `crouching: ${crouching}`).toEqual([[chest[0], chest[1] + 0.05, chest[2]]]);
+    }
   });
 });
 

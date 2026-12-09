@@ -194,7 +194,7 @@ export class HardBot extends Bot {
       const yawTo = yawTowards(chest[0] - eye[0], chest[2] - eye[2]);
       const alerted = this.lastAttacker === o.id && now - this.lastHurtAt < 2.5;
       if (Math.abs(angleDiff(me.yaw, yawTo)) >= HALF_FOV && !alerted && d > 5) continue;
-      if (!this.sightOf(eye, o)) continue;
+      if (!this.sightOf(eye, o, chest)) continue;
       this.note(o.id, o.pos, now);
       this.threatEyes.push(this.eyeOf(o));
       // Busy: firing at someone else, looking away from us

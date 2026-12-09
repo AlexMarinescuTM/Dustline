@@ -1,8 +1,7 @@
-// Builds every posed hand and the boot off the main thread (handPoses.prewarmHands) and sends
-// back their arrays.
-import { buildAll } from './handPoses';
+// Builds every posed hand and the boot off the main thread (handPoses.prewarmHands), sending back
+// each one's arrays as soon as it is built.
+import { buildEach } from './handPoses';
 
 self.onmessage = () => {
-  const { built, transfer } = buildAll();
-  (self as unknown as Worker).postMessage(built, transfer);
+  buildEach((part, transfer) => (self as unknown as Worker).postMessage(part, transfer));
 };

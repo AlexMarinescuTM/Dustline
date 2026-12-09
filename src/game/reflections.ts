@@ -34,6 +34,15 @@ const FACE: Record<BoxKind, { level: number; cutoff: number }> = {
 
 const MIN_EXTRA = 1.5; // closer than this, an echo merges with the sound itself (m)
 const LIFT = 0.05; // how far off the face the visibility checks start (m)
+const AXES = [0, 2] as const;
+const SIDES = [-1, 1] as const;
+
+/** A face that could reflect, before its visibility checks. */
+interface Candidate extends Reflection {
+  score: number; // what the echoes are ranked by: level over path
+  a: 0 | 2; // the axis the face is across
+  side: -1 | 1; // which way it faces along it
+}
 
 /**
  * The first-order echoes of a sound made at `src` heard at `ears`, strongest first, at most `max`,
@@ -42,12 +51,15 @@ const LIFT = 0.05; // how far off the face the visibility checks start (m)
  */
 export function reflections(src: Vec3, ears: Vec3, boxes: Box[], max = 6, maxPath = 140): Reflection[] {
   const direct = Math.hypot(ears[0] - src[0], ears[1] - src[1], ears[2] - src[2]);
-  const out: (Reflection & { score: number })[] = [];
+  // Every face that could reflect, scored first: the two visibility checks are what cost, so they run
+  // strongest first and stop once `max` echoes are found (the same echoes, in the same order, as
+  // checking them all and keeping the best).
+  const found: Candidate[] = [];
   for (const box of boxes) {
     const face = FACE[box.kind];
-    for (const a of [0, 2]) {
+    for (const a of AXES) {
       const b = 2 - a; // the face's other horizontal axis
-      for (const side of [-1, 1]) {
+      for (const side of SIDES) {
         const c = side > 0 ? box.max[a] : box.min[a];
         // Both must be in front of the face
         if ((src[a] - c) * side <= 0 || (ears[a] - c) * side <= 0) continue;
@@ -60,16 +72,24 @@ export function reflections(src: Vec3, ears: Vec3, boxes: Box[], max = 6, maxPat
         const path = Math.hypot(image[0] - ears[0], image[1] - ears[1], image[2] - ears[2]);
         const extra = path - direct;
         if (path > maxPath || extra < MIN_EXTRA) continue;
-        const off: Vec3 = [at[0], at[1], at[2]];
-        off[a] += side * LIFT;
-        if (!lineOfSight(src, off, boxes) || !lineOfSight(off, ears, boxes)) continue;
         // A small face sends back less, the lows most of all: scale by its size against ~3 m
         const size = Math.min(1, Math.sqrt((box.max[b] - box.min[b]) * (box.max[1] - box.min[1])) / 3);
         const level = face.level * (0.35 + 0.65 * size);
-        out.push({ at, path, extra, level, cutoff: face.cutoff * (0.7 + 0.3 * size), score: level / Math.max(1, path) });
+        found.push({ at, path, extra, level, cutoff: face.cutoff * (0.7 + 0.3 * size), score: level / Math.max(1, path), a, side });
       }
     }
   }
-  out.sort((p, q) => q.score - p.score);
-  return out.slice(0, max).map((r) => ({ at: r.at, path: r.path, extra: r.extra, level: r.level, cutoff: r.cutoff }));
+  found.sort((p, q) => q.score - p.score); // stable, so ties keep the boxes' order
+  const out: Reflection[] = [];
+  const off: Vec3 = [0, 0, 0];
+  for (const r of found) {
+    if (out.length >= max) break;
+    off[0] = r.at[0];
+    off[1] = r.at[1];
+    off[2] = r.at[2];
+    off[r.a] += r.side * LIFT;
+    if (!lineOfSight(src, off, boxes) || !lineOfSight(off, ears, boxes)) continue;
+    out.push({ at: r.at, path: r.path, extra: r.extra, level: r.level, cutoff: r.cutoff });
+  }
+  return out;
 }

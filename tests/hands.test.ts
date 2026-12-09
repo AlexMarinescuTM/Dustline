@@ -3,7 +3,7 @@ import type * as THREE from 'three';
 import { bootGeometry } from '../src/game/boot';
 import { RIFLE_GRIP, RIFLE_GRIP_W } from '../src/game/gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, seat, skeleton, type HandPose } from '../src/game/hand';
-import { posedHand } from '../src/game/handPoses';
+import { buildEach, posedHand, type Built } from '../src/game/handPoses';
 import { profileX } from '../src/game/sdfMesh';
 
 // The gloved hands are posed by bending each finger round what it holds (hand.ts) and the poses are
@@ -85,5 +85,27 @@ describe('boot', () => {
     expect(l).toBeLessThan(0.34);
     expect(w).toBeGreaterThan(0.1);
     expect(w).toBeLessThan(0.14);
+  });
+});
+
+describe('the hand worker', () => {
+  it('sends each hand as it is built, the view\'s first and the boot last, each with only its own buffers', () => {
+    // (Built already by the tests above, so this only packs them)
+    const sent: [Built, ArrayBuffer[]][] = [];
+    buildEach((part, transfer) => sent.push([part, transfer]));
+    const ids = sent.flatMap(([m]) => ('hand' in m ? [m.hand.id] : []));
+    expect(ids.slice(0, 2)).toEqual(['rifleRight', 'rifleLeft']);
+    expect(ids.indexOf('soldierRight')).toBeGreaterThan(ids.indexOf('grenadeLeft')); // the view's hands before the soldiers'
+    expect(new Set(ids).size).toBe(ids.length);
+    expect('boot' in sent[sent.length - 1][0]).toBe(true);
+    expect(sent.filter(([m]) => 'boot' in m)).toHaveLength(1);
+    // A buffer handed over twice would fail to send (it's gone from the worker after the first)
+    const all = sent.flatMap(([, t]) => t);
+    expect(new Set(all).size).toBe(all.length);
+    for (const [m, t] of sent) {
+      const parts = 'hand' in m ? [m.hand.glove, m.hand.guard, m.hand.trim] : [m.boot.upper, m.boot.sole, m.boot.laces];
+      const own = parts.flatMap((a) => (a ? [a.position.buffer, a.normal.buffer, a.index.buffer] : []));
+      expect(new Set(t)).toEqual(new Set(own));
+    }
   });
 });

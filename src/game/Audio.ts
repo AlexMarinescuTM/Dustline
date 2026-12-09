@@ -25,6 +25,12 @@ const MAX_DELAY = 0.45; // the longest a sound waits for its trip to you (s)
 const AMBIENCE = 0.05; // the wind's level
 const ECHO = 0.55; // how loud an echo off a wall is against the sound itself, before the wall and the distance
 const UNMUFFLED = 20000; // the world's low-pass when your hearing is fine (Hz)
+// Keeping heavy fire light on the audio thread. An HRTF panner convolves on every block, and one
+// rifle on full auto can have a hundred voices ringing: past these many at once, sounds are panned
+// the cheap way (equal power), and another soldier's shot plays without its echoes.
+const MAX_HRTF = 24; // HRTF-panned sounds playing at once
+const MAX_ECHOES = 48; // echoes playing at once, before other soldiers' shots stop adding theirs
+const SHOT_ECHOES = 3; // the strongest few echoes of another soldier's shot (yours and blasts: 6)
 
 /** The samples as AudioBuffers, laid out the same (the reverb's two channels in one buffer). */
 type Buffers<T> = T extends Mono ? AudioBuffer : T extends [Mono, Mono] ? AudioBuffer : T extends Mono[] ? AudioBuffer[] : { [K in keyof T]: Buffers<T[K]> };
@@ -47,6 +53,109 @@ export function distanceMix(d: number): [near: number, mid: number, far: number]
   return [Math.cos(a), Math.sin(a) * Math.cos(b), Math.sin(a) * Math.sin(b)];
 }
 
+/**
+ * What the slow work makes, kept for the next match (each match has its own GameAudio and audio
+ * context, but an AudioBuffer can be played by any context at its sample rate): the synthesized
+ * sounds by sample rate, and each slot's decoded recordings by sample rate ("48000:reload.magIn").
+ * A recording that fails to load is dropped, so the next match tries it again.
+ */
+const synthesized = new Map<number, Promise<Bank>>();
+const decoded = new Map<string, { list: Promise<AudioBuffer[]>; by: BaseAudioContext; done: boolean }>();
+/** A recording's level (SOUND_GAINS), applied as it plays rather than written into its samples. */
+const levelOf = new WeakMap<AudioBuffer, number>();
+
+/** An empty buffer: one not tied to any context, where the browser allows it. */
+function newBuffer(ctx: BaseAudioContext, channels: number, length: number): AudioBuffer {
+  try {
+    return new AudioBuffer({ numberOfChannels: channels, length, sampleRate: ctx.sampleRate });
+  } catch {
+    return ctx.createBuffer(channels, length, ctx.sampleRate);
+  }
+}
+
+/** The synthesized samples as AudioBuffers (one channel; two for the reverb). */
+function toBuffers(ctx: BaseAudioContext, s: SoundSamples): Bank {
+  const one = (x: Mono) => {
+    const b = newBuffer(ctx, 1, x.length);
+    b.copyToChannel(x as Float32Array<ArrayBuffer>, 0);
+    return b;
+  };
+  const convert = (v: unknown): unknown => {
+    if (v instanceof Float32Array) return one(v);
+    if (Array.isArray(v)) {
+      if (v === s.reverb) {
+        const b = newBuffer(ctx, 2, v[0].length);
+        b.copyToChannel(v[0], 0);
+        b.copyToChannel(v[1], 1);
+        return b;
+      }
+      return v.map(convert);
+    }
+    return Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, convert(x)]));
+  };
+  return convert(s) as Bank;
+}
+
+/** A bank of its own over the same buffers: a match swaps recordings into its bank as they load. */
+function copyBank<T>(v: T): T {
+  if (v instanceof AudioBuffer) return v;
+  if (Array.isArray(v)) return v.map(copyBank) as T;
+  return Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, copyBank(x)])) as T;
+}
+
+/** The synthesized sounds, built in a worker so the game doesn't stall for the half second it takes (here, if a worker can't be had). */
+function synthesizeAt(ctx: BaseAudioContext): Promise<Bank> {
+  const sr = ctx.sampleRate;
+  let bank = synthesized.get(sr);
+  if (bank) return bank;
+  bank = new Promise<SoundSamples>((resolve) => {
+    try {
+      const worker = new Worker(new URL('./audioWorker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (e: MessageEvent<SoundSamples>) => {
+        worker.terminate();
+        resolve(e.data);
+      };
+      worker.onerror = () => {
+        worker.terminate();
+        resolve(synthesize(sr));
+      };
+      worker.postMessage({ sr });
+    } catch {
+      resolve(synthesize(sr));
+    }
+  }).then((s) => toBuffers(ctx, s));
+  synthesized.set(sr, bank);
+  bank.catch(() => synthesized.delete(sr));
+  return bank;
+}
+
+/** A slot's recordings (soundFiles.ts), decoded at `ctx`'s sample rate. */
+function recordings(ctx: BaseAudioContext, slot: string): Promise<AudioBuffer[]> {
+  const key = `${ctx.sampleRate}:${slot}`;
+  const had = decoded.get(key);
+  // (Still decoding in a match that has ended: that context may never finish it, so start again)
+  if (had && (had.done || had.by.state !== 'closed')) return had.list;
+  const base = `${import.meta.env.BASE_URL ?? '/'}sounds/`;
+  const level = Math.pow(10, (SOUND_GAINS[slot] ?? 0) / 20);
+  const list = Promise.all(
+    Array.from({ length: SOUND_FILES[slot] }, (_, i) =>
+      fetch(`${base}${slot}-${i}.m4a`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.statusText))))
+        .then((data) => ctx.decodeAudioData(data)),
+    ),
+  ).then((bufs) => {
+    if (level !== 1) for (const b of bufs) levelOf.set(b, level);
+    entry.done = true;
+    return bufs;
+  });
+  const entry = { list, by: ctx, done: false };
+  decoded.set(key, entry);
+  list.catch(() => {
+    if (decoded.get(key) === entry) decoded.delete(key);
+  });
+  return list;
+}
+
 /** How a sound in the world is heard. */
 interface Place {
   gain: number; // its loudness within `ref`
@@ -57,6 +166,7 @@ interface Place {
   delay?: number; // seconds from now, before the trip to you
   path?: number; // how far the sound travels to you, if not straight (an echo off a wall)
   cutoff?: number; // an extra low-pass (Hz): what a soft wall takes out of an echo
+  blocked?: boolean; // whether a wall is in the way, if already known (one check for all of a sound's layers)
 }
 
 export class GameAudio {
@@ -72,10 +182,12 @@ export class GameAudio {
   private last = new Map<AudioBuffer[], AudioBuffer>();
   private recorded = new Set<string>(); // the bank's places now holding recordings ("gunshotOwn.rifle")
   private dead = false;
+  private hrtf = 0; // HRTF-panned sounds playing now
+  private echoing = 0; // echoes playing now
   /** True when something blocks the straight line between two points (a wall between you and a sound). */
   occluded: ((from: Vec3, to: Vec3) => boolean) | null = null;
-  /** The echoes of a sound made at `from` heard at `to` (reflections.ts, against the level). */
-  reflect: ((from: Vec3, to: Vec3) => Reflection[]) | null = null;
+  /** The echoes (at most `max`) of a sound made at `from` heard at `to` (reflections.ts, against the level). */
+  reflect: ((from: Vec3, to: Vec3, max: number) => Reflection[]) | null = null;
 
   constructor(private volume: number) {}
 
@@ -118,7 +230,7 @@ export class GameAudio {
       const reverbOut = ctx.createGain();
       reverbOut.gain.value = 0.9;
       this.reverbIn.connect(this.convolver).connect(reverbOut).connect(this.world);
-      this.makeSounds(ctx.sampleRate);
+      this.makeSounds();
     } catch {
       this.ctx = null;
       return null;
@@ -127,76 +239,34 @@ export class GameAudio {
   }
 
   /**
-   * Builds the sounds in a worker, so the game doesn't stall for the half second it takes (here,
-   * if a worker can't be had). Sounds asked for before they are ready are skipped.
+   * The synthesized sounds, from the last match if it had them (synthesizeAt). Sounds asked for
+   * before they are ready are skipped.
    */
-  private makeSounds(sr: number) {
-    const done = (s: SoundSamples) => {
-      if (!this.ctx) return; // closed meanwhile
-      this.bank = this.toBuffers(s);
-      this.convolver!.buffer = this.bank.reverb;
-      this.startWind();
-      this.loadRecorded();
-    };
-    try {
-      const worker = new Worker(new URL('./audioWorker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = (e: MessageEvent<SoundSamples>) => {
-        worker.terminate();
-        done(e.data);
-      };
-      worker.onerror = () => {
-        worker.terminate();
-        done(synthesize(sr));
-      };
-      worker.postMessage({ sr });
-    } catch {
-      done(synthesize(sr));
-    }
-  }
-
-  /** The synthesized samples as AudioBuffers (one channel; two for the reverb). */
-  private toBuffers(s: SoundSamples): Bank {
+  private makeSounds() {
     const ctx = this.ctx!;
-    const one = (x: Mono) => {
-      const b = ctx.createBuffer(1, x.length, ctx.sampleRate);
-      b.copyToChannel(x as Float32Array<ArrayBuffer>, 0);
-      return b;
-    };
-    const convert = (v: unknown): unknown => {
-      if (v instanceof Float32Array) return one(v);
-      if (Array.isArray(v)) {
-        if (v === s.reverb) {
-          const b = ctx.createBuffer(2, v[0].length, ctx.sampleRate);
-          b.copyToChannel(v[0], 0);
-          b.copyToChannel(v[1], 1);
-          return b;
-        }
-        return v.map(convert);
-      }
-      return Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, convert(x)]));
-    };
-    return convert(s) as Bank;
+    synthesizeAt(ctx)
+      .then((bank) => {
+        if (this.ctx !== ctx) return; // closed meanwhile
+        this.bank = copyBank(bank);
+        this.convolver!.buffer = this.bank.reverb;
+        this.startWind();
+        this.loadRecorded();
+      })
+      .catch(() => {});
   }
 
   /**
-   * Swaps in the recorded sounds (soundFiles.ts) as they load. A sound keeps its synthesized
-   * version until all its recordings have decoded, and for good if any fails.
+   * Swaps in the recorded sounds (soundFiles.ts) as they load (at once, from the last match). A
+   * sound keeps its synthesized version until all its recordings have decoded, and for good if any
+   * fails.
    */
   private loadRecorded() {
     const ctx = this.ctx;
     if (!ctx || typeof fetch === 'undefined') return;
-    const base = `${import.meta.env.BASE_URL ?? '/'}sounds/`;
-    for (const [slot, n] of Object.entries(SOUND_FILES)) {
-      const files = Array.from({ length: n }, (_, i) =>
-        fetch(`${base}${slot}-${i}.m4a`)
-          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.statusText))))
-          .then((data) => ctx.decodeAudioData(data)),
-      );
-      Promise.all(files)
+    for (const slot of Object.keys(SOUND_FILES)) {
+      recordings(ctx, slot)
         .then((list) => {
           if (this.ctx !== ctx || !this.bank) return;
-          const g = Math.pow(10, (SOUND_GAINS[slot] ?? 0) / 20);
-          if (g !== 1) for (const b of list) for (let c = 0; c < b.numberOfChannels; c++) { const x = b.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] *= g; }
           // "reload.magIn" → bank.reload.magIn
           const keys = slot.split('.');
           let at = this.bank as unknown as Record<string, unknown>;
@@ -264,7 +334,7 @@ export class GameAudio {
     src.buffer = buf;
     src.playbackRate.value = opts.rate ?? rnd(0.98, 1.02);
     const g = ctx.createGain();
-    g.gain.value = gain;
+    g.gain.value = gain * (levelOf.get(buf) ?? 1);
     src.connect(g).connect(opts.ui ? this.master! : this.world!);
     if (!opts.ui) {
       const send = ctx.createGain();
@@ -283,7 +353,8 @@ export class GameAudio {
     const range = p.range ?? 100;
     if (d > range) return null;
     const ref = p.ref ?? 2;
-    const blocked = p.path === undefined && d > 1 && !!this.occluded?.(e, pos); // an echo is heard only when it isn't
+    const echo = p.path !== undefined;
+    const blocked = !echo && (p.blocked ?? this.blockedAt(pos, d)); // an echo is heard only when it isn't
     const gain = p.gain * Math.min(1, ref / Math.max(ref, d)) * (blocked ? 0.45 : 1) * (1 - smoothstep(range * 0.8, range, d));
     if (gain < 0.002) return null;
     let cutoff = Math.min(UNMUFFLED, 24000 / (1 + d / 14));
@@ -297,9 +368,12 @@ export class GameAudio {
     air.frequency.value = cutoff;
     air.Q.value = 0.5;
     const g = ctx.createGain();
-    g.gain.value = gain;
+    g.gain.value = gain * (levelOf.get(buf) ?? 1);
     const pan = ctx.createPanner();
-    pan.panningModel = d < 40 ? 'HRTF' : 'equalpower';
+    // HRTF close by, while there's room for it; an echo comes off a wall from all over, so it's
+    // panned the cheap way (and so is anything far)
+    const hrtf = !echo && d < 40 && this.hrtf < MAX_HRTF;
+    pan.panningModel = hrtf ? 'HRTF' : 'equalpower';
     pan.distanceModel = 'linear';
     pan.rolloffFactor = 0; // the distance loss is ours, above
     if (pan.positionX) {
@@ -312,7 +386,20 @@ export class GameAudio {
     send.gain.value = (p.wet ?? 0) + 0.1 + 0.4 * Math.min(1, d / 70) + (blocked ? 0.25 : 0);
     g.connect(send).connect(this.reverbIn!);
     src.start(ctx.currentTime + (p.delay ?? 0) + Math.min(MAX_DELAY, d / SPEED_OF_SOUND));
+    if (hrtf || echo) {
+      if (hrtf) this.hrtf++;
+      if (echo) this.echoing++;
+      src.onended = () => {
+        if (hrtf) this.hrtf--;
+        if (echo) this.echoing--;
+      };
+    }
     return src;
+  }
+
+  /** Whether a wall is between you and a sound at `pos`, `d` metres away. */
+  private blockedAt(pos: Vec3, d: number) {
+    return d > 1 && !!this.occluded?.(this.ears, pos);
   }
 
   private distance(pos: Vec3) {
@@ -375,12 +462,13 @@ export class GameAudio {
   }
 
   /**
-   * The echoes of a loud sound made at `from` (reflections.ts): each played from its point on the
-   * wall, late by its longer path, as `layers` say the sound is heard that far away.
+   * The echoes (the strongest `max`) of a loud sound made at `from` (reflections.ts): each played
+   * from its point on the wall, late by its longer path, as `layers` say the sound is heard that far
+   * away.
    */
-  private echoes(from: Vec3, gain: number, ref: number, range: number, layers: (d: number) => [AudioBuffer, number, number][]) {
+  private echoes(from: Vec3, gain: number, ref: number, range: number, layers: (d: number) => [AudioBuffer, number, number][], max = 6) {
     if (!this.reflect) return;
-    for (const r of this.reflect(from, this.ears)) {
+    for (const r of this.reflect(from, this.ears, max)) {
       for (const [buf, g, wet] of layers(r.path)) {
         this.at(buf, r.at, { gain: gain * g * r.level * ECHO, ref, range, path: r.path, cutoff: r.cutoff, wet });
       }
@@ -399,8 +487,11 @@ export class GameAudio {
       this.echoes(this.ears, weapon === 'rifle' ? 1 : 0.85, 4, 400, (d) => this.shotLayers(weapon, d));
       return;
     }
-    for (const [buf, g, wet] of this.shotLayers(weapon, this.distance(from))) this.at(buf, from, { gain: g, ref: 4, range: 400, wet });
-    this.echoes(from, 1, 4, 400, (d) => this.shotLayers(weapon, d));
+    const d = this.distance(from);
+    const blocked = this.blockedAt(from, d);
+    for (const [buf, g, wet] of this.shotLayers(weapon, d)) this.at(buf, from, { gain: g, ref: 4, range: 400, wet, blocked });
+    // Under heavy fire the echoes already ringing fill in for the ones this shot would add
+    if (this.echoing < MAX_ECHOES) this.echoes(from, 1, 4, 400, (dist) => this.shotLayers(weapon, dist), SHOT_ECHOES);
   }
 
   /** A bullet passing close to you, at its closest point: the supersonic crack. */
@@ -643,7 +734,8 @@ export class GameAudio {
       if (far > 0.01) out.push([this.pick(b.explosionFar), 1.5 * far, 0.3]);
       return out;
     };
-    for (const [buf, g, wet] of layers(d)) this.at(buf, at, { gain: g, ref: 6, range: 700, rate: rnd(0.95, 1.05), wet });
+    const blocked = this.blockedAt(at, d);
+    for (const [buf, g, wet] of layers(d)) this.at(buf, at, { gain: g, ref: 6, range: 700, rate: rnd(0.95, 1.05), wet, blocked });
     this.echoes([at[0], Math.max(at[1], 1), at[2]], 1, 6, 700, layers); // traced from the fireball, a metre up, not from the grenade on the ground
     const k = 1 - d / 14;
     if (k > 0 && !this.dead) {

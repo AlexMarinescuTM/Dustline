@@ -42,9 +42,7 @@ const POOL_SPREAD = 1.2;
 /** Drips running down from a wall splatter: at most this many, slowing as they go (time constant, s). */
 const DRIPS_MAX = 3;
 const DRIP_SLOW = 1.3;
-// Grenade blasts
-const BLAST_LIGHT = 90; // the flash's peak brightness
-const BLAST_LIGHT_LIFE = 0.28; // seconds for the flash to die away
+// Grenade blasts (their flash of light is MuzzleLight's: muzzleFlash.ts)
 const SCORCH_SIZE = 2.6; // how wide a blast's scorch mark is (m)
 const SCORCH_MAX = 8;
 const SCORCH_LIFE = 45;
@@ -116,8 +114,8 @@ const SCORCH_ORDER = -1;
 const HOLE_ORDER = 1;
 const AIR_ORDER = 2;
 
-/** GPU particles with per-particle colour, alpha and size. */
-class Particles {
+/** GPU particles with per-particle colour, alpha and size (exported for its tests). */
+export class Particles {
   readonly points: THREE.Points;
   private pos: Float32Array;
   private col: Float32Array;
@@ -131,6 +129,9 @@ class Particles {
   private gravity: Float32Array;
   private opacity: Float32Array;
   private next = 0;
+  private used = 0; // slots filled so far: the rest are empty, so they are neither stepped nor drawn
+  private awake = false; // something may be alive (or its last frame's zeros still need sending)
+  private newColours = false; // emitted since the last upload: colours only change then
   readonly material: THREE.ShaderMaterial;
 
   /**
@@ -186,6 +187,8 @@ class Particles {
           #include <colorspace_fragment>
         }`,
     });
+    // Nothing to draw until the first emit (the draw is still made, so its shader is built with the rest)
+    g.setDrawRange(0, 0);
     this.points = new THREE.Points(g, this.material);
     this.points.frustumCulled = false;
     this.points.renderOrder = AIR_ORDER;
@@ -203,18 +206,29 @@ class Particles {
     this.grow[i] = grow;
     this.gravity[i] = gravity;
     this.opacity[i] = opacity;
+    this.used = Math.max(this.used, i + 1);
+    this.awake = true;
+    this.newColours = true;
   }
 
+  /**
+   * Steps the live particles and sends them to the GPU. With none alive (most of a quiet match) it
+   * does nothing, and nothing is drawn: a dead particle has alpha 0, which the shader discards.
+   */
   update(dt: number) {
-    for (let i = 0; i < this.cap; i++) {
+    if (!this.awake) return;
+    const n = this.used;
+    const damp = Math.exp(-dt * 2);
+    let alive = 0;
+    for (let i = 0; i < n; i++) {
       if (this.life[i] <= 0) {
         this.alpha[i] = 0;
         continue;
       }
       this.life[i] -= dt;
+      if (this.life[i] > 0) alive++;
       const t = 1 - Math.max(0, this.life[i]) / this.maxLife[i];
       this.vel[i * 3 + 1] -= this.gravity[i] * dt;
-      const damp = Math.exp(-dt * 2);
       this.vel[i * 3] *= damp;
       this.vel[i * 3 + 2] *= damp;
       this.pos[i * 3] += this.vel[i * 3] * dt;
@@ -224,11 +238,22 @@ class Particles {
       this.size[i] = this.baseSize[i] * (1 + this.grow[i] * t);
     }
     const g = this.points.geometry;
-    g.attributes.position.needsUpdate = true;
-    g.attributes.color.needsUpdate = true;
-    g.attributes.alpha.needsUpdate = true;
-    g.attributes.size.needsUpdate = true;
+    send(g.attributes.position as THREE.BufferAttribute, n);
+    if (this.newColours) send(g.attributes.color as THREE.BufferAttribute, n);
+    send(g.attributes.alpha as THREE.BufferAttribute, n);
+    send(g.attributes.size as THREE.BufferAttribute, n);
+    this.newColours = false;
+    // All gone: this frame sends their zeros, and the frames after skip the work and the draw
+    this.awake = alive > 0;
+    g.setDrawRange(0, this.awake ? n : 0);
   }
+}
+
+/** Uploads the first `n` items of `attr` (the slots in use) next time it is drawn. */
+function send(attr: THREE.BufferAttribute, n: number) {
+  attr.clearUpdateRanges();
+  attr.addUpdateRange(0, n * attr.itemSize);
+  attr.needsUpdate = true;
 }
 
 export class Effects {
@@ -245,8 +270,6 @@ export class Effects {
   private sparks = new Particles(400, true);
   private dust = new Particles(500, false);
   private smoke = new Particles(300, false, 0, true); // a blast's cloud: soft, so the big puffs blend
-  private blastLight = new THREE.PointLight(0xffa860, 0, 30, 2);
-  private blastT = 0;
   private scorches: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; born: number }[] = [];
   private scorchIndex = 0;
   private scorchGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -288,9 +311,7 @@ export class Effects {
   private tmpColor = new THREE.Color();
 
   constructor(private scene: THREE.Scene) {
-    // The blast light is always there (dark until a grenade goes off), so the first blast doesn't
-    // make every material rebuild its shader for one more light
-    scene.add(this.sparks.points, this.dust.points, this.smoke.points, this.gore.points, this.goreMist.points, this.blastLight);
+    scene.add(this.sparks.points, this.dust.points, this.smoke.points, this.gore.points, this.goreMist.points);
     this.decals.count = 0;
     this.decals.renderOrder = HOLE_ORDER;
     this.decals.frustumCulled = false; // holes are spread over the whole level; the bounds would go stale
@@ -374,7 +395,8 @@ export class Effects {
    * A grenade going off at `at` (its centre). A white flash that lights everything round it, a
    * short orange fireball, fragments streaking out low in every direction, a ring of dust kicked
    * along the ground by the shock wave, grit thrown up that rains back down, and a dirty cloud of
-   * dust and smoke that boils up and hangs. It leaves a scorch on whatever it lay on.
+   * dust and smoke that boils up and hangs. It leaves a scorch on whatever it lay on. (The flash's
+   * light is MuzzleLight.blast.)
    */
   explosion(at: Vec3) {
     const p = new THREE.Vector3(...at);
@@ -386,8 +408,6 @@ export class Effects {
     const [dr, dg, db] = IMPACT_LOOK[surface].color;
     const sandy = surface === 'sand';
 
-    this.blastLight.position.copy(p).y += 0.6;
-    this.blastT = BLAST_LIGHT_LIFE;
     // The flash: a white-hot core, gone in a blink
     for (let i = 0; i < 10; i++) {
       const v = this.randomSphere().multiplyScalar(2 + Math.random() * 4);
@@ -743,9 +763,6 @@ export class Effects {
   update(dt: number) {
     this.time += dt;
     this.debris.update(dt);
-    this.blastT = Math.max(0, this.blastT - dt);
-    const flash = this.blastT / BLAST_LIGHT_LIFE;
-    this.blastLight.intensity = BLAST_LIGHT * flash * flash * flash;
     for (const s of this.scorches) {
       if (!s.mesh.visible) continue;
       const age = this.time - s.born;
