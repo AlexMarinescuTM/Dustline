@@ -6,7 +6,7 @@ import { PartBuilder, type V3 } from './parts';
 import { along, lathe, picatinny, rbox, side, slottedPanel, withSurface } from './gunParts';
 import { penumbraScale } from './softShadows';
 import { aimHand, armMesh, bake, box, CUFF, cylX, cylY, cylZ, forearm, gloveHand, handGroup, ORIGIN, type Arm, type Materials } from './viewParts';
-import { HANDGUARD, PISTOL_FRAME, PISTOL_PANELS, PISTOL_PANELS_W, RIFLE_GRIP, RIFLE_GRIP_W } from './gunShapes';
+import { HANDGUARD, PISTOL_FRAME, PISTOL_GUARD, PISTOL_PANELS, PISTOL_PANELS_W, RIFLE_GRIP, RIFLE_GRIP_W } from './gunShapes';
 import { posedHand } from './handPoses';
 import { GRENADE_HIP, GrenadeView, type GrenadeFrame } from './grenadeView';
 
@@ -199,6 +199,7 @@ interface GunModel {
   puller: THREE.Object3D; // what the hand pulls to chamber a round: the pistol's slide, the rifle's charging handle
   bolt: BoltView | null; // the rifle's bolt carrier, seen through the ejection port (the pistol's moves with its slide)
   cycle: number; // how far the slide or bolt goes back with each shot
+  action: SlideAction | null; // the pistol's slide action, timed; else the bolt follows the kick
   lockBack: number; // ... and how far it stays back while the magazine is empty
   eject: THREE.Object3D; // the ejection port; its +Y points the way the casing's bullet end faces
   ejectDir: THREE.Vector3; // which way casings fly (gun space)
@@ -246,6 +247,18 @@ function fromViewPoint(pose: Pose, d: V3, bodyY: number): V3 {
   const v = new THREE.Vector3(d[0] - pose.p[0], d[1] - pose.p[1], d[2] - pose.p[2]);
   v.applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(...pose.r)).invert());
   return [v.x, v.y - bodyY, v.z];
+}
+
+/**
+ * A slide that cycles over `time` seconds with each shot (back fast, home a little slower), the
+ * barrel that tips its breech down as the slide unlocks from it, the hammer the slide rocks back,
+ * and the slide stop that rises as the slide locks back.
+ */
+interface SlideAction {
+  time: number;
+  barrel: THREE.Object3D;
+  stop: THREE.Object3D;
+  hammer: THREE.Object3D;
 }
 
 /**
@@ -488,7 +501,7 @@ function buildRifle(mats: Materials): GunModel {
   const restRot: V3 = [0, 0, 0];
   // The wrist: the gun turns about it (the right hand's wrist, in the gun's space)
   const pivot = new THREE.Vector3(...posedHand('rifleRight').geo.skeleton.at(0, 0, 0)).add(body.position);
-  const magPose: Pose = { p: [-0.04, 0.12, -0.03], r: [1.158, 0.476, -1.285] }; // muzzle up, the well turned to the left towards the hand
+  const magPose: Pose = { p: [0.01, 0.09, -0.12], r: [1.381, 0.647, -0.816] }; // muzzle up, the well turned to the left towards the hand
   const rackPose: Pose = { p: [-0.06, 0.15, -0.3], r: [0.35, 0.6, 0.5] }; // rolled the other way: the back of the receiver in view
   const chargeFore = fromView(rackPose, [-0.3, -0.85, 0.45]);
   const POUCH = fromViewPoint(turnedAbout(magPose, pivot), [-0.42, -0.42, 0.12], body.position.y); // on the vest, below the view
@@ -563,6 +576,7 @@ function buildRifle(mats: Materials): GunModel {
     puller,
     bolt: { part: boltPart, front: -0.035, rear: 0.0205 },
     cycle: 0.07,
+    action: null,
     lockBack: 0.032,
     eject,
     ejectDir: new THREE.Vector3(1, 0.3, -0.1).normalize(),
@@ -578,60 +592,83 @@ function buildRifle(mats: Materials): GunModel {
 
 const PISTOL_LOCK = 0.024; // how far back the slide locks when the magazine is empty
 const PISTOL_TRAVEL = 0.042; // the slide's full travel, as far as the hand pulls it
+const PISTOL_REAR = 0.0575; // the slide's back face
+const PISTOL_NOSE = -0.1145; // ... and its front
+const BARREL_Y = -0.0195; // the bore's height
 
-/** Striker-fired pistol with iron sights, held in both hands. */
+/** Hammer-fired pistol with iron sights, held in both hands. */
 function buildPistol(mats: Materials): GunModel {
   const { metal, steel, dark } = mats;
   const g = new THREE.Group();
   const b = new PartBuilder();
-  const rake = -0.25; // the grip leans back
+  const rake = -0.28; // the grip leans back
 
-  // Slide (top at y = -0.008) with cocking serrations, ejection port, the barrel's muzzle and the
-  // sights. It moves back with every shot, locks back when empty and is racked on a reload.
+  // Slide: square, with wide chamfers along its top, deep serrations at the back, the ejection port
+  // and extractor on the right and the sights (top at y = -0.0075). The barrel's threaded tip
+  // sticks out of its front, high in the slide. It moves back with every shot, locks back when empty and is racked
+  // on a reload.
   const slide = new THREE.Group();
   const sl = new PartBuilder();
-  // Chamfered top edges, a narrower nose, slanted serrations front and back, the striker's cover
-  // plate at the back
-  sl.add(along([[-0.015, -0.0385], [0.015, -0.0385], [0.015, -0.0165], [0.0105, -0.008, 0.002], [-0.0105, -0.008, 0.002], [-0.015, -0.0165]], -0.128, 0.0555, { bevel: 0.0012 }), metal, ORIGIN);
-  sl.add(along([[-0.0135, -0.037], [0.0135, -0.037], [0.0135, -0.017], [0.0095, -0.0095, 0.002], [-0.0095, -0.0095, 0.002], [-0.0135, -0.017]], -0.1415, -0.126, { bevel: 0.002 }), metal, ORIGIN);
-  for (let i = 0; i < 7; i++) sl.add(rbox(0.0306, 0.017, 0.0022, 0.0006), dark, [0, -0.0265, 0.022 + i * 0.0048], [-0.25, 0, 0]);
-  for (let i = 0; i < 4; i++) sl.add(rbox(0.0306, 0.015, 0.0022, 0.0006), dark, [0, -0.0275, -0.104 + i * 0.0048], [-0.25, 0, 0]);
-  sl.add(rbox(0.0012, 0.0105, 0.04, 0.0004), dark, [0.0151, -0.0215, -0.03]); // ejection port
-  sl.add(rbox(0.019, 0.019, 0.0012, 0.0005), steel, [0, -0.0255, 0.0558]); // striker cover plate
-  sl.add(cylZ(0.0078, 0.004), steel, [0, -0.025, -0.1405]);
-  sl.add(new THREE.CircleGeometry(0.0052, 12).rotateY(Math.PI), dark, [0, -0.025, -0.1426]); // bore
+  const SW = 0.0136; // half its width
+  sl.add(along([[-SW, -0.0335], [SW, -0.0335], [SW, -0.0155], [0.0072, -0.0075, 0.001], [-0.0072, -0.0075, 0.001], [-SW, -0.0155]], PISTOL_NOSE, PISTOL_REAR, { bevel: 0.0012 }), metal, ORIGIN);
+  for (let i = 0; i < 8; i++) sl.add(rbox(2 * SW + 0.0008, 0.016, 0.0022, 0.0005), dark, [0, -0.0245, 0.0215 + i * 0.0045]);
+  sl.add(rbox(0.0012, 0.0115, 0.036, 0.0004), dark, [SW + 0.0001, -0.0175, -0.026]); // ejection port
+  sl.add(rbox(0.0035, 0.0005, 0.036, 0.0002), dark, [0.0095, -0.0105, -0.026], [0, 0, -0.85]); // ... cut into the chamfer
+  sl.add(rbox(0.0012, 0.0026, 0.016, 0.0005), steel, [SW + 0.0004, -0.0155, 0.0005]); // extractor
+  sl.add(rbox(0.0045, 0.0035, 0.0015, 0.0005), dark, [-SW - 0.0001, -0.0315, -0.012]); // the slide stop's notch
   // Iron sights: the tops of the rear notch and the front post sit on the sight line (y = 0).
   // White dots either side of the notch frame the bright front post.
-  sl.add(rbox(0.009, 0.0095, 0.008, 0.001), metal, [-0.0075, -0.00475, 0.05]);
-  sl.add(rbox(0.009, 0.0095, 0.008, 0.001), metal, [0.0075, -0.00475, 0.05]);
-  sl.add(rbox(0.026, 0.0035, 0.012, 0.0008), metal, [0, -0.0085, 0.05]);
-  sl.add(new THREE.CircleGeometry(0.0011, 12), sightDotMat, [-0.0075, -0.0036, 0.0541]);
-  sl.add(new THREE.CircleGeometry(0.0011, 12), sightDotMat, [0.0075, -0.0036, 0.0541]);
-  sl.add(box(0.004, 0.009, 0.006), frontPostMat, [0, -0.0045, -0.12]); // bright so it is easy to find
+  sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), metal, [-0.0072, -0.00425, 0.051]);
+  sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), metal, [0.0072, -0.00425, 0.051]);
+  sl.add(rbox(0.024, 0.003, 0.022, 0.0008), metal, [0, -0.0075, 0.0445]); // its long base
+  sl.add(new THREE.CircleGeometry(0.0011, 12), sightDotMat, [-0.0072, -0.0034, 0.0546]);
+  sl.add(new THREE.CircleGeometry(0.0011, 12), sightDotMat, [0.0072, -0.0034, 0.0546]);
+  sl.add(box(0.0035, 0.0085, 0.006), frontPostMat, [0, -0.00425, PISTOL_NOSE + 0.005]); // bright so it is easy to find
   bake(sl, slide);
   g.add(slide);
-  // The barrel shows in the ejection port when the slide is back, and its muzzle sticks out of
-  // the front of the slide
-  b.add(rbox(0.012, 0.012, 0.05, 0.001), steel, [0, -0.02, -0.03]);
-  b.add(cylZ(0.0062, 0.086), steel, [0, -0.025, -0.098]);
-  b.add(new THREE.CircleGeometry(0.0042, 12).rotateY(Math.PI), dark, [0, -0.025, -0.1411]); // bore
-  // Frame: dust cover with a rail, a squared trigger guard cut through, an undercut behind it,
-  // the raked grip with a beavertail and stippled panels, the trigger and the levers
-  b.add(
-    side(
-      PISTOL_FRAME,
-      0.028,
-      { bevel: 0.002, holes: [[[-0.0035, -0.0605], [-0.0045, -0.081, 0.004], [-0.045, -0.081, 0.005], [-0.046, -0.0605, 0.003]]] },
-    ),
-    dark,
-    ORIGIN,
-  );
+  // The barrel: its hood shows in the ejection port, and its threaded tip sticks out of the slide.
+  // It goes back with the slide for its first few millimetres, then tips its breech down to
+  // unlock (it turns about the slide's front, where its own origin is).
+  const barrel = new THREE.Group();
+  barrel.position.set(0, BARREL_Y, PISTOL_NOSE);
+  const bb = new PartBuilder();
+  bb.add(rbox(0.0125, 0.01, 0.04, 0.001), steel, [0, 0.004, 0.0885]); // hood and chamber
+  bb.add(cylZ(0.0062, 0.1), steel, [0, 0, 0.05]);
+  bb.add(cylZ(0.0064, 0.016), steel, [0, 0, -0.008]); // thread
+  for (let i = 0; i < 5; i++) bb.add(cylZ(0.0065, 0.0006), dark, [0, 0, -0.0025 - i * 0.0026]);
+  bb.add(new THREE.CircleGeometry(0.0042, 16).rotateY(Math.PI), dark, [0, 0, -0.0161]); // bore
+  bake(bb, barrel);
+  g.add(barrel);
+  // Frame: the dust cover with a groove along each side and cross slots under it, the trigger guard
+  // cut through, the grip with stippled sides, a checkered back strap and a notch either side of
+  // its foot showing the magazine, the trigger and the levers
+  b.add(side(PISTOL_FRAME, 0.027, { bevel: 0.002, holes: [PISTOL_GUARD] }), dark, ORIGIN);
+  b.add(rbox(0.0278, 0.0015, 0.052, 0.0005), mats.gripDark, [0, -0.0405, -0.086]); // side grooves
+  for (let i = 0; i < 4; i++) b.add(rbox(0.0278, 0.0032, 0.0042, 0.0006), mats.gripDark, [0, -0.0458, -0.1047 + i * 0.0087]); // cross slots
   b.add(side(PISTOL_PANELS, PISTOL_PANELS_W, { bevel: 0.0015 }), mats.gripDark, ORIGIN);
-  for (const z of [-0.1, -0.085]) b.add(rbox(0.024, 0.0015, 0.004, 0.0004), dark, [0, -0.0586, z]); // rail slots
-  b.add(side([[-0.012, -0.0605], [-0.004, -0.0605], [-0.005, -0.07, 0.004], [-0.009, -0.079, 0.003], [-0.0135, -0.0785], [-0.01, -0.07, 0.004]], 0.006, { bevel: 0.0008 }), steel, ORIGIN); // trigger
-  b.add(rbox(0.003, 0.006, 0.03, 0.0012), steel, [-0.0155, -0.042, -0.02]); // slide stop
-  b.add(rbox(0.0035, 0.008, 0.008, 0.0015), steel, [-0.0157, -0.041, -0.008]);
-  b.add(rbox(0.0025, 0.0045, 0.012, 0.001), steel, [-0.0148, -0.044, -0.05]); // takedown lever
+  b.add(side([[0.0512, -0.068], [0.0533, -0.0812], [0.0606, -0.1058], [0.0658, -0.121], [0.06, -0.121], [0.048, -0.068]], 0.02, { bevel: 0.0008 }), mats.gripDark, ORIGIN); // back strap
+  b.add(side([[0.0315, -0.1286], [0.0315, -0.1245, 0.004], [0.0455, -0.1245, 0.004], [0.0455, -0.1286]], 0.0276), steel, ORIGIN); // the notch: the magazine shows
+  b.add(side([[-0.0215, -0.0485], [-0.0135, -0.0485], [-0.0145, -0.058, 0.004], [-0.0195, -0.069, 0.003], [-0.0238, -0.0713, 0.0012], [-0.0256, -0.0698, 0.001], [-0.0208, -0.0595, 0.006]], 0.006, { bevel: 0.0008 }), steel, ORIGIN); // trigger
+  b.add(rbox(0.0025, 0.0045, 0.012, 0.001), steel, [-0.0144, -0.0415, -0.054]); // takedown lever
+  b.add(rbox(0.003, 0.0055, 0.028, 0.0015), steel, [-0.0147, -0.0402, 0.038], [0.11, 0, 0]); // control lever at the back
+  // The hammer, behind the slide: the slide rocks it back as it recoils and passes over it
+  const hammer = new THREE.Group();
+  hammer.position.set(0, -0.037, 0.062);
+  const hb = new PartBuilder();
+  hb.add(rbox(0.0085, 0.024, 0.0065, 0.0015), steel, [0, 0.012, 0]);
+  hb.add(rbox(0.0095, 0.005, 0.0075, 0.0018), steel, [0, 0.0215, 0.0015]); // spur
+  bake(hb, hammer);
+  g.add(hammer);
+  // The slide stop on the left: it turns about its pin at the front, so its thumb piece rises as
+  // it catches the slide when the magazine runs empty
+  const stop = new THREE.Group();
+  stop.position.set(-0.0152, -0.0405, -0.034);
+  const sb = new PartBuilder();
+  sb.add(rbox(0.003, 0.0055, 0.03, 0.0012), steel, [0, 0, 0.015]);
+  sb.add(rbox(0.0034, 0.0075, 0.009, 0.0015), steel, [-0.0002, -0.001, 0.026]); // thumb piece
+  sb.add(cylX(0.0028, 0.0034), steel, [0, -0.0005, 0]); // pin
+  bake(sb, stop);
+  g.add(stop);
 
   // Two-handed grip: right hand round the grip, the index finger on the trigger; the left hand
   // wraps over its fingers, both thumbs forward along the left side of the frame
@@ -647,7 +684,7 @@ function buildPistol(mats: Materials): GunModel {
   bake(b, g);
 
   // The left hand (it lets go to reload)
-  const HAND: V3 = [-0.024, -0.108, 0.054];
+  const HAND: V3 = [-0.024, -0.114, 0.04];
   const elbow: V3 = [-0.18, -0.4, 0.42];
   const left = posedHand('pistolLeft');
   const lh = new PartBuilder();
@@ -657,39 +694,39 @@ function buildPistol(mats: Materials): GunModel {
   g.add(hand, arm.group);
 
   const mag = new THREE.Group();
-  mag.position.set(0, -0.106, 0.042);
+  mag.position.set(0, -0.0795, 0.029);
   mag.rotation.x = rake;
   const mb = new PartBuilder();
-  mb.add(rbox(0.024, 0.1, 0.034, 0.002), steel, [0, 0, 0]);
-  mb.add(rbox(0.03, 0.012, 0.044, 0.003), dark, [0, -0.054, 0.002]);
+  mb.add(side([[-0.017, 0.04], [0.017, 0.04], [0.017, -0.0559], [-0.017, -0.0461]], 0.024, { bevel: 0.0015 }), steel, ORIGIN); // its foot cut level with the grip's
+  mb.add(rbox(0.0285, 0.0034, 0.051, 0.0012), dark, [0, -0.0526, -0.0005], [-rake, 0, 0]); // base plate: the bottom of the grip, a lip proud at the front
   bake(mb, mag);
   const dropMag = mag.clone();
   dropMag.visible = false;
   g.add(mag, dropMag);
 
   const eject = new THREE.Object3D();
-  eject.position.set(0.017, -0.017, -0.03);
+  eject.position.set(0.0155, -0.018, -0.026);
   eject.rotation.x = -Math.PI / 2;
   g.add(eject);
 
   const muzzle = new THREE.Object3D();
-  muzzle.position.set(0, -0.025, -0.145);
+  muzzle.position.set(0, BARREL_Y, PISTOL_NOSE - 0.0165);
   g.add(muzzle);
   const flash = new MuzzleFlash(0.28);
   muzzle.add(flash.group);
 
-  // Reload: the gun turns in the right hand at the wrist. The left hand lets go and the wrist turns
-  // the pistol muzzle-right, its left side to you, as the thumb drops the magazine, then rolls it
-  // over so the grip's well faces the left hand, which brings a new magazine from the vest and
-  // pushes it in from the side. From empty the wrist then turns the pistol muzzle up and left, and
-  // the hand grips the locked-back slide over the top, pulls it to the end of its travel and lets
-  // go, so it flies forward and chambers a round. The gun has weight: it overshoots and settles
+  // Reload: the gun turns in the right hand at the wrist. The left hand lets go and the arm pushes
+  // the pistol out as the wrist turns it muzzle up and left, canted over, and the thumb drops the
+  // magazine; the left hand brings a new magazine from the vest and pushes it up into the grip.
+  // From empty the wrist then rolls the gun back, its top towards you, and the hand grips the
+  // locked-back slide over the top, pulls it to the end of its travel and lets go, so it flies
+  // forward and chambers a round. The gun has weight: it overshoots and settles
   // after each turn, and jolts as the magazine seats and as the slide slams home.
   const leftSk = left.geo.skeleton;
   const palm: V3 = [-leftSk.Z[0], -leftSk.Z[1], -leftSk.Z[2]], fore: V3 = [elbow[0] - wrist[0], elbow[1] - wrist[1], elbow[2] - wrist[2]];
-  const INSERT: V3 = [0, -0.19, 0.06]; // palm under the magazine's base
+  const INSERT: V3 = [0, -0.158, 0.045]; // palm under the magazine's base
   const insertRot = aimHand(palm, fore, [0, 1, 0], [-0.3, -0.75, 0.6]);
-  const down: V3 = [0, -0.087, 0.022]; // a magazine length down the grip
+  const down: V3 = [0, -0.075, 0.021]; // a magazine length down the grip
   const pouchRot = aimHand(palm, fore, [0.3, 0.6, -0.5], [-0.3, -0.8, 0.5]);
   // Palm down behind the locked-back slide, fingers forward over its top and hooked down onto the
   // rear serrations, the thumb along its right side (aimHand turns the fingers here, which point
@@ -699,12 +736,12 @@ function buildPistol(mats: Materials): GunModel {
   const PULL = PISTOL_TRAVEL - PISTOL_LOCK; // how far the hand drags the slide
   // The wrist: the gun turns about it (the right hand's wrist, in the gun's space)
   const pivot = new THREE.Vector3(...posedHand('pistolRight').geo.skeleton.at(0, 0, 0));
-  // Muzzle up and left, canted over to the right; then canted on until the grip lies across the
-  // view, its well towards the left hand; then, for the slide, rolled back so the top faces you
-  // (poses solved from the muzzle's and the top's directions)
-  const dropPose: Pose = { p: [-0.03, 0.1, -0.02], r: [0.965, 0.564, -1.08] };
-  const magPose: Pose = { p: [-0.04, 0.12, -0.03], r: [1.158, 0.476, -1.285] };
-  const seatPose: Pose = { p: [-0.04, 0.125, -0.03], r: [1.188, 0.444, -1.298] }; // pushed up by the magazine
+  // Held out, muzzle up and left across the view with the top of the slide turned towards you;
+  // raised a little for the new magazine; then, for the slide, closer, its top facing you (poses
+  // solved from the muzzle's and the top's directions)
+  const dropPose: Pose = { p: [0.02, 0.07, -0.1], r: [1.3, 0.716, -0.75] };
+  const magPose: Pose = { p: [0.01, 0.09, -0.12], r: [1.381, 0.647, -0.816] };
+  const seatPose: Pose = { p: [0.01, 0.095, -0.12], r: [1.41, 0.621, -0.833] }; // pushed up by the magazine
   const rackPose: Pose = { p: [-0.05, 0.05, -0.1], r: [0.983, 0.463, -0.451] };
   const rackFore = fromView(rackPose, [-0.45, -0.85, 0.3]);
   const insertFore = fromView(magPose, [-0.45, -0.8, 0.4]); // the left forearm, down to the elbow
@@ -774,7 +811,8 @@ function buildPistol(mats: Materials): GunModel {
     forearm: new THREE.Vector3(...fore),
     puller: slide,
     bolt: null,
-    cycle: 0.024,
+    cycle: PISTOL_TRAVEL,
+    action: { time: 0.09, barrel, stop, hammer },
     lockBack: PISTOL_LOCK,
     eject,
     ejectDir: new THREE.Vector3(0.6, 1, 0.1).normalize(),
@@ -797,6 +835,12 @@ const frontPostMat = new THREE.MeshBasicMaterial({ color: 0xff8a1a, toneMapped: 
 const sightDotMat = new THREE.MeshBasicMaterial({ color: 0xe6e6dc }); // the rear sight's white dots
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
+/** How far back a cycling slide is (0..1) through a shot's cycle `c` (0..1): back fast, home a little slower. */
+function slideCycle(c: number) {
+  if (c >= 1) return 0;
+  if (c < 0.3) return 1 - (1 - c / 0.3) ** 2;
+  return 1 - smooth((c - 0.3) / 0.7);
+}
 const smooth = (x: number) => {
   const t = Math.min(1, Math.max(0, x));
   return t * t * (3 - 2 * t);
@@ -893,6 +937,7 @@ export class Weapon {
   private v = new THREE.Vector3();
   private v2 = new THREE.Vector3();
   private q = new THREE.Quaternion();
+  private shotT = Infinity; // seconds since the last shot
   private qArm = new THREE.Quaternion();
   private m = new THREE.Matrix4();
   private m2 = new THREE.Matrix4();
@@ -982,6 +1027,7 @@ export class Weapon {
     this.gun.group.visible = true;
     this.gun.muzzle.add(this.flashLight);
     this.kick = 0;
+    this.shotT = Infinity;
     this.flashLightT = 0;
     this.lastReload = null;
     this.heldAt.reset();
@@ -990,6 +1036,7 @@ export class Weapon {
 
   fire() {
     this.kick = 1;
+    this.shotT = 0;
     this.kickSide = (Math.random() - 0.5) * 2;
     this.gun.flash.fire();
     this.flashLightT = 0.05;
@@ -1167,7 +1214,17 @@ export class Weapon {
       if (r < pull.span[1]) pulled = Math.min(pull.max, from + Math.max(0, hand.position.z - rl.keyPos[pull.key].z));
       else pulled = pull.max * (1 - smooth((r - pull.span[1]) / 0.02));
     }
-    const back = Math.max(gun.cycle * Math.min(1, this.kick * 1.3), locked, pulled);
+    const act = gun.action;
+    const cycled = act ? (this.shotT < act.time ? gun.cycle * slideCycle(this.shotT / act.time) : 0) : gun.cycle * Math.min(1, this.kick * 1.3);
+    const back = Math.max(cycled, locked, pulled);
+    if (act) {
+      // The barrel rides back locked to the slide for 3 mm, then its breech drops; the slide stop
+      // is up while the slide is locked back
+      act.barrel.position.z = PISTOL_NOSE + Math.min(back, 0.003);
+      act.barrel.rotation.x = 0.035 * smooth((back - 0.003) / 0.006);
+      act.stop.rotation.x = locked > 0 && back >= locked - 1e-4 ? -0.09 : 0;
+      act.hammer.rotation.x = 1.4 * smooth(back / 0.018); // pushed back, then ridden over
+    }
     if (gun.bolt) {
       gun.puller.position.z = pulled; // the charging handle stays home when the bolt cycles or locks
       const { part, front, rear } = gun.bolt;
@@ -1236,6 +1293,7 @@ export class Weapon {
     if (gun.reticle) gun.reticle.visible = f.ads > SIGHTS_UP;
     // Kick recovery
     this.kick *= Math.exp(-dt * 20);
+    this.shotT += dt;
     gun.flash.update(dt);
     this.flashLightT = Math.max(0, this.flashLightT - dt);
     this.flashLight.intensity = 0.25 * (this.flashLightT / 0.05) ** 2;
