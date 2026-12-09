@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { GRENADE } from '../../shared/constants';
 import { bootGeometry, primeBootGeometry, type BootGeometry } from './boot';
-import { HANDGUARD, PISTOL_FRAME, PISTOL_PANELS, PISTOL_PANELS_W, RIFLE_GRIP, RIFLE_GRIP_W } from './gunShapes';
+import { HANDGUARD, PISTOL_FRAME, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, RIFLE_GRIP, RIFLE_GRIP_W } from './gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, handScene, hookPoint, seat, skeleton, type HandDetail, type HandGeometry, type HandPose } from './hand';
 import { profileX, RoundBox, union, type Sdf, type V3 } from './sdfMesh';
 
@@ -111,6 +111,72 @@ const POSES = {
     curlThumb(p, held, { aim: [-0.024, -0.05, -0.036] });
     return p;
   },
+  /**
+   * ...the same left hand open (letting go to reload, and letting go of the slide): the fingers
+   * nearly straight and a little spread, the thumb out. Its wrist is where the gripping hand's is.
+   */
+  pistolOpen: (): HandPose => ({
+    ...pose('pistolLeft'),
+    fingers: [
+      { mcp: 0.25, pip: 0.3, dip: 0.15, spread: 0.06 },
+      { mcp: 0.2, pip: 0.3, dip: 0.15 },
+      { mcp: 0.25, pip: 0.35, dip: 0.2, spread: -0.05 },
+      { mcp: 0.3, pip: 0.45, dip: 0.25, spread: -0.1 },
+    ],
+    thumb: { abduct: 0.5, flex: 0.1, mcp: 0.15, ip: 0.1 },
+    cup: 0.15,
+  }),
+  /**
+   * The left hand holding a magazine by its foot (posed round the magazine where it sits in the
+   * grip; Weapon moves it to the pouch and back): the base plate in the palm, the fingers up round
+   * its front, the index finger straighter up the front (it guides the magazine into the grip) and
+   * the thumb up its left side. The same hand pushes it home, so it is held where the palm can.
+   */
+  pistolMag: () => {
+    const mag = pistolMagSdf();
+    const up = magDir([0, 1, 0]), front = magDir([0, 0, -1]);
+    const base = magPoint([0, -0.052, 0.002]);
+    const fwd = norm3(add3(front, scale3(up, 0.45)));
+    const p = handPose(-1, add3(add3(base, scale3(fwd, -0.05)), scale3(up, -0.03)), fwd, scale3(up, -1));
+    p.cup = 0.4;
+    seat(p, mag, 0.0006);
+    curlFinger(p, 0, mag, { mcp: [0, 1.0], pip: [0, 0.5], dip: [0, 0.35], spread: -0.06, aim: magPoint([-0.004, -0.012, -0.021]) });
+    for (const i of [1, 2, 3]) curlFinger(p, i, mag, { spread: [0, 0.03, 0.07][i - 1] });
+    curlThumb(p, mag, { aim: magPoint([-0.016, -0.03, 0.006]) });
+    return p;
+  },
+  /** ...pushing the magazine home: the same wrist, the fingers opened up past the grip and the palm's heel on the base plate. */
+  pistolSeat: (): HandPose => ({
+    ...pose('pistolMag'),
+    fingers: [
+      { mcp: 0.35, pip: 0.25, dip: 0.1, spread: 0.05 },
+      { mcp: 0.4, pip: 0.35, dip: 0.15 },
+      { mcp: 0.45, pip: 0.4, dip: 0.2, spread: -0.04 },
+      { mcp: 0.5, pip: 0.5, dip: 0.25, spread: -0.08 },
+    ],
+    thumb: { abduct: 0.45, flex: 0.15, mcp: 0.2, ip: 0.15 },
+    cup: 0.2,
+  }),
+  /**
+   * The left hand racking the slide overhand (posed on the slide locked back): the whole hand over
+   * its back end, the palm on top, the heel of the hand down its left side, all four fingers round
+   * its right side on the serrations and the thumb back along its left.
+   */
+  pistolRack: () => {
+    const rightHand = handScene(skeleton(pose('pistolRight')));
+    const held = union(union(pistolSlideSdf(PISTOL_SLIDE.lock), profileX(PISTOL_FRAME, 0.014)), (x, y, z) => rightHand.d(x, y, z));
+    const z = PISTOL_SLIDE.rear + PISTOL_SLIDE.lock - 0.034; // the palm's middle, over the serrations (the index finger at their back)
+    // Up the left side and over the top, the knuckles at its top right edge
+    const fwd = norm3([1, 0.45, -0.12]);
+    const knuckles: V3 = [PISTOL_SLIDE.halfWidth + 0.004, PISTOL_SLIDE.y1 + 0.006, z];
+    const p = handPose(-1, add3(knuckles, scale3(fwd, -0.095)), fwd, [-0.45, 1, 0]);
+    p.cup = 0.3;
+    seat(p, held, 0.0006);
+    // Curled tight round it (the slide is shallow: straighter fingers would hang down past it)
+    for (let i = 0; i < 4; i++) curlFinger(p, i, held, { pip: [0.9, 1.85], dip: [0.5, 1.25], spread: [-0.04, 0, 0.03, 0.06][i] });
+    curlThumb(p, held, { abduct: [0, 0.7], aim: [-PISTOL_SLIDE.halfWidth - 0.008, -0.03, PISTOL_SLIDE.rear + PISTOL_SLIDE.lock - 0.004] });
+    return p;
+  },
   /** The grenade (its centre at the origin): the palm over the lever, the fingers round the far side, the thumb across the front. */
   grenadeRight: () => {
     const p = grenadeHold();
@@ -196,6 +262,36 @@ const DETAIL: Partial<Record<HandId, HandDetail>> = { soldierRight: BODY, soldie
 function pistolGrip(): Sdf {
   const frame = profileX(PISTOL_FRAME, 0.014);
   return union(profileX(PISTOL_PANELS, PISTOL_PANELS_W / 2), (x, y, z) => (z < 0.0035 ? 1 : frame(x, y, z)));
+}
+
+const add3 = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const scale3 = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
+const norm3 = (a: V3): V3 => scale3(a, 1 / Math.hypot(a[0], a[1], a[2]));
+
+/** A direction in the pistol magazine's space, in the gun's (the magazine sitting in the grip). */
+function magDir(d: V3): V3 {
+  const c = Math.cos(PISTOL_MAG.rake), s = Math.sin(PISTOL_MAG.rake);
+  return [d[0], d[1] * c - d[2] * s, d[1] * s + d[2] * c];
+}
+/** ...and a point. */
+const magPoint = (p: V3): V3 => add3(PISTOL_MAG.at, magDir(p));
+
+/** The pistol's magazine for the left hand to hold: its steel body where it sits in the grip. */
+function pistolMagSdf(): Sdf {
+  const body = profileX(PISTOL_MAG.body, PISTOL_MAG.halfWidth);
+  const [ax, ay, az] = PISTOL_MAG.at;
+  const c = Math.cos(PISTOL_MAG.rake), s = Math.sin(PISTOL_MAG.rake);
+  return (x, y, z) => {
+    const py = y - ay, pz = z - az; // turned back into the magazine's space
+    return body(x - ax, py * c + pz * s, -py * s + pz * c);
+  };
+}
+
+/** The pistol's slide, `back` metres back from home, for the hand to rack. */
+function pistolSlideSdf(back: number): Sdf {
+  const { halfWidth, y0, y1, nose, rear } = PISTOL_SLIDE;
+  const box = new RoundBox([0, (y0 + y1) / 2, (nose + rear) / 2 + back], [X, Y, Z], [halfWidth, (y1 - y0) / 2, (rear - nose) / 2], 0.002);
+  return (x, y, z) => box.d(x, y, z);
 }
 
 /** The right hand placed round the grenade, before its fingers close. */

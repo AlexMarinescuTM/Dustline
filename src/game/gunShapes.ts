@@ -29,3 +29,20 @@ export const PISTOL_GUARD: P[] = [[-0.0016, -0.0495], [-0.0012, -0.0733, 0.004],
 /** The grip's stippled sides (they stand a little proud of the frame), and their width. */
 export const PISTOL_PANELS: P[] = [[0.0055, -0.0525, 0.005], [0.0405, -0.0545, 0.012], [0.0475, -0.0812, 0.02], [0.0605, -0.1225, 0.004], [0.0235, -0.1225, 0.004], [0.0125, -0.0812, 0.01]];
 export const PISTOL_PANELS_W = 0.0285;
+
+/**
+ * The pistol's slide: half its width, its bottom and top (y), its nose and back face (z), how far
+ * back it locks when the magazine runs empty, and its full travel, as far as the hand racks it.
+ */
+export const PISTOL_SLIDE = { halfWidth: 0.0136, y0: -0.0335, y1: -0.0075, nose: -0.1145, rear: 0.0575, lock: 0.024, travel: 0.042 };
+
+/**
+ * The pistol's magazine where it sits in the grip: its origin, the grip's rake (it is turned this
+ * much about x), and its steel body side on (magazine space) and half that body's width.
+ */
+export const PISTOL_MAG = {
+  at: [0, -0.0795, 0.029] as [number, number, number],
+  rake: -0.28,
+  body: [[-0.017, 0.04], [0.017, 0.04], [0.017, -0.0559], [-0.017, -0.0461]] as P[],
+  halfWidth: 0.012,
+};
