@@ -17,6 +17,22 @@ Open **http://localhost:5173**, choose **Play Offline**, enter a callsign and cl
 
 `npm run dev` starts two things: the game server on port 3001 and the Vite dev server on port 5173. Vite forwards the `/ws` WebSocket to the game server.
 
+### Tests
+
+```bash
+npm test
+```
+
+This runs the unit tests in `tests/` with Vitest. They take about a second and need no browser. They cover:
+- the shared movement, hitbox and grenade code;
+- the server's match rules (joining, shooting, grenades, kills, the match timer), played through fake connections on the real map;
+- the settings and key-binding checks;
+- the synthesized sounds.
+
+`npx vitest` keeps them running and reruns them on every save.
+
+Every pull request runs **Test Run** on GitHub Actions (`.github/workflows/test.yml`): the type check, the production build and the tests. A pull request into `dev` or `main` can be merged only once Test Run passes.
+
 ### In VS Code
 
 Open the folder (**File → Open Folder…**), then run `npm install` once in the terminal (**Terminal → New Terminal**).
@@ -164,6 +180,9 @@ src/
     audioWorker.ts makes the sounds in the background at the first click
     menuSound.ts   the main menu's click sound
     textures.ts    procedural textures (surfaces, blood, camouflage)
+tests/             unit tests (npm test): shared code, the server's match rules, settings, sounds
+.github/workflows/
+  test.yml         Test Run: type check, build and tests on every pull request
 ```
 
 ## How the networking works

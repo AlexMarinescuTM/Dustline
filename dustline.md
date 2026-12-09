@@ -15,6 +15,7 @@ For how to install, run and play the game, see [README.md](README.md).
 5. Pull requests **always target `dev`**.
 6. The `/code-review` skill runs only when the owner asks for it.
 7. Every change is recorded in this file (`dustline.md`) so it can be traced.
+8. A pull request into `dev` or `main` can be merged only after the **Test Run** check passes. Test Run is a GitHub Actions workflow (`.github/workflows/test.yml`) that runs the type check, the production build and the unit tests (`npm test`). Run `npm test` before staging.
 
 Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `fix/respawn-timer` or `chore/node-engines`.
 
@@ -46,6 +47,8 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | Server transport | `ws` (WebSocket) | ^8.18.0 |
 | Server runner | `tsx` (runs TypeScript directly, no build step) | ^4.20.0 |
 | Dev orchestration | `concurrently` | ^9.2.0 |
+| Unit tests | Vitest (`vitest.config.ts`, tests in `tests/`) | ^5.1.2 |
+| CI | GitHub Actions: **Test Run** (`.github/workflows/test.yml`) on `ubuntu-latest` with Node 22 | `actions/checkout@v7`, `actions/setup-node@v7` |
 
 ### npm scripts
 
@@ -56,7 +59,8 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | `npm run dev:client` | Vite only |
 | `npm run build` | Type-checks, then builds the client into `dist/` |
 | `npm start` | Production: one server on port 3001 serves `dist/` and the WebSocket |
-| `npm run typecheck` | `tsc --noEmit` |
+| `npm run typecheck` | `tsc --noEmit` (covers `tests/` too) |
+| `npm test` | Runs the unit tests once (`vitest run`, about 1 s, no browser needed). `npx vitest` keeps them running and reruns them on every save. |
 
 ### Server environment variables
 
@@ -198,7 +202,19 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 ```
 index.html            Vite entry HTML
 vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001
-tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server
+vitest.config.ts      unit tests: tests/**/*.test.ts, in Node (no React plugin, no dev server)
+tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server, tests
+.github/workflows/
+  test.yml            Test Run: on every pull request and on pushes to dev and main, runs npm ci, npm run build (type check and build) and npm test; the required status check on dev and main
+tests/                unit tests (Vitest, npm test)
+  math.test.ts        isVec3, angles, yaw/pitch, normalize, the spread cone
+  constants.test.ts   blastDamage, impactOf, reloadPlan, the network id checks, parseMatchRules, parseBotList, lean geometry, tables that must line up
+  physics.test.ts     stepBody (landing, walls, sliding, step-up, ceilings, long frames), rays, hitboxes (crouch, lean), leanLimit, line of sight
+  grenade.test.ts     stepGrenade (deterministic, rests, throw distances, bounce per surface, no passing through walls or ground), throwVelocity, keepCarry, throwOrigin, blastReach
+  controls.test.ts    parseBindings (the Q → X move, new actions' defaults, duplicates, broken keys), rebind, toggles, key labels
+  settings.test.ts    FOV, crosshair, hitmarker and graphics parsers; parseSkill
+  server-game.test.ts the server's Game through fake sockets on the real map: joining, input checks, shooting (damage, walls, spawn protection, fire rate, malformed shots), grenades (limits, fuse, damage by distance and cover, self-kills), kills, the match flow, a minute of play against every bot difficulty
+  audio-synth.test.ts every synthesized sound: real numbers, no clipping, not silent, the same every time
 public/favicon.svg
 shared/
   constants.ts        every gameplay number, including the calibers (impact per round), the lean geometry (leanShift, leanDrop, leanPivot, rightOf) and the grenade (GRENADE, blastDamage)
@@ -282,12 +298,64 @@ src/
 | 21 | Leftovers from `feat/hitmarker-options`: the hitmarker options can be changed only from the main menu, not from the pause screen, and apply from the next match (like the other options); Options doesn't play the tick or show the X when you change them; "Red on headshots" off doesn't change a kill's X (bigger and red), which marks the kill; the kill chime has no switch of its own. Not play-tested by hand. | Open |
 | 22 | Leftovers from `feat/lean-wall-pullback`. **Lean:** hold only (a Hold/Toggle choice could follow, as for crouch); bots don't lean or peek (item 14); a lean doesn't change your speed or spread; the torso hitbox moves as one box, a rough fit for the tipped torso (the head sphere matches the drawn head closely); other players see your lean through the 30 Hz snapshots, smoothed. **Pull-back:** the crosshair stays up while the gun is raised, and nothing but the pose says why you can't fire; a partly raised gun still fires from your eyes, where the crosshair is; cover lower than your eyes (sandbags, crates) raises the gun only when you aim down at it; other soldiers' raised rifles are worked out on each screen from the snapshots, not sent, so they can differ a little between screens. Not play-tested by hand. | Open |
 | 23 | Leftovers from `feat/frag-grenade-sounds`. **Grenades:** bots don't throw grenades and don't run from them; other players don't show the grenade in their hands or the throw (their grenade appears from their hand, and you hear its lever fly off); dying with the pin out loses that grenade instead of dropping it live; grenades bounce off the level only, so they pass through soldiers, ragdolls and debris, and a blast doesn't push ragdolls or debris; the lob aimed level lands about 6–7 m away, inside the 9 m damage radius, so with nothing in between it costs the thrower about 27 health (measured: aim it up for more distance); a blast in mid-air leaves no scorch mark, and scorch marks go on the ground or a box top, never on walls; there are no grenade pickups. the grenade in your hand cants with a lean but isn't pushed back by a wall in front (the guns are). **Sounds:** checked by measuring the output in headless Chrome (every sound plays, distance and cover make it quieter, a close blast muffles and rings), not by ear, so the HRTF panning and the reverb are untested by listening; other players' footsteps are timed by how far they move between snapshots, not by their legs' animation; the sounds take about 0.25 s to make after the first click, and anything in that moment is silent. Not play-tested by hand. | Open |
+| 24 | Leftovers from `chore/test-suite`. **The required check:** a ruleset on `dev` and `main` that requires Test Run has to be created on GitHub once the workflow is on `dev`. Until then a failing Test Run warns but doesn't block a merge. **Not covered by the tests:** anything that needs a browser (rendering, Engine, input, Audio's mixing, the menus) and `server/index.ts`, which starts the server when it is imported (message parsing, HTTP). The browser checks from earlier changes were one-off scripts and are not in the repo. The bot lobby test plays with real randomness, so it checks rules that always hold (positions in the arena, no errors), not exact outcomes. **Found by the tests, not changed:** the comment on `GRENADE.throws` in `shared/constants.ts`, §5 and the `feat/frag-grenade-sounds` entry say a far throw aimed 30° up goes about 38 m. On open ground it lands at about 30 m and stops at about 33 m. The other three figures fit. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-09 · `chore/test-suite`
+**Status:** committed.
+
+The owner first asked whether to add test cases or to focus on code reviews, and to hear the answer before anything was done. The answer was both: unit tests for the logic where a bug hurts most and a review can miss it, and code reviews for the rest. Then the owner asked:
+
+> Please go with a github action workflow also, and also please add a the test check for every PR. Make the PR mergable only after all of the test cases pass. Name the mdcl-action 'Test Run'.
+
+*How the request was read:*
+- **"mdcl-action"** means the GitHub Actions workflow and the check it reports. The workflow and its one job are both named **Test Run**, so every pull request shows a check called Test Run.
+- **"Mergeable only after all of the test cases pass"** means a required status check: a repository ruleset on `dev` and `main` that requires Test Run. It is switched on only after this workflow reaches `dev`. Switched on earlier, every open pull request would wait for a check that never runs. It is created after this PR merges, with the owner's go-ahead (§7 item 24).
+
+**Tests (`tests/`, new): 222 tests in 8 files, Vitest 5.1.2, about 1 s, no browser**
+- **Shared code** (`math`, `constants`, `physics`, `grenade`). The grenade flight must give exactly the same result from the same start, because the server and every client replay it. A grenade comes to rest on the ground or a crate top. The four throws stop where expected. Steel bounces higher than concrete, a crate, sand and sandbags, in that order. No speed or angle passes a wall or sinks into the ground. A soldier behind a wall is out of a blast's reach, and waist-high sandbags hide the legs and chest (and the head too, crouching). Players step up 0.4 m but not 0.6 m. A long frame doesn't let them through a thin wall. Crouching ducks a head-high shot, and a leaning head is hit where it is drawn. The blast's falloff, the impact per cause, both reloads, and the id checks against names like `constructor`.
+- **Settings** (`controls`, `settings`). An old save's Switch weapon moves from Q to X, except when X is taken. A new action is left unbound when its default key is taken. One key is never bound to two actions, whatever was saved. Broken and inherited keys are rejected. The FOV, crosshair, hitmarker and graphics parsers, and `parseSkill`.
+- **The server's match rules** (`server-game`). These drive the real `Game` through fake sockets on the real map, at spots checked first (open ground, and behind the tall concrete wall in the north-west quarter):
+  - lobby size, and humans taking bots' places;
+  - name clean-up, and the first human setting the rules;
+  - checks on input, shots and throws (a broken or old-spawn message changes nothing);
+  - body, head and pistol damage, a wall stopping a bullet, and spawn protection;
+  - the fire-rate budget (3 shots at once, then one per 0.1 s);
+  - a shot claimed from beyond a wall starts at the shooter's eyes;
+  - 2 grenades, one per 0.8 s;
+  - a blast where a client replaying the throw puts it, hurting by distance and not through cover;
+  - your own grenade killing you with no kill and no win, and no damage after the match has ended;
+  - respawns, the kill limit, the timer, a draw, and the next match;
+  - a minute of play against Easy, Medium and Hard bots.
+- **Sounds** (`audio-synth`). Every one of the 143 synthesized buffers is real numbers, within ±1 (the loudest peaks at 0.97), not silent, and the same on every run.
+
+**CI (`.github/workflows/test.yml`, new)**
+- **Test Run** runs on every pull request (into any branch), on every push to `dev` and `main`, and by hand. Its steps:
+  1. `npm ci`;
+  2. `npm run build`, the type check (tests included) and the production build;
+  3. `npm test`.
+- Ubuntu with Node 22, npm cache, read-only permissions, and no saved git credentials. It times out after 15 minutes.
+- A new push to a pull request cancels its run still in progress. Runs on `dev` and `main` always finish.
+
+**Other files**
+- `package.json`: a `test` script (`vitest run`) and `vitest` ^5.1.2 as a dev dependency. `package-lock.json` is updated by the install (0 vulnerabilities).
+- `vitest.config.ts` (new): tests run in Node, without the React plugin or the dev server.
+- `tsconfig.json`: now covers `tests/` and `vitest.config.ts`, so `npm run build` type-checks the tests too.
+- `README.md`: a Tests section, and the new folders in the project layout.
+- `dustline.md`: §1 rule 8 (the Test Run check), §3 (Vitest, CI, `npm test`), §6, and §7 item 24.
+
+*Verification:*
+- `npm test`: 222/222 passing, 5 runs in a row.
+- **The tests catch real breakage.** Five rules were broken on purpose, one at a time, and each made its tests fail. They were then restored. The five: a self-kill counting as a kill; the server trusting a shot's claimed origin; the Q → X move removed; blasts ignoring cover; step-up allowed up to 1 m.
+- `npm run build` passes, with the tests type-checked.
+- **The workflow's steps in a clean copy of the repo** (`npm ci`, `npm run build`, `npm test`) all pass. The lockfile includes the Linux builds of Vite's native parts (rolldown, lightningcss) that the Ubuntu runner installs.
+- `actionlint`: clean. The actions are on their current major versions (checkout v7.0.1, setup-node v7.2.0).
+- The workflow has not run on GitHub yet. Its first run will be on this PR.
 
 ### 2026-12-09 · `feat/frag-grenade-sounds`
 **Status:** merged into `dev` (PR #42), after merging `dev` into the branch to bring in PRs #30 to #41 (conflicts in nine files: see "Brought up to date with `dev`" below).
