@@ -1,0 +1,448 @@
+{
+  "sources": {
+    "ffsl": {
+      "title": "The Free Firearm Sound Library (AR-15 and Walther PPQ master tracks)",
+      "url": "https://github.com/buddingmonkey/FreeFirearmsSFXLibrary (a mirror of the 2014 Kickstarter library, https://www.kickstarter.com/projects/bjjaszcz/the-firearm-sound-library)",
+      "author": "Ben Jaszczak, Still North Media",
+      "license": "CC0 1.0 Universal (public domain dedication)"
+    }
+  },
+  "trims": {
+    "gunshotOwn.rifle": 10,
+    "gunshotOwn.pistol": 8,
+    "gunshot.rifle": 13,
+    "gunshot.pistol": 13,
+    "gunshotMid.rifle": 11,
+    "gunshotMid.pistol": 11,
+    "gunshotFar.rifle": 5,
+    "gunshotFar.pistol": 5,
+    "reload.boltHome": 3,
+    "reload.slideHome": 3,
+    "reload.pistolMagRelease": 4
+  },
+  "limits": {
+    "gunshotOwn.rifle": 16,
+    "gunshotOwn.pistol": 16,
+    "gunshot.rifle": 16,
+    "gunshot.pistol": 16,
+    "gunshotMid.rifle": 10,
+    "gunshotMid.pistol": 10,
+    "gunshotFar.rifle": 6,
+    "gunshotFar.pistol": 6,
+    "reload.boltHome": 5,
+    "reload.slideHome": 5,
+    "reload.pistolMagRelease": 4
+  },
+  "leads": {
+    "reload.magIn": 0.32,
+    "reload.pistolMagIn": 0.12
+  },
+  "slots": {
+    "gunshotOwn.rifle": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_27.wav",
+        "start": 0.494,
+        "dur": 0.9,
+        "note": "behind the shooter"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_27.wav",
+        "start": 4.784,
+        "dur": 0.9
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_27.wav",
+        "start": 10.154,
+        "dur": 0.9
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_29.wav",
+        "start": 0.624,
+        "dur": 0.9,
+        "note": "behind the shooter, more of the range in it"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_29.wav",
+        "start": 5.574,
+        "dur": 0.9
+      }
+    ],
+    "gunshotOwn.pistol": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_38.wav",
+        "start": 0.904,
+        "dur": 0.8,
+        "note": "behind the shooter"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_38.wav",
+        "start": 6.284,
+        "dur": 0.8
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_38.wav",
+        "start": 10.504,
+        "dur": 0.8
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_40.wav",
+        "start": 1.754,
+        "dur": 0.8
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_40.wav",
+        "start": 5.654,
+        "dur": 0.8
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_40.wav",
+        "start": 10.084,
+        "dur": 0.8
+      }
+    ],
+    "gunshot.rifle": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_31.wav",
+        "start": 0.494,
+        "dur": 0.6,
+        "channel": "left",
+        "note": "near, in front: a spaced pair, so one microphone at a time"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_31.wav",
+        "start": 7.164,
+        "dur": 0.6,
+        "channel": "right"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_31.wav",
+        "start": 12.544,
+        "dur": 0.6,
+        "channel": "left"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_32.wav",
+        "start": 0.694,
+        "dur": 0.6,
+        "channel": "right"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_32.wav",
+        "start": 5.644,
+        "dur": 0.6,
+        "channel": "left"
+      }
+    ],
+    "gunshot.pistol": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_39.wav",
+        "start": 1.404,
+        "dur": 0.5,
+        "channel": "left",
+        "note": "near, in front: a spaced pair"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_39.wav",
+        "start": 6.434,
+        "dur": 0.5,
+        "channel": "right"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_39.wav",
+        "start": 10.654,
+        "dur": 0.5,
+        "channel": "left"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_41.wav",
+        "start": 1.004,
+        "dur": 0.5,
+        "channel": "right"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_41.wav",
+        "start": 4.904,
+        "dur": 0.5,
+        "channel": "left"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_41.wav",
+        "start": 8.994,
+        "dur": 0.5,
+        "channel": "right"
+      }
+    ],
+    "gunshotMid.rifle": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_23.wav",
+        "start": 0.514,
+        "dur": 1.2,
+        "note": "mid distance"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_23.wav",
+        "start": 3.604,
+        "dur": 1.2
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_24.wav",
+        "start": 0.574,
+        "dur": 1.2
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_24.wav",
+        "start": 3.934,
+        "dur": 1.2
+      }
+    ],
+    "gunshotMid.pistol": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_30.wav",
+        "start": 1.374,
+        "dur": 1.3,
+        "channel": "left",
+        "note": "mid distance: the pair hardly correlates, so one microphone at a time"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_30.wav",
+        "start": 1.374,
+        "dur": 1.3,
+        "channel": "right"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_30.wav",
+        "start": 5.534,
+        "dur": 1.3,
+        "channel": "left"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_30.wav",
+        "start": 5.534,
+        "dur": 1.3,
+        "channel": "right"
+      }
+    ],
+    "gunshotFar.rifle": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_25.wav",
+        "start": 0.734,
+        "dur": 1.2,
+        "channel": "left",
+        "note": "far distance (the left channel clips least)"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_25.wav",
+        "start": 4.214,
+        "dur": 1.2,
+        "channel": "left"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_26.wav",
+        "start": 0.414,
+        "dur": 1.2,
+        "channel": "left"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_26.wav",
+        "start": 3.634,
+        "dur": 1.2,
+        "channel": "left"
+      }
+    ],
+    "gunshotFar.pistol": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_31.wav",
+        "start": 1.074,
+        "dur": 1.0,
+        "channel": "left",
+        "note": "far distance"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_31.wav",
+        "start": 5.234,
+        "dur": 1.0,
+        "channel": "right"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_33.wav",
+        "start": 0.924,
+        "dur": 1.0,
+        "channel": "left"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_33.wav",
+        "start": 5.364,
+        "dur": 1.0,
+        "channel": "right"
+      }
+    ],
+    "reload.magRelease": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_3.wav",
+        "start": 3.79,
+        "dur": 0.35,
+        "note": "detach empty magazine: the release pressed, the magazine out"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_3.wav",
+        "start": 5.71,
+        "dur": 0.35
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_5.wav",
+        "start": 1.2,
+        "dur": 0.6,
+        "note": "detach loaded magazine"
+      }
+    ],
+    "reload.magIn": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_4.wav",
+        "start": 0.92,
+        "dur": 0.6,
+        "note": "insert loaded magazine: seats at 1.24 s, 0.32 s in"
+      }
+    ],
+    "reload.chargeBack": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_9.wav",
+        "start": 0.33,
+        "dur": 0.45,
+        "note": "charging handle pulled back"
+      }
+    ],
+    "reload.boltHome": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_13.wav",
+        "start": 0.33,
+        "dur": 0.4,
+        "note": "bolt dropped on a loaded magazine"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_13.wav",
+        "start": 1.18,
+        "dur": 0.4
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_11.wav",
+        "start": 0.4,
+        "dur": 0.4,
+        "note": "bolt dropped, empty magazine"
+      }
+    ],
+    "reload.dry": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_16.wav",
+        "start": 0.36,
+        "dur": 0.3,
+        "note": "dry fire"
+      }
+    ],
+    "reload.slideBack": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_8.wav",
+        "start": 0.85,
+        "dur": 0.3,
+        "note": "slide pulled back, loaded magazine"
+      }
+    ],
+    "reload.slideHome": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_11.wav",
+        "start": 0.73,
+        "dur": 0.35,
+        "note": "slide released on a loaded magazine"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_17.wav",
+        "start": 1.13,
+        "dur": 0.35,
+        "note": "slide dropped on a loaded magazine"
+      }
+    ],
+    "reload.pistolMagRelease": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_3.wav",
+        "start": 0.8,
+        "dur": 0.4,
+        "note": "detach magazine"
+      }
+    ],
+    "reload.pistolMagIn": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_4.wav",
+        "start": 0.81,
+        "dur": 0.45,
+        "note": "insert loaded magazine: seats at 0.93 s"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_4.wav",
+        "start": 3.01,
+        "dur": 0.45,
+        "note": "seats at 3.13 s"
+      }
+    ],
+    "reload.pistolDry": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_18.wav",
+        "start": 0.57,
+        "dur": 0.3,
+        "note": "dry fire"
+      }
+    ]
+  }
+}

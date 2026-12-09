@@ -46,6 +46,7 @@ import type { Network } from './Network';
 import { SHADOW_MAP_TYPE } from './softShadows';
 import { Soldier } from './Soldier';
 import { sunVisibility } from './sunlight';
+import { reflections } from './reflections';
 import { surfaceAt, type Surface } from './surfaces';
 import { SIGHTS_UP, Weapon } from './Weapon';
 import { buildWorld, SUN_DIR } from './World';
@@ -264,6 +265,7 @@ export class Engine {
     this.effects.debris.onImpact = this.onDebrisImpact;
     this.audio = new GameAudio(opts.volume);
     this.audio.occluded = (a, b) => !lineOfSight(a, b, MAP_BOXES);
+    this.audio.reflect = (a, b) => reflections(a, b, MAP_BOXES);
     this.grenades = new Grenades(this.scene);
     this.grenades.onBounce = (b) => this.audio.grenadeBounce(b.pos, b.speed, BOUNCE_SURFACE[b.kind]);
     this.resize();
@@ -893,7 +895,7 @@ export class Engine {
         if (!w.auto) this.triggerFresh = false;
       } else if (this.triggerFresh) {
         this.triggerFresh = false;
-        this.audio.dryFire();
+        this.audio.dryFire(this.weaponId);
         this.startReload();
       }
     }

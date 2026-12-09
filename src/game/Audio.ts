@@ -1,22 +1,29 @@
-// The game's sound, heard from where you stand. Every sound is synthesized (audioSynth.ts, run in
-// a worker: audioWorker.ts); here they are placed in the world and mixed.
+// The game's sound, heard from where you stand. Recorded sounds (soundFiles.ts, public/sounds/)
+// play where there are any; every other sound is synthesized (audioSynth.ts, run in a worker:
+// audioWorker.ts), and the synthesized ones also stand in until the recordings have loaded, or if
+// the browser can't decode them. Here they are placed in the world and mixed.
 //
 // A sound in the world comes from somewhere: it is panned round your head (HRTF), quieter with
 // distance (6 dB for each doubling, as sound falls off outdoors), duller with distance as the air
 // soaks up the highs, late by the time sound takes to get there (343 m/s, so a far shot's crack
-// arrives after its bullet), muffled and quieter behind walls, and it echoes off the level (a short
-// outdoor reverb, wetter far away and behind cover). Far gunshots and blasts crossfade to their
-// distant versions. Desert wind blows under everything. A limiter keeps the loudest moments clean.
+// arrives after its bullet), muffled and quieter behind walls, and it echoes off the level: a
+// gunshot or a blast slaps back off each wall, container and crate that can reflect it to you
+// (reflections.ts), each echo from its point on the face, and a short outdoor reverb fills in
+// behind (wetter far away and behind cover). Far gunshots and blasts crossfade to their distant
+// versions. Desert wind blows under everything. A limiter keeps the loudest moments clean.
 // A grenade going off close leaves your ears ringing and the world muffled for a few seconds, as
 // does dying.
 import type { ThrowStyle, WeaponId } from '../../shared/constants';
 import type { Vec3 } from '../../shared/math';
 import { MAG_SEAT, synthesize, type Mono, type ReloadPart, type SoundSamples } from './audioSynth';
+import type { Reflection } from './reflections';
+import { SOUND_FILES, SOUND_GAINS, SOUND_LEADS } from './soundFiles';
 import type { Surface } from './surfaces';
 
 const SPEED_OF_SOUND = 343; // m/s
 const MAX_DELAY = 0.45; // the longest a sound waits for its trip to you (s)
 const AMBIENCE = 0.05; // the wind's level
+const ECHO = 0.55; // how loud an echo off a wall is against the sound itself, before the wall and the distance
 const UNMUFFLED = 20000; // the world's low-pass when your hearing is fine (Hz)
 
 /** The samples as AudioBuffers, laid out the same (the reverb's two channels in one buffer). */
@@ -29,6 +36,17 @@ const smoothstep = (a: number, b: number, x: number) => {
 };
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
+/**
+ * How much of the close, mid-distance and far recordings make up a gunshot heard `d` metres away:
+ * the close report alone within 8 m, the mid one by 28 m, the far one past 75 m, crossfaded at
+ * equal power (the three weights' squares add up to 1).
+ */
+export function distanceMix(d: number): [near: number, mid: number, far: number] {
+  const a = smoothstep(8, 28, d) * (Math.PI / 2);
+  const b = smoothstep(40, 75, d) * (Math.PI / 2);
+  return [Math.cos(a), Math.sin(a) * Math.cos(b), Math.sin(a) * Math.sin(b)];
+}
+
 /** How a sound in the world is heard. */
 interface Place {
   gain: number; // its loudness within `ref`
@@ -37,6 +55,8 @@ interface Place {
   rate?: number; // playback rate (pitch); varied a little by default
   wet?: number; // extra reverb on top of what distance adds
   delay?: number; // seconds from now, before the trip to you
+  path?: number; // how far the sound travels to you, if not straight (an echo off a wall)
+  cutoff?: number; // an extra low-pass (Hz): what a soft wall takes out of an echo
 }
 
 export class GameAudio {
@@ -50,9 +70,12 @@ export class GameAudio {
   private ears: Vec3 = [0, 0, 0];
   private reloadSounds: AudioBufferSourceNode[] = [];
   private last = new Map<AudioBuffer[], AudioBuffer>();
+  private recorded = new Set<string>(); // the bank's places now holding recordings ("gunshotOwn.rifle")
   private dead = false;
   /** True when something blocks the straight line between two points (a wall between you and a sound). */
   occluded: ((from: Vec3, to: Vec3) => boolean) | null = null;
+  /** The echoes of a sound made at `from` heard at `to` (reflections.ts, against the level). */
+  reflect: ((from: Vec3, to: Vec3) => Reflection[]) | null = null;
 
   constructor(private volume: number) {}
 
@@ -62,8 +85,8 @@ export class GameAudio {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AC();
       this.ctx = ctx;
-      // master (volume) -> limiter -> speakers; the world and the reverb's return feed the master
-      // through the muffle filter; the HUD's ticks go straight to the master
+      // master (volume) -> limiter -> soft clip -> speakers; the world and the reverb's return feed
+      // the master through the muffle filter; the HUD's ticks go straight to the master
       const limiter = ctx.createDynamicsCompressor();
       limiter.threshold.value = -8;
       limiter.knee.value = 6;
@@ -72,7 +95,17 @@ export class GameAudio {
       limiter.release.value = 0.2;
       this.master = ctx.createGain();
       this.master.gain.value = this.volume;
-      this.master.connect(limiter).connect(ctx.destination);
+      // The limiter takes 2 ms to act, so a gunshot's first spike could pass full scale: the soft
+      // clip rounds anything over 0.8 off towards 1 instead of letting the speakers clip it hard
+      const clip = ctx.createWaveShaper();
+      const curve = new Float32Array(2049);
+      for (let i = 0; i < curve.length; i++) {
+        const x = (i / (curve.length - 1)) * 4 - 2; // -2..2
+        const a = Math.abs(x);
+        curve[i] = Math.sign(x) * (a <= 0.8 ? a : 0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2));
+      }
+      clip.curve = curve;
+      this.master.connect(limiter).connect(clip).connect(ctx.destination);
       this.muffle = ctx.createBiquadFilter();
       this.muffle.type = 'lowpass';
       this.muffle.frequency.value = UNMUFFLED;
@@ -103,6 +136,7 @@ export class GameAudio {
       this.bank = this.toBuffers(s);
       this.convolver!.buffer = this.bank.reverb;
       this.startWind();
+      this.loadRecorded();
     };
     try {
       const worker = new Worker(new URL('./audioWorker.ts', import.meta.url), { type: 'module' });
@@ -142,6 +176,39 @@ export class GameAudio {
       return Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, convert(x)]));
     };
     return convert(s) as Bank;
+  }
+
+  /**
+   * Swaps in the recorded sounds (soundFiles.ts) as they load. A sound keeps its synthesized
+   * version until all its recordings have decoded, and for good if any fails.
+   */
+  private loadRecorded() {
+    const ctx = this.ctx;
+    if (!ctx || typeof fetch === 'undefined') return;
+    const base = `${import.meta.env.BASE_URL ?? '/'}sounds/`;
+    for (const [slot, n] of Object.entries(SOUND_FILES)) {
+      const files = Array.from({ length: n }, (_, i) =>
+        fetch(`${base}${slot}-${i}.m4a`)
+          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.statusText))))
+          .then((data) => ctx.decodeAudioData(data)),
+      );
+      Promise.all(files)
+        .then((list) => {
+          if (this.ctx !== ctx || !this.bank) return;
+          const g = Math.pow(10, (SOUND_GAINS[slot] ?? 0) / 20);
+          if (g !== 1) for (const b of list) for (let c = 0; c < b.numberOfChannels; c++) { const x = b.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] *= g; }
+          // "reload.magIn" → bank.reload.magIn
+          const keys = slot.split('.');
+          let at = this.bank as unknown as Record<string, unknown>;
+          for (const k of keys.slice(0, -1)) at = at[k] as Record<string, unknown>;
+          const last = keys[keys.length - 1];
+          if (at && Array.isArray(at[last])) at[last] = list;
+          else if (at && at[last] instanceof AudioBuffer) at[last] = list[0];
+          else return;
+          this.recorded.add(slot);
+        })
+        .catch(() => {}); // keeps the synthesized sound
+    }
   }
 
   resume() {
@@ -212,15 +279,16 @@ export class GameAudio {
   private at(buf: AudioBuffer, pos: Vec3, p: Place) {
     const ctx = this.ctx!;
     const e = this.ears;
-    const d = Math.hypot(pos[0] - e[0], pos[1] - e[1], pos[2] - e[2]);
+    const d = p.path ?? Math.hypot(pos[0] - e[0], pos[1] - e[1], pos[2] - e[2]);
     const range = p.range ?? 100;
     if (d > range) return null;
     const ref = p.ref ?? 2;
-    const blocked = d > 1 && !!this.occluded?.(e, pos);
+    const blocked = p.path === undefined && d > 1 && !!this.occluded?.(e, pos); // an echo is heard only when it isn't
     const gain = p.gain * Math.min(1, ref / Math.max(ref, d)) * (blocked ? 0.45 : 1) * (1 - smoothstep(range * 0.8, range, d));
     if (gain < 0.002) return null;
     let cutoff = Math.min(UNMUFFLED, 24000 / (1 + d / 14));
     if (blocked) cutoff = Math.min(cutoff, 700 + 2600 / (1 + d / 12));
+    if (p.cutoff) cutoff = Math.min(cutoff, p.cutoff);
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = p.rate ?? rnd(0.97, 1.03);
@@ -295,20 +363,44 @@ export class GameAudio {
 
   // ---- Weapons ------------------------------------------------------------------------
 
+  /** A gunshot heard `d` metres away: the close report, the mid-distance one and the far one, by distanceMix. */
+  private shotLayers(weapon: WeaponId, d: number): [AudioBuffer, number, number][] {
+    const b = this.bank!;
+    const [near, mid, far] = distanceMix(d);
+    const out: [AudioBuffer, number, number][] = [];
+    if (near > 0.01) out.push([this.pick(b.gunshot[weapon]), 1.1 * near, 0]);
+    if (mid > 0.01) out.push([this.pick(b.gunshotMid[weapon]), 1.15 * mid, 0.1]);
+    if (far > 0.01) out.push([this.pick(b.gunshotFar[weapon]), 1.2 * far, 0.2]);
+    return out;
+  }
+
+  /**
+   * The echoes of a loud sound made at `from` (reflections.ts): each played from its point on the
+   * wall, late by its longer path, as `layers` say the sound is heard that far away.
+   */
+  private echoes(from: Vec3, gain: number, ref: number, range: number, layers: (d: number) => [AudioBuffer, number, number][]) {
+    if (!this.reflect) return;
+    for (const r of this.reflect(from, this.ears)) {
+      for (const [buf, g, wet] of layers(r.path)) {
+        this.at(buf, r.at, { gain: gain * g * r.level * ECHO, ref, range, path: r.path, cutoff: r.cutoff, wet });
+      }
+    }
+  }
+
   /** A gunshot: yours (`from` null), or another soldier's from `from`. */
   shot(weapon: WeaponId, from: Vec3 | null) {
     if (!this.live) return;
     const b = this.bank!;
     if (!from) {
-      this.local(this.pick(b.gunshot[weapon]), weapon === 'rifle' ? 0.9 : 0.78, { rate: rnd(0.97, 1.03), wet: 0.4 });
-      this.local(this.pick(b.action[weapon]), 0.3, { rate: rnd(0.96, 1.04) });
+      this.local(this.pick(b.gunshotOwn[weapon]), weapon === 'rifle' ? 0.9 : 0.78, { rate: rnd(0.97, 1.03), wet: 0.4 });
+      // The recording from behind the gun has its action in it; the synthesized shot needs it added
+      if (!this.recorded.has(`gunshotOwn.${weapon}`)) this.local(this.pick(b.action[weapon]), 0.3, { rate: rnd(0.96, 1.04) });
+      // Your own shot slapping back off the walls round you (as loud as another soldier's at your side)
+      this.echoes(this.ears, weapon === 'rifle' ? 1 : 0.85, 4, 400, (d) => this.shotLayers(weapon, d));
       return;
     }
-    const d = this.distance(from);
-    const near = 1 - smoothstep(20, 90, d);
-    const far = smoothstep(15, 70, d);
-    if (near > 0.01) this.at(this.pick(b.gunshot[weapon]), from, { gain: 1.1 * near, ref: 4, range: 400 });
-    if (far > 0.01) this.at(this.pick(b.gunshotFar[weapon]), from, { gain: 1.2 * far, ref: 4, range: 400, wet: 0.2 });
+    for (const [buf, g, wet] of this.shotLayers(weapon, this.distance(from))) this.at(buf, from, { gain: g, ref: 4, range: 400, wet });
+    this.echoes(from, 1, 4, 400, (d) => this.shotLayers(weapon, d));
   }
 
   /** A bullet passing close to you, at its closest point: the supersonic crack. */
@@ -382,31 +474,37 @@ export class GameAudio {
     if (!this.live) return;
     const r = this.bank!.reload;
     const t0 = this.ctx!.currentTime;
+    const pistol = weapon === 'pistol';
+    const magOut: ReloadPart = pistol ? 'pistolMagRelease' : 'magRelease';
+    const magIn: ReloadPart = pistol ? 'pistolMagIn' : 'magIn';
     const parts: [ReloadPart, number, number][] = !empty
       ? [
-          ['magRelease', weapon === 'rifle' ? 0.18 : 0.15, 0.5],
-          ['pouch', weapon === 'rifle' ? 0.3 : 0.36, 0.4],
-          ['magIn', 0.68, 0.55],
+          [magOut, pistol ? 0.15 : 0.18, 0.5],
+          ['pouch', pistol ? 0.36 : 0.3, 0.4],
+          [magIn, 0.68, 0.55],
           ['tap', 0.76, 0.45],
         ]
-      : weapon === 'rifle'
+      : !pistol
         ? [
-            ['magRelease', 0.17, 0.5],
+            [magOut, 0.17, 0.5],
             ['pouch', 0.27, 0.4],
-            ['magIn', 0.645, 0.55],
+            [magIn, 0.645, 0.55],
             ['chargeBack', 0.8, 0.5],
             ['boltHome', 0.88, 0.65],
           ]
         : [
-            ['magRelease', 0.12, 0.5],
+            [magOut, 0.12, 0.5],
             ['pouch', 0.26, 0.4],
-            ['magIn', 0.55, 0.55],
+            [magIn, 0.55, 0.55],
             ['slideBack', 0.77, 0.5],
             ['slideHome', 0.875, 0.6],
           ];
     this.cancelReload();
     for (const [part, when, gain] of parts) {
-      const lead = part === 'magIn' ? MAG_SEAT : 0; // its click is the seating
+      // A magazine going in is timed by its seating click: MAG_SEAT into a synthesized one, wherever
+      // the recording has it in a recorded one (SOUND_LEADS, soundFiles.ts)
+      const slot = `reload.${part}`;
+      const lead = this.recorded.has(slot) ? (SOUND_LEADS[slot] ?? 0) : part === magIn ? MAG_SEAT : 0;
       this.reloadSounds.push(this.local(this.pick(r[part]), gain, { at: t0 + Math.max(0, T * when - lead), wet: 0.06 }));
     }
   }
@@ -431,9 +529,10 @@ export class GameAudio {
   }
 
   /** The trigger pulled on an empty chamber. */
-  dryFire() {
+  dryFire(weapon: WeaponId = 'rifle') {
     if (!this.live) return;
-    this.local(this.pick(this.bank!.reload.dry), 0.5, { wet: 0.05 });
+    const r = this.bank!.reload;
+    this.local(this.pick(weapon === 'pistol' ? r.pistolDry : r.dry), 0.5, { wet: 0.05 });
   }
 
   // ---- Movement -----------------------------------------------------------------------
@@ -536,10 +635,16 @@ export class GameAudio {
     if (!this.live) return;
     const b = this.bank!;
     const d = this.distance(at);
-    const near = 1 - smoothstep(25, 110, d);
-    const far = smoothstep(15, 80, d);
-    if (near > 0.01) this.at(this.pick(b.explosion), at, { gain: 1.4 * near, ref: 6, range: 700, rate: rnd(0.95, 1.05), wet: 0.3 });
-    if (far > 0.01) this.at(this.pick(b.explosionFar), at, { gain: 1.5 * far, ref: 6, range: 700, rate: rnd(0.95, 1.05), wet: 0.3 });
+    const layers = (dist: number) => {
+      const near = 1 - smoothstep(25, 110, dist);
+      const far = smoothstep(15, 80, dist);
+      const out: [AudioBuffer, number, number][] = [];
+      if (near > 0.01) out.push([this.pick(b.explosion), 1.4 * near, 0.3]);
+      if (far > 0.01) out.push([this.pick(b.explosionFar), 1.5 * far, 0.3]);
+      return out;
+    };
+    for (const [buf, g, wet] of layers(d)) this.at(buf, at, { gain: g, ref: 6, range: 700, rate: rnd(0.95, 1.05), wet });
+    this.echoes([at[0], Math.max(at[1], 1), at[2]], 1, 6, 700, layers); // traced from the fireball, a metre up, not from the grenade on the ground
     const k = 1 - d / 14;
     if (k > 0 && !this.dead) {
       const arrive = this.ctx!.currentTime + Math.min(MAX_DELAY, d / SPEED_OF_SOUND) + 0.04;
