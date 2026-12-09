@@ -48,8 +48,16 @@ const SCORCH_SIZE = 2.6; // how wide a blast's scorch mark is (m)
 const SCORCH_MAX = 8;
 const SCORCH_LIFE = 45;
 const SCORCH_FADE = 10;
+/** How far a blast's dust and smoke are moved from their colour towards grey (0: not at all, 1: fully grey). */
+const SMOKE_GREY = 0.25;
 
 const UP = new THREE.Vector3(0, 1, 0);
+
+/** Moves `c` the share `k` of the way to the grey of the same brightness (takes out that much of its colour). */
+function towardsGrey(c: THREE.Color, k: number) {
+  const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+  return c.setRGB(c.r + (l - c.r) * k, c.g + (l - c.g) * k, c.b + (l - c.b) * k);
+}
 type Range = readonly [number, number];
 const rand = ([lo, hi]: Range) => lo + Math.random() * (hi - lo);
 
@@ -359,22 +367,25 @@ export class Effects {
     }
     // The shock wave's ring of dust along the ground
     for (let i = 0; i < 30; i++) {
-      const a = (i / 30) * Math.PI * 2 + Math.random() * 0.2;
+      const a = (i / 26) * Math.PI * 2 + Math.random() * 0.2;
       const speed = 5 + Math.random() * 5;
       const v = this.tmp.set(Math.cos(a) * speed, 0.6 + Math.random() * 1.2, Math.sin(a) * speed);
       const shade = 0.8 + Math.random() * 0.25;
-      this.smoke.emit(p, v, c.setRGB(dr * shade, dg * shade, db * shade), 1.2 + Math.random() * 1, 0.35 + Math.random() * 0.25, 4, 0.6, 0.75);
+      towardsGrey(c.setRGB(dr * shade, dg * shade, db * shade), SMOKE_GREY);
+      this.smoke.emit(p, v, c, 1.2 + Math.random() * 1, 0.35 + Math.random() * 0.25, 4, 0.6, 0.6);
     }
-    // The cloud: dust and dirty grey smoke boiling up, then hanging
-    for (let i = 0; i < 38; i++) {
+    // The cloud: dust and dirty grey smoke boiling up, then hanging. Kept light: a frag grenade's
+    // cloud is thin and soon gone (it isn't a smoke grenade)
+    for (let i = 0; i < 30; i++) {
       const v = this.randomHemi(UP).multiplyScalar(0.6 + Math.random() * 2.2);
       v.y += 1 + Math.random() * 0.8;
       const smoky = Math.random() < 0.45;
       const shade = 0.75 + Math.random() * 0.3;
       if (smoky) c.setRGB(0.3 * shade, 0.29 * shade, 0.28 * shade);
       else c.setRGB(dr * shade * 0.9, dg * shade * 0.9, db * shade * 0.9);
+      towardsGrey(c, SMOKE_GREY);
       const start = this.tmp.copy(p).add(this.randomSphere().multiplyScalar(0.35));
-      this.smoke.emit(start, v, c, 3 + Math.random() * 2.5, 0.7 + Math.random() * 0.5, 3, 0.4, 0.8);
+      this.smoke.emit(start, v, c, 2.7 + Math.random() * 2.2, 0.65 + Math.random() * 0.45, 3, 0.4, 0.65);
     }
     // Grit and clods thrown up, raining back down
     for (let i = 0; i < (sandy ? 40 : 22); i++) {

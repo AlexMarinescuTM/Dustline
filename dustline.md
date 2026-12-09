@@ -398,6 +398,17 @@ The owner asked:
 
 **Fixed along the way (found by the end-to-end test):** a tap on G, or on fire while the grenade was still coming up, left it in your hand unthrown. Letting go before the grenade was up cancelled the pin pull. A press now commits to the throw.
 
+**Follow-up: the blast's smoke turned down.** After trying it, the owner asked:
+
+> [Smoke Update] - Smoke is a bit too pronunced, dial it back a bit - make the smoke 25% greyer
+
+- **"The smoke"** is taken to mean the blast's dust and smoke. Gun smoke is separate and unchanged.
+- **About a third less** (`Effects.explosion`):
+  - the ring of dust along the ground has 26 puffs, down from 30, at opacity 0.6, down from 0.75;
+  - the cloud has 30 puffs, down from 38, at opacity 0.65, down from 0.8;
+  - the cloud's puffs are a little smaller (0.65–1.1 m, from 0.7–1.2 m) and gone sooner (2.7–4.9 s, from 3–5.5 s).
+- **25% greyer:** every puff's colour moves 25% of the way to the grey of the same brightness (`SMOKE_GREY`, `towardsGrey`). Sand-coloured dust is a quarter less tan. The puffs that were already grey barely change.
+
 Files: `shared/grenade.ts` (new), `src/game/grenadeModel.ts` (new), `src/game/grenadeView.ts` (new), `src/game/grenades.ts` (new), `src/game/viewParts.ts` (new), `src/game/audioSynth.ts` (new), `src/game/audioWorker.ts` (new), `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Audio.ts`, `src/game/Effects.ts`, `src/game/debris.ts`, `src/game/gunParts.ts`, `src/game/textures.ts`, `src/game/controls.ts`, `src/game/hud.ts`, `src/components/Hud.tsx`, `src/styles.css`, `README.md`, `dustline.md` (§2, §4, §5, §6, §7 items 8, 14 and 18, this entry).
 
 *Verification:*
@@ -418,6 +429,7 @@ Files: `shared/grenade.ts` (new), `src/game/grenadeModel.ts` (new), `src/game/gr
   - **Quick throw:** G throws far and the rifle comes back with one grenade fewer. A tap on G throws once the pin is out.
   - No errors on the page.
 - **Frame-by-frame in the real game**, in slow motion (the page's clock slowed): the left hand hooking the ring and drawing the pin, the overhand throw and release, and a blast 7 m away from flash to fading smoke (the wall in between kept the player at full health).
+- **The smoke follow-up:** the same blast was rendered before and after with the real `World` and `Effects`, with seeded randomness so both runs start alike. The column is thinner and fainter throughout, and gone by 4.5 s (before, it still hung there).
 - **Not play-tested by hand, and the sounds were not listened to** (§7 item 18).
 
 ### 2026-12-08 · `feat/crosshair-size-body`
