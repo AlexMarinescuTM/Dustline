@@ -45,6 +45,7 @@ export function GameView({ net, welcome, options, crosshairType, crosshairColor,
           bindings={options.bindings}
           toggles={options.toggles}
           graphics={options.graphics}
+          hitmarker={options.hitmarker}
           crosshairType={crosshairType}
           crosshairColor={crosshairColor}
           crosshairSize={crosshairSize}

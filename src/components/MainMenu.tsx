@@ -51,6 +51,7 @@ import {
 } from '../game/crosshair';
 import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
 import type { GraphicsSettings } from '../game/graphics';
+import type { HitmarkerSettings } from '../game/hitmarker';
 import { playMenuSound, sleepMenuSound } from '../game/menuSound';
 import { Crosshair } from './Hud';
 import { MenuDust } from './MenuDust';
@@ -65,6 +66,8 @@ export interface Settings {
   crosshairType: CrosshairType;
   crosshairColor: string;
   crosshairSize: number;
+  /** Hitmarker on or off, its sound, and red on headshots (src/game/hitmarker.ts). */
+  hitmarker: HitmarkerSettings;
   server: string;
   /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
   bots: BotSkill[];
@@ -102,6 +105,12 @@ const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string }[] = [
   { key: 'vsync', label: 'VSync' },
   { key: 'showFps', label: 'Show FPS counter' },
   { key: 'showFrameTime', label: 'Show frame time' },
+];
+
+const HITMARKER_SWITCHES: { key: keyof HitmarkerSettings; label: string }[] = [
+  { key: 'show', label: 'Show hitmarker' },
+  { key: 'sound', label: 'Hitmarker sound' },
+  { key: 'headRed', label: 'Red on headshots' },
 ];
 
 interface Props {
@@ -301,28 +310,45 @@ function captureInput(onInput: (code: string | null) => void): () => void {
   };
 }
 
-/** An Off / On switch for each graphics option. */
-function GraphicsEditor({ graphics, onChange }: { graphics: GraphicsSettings; onChange: (g: GraphicsSettings) => void }) {
+/**
+ * An Off / On switch for each of a group of options (Graphics, Hitmarker). `disabled`: rows that
+ * don't apply right now, greyed out (their value is kept).
+ */
+function Switches<T extends { [K in keyof T]: boolean }>({
+  rows,
+  values,
+  disabled = [],
+  onChange,
+}: {
+  rows: { key: keyof T & string; label: string }[];
+  values: T;
+  disabled?: (keyof T)[];
+  onChange: (v: T) => void;
+}) {
   return (
     <div className="switches">
-      {GRAPHICS_SWITCHES.map(({ key, label }) => (
-        <div className="switch-row" key={key}>
-          <span className="switch-label">{label}</span>
-          <div className="seg" role="group" aria-label={label}>
-            {[false, true].map((on) => (
-              <button
-                key={String(on)}
-                type="button"
-                aria-pressed={graphics[key] === on}
-                className={`seg-btn${graphics[key] === on ? ' on' : ''}`}
-                onClick={() => onChange({ ...graphics, [key]: on })}
-              >
-                {on ? 'On' : 'Off'}
-              </button>
-            ))}
+      {rows.map(({ key, label }) => {
+        const off = disabled.includes(key);
+        return (
+          <div className={`switch-row${off ? ' disabled' : ''}`} key={key}>
+            <span className="switch-label">{label}</span>
+            <div className="seg" role="group" aria-label={label}>
+              {[false, true].map((on) => (
+                <button
+                  key={String(on)}
+                  type="button"
+                  disabled={off}
+                  aria-pressed={values[key] === on}
+                  className={`seg-btn${values[key] === on ? ' on' : ''}`}
+                  onClick={() => onChange({ ...values, [key]: on })}
+                >
+                  {on ? 'On' : 'Off'}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -716,6 +742,15 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
               spreadGap={13}
             />
           </div>
+          <div className="xhair-field">
+            <span className="field-label">Hitmarker</span>
+            <Switches
+              rows={HITMARKER_SWITCHES}
+              values={settings.hitmarker}
+              disabled={settings.hitmarker.show ? [] : ['headRed']}
+              onChange={(hitmarker) => set({ hitmarker })}
+            />
+          </div>
         </div>
       );
       break;
@@ -724,7 +759,7 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <div className="panel menu-panel">
           <div className="eyebrow">OPTIONS</div>
           <h2>Graphics</h2>
-          <GraphicsEditor graphics={settings.graphics} onChange={(graphics) => set({ graphics })} />
+          <Switches rows={GRAPHICS_SWITCHES} values={settings.graphics} onChange={(graphics) => set({ graphics })} />
         </div>
       );
       break;

@@ -2,6 +2,7 @@ import type { MouseEvent } from 'react';
 import { ACTIONS, actionName, keyLabel, type Bindings, type Toggles } from '../game/controls';
 import { crosshairParts, crosshairStyle, type CrosshairType } from '../game/crosshair';
 import type { GraphicsSettings } from '../game/graphics';
+import type { HitmarkerSettings } from '../game/hitmarker';
 import type { HudState } from '../game/hud';
 import { hex } from './util';
 import { Scoreboard } from './Scoreboard';
@@ -17,6 +18,8 @@ interface Props {
   toggles: Toggles;
   /** Which frame counters to show. */
   graphics: Pick<GraphicsSettings, 'showFps' | 'showFrameTime'>;
+  /** Whether to draw the hitmarker, and whether a headshot's is red (src/game/hitmarker.ts). */
+  hitmarker: Pick<HitmarkerSettings, 'show' | 'headRed'>;
   /** Crosshair type, color ("#rrggbb") and size, a percentage of the full size (src/game/crosshair.ts). */
   crosshairType: CrosshairType;
   crosshairColor: string;
@@ -24,7 +27,7 @@ interface Props {
   onLeave: () => void;
 }
 
-export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshairColor, crosshairSize, onLeave }: Props) {
+export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType, crosshairColor, crosshairSize, onLeave }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
@@ -74,8 +77,11 @@ export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshair
       {hud.alive && !hud.ads && (
         <Crosshair type={crosshairType} color={crosshairColor} size={crosshairSize} spreadGap={hud.crosshairGap} />
       )}
-      {hud.hitMarker && (
-        <div key={hud.hitMarker.key} className={`hitmarker ${hud.hitMarker.head ? 'head' : ''} ${hud.hitMarker.kill ? 'kill' : ''}`}>
+      {hitmarker.show && hud.hitMarker && (
+        <div
+          key={hud.hitMarker.key}
+          className={`hitmarker ${hud.hitMarker.head && hitmarker.headRed ? 'head' : ''} ${hud.hitMarker.kill ? 'kill' : ''}`}
+        >
           <i /><i /><i /><i />
         </div>
       )}

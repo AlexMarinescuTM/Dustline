@@ -874,6 +874,16 @@ kbd {
   background: var(--sand);
 }
 
+/* A switch that doesn't apply right now (e.g. Red on headshots while the hitmarker is hidden) */
+.switch-row.disabled .switch-label,
+.switch-row.disabled .seg {
+  opacity: 0.4;
+}
+
+.switch-row .seg-btn:disabled {
+  cursor: default;
+}
+
 .menu-panel .note.warn {
   color: #f0c27a;
 }

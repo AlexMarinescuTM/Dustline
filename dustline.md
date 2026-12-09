@@ -211,12 +211,13 @@ server/
 data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines)
-  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type and size, and graphics) saved to localStorage ("dustline-settings") on every change
-  components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, and the graphics switches / Exit), GameView, Hud (including the crosshair, also used by the Options preview, and the FPS and frame time counters), Scoreboard, util
+  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type, color and size, hitmarker options, and graphics) saved to localStorage ("dustline-settings") on every change
+  components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, the hitmarker switches, and the graphics switches (both through one Off / On switch list, `Switches`) / Exit), GameView, Hud (including the crosshair, also used by the Options preview, the hitmarker as its settings ask, and the FPS and frame time counters), Scoreboard, util
   game/
     controls.ts       actions (lean left and right on Q/E), default bindings, parseBindings (validates saved keys; moves an old save's Switch weapon from Q to X), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; color: CROSSHAIR_COLORS (6 presets), any "#rrggbb" as a custom color, parseCrosshairColor, crosshairColorName; size (33–100% of the full size) with limits and parseCrosshairSize (the parsers validate saved values); crosshairStyle (line length, gap and circle radius, dot size, and the fill and outline colors as CSS variables)
+    hitmarker.ts      hitmarker settings (Options → Crosshair): show the X, the tick sound, red on headshots; DEFAULT_HITMARKER (all on) and parseHitmarker (validates saved values)
     graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
     Engine.ts         renderer (compiles every shader while the match loads, and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, lean (updateLean), the gun's pull-back near walls (updateWallBlock), shooting, recoil, network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
@@ -266,7 +267,8 @@ src/
 | 18 | Leftovers from `fix/performance-findings`: there is no shadow quality option for weaker GPUs (the soft sun shadows read the 4096 map 33 times per pixel, item 13); the sun's shadow map is still redrawn in full every frame, static level included; the flash light's shadow draws the merged level meshes whole on each of its 6 faces (they span the arena, so they can't be left out per face), which is cheap here but not measured on a weaker GPU; a soldier who joins while a flash is lit skips the shadow warm-up, so their shadow's shader (if new) compiles at the first shot near them; VSync off lets 4 frames wait for the GPU; all numbers come from one Mac (M4 Pro) in headless Chrome; the impact sound was checked by its levels, not by ear. Not play-tested by hand. | Open |
 | 19 | Leftovers from `feat/crosshair-types`: the crosshair's colour couldn't be changed (resolved in `feat/crosshair-color`: 6 presets and any custom color); the Dot type doesn't show the gun's spread (the lines and the circle do); the circle grows with spread exactly like the lines' gap, so with a lot of spread (sprinting, in the air) it gets large (up to 160 px across at full size); the type, like the size and the color, can be changed only from the main menu, not from the pause screen. Not play-tested by hand. | Open |
 | 20 | Leftovers from `feat/match-settings`, `feat/menu-polish` and `feat/menu-click-sound`: a server that friends join with Play Online always uses 5 minutes and 20 kills unless its first player came through Play Offline (there is no environment variable for the rules); the rules are set when a lobby is created and can't be changed mid-match or from the pause screen; the pause screen's Leave match button doesn't click; the menu's motion and click were only seen and measured in headless Chrome, not on a real screen or by ear. | Open |
-| 21 | Leftovers from `feat/lean-wall-pullback`. **Lean:** hold only (a Hold/Toggle choice could follow, as for crouch); bots don't lean or peek (item 14); a lean doesn't change your speed or spread; the torso hitbox moves as one box, a rough fit for the tipped torso (the head sphere matches the drawn head closely); other players see your lean through the 30 Hz snapshots, smoothed. **Pull-back:** the crosshair stays up while the gun is raised, and nothing but the pose says why you can't fire; a partly raised gun still fires from your eyes, where the crosshair is; cover lower than your eyes (sandbags, crates) raises the gun only when you aim down at it; other soldiers' raised rifles are worked out on each screen from the snapshots, not sent, so they can differ a little between screens. Not play-tested by hand. | Open |
+| 21 | Leftovers from `feat/hitmarker-options`: the hitmarker options can be changed only from the main menu, not from the pause screen, and apply from the next match (like the other options); Options doesn't play the tick or show the X when you change them; "Red on headshots" off doesn't change a kill's X (bigger and red), which marks the kill; the kill chime has no switch of its own. Not play-tested by hand. | Open |
+| 22 | Leftovers from `feat/lean-wall-pullback`. **Lean:** hold only (a Hold/Toggle choice could follow, as for crouch); bots don't lean or peek (item 14); a lean doesn't change your speed or spread; the torso hitbox moves as one box, a rough fit for the tipped torso (the head sphere matches the drawn head closely); other players see your lean through the 30 Hz snapshots, smoothed. **Pull-back:** the crosshair stays up while the gun is raised, and nothing but the pose says why you can't fire; a partly raised gun still fires from your eyes, where the crosshair is; cover lower than your eyes (sandbags, crates) raises the gun only when you aim down at it; other soldiers' raised rifles are worked out on each screen from the snapshots, not sent, so they can differ a little between screens. Not play-tested by hand. | Open |
 
 ---
 
@@ -275,7 +277,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-08 · `feat/lean-wall-pullback`
-**Status:** committed, pushed, PR open into `dev` (branched from `dev` at `616702e`), to be merged on the owner's request.
+**Status:** committed, pushed, PR #41 into `dev`, after merging `dev` into the branch for PR #40 (`feat/hitmarker-options`; only this record conflicted: both added an open item 21 and a change log entry).
 
 The owner asked for two weapon mechanics, and for the recommended choice wherever something was open:
 
@@ -333,9 +335,9 @@ Choices made (the recommended ones, stated before starting):
 - **Other soldiers:** a ray from their shoulders along their aim, from 0.95 m to fully raised at 0.4 m. Their arms and rifle tip up 0.85 rad and come back 8 cm. Your own body's shadow does the same.
 - **Lean cant:** the first-person gun also cants 0.06 rad with a lean, on top of the view's tilt.
 
-Files: `shared/constants.ts`, `shared/protocol.ts`, `shared/physics.ts`, `server/game.ts`, `server/bot.ts`, `server/hardBot.ts`, `src/game/controls.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Soldier.ts`, `README.md` (Controls table: Q/E lean, X switch, the note about old saves; Gameplay: leaning and the pull-back), `dustline.md` (§4 protocol and bots, §5, §6, §7 item 21, this entry). Also marks `fix/bugs-holes-ammo-aim` (PR #38) as merged and records the `dev` → `main` release (PR #39).
+Files: `shared/constants.ts`, `shared/protocol.ts`, `shared/physics.ts`, `server/game.ts`, `server/bot.ts`, `server/hardBot.ts`, `src/game/controls.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Soldier.ts`, `README.md` (Controls table: Q/E lean, X switch, the note about old saves; Gameplay: leaning and the pull-back), `dustline.md` (§4 protocol and bots, §5, §6, §7 item 22, this entry). Also marks `fix/bugs-holes-ammo-aim` (PR #38) as merged and records the `dev` → `main` release (PR #39).
 
-**Overlap with the other session:** `feat/hitmarker-options`, staged in the main folder, also changes `src/game/Engine.ts`: an `EngineOptions` field, its import and one line in `onHit`. Those are different lines from this change's, so merging the two should need at most a trivial fix.
+**Overlap with the other session:** `feat/hitmarker-options` (PR #40, merged into `dev` first) also changes `src/game/Engine.ts`: an `EngineOptions` field, its import and one line in `onHit`. Those are different lines from this change's, and git merged `Engine.ts` on its own.
 
 *Verification:*
 - `npm run build` (type-check and production build) passes on Node 22.23.2.
@@ -367,6 +369,43 @@ Files: `shared/constants.ts`, `shared/protocol.ts`, `shared/physics.ts`, `server
   - Not play-tested by hand on a real screen.
   - Headless Chrome draws only a few frames a second there, so leans eased slowly and the timings above weren't measured. The 0.15 s ease is from the code.
   - Other players see your lean through the 30 Hz snapshots, smoothed like the rest of your pose.
+
+### 2026-12-08 · `feat/hitmarker-options`
+**Status:** merged into `dev` (PR #40, merge commit `3fbce1a`).
+
+The owner asked (and asked for the recommended choice wherever something was open):
+
+> [Hitmark] Under Options -> Crosshair we can add another Option for the Hitmarker. I would llike to have the option to Enablle/Disable, have or not sound for it, make it red or not when a critical shot is hit.
+
+*Before:* every hit flashed an X over the crosshair, white on the body and red on a headshot, with a tick (higher, in two notes, on a headshot). A kill showed a bigger red X and played a separate chime with the "ELIMINATED" popup. None of it could be changed.
+
+**Options → Crosshair, a Hitmarker section (`MainMenu.tsx`, `styles.css`)**
+- Under the crosshair preview, three Off / On switches. All are on by default, so nothing changes unless the player turns one off:
+  - **Show hitmarker:** the X on hits and kills.
+  - **Hitmarker sound:** the tick on hits. It is separate from Show, so the sound can stay with the X hidden. The kill chime isn't part of it: it belongs to the kill popup.
+  - **Red on headshots:** off, a headshot's X is white like a body hit's. A kill's X stays bigger and red, because it marks the kill, not the headshot. This switch is greyed out (and can't be clicked) while the X is hidden; its value is kept.
+- The switch rows are the Graphics page's. That page's switch list is now one generic `Switches` component used by both pages, with an optional list of greyed-out rows.
+
+**Settings and game (`src/game/hitmarker.ts` new, `App.tsx`, `GameView.tsx`, `Hud.tsx`, `Engine.ts`)**
+- Saved straight away as `hitmarker: { show, sound, headRed }`. `parseHitmarker` gives an old save without it (or a hand-edited value that isn't true or false) the defaults, all on.
+- The setting reaches the match with the other options (`EngineOptions.hitmarker`), so like them it applies from the next match. The engine plays the tick only with the sound on. The HUD draws the X only with Show on, and gives a headshot its red only with Red on headshots on.
+
+Files: `src/game/hitmarker.ts` (new), `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/game/Engine.ts`, `src/styles.css`, `README.md` (Options, file list), `dustline.md` (§6 file map, §7 item 21, this entry). Also marks `fix/bugs-holes-ammo-aim` (PR #38) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Menu** (a preview page outside the project built from the real `MainMenu`, in headless Chrome): Options → Crosshair shows the Hitmarker section with the three switches, all on. Clicking Off on Show hitmarker turns it off, and Red on headshots greys out while keeping On.
+- **HUD** (the real `Hud` with a sample HUD state, one panel per case):
+  - body hit, defaults: white X;
+  - headshot, defaults: red X;
+  - headshot with Red on headshots off: white X;
+  - kill with Red on headshots off: bigger red X;
+  - headshot with Show hitmarker off: no X.
+- **Sound** (the real `Engine.onHit` and `onKill` on a bare Engine object in Node):
+  - with the sound on, a body hit, a headshot and a kill play the tick, the headshot tick and the kill chime;
+  - with it off, only the kill chime plays;
+  - the hit is still recorded for the HUD either way.
+- **Not checked:** not play-tested by hand, and not seen in a live match.
 
 ### 2026-12-08 · `dev` → `main` (release)
 **Status:** merged into `main` (PR #39, merge commit `00c2e9c`).
