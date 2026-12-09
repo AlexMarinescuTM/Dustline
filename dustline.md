@@ -330,7 +330,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-09 · `feat/sound-overhaul`
-**Status:** staged on `feat/sound-overhaul` (from `dev`, brought up to `56be163`), not committed. The owner listens before it is committed.
+**Status:** merged into `dev` (PR #50), after the required Test Run check passed. The owner listened before it was committed.
 
 The owner asked:
 
