@@ -1,4 +1,5 @@
-// Every sound in the game, built sample by sample: no audio files. Each is layered the way a sound
+// Every sound in the game, built sample by sample. Recordings (soundFiles.ts) replace many of them
+// once loaded; these stand in until then, and stay for the rest. Each is layered the way a sound
 // designer layers a recording: a gunshot is the muzzle blast's pressure wave, its crack, the bark
 // of the gas, the low boom and, for your own gun, the bolt or slide cycling; a footstep on sand is
 // a heel and a toe, each a soft thud and a crunch of grains. Ringing parts (steel, brass, wood)
@@ -483,8 +484,8 @@ function gear(s: Synth): Mono {
   return s.normalize(x, 0.8);
 }
 
-/** The parts of a reload, each its own sound, so they can be timed to the hands. */
-const RELOAD_PARTS = ['magRelease', 'pouch', 'magIn', 'tap', 'chargeBack', 'boltHome', 'slideBack', 'slideHome', 'dry'] as const;
+/** The parts of a reload, each its own sound, so they can be timed to the hands (the pistol's magazine and trigger have their own). */
+const RELOAD_PARTS = ['magRelease', 'pouch', 'magIn', 'tap', 'chargeBack', 'boltHome', 'slideBack', 'slideHome', 'dry', 'pistolMagRelease', 'pistolMagIn', 'pistolDry'] as const;
 export type ReloadPart = (typeof RELOAD_PARTS)[number];
 /** When the magazine seats in a magIn sound (it slides in first). */
 export const MAG_SEAT = 0.06;
@@ -495,6 +496,18 @@ function reloadPart(s: Synth, part: ReloadPart): Mono {
     case 'magRelease': // the catch pressed, the magazine sliding out of the well
       s.click(x, 0, 2600, 1);
       s.scrape(x, 0.01, 0.07, 2000, 0.4);
+      break;
+    case 'pistolMagRelease': // the same, smaller: a polymer frame and a short magazine
+      s.click(x, 0, 3300, 1);
+      s.scrape(x, 0.008, 0.045, 2600, 0.35);
+      break;
+    case 'pistolMagIn':
+      s.scrape(x, 0, MAG_SEAT, 2400, 0.35);
+      s.click(x, MAG_SEAT, 2100, 1.1);
+      s.thump(x, MAG_SEAT, 320, 190, 0.25, 0.012);
+      break;
+    case 'pistolDry': // a striker falling on nothing: lighter than the rifle's hammer
+      s.click(x, 0, 4100, 0.9);
       break;
     case 'pouch': // a hand in a magazine pouch
       s.rustle(x, 0, 0.2, 0.6);
@@ -796,7 +809,9 @@ function reverbIR(s: Synth): [Mono, Mono] {
 
 /** Every sound, as raw samples: a few variants of each. */
 export interface SoundSamples {
-  gunshot: Record<Gun, Mono[]>;
+  gunshotOwn: Record<Gun, Mono[]>; // your own, heard from behind the gun
+  gunshot: Record<Gun, Mono[]>; // another soldier's, close
+  gunshotMid: Record<Gun, Mono[]>;
   gunshotFar: Record<Gun, Mono[]>;
   action: Record<Gun, Mono[]>;
   crack: Mono[];
@@ -846,7 +861,9 @@ export function synthesize(sr: number): SoundSamples {
   const reverb = reverbIR(s);
   s.seed(9002);
   return {
+    gunshotOwn: per(guns, 4, (g) => gunshot(s, g)),
     gunshot: per(guns, 4, (g) => gunshot(s, g)),
+    gunshotMid: per(guns, 2, (g) => gunshotFar(s, g)),
     gunshotFar: per(guns, 2, (g) => gunshotFar(s, g)),
     action: per(guns, 3, (g) => action(s, g)),
     crack: variants(3, () => crack(s)),

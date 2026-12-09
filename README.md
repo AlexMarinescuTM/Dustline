@@ -27,7 +27,7 @@ This runs the unit tests in `tests/` with Vitest. They take about a second and n
 - the shared movement, hitbox and grenade code;
 - the server's match rules (joining, shooting, grenades, kills, the match timer), played through fake connections on the real map;
 - the settings and key-binding checks;
-- the synthesized sounds;
+- the synthesized sounds, the recorded ones (each in place, credited and CC0) and the echoes off the level;
 - the shape modeller, the gloved hands and the boot.
 
 `npx vitest` keeps them running and reruns them on every save.
@@ -185,9 +185,13 @@ src/
     Audio.ts       places each sound in the world (direction, distance, delay, cover, echo) and mixes them
     audioSynth.ts  every sound, synthesized sample by sample
     audioWorker.ts makes the sounds in the background at the first click
+    reflections.ts echoes of gunshots and blasts off the walls, containers and crates
+    soundFiles.ts  which sounds are recorded (written by tools/sounds/build.ts)
     menuSound.ts   the main menu's click sound
     textures.ts    procedural textures (surfaces, blood, camouflage)
 tests/             unit tests (npm test): shared code, the server's match rules, settings, sounds, hands and boots
+public/sounds/    the recorded gun sounds (The Free Firearm Sound Library, CC0; see CREDITS.md there)
+tools/sounds/     rebuilds the recorded sounds from downloaded recordings (needs ffmpeg)
 .github/workflows/
   test.yml         Test Run: type check, build and tests on every pull request
 ```

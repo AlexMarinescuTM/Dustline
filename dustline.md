@@ -30,7 +30,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends. A Play Offline host can choose 1–30 minutes and 5–100 kills. |
 | **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
 | **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
-| **Assets** | None. Textures are drawn on canvases, and sounds are synthesized in code (`audioSynth.ts`) and played with the Web Audio API. |
+| **Assets** | Textures are drawn on canvases. The guns' sounds (shots near, mid and far, your own shot, magazines, bolt, slide, dry fire) are real recordings from The Free Firearm Sound Library (CC0), in `public/sounds/` (credits in `public/sounds/CREDITS.md`); every other sound is synthesized in code (`audioSynth.ts`). All are played with the Web Audio API. |
 
 ---
 
@@ -59,8 +59,9 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | `npm run dev:client` | Vite only |
 | `npm run build` | Type-checks, then builds the client into `dist/` |
 | `npm start` | Production: one server on port 3001 serves `dist/` and the WebSocket |
-| `npm run typecheck` | `tsc --noEmit` (covers `tests/` too) |
+| `npm run typecheck` | `tsc --noEmit` (covers `tests/` and `tools/` too) |
 | `npm test` | Runs the unit tests once (`vitest run`, about 1 s, no browser needed). `npx vitest` keeps them running and reruns them on every save. |
+| `npx tsx tools/sounds/build.ts <downloads> [--scan]` | Not an npm script: rebuilds the recorded sounds in `public/sounds/` from downloaded recordings, as `tools/sounds/recipe.json` says (needs ffmpeg); `--scan` lists every file in the folder with where its sounds start |
 
 ### Server environment variables
 
@@ -217,7 +218,13 @@ tests/                unit tests (Vitest, npm test)
   audio-synth.test.ts every synthesized sound: real numbers, no clipping, not silent, the same every time
   sdf-mesh.test.ts    the shape modeller (sdfMesh.ts): closed, outward-facing meshes on the true surface, volume, blends, the round cone
   hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, posed hands build, the boot's size and triangle budget
+  reflections.test.ts the echoes off the level: reflection point and delay, nothing from behind a face, past its edge or round a box, soft faces quieter, on the real map
+  sound-files.test.ts the recorded sounds: each replaces a list in the synthesized bank, the files match the list and the recipe within 2 MB, every recording CC0 and credited; distanceMix
 public/favicon.svg
+public/sounds/        the recorded sounds (AAC .m4a, mono), named by their place in the sound bank (gunshotOwn.rifle-0.m4a); CREDITS.md: each source and its license
+tools/sounds/
+  build.ts            builds public/sounds/ and src/game/soundFiles.ts from downloaded recordings: cuts, high-passes, limits, levels and encodes each take, writes the credits (needs ffmpeg; --scan lists a folder's files and where their sounds start)
+  recipe.json         every recorded take: its source file, start, length and microphone; per sound the limiter, the gain trim and the sync point; the sources and their licenses
 shared/
   constants.ts        every gameplay number, including the calibers (impact per round), the lean geometry (leanShift, leanDrop, leanPivot, rightOf) and the grenade (GRENADE, blastDamage)
   map.ts              level boxes, quadrant rotation, spawn points
@@ -268,9 +275,11 @@ src/
     debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level
     Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); grenade blasts (flash and its light, fireball, fragments, dust ring, smoke, grit, a scorch mark that fades after 45 s); owns the debris
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
-    Audio.ts          the sound mix: places each sound in the world (HRTF panning, distance loss of 6 dB per doubling (bullet impacts at full loudness within 3 m and heard to 60 m, as `fix/performance-findings` tuned them), air absorption, the speed-of-sound delay, muffling behind cover, reverb) and plays it; wind; deafening and ringing ears after a close blast, muffled while dead
-    audioSynth.ts     every sound synthesized sample by sample (gunshots near and far, bullet cracks, ricochets, impacts and footsteps per material, body hits, reload parts, casings, grenade pin, lever, swish, bounces and blasts, wind, the reverb's echo), in several variants each
+    Audio.ts          the sound mix: places each sound in the world (HRTF panning, distance loss of 6 dB per doubling (bullet impacts at full loudness within 3 m and heard to 60 m, as `fix/performance-findings` tuned them), air absorption, the speed-of-sound delay, muffling behind cover, reverb) and plays it; gunshots from close, mid and far recordings crossfaded by distance (distanceMix), and gunshots and blasts echoing off the level (reflections.ts); swaps in the recorded sounds as they decode (soundFiles.ts); wind; deafening and ringing ears after a close blast, muffled while dead; a limiter and a soft clip on the output
+    audioSynth.ts     every sound synthesized sample by sample, standing in for the recorded ones until they load and for good for the rest (gunshots near and far, bullet cracks, ricochets, impacts and footsteps per material, body hits, reload parts, casings, grenade pin, lever, swish, bounces and blasts, wind, the reverb's echo), in several variants each
     audioWorker.ts    runs audioSynth in a Web Worker at the first click, so the game doesn't stall while the sounds are made
+    reflections.ts    the echoes of a sound off the level's upright faces (image-source method): where each is heard from, its path, and how much and how brightly each kind of box sends it back
+    soundFiles.ts     written by tools/sounds/build.ts: which sounds have recordings and how many, their gain trims, and where a magazine's seating click falls in them
     menuSound.ts      the main menu's synthesized click (buttons, sliders) and the heavier clack for Deploy and Connect; suspended during a match
     textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip, the soldiers' desert camouflage and the blast scorch mark)
     hud.ts            HudState types
@@ -312,12 +321,115 @@ src/
 | 27 | Leftovers from `feat/rifle-reload`: the pistol's reload was redone too (item 28); the right hand doesn't move, so its trigger finger doesn't press the magazine release while the gun cants (the cant alone shows it); the left hand swaps between its gripping and open shapes from one frame to the next; the left forearm still comes close to the camera while the hand works the charging handle (it sits about 30 cm from the eye); other players still show no reload (item 10); the reload times are unchanged (2.6 s from empty, 1.9 s with rounds left; the video's takes about 2.9 s). Not play-tested by hand. | Open |
 | 28 | Leftovers from `feat/pistol-reload`: the pistol's left hand keeps one gripping shape throughout (no open hand, unlike the rifle); the right forearm takes a fixed share of the gun's turn rather than an elbow and shoulder working it out, so at the most turned moments the wrist bends further than a real one would; the left hand over the slide is large in the view as it racks; the reload times are unchanged (the video's from empty takes about 2.3 s, the game's 1.8 s); other players still show no reload (item 10). Not play-tested by hand. | Open |
 | 29 | Leftovers from `feat/pistol-model`: the pistol's colours are unchanged (a grey steel slide on a dark frame; the reference is blued black all over). The stippling and checkering are flat dark parts, with no relief. The ejection port is a dark inset, not a cut, so the barrel's hood doesn't show through it when the slide is back, and the barrel's tilt shows only at its muzzle. The threaded muzzle's 1.6 cm is between the two references (about 2 cm and 1.2 cm). The rack pose (from empty) is as before and still holds the gun close. The third-person soldiers still carry only the rifle. Not play-tested by hand. | Open |
+| 30 | Leftovers from `feat/sound-overhaul`: **listened to only by the owner, not by the person who built it** (it was checked by measurement: levels, timing, decoding); only the guns are recorded so far: bullet cracks, ricochets, impacts, footsteps, body hits, casings, the magazine drop, the grenade (pin, lever, bounces, blast), the pouch, the palm tap, weapon switches, wind and the HUD ticks are still synthesized (the build tool is ready for CC0 footsteps, impacts and a blast when they are downloaded; no real grenade recording under CC0 was found); the rifle has one magazine-in take and one charging-handle take, the pistol one magazine-out take; the recordings are of an AR-15 and a Walther PPQ, close to but not exactly the game's M4 and pistol; your own shot's recording includes the range it was recorded on, as well as the echoes the level adds; the pistol's "near" takes are both microphones of the same shots, so some variants are alike; other players' guns are heard as the rifle unless they switch (item 8); a browser that can't decode AAC (Firefox on Linux without system codecs) keeps the synthesized guns; echoes are first order only (no echo of an echo) and off box faces only (not the ground or soldiers); headless Chrome runs audio at 16 kHz, so the measurements forced 48 kHz. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-09 · `feat/sound-overhaul`
+**Status:** staged on `feat/sound-overhaul` (from `dev`, brought up to `56be163`), not committed. The owner listens before it is committed.
+
+The owner asked:
+
+> [Sounds] - the sounds honestly are not good. I would like a complete overhaul for this. Use more realistic sounds. Please do a little reseaarch before actually starting the implementation.
+
+**The research**
+- **Big shooters record their guns.** Infinity Ward took each gun for Modern Warfare (2019) to a desert, with 90 microphones.
+- **A shot is layered, and its version changes with distance.** The layers are the mechanism, the crack, the body, the low boom and the tail. Separate close, mid and far versions are crossfaded as the listener moves away.
+- **Echoes are placed in the world.** Modern Warfare traces rays into the level and plays reflections where they land, with different sets in town and in the open.
+- **Dustline built every sound from noise bursts and sine tones** (`audioSynth.ts`). That is why they sounded synthetic.
+- **Free recordings:** the one large free library of real guns is The Free Firearm Sound Library, from a 2014 Kickstarter by Ben Jaszczak (Still North Media), released under CC0. It has the guns recorded from several microphone positions, and every mechanical action as its own track. The repository is public, so only CC0-style licenses are safe; the Sonniss GDC bundles, for example, don't allow passing the files on.
+- **Where to get it:** OpenGameArt and BigSoundBank refuse automated downloads. A full CC0 mirror on GitHub ([buddingmonkey/FreeFirearmsSFXLibrary](https://github.com/buddingmonkey/FreeFirearmsSFXLibrary)) let the tracks be fetched directly.
+- The owner chose recordings over better synthesis, and to listen before anything is committed.
+
+**1. Real recordings of both guns (`public/sounds/`, `tools/sounds/`)**
+- **Which guns:** the AR-15 / M4 (5.56) for the rifle and the Walther PPQ (9 mm) for the pistol, from the library's master tracks.
+- **Which sounds now come from them:**
+
+  | In the game | Rifle (AR-15) | Pistol (Walther PPQ) |
+  |---|---|---|
+  | Your own shot (`gunshotOwn`, new) | microphones behind the shooter, 5 takes | behind the shooter, 6 takes |
+  | Another soldier close by (`gunshot`) | near microphones, one at a time, 5 takes | near, 6 takes |
+  | Mid distance (`gunshotMid`, new) | mid distance, 4 takes | mid distance, 4 takes |
+  | Far (`gunshotFar`) | far, 4 takes | far, 4 takes |
+  | Magazine out, magazine in | detach empty and loaded; insert loaded | detach; insert loaded (2 takes) |
+  | Charging handle, bolt home | handle pulled back; bolt dropped (3 takes) | slide pulled back; released or dropped |
+  | Dry fire | AR-15 dry fire | PPQ dry fire (`pistolDry`, new) |
+
+  That is 18 sounds and 54 files, 546 KB in all (AAC in `.m4a`, mono, 96 kb/s).
+- **How the takes were chosen:**
+  - Every take was measured: clipping, the noise before it, how long it rings, and how alike its two microphones are.
+  - The "near" pairs are two spaced microphones whose signals cancel when mixed, so each take uses one microphone.
+  - One noisy pistol mid-distance file was left out.
+  - Peak levels sit exactly at full scale, so a few samples per take read as clipped. No take is audibly clipped.
+- **The build tool (`tools/sounds/build.ts`, `tools/sounds/recipe.json`):**
+  - `--scan` lists every file in a downloads folder, with where each shot or click in it starts.
+  - The build cuts each take as the recipe says: start, length, channel, a high-pass under 30 Hz, fades.
+  - It runs a look-ahead limiter (`limits`), levels each take to the synthesized sounds' peak, and encodes it.
+  - It writes `src/game/soundFiles.ts` (which sounds have recordings and how many, their gain trims and their sync points) and `public/sounds/CREDITS.md` (each source, its license and the files used).
+  - It needs ffmpeg. The downloads themselves (311 MB) are not in the repository: the recipe names the files to fetch from the mirror again.
+- **Loudness:**
+  - A real gunshot is a needle-sharp spike with little behind it. Levelled to the same peak, the recordings came out 12–15 dB quieter than the dense synthesized shots.
+  - The limiter takes 16 dB off the close shots' spikes (10 dB mid, 6 dB far). Gain trims (`SOUND_GAINS`, applied as the files are decoded) make up most of the rest.
+  - The engine's limiter takes 2 ms to act, so a soft clipper now follows it, rounding anything over 0.8 off towards 1 rather than letting the speakers clip it hard.
+  - Measured on the master bus, averaged over four shots, with audio at 48 kHz:
+
+  | | Synthesized | Recorded |
+  |---|---|---|
+  | Your rifle shot | -6.2 dB | -8.2 dB |
+  | Your pistol shot | -10.5 dB | -12.5 dB |
+  | An enemy rifle 6 m away | -5.9 dB | -10.7 dB |
+  | 25 m away | -19.6 dB | -21.9 dB |
+  | 60 m away | -37.5 dB | -37.4 dB |
+  | Rifle reload | -20.7 dB | -20.4 dB |
+  | Pistol dry fire | -28.8 dB | -30.4 dB |
+
+  (Loudest 100 ms. The shots are left about 2 dB under the old ones on purpose: a real shot's sharp start sounds punchier at the same level, and the synthesized ones were dense to the point of fatigue. The balance is for the owner's ears.)
+
+**2. Echoes off the level (`reflections.ts`, new)**
+- A gunshot or a blast, yours or another soldier's, now slaps back off each wall, container and crate that can reflect it to you.
+- **How:** the first-order reflections are found exactly with the image-source method. The source is mirrored in each upright face; the line from you to its mirror image crosses the face at the reflection point. The echo is heard if that point is on the face and nothing blocks either leg of its path.
+- Each echo plays from its point on the face, late by the extra length of its path. Its loudness and air absorption are worked out over the whole path.
+- **By surface:** containers send back the most and brightest, concrete and walls nearly as much, crates a dull knock, sandbags almost nothing. Small faces send back less.
+- At most 6 echoes per sound, none over 140 m of path, none within 1.5 m of the sound itself (they would merge with it).
+- A blast's echoes are traced from a metre up (its fireball), not from the grenade on the ground, where low cover hid every wall.
+- **Measured in the browser:**
+  - in a corner, two slaps 12 ms after your shot (walls 2 m away);
+  - beside a container, a slap at 8 ms;
+  - in the open, the compound wall answers at 34 ms and the side perimeter walls at about 175 ms;
+  - a grenade 8 m away in the open: the blast at 21 ms and an echo at 28 ms.
+- The convolution reverb stays as the diffuse tail behind them.
+
+**3. The mix (`Audio.ts`)**
+- **Three distance layers:** close, mid and far, crossfaded at equal power (`distanceMix`): the close recording alone within 8 m, the mid one by 28 m, the far one past 75 m. It was two layers before.
+- **Your own shot** is the recording from behind the gun, which has the gun's action in it. The synthesized action layer is added only while the synthesized shot plays.
+- **The pistol's own magazine and trigger sounds:** `pistolMagRelease`, `pistolMagIn`, `pistolDry`. `dryFire` takes the weapon.
+- **A magazine going in is timed by its seating click.** That is at `MAG_SEAT` (0.06 s) into a synthesized one, and wherever the recording has it in a recorded one (`SOUND_LEADS`: 0.32 s for the rifle, 0.12 s for the pistol).
+- **Loading:**
+  - The recordings load once the synthesized bank is ready.
+  - Each sound keeps its synthesized version until all its recordings decode, and for good if any fails (an old browser, a missing file).
+  - Everything without a recording stays synthesized: bullet cracks, ricochets, impacts, footsteps, body hits, casings, the grenade, wind and the HUD ticks.
+- **Server:** the game server sends `.m4a` files as `audio/mp4` (`server/index.ts`).
+
+*Verification:*
+- **Tests:** `npm test` (243 tests, 12 of them new) and `npm run build` pass.
+  - New `tests/reflections.test.ts`: the slap off a wall beside you from the right point and delay; equal angles; no echo from behind a face, past its edge, or around a blocking box; soft faces quieter and duller; strongest first; sensible numbers on the real map.
+  - New `tests/sound-files.test.ts`: every recorded sound replaces a list in the synthesized bank; every listed file is there, and nothing else, within 2 MB; the list matches the recipe; every recording is CC0 and credited; `distanceMix` keeps equal power and moves only one way.
+- **Headless Chrome, built game on the real server, a match against an easy bot:**
+  - all 54 files decode;
+  - 5 rifle shots start 30 recorded sounds (each shot and its echoes);
+  - 3 pistol shots start 15;
+  - both reloads play their recorded magazine sounds;
+  - no errors.
+  - Headless Chrome has no sound card and runs its audio at 16 kHz, which cuts off the recordings' highs, so the measurements force 48 kHz, as a real sound card runs.
+- Not listened to: the owner listens before it is committed.
+
+Files:
+- New: `src/game/reflections.ts`, `src/game/soundFiles.ts`, `tools/sounds/build.ts`, `tools/sounds/recipe.json`, `public/sounds/` (54 `.m4a` files and `CREDITS.md`), `tests/reflections.test.ts`, `tests/sound-files.test.ts`.
+- Changed: `src/game/Audio.ts`, `src/game/audioSynth.ts`, `src/game/Engine.ts`, `server/index.ts`, `tsconfig.json` (type-checks `tools/`), `README.md`, `dustline.md` (§2 assets, §3, §6 file map, §7 item 30, this entry).
 
 ### 2026-12-09 · `feat/pistol-model`
 **Status:** merged into `dev` (PR #48), after the required Test Run check passed.

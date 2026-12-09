@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { synthesize, type SoundSamples } from '../src/game/audioSynth';
 
-// Every sound is built from code (no audio files), so a slip in the maths can leave one silent,
+// The synthesized sounds are built from code (the recorded ones replace some once loaded: sound-files.test.ts), so a slip in the maths can leave one silent,
 // clipped or full of NaN, which Web Audio plays as silence or a loud click. These check the whole bank.
 
 /** Every buffer in the bank, with its path ("gunshot.rifle[2]"). */
