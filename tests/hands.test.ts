@@ -6,6 +6,9 @@ import { buildHand, curlFinger, curlThumb, handPose, seat, skeleton, type HandPo
 import { buildEach, posedHand, type Built } from '../src/game/handPoses';
 import { profileX } from '../src/game/sdfMesh';
 
+// Building every hand takes a few seconds, longer on a slow CI runner than vitest's default 5 s
+const SLOW = 20_000;
+
 // The gloved hands are posed by bending each finger round what it holds (hand.ts) and the poses are
 // fixed in handPoses.ts. These check that the poses come out sound: a hand of a real hand's size, its
 // fingers on the grip and not through it, finite geometry, and the boot built in budget.
@@ -68,7 +71,7 @@ describe('hand', () => {
       const [w, h, d] = bounds(geo.glove);
       expect(Math.max(w, h, d), id).toBeLessThan(0.28); // no stray pieces far off
     }
-  });
+  }, SLOW);
   it('racks the pistol slide overhand with the whole hand: knuckles over the top, all four fingers round its right side', () => {
     const sk = skeleton(posedHand('pistolRack').pose);
     for (const f of sk.fingers) {
@@ -114,5 +117,5 @@ describe('the hand worker', () => {
       const own = parts.flatMap((a) => (a ? [a.position.buffer, a.normal.buffer, a.index.buffer] : []));
       expect(new Set(t)).toEqual(new Set(own));
     }
-  });
+  }, SLOW);
 });

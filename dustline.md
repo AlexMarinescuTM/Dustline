@@ -378,11 +378,12 @@ Four new left-hand poses, each solved against the real shape it holds:
 
 **Checked:**
 - `npm run build` and `npm test` pass: 258 tests, including a new one in `tests/hands.test.ts` that checks the rack hand's knuckles are over the slide's top and all four fingers down its right side. The new magazine and rack hands were added to the "builds every posed hand" check.
+- On GitHub's runner, the first Test Run failed. "builds every posed hand" took 6.6 s with the two extra hands, over vitest's default 5 s limit. That test and the hand-worker test (4.7 s there) now have a 20 s limit.
 - Every phase was rendered with the game's own `Weapon` code, empty and tactical, and compared with the video's stills. The rifle's reload was rendered too, to check it still works with the shared code.
 
 **Not done:** see §7 item 33.
 
-Files: `src/game/Weapon.ts`, `src/game/handPoses.ts`, `src/game/gunShapes.ts`, `tests/hands.test.ts`, `dustline.md` (§6 file map, §7 items 26, 28 and 33, the `feat/lean-wall-pullback` status, this entry).
+Files: `src/game/Weapon.ts`, `src/game/handPoses.ts`, `src/game/gunShapes.ts`, `tests/hands.test.ts` (new test, two time limits), `dustline.md` (§6 file map, §7 items 26, 28 and 33, the `feat/lean-wall-pullback` status, this entry).
 ### 2026-12-09 · `feat/grenade-throw-animation`
 **Status:** committed, pushed, PR open into `dev`.
 
