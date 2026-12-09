@@ -6,6 +6,7 @@ import {
   CROUCH_SPEED,
   CROUCH_SPREAD,
   EYE_HEIGHT,
+  GRENADE,
   INPUT_RATE,
   JUMP_SPEED,
   LEAN_DROP,
@@ -23,11 +24,13 @@ import {
   impactOf,
   reloadPlan,
   rightOf,
+  type ThrowStyle,
   type WeaponId,
 } from '../../shared/constants';
-import { MAP_BOXES } from '../../shared/map';
+import { keepCarry, throwOrigin, throwVelocity } from '../../shared/grenade';
+import { MAP_BOXES, type BoxKind } from '../../shared/map';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, lerp, yawTowards, type Vec3 } from '../../shared/math';
-import { leanLimit, raycastWorld, rayPlayer, stepBody, type Body } from '../../shared/physics';
+import { leanLimit, lineOfSight, raycastWorld, rayPlayer, stepBody, type Body } from '../../shared/physics';
 import type { Phase, PlayerSnapshot, ServerMsg, Standing } from '../../shared/protocol';
 import { GameAudio } from './Audio';
 import { isToggleAction, mouseCode, type Action, type Bindings, type ToggleAction, type Toggles } from './controls';
@@ -36,12 +39,14 @@ import type { DebrisKind } from './debris';
 import { MuzzleLight } from './muzzleFlash';
 import { parseFov, verticalFov, zoomedFov } from './fov';
 import { FrameLoop, FrameStats, type GraphicsSettings } from './graphics';
+import { Grenades } from './grenades';
+import { PIN_PULL_FROM, type GrenadeStage } from './grenadeView';
 import type { HitmarkerSettings } from './hitmarker';
 import type { Network } from './Network';
 import { SHADOW_MAP_TYPE } from './softShadows';
 import { Soldier } from './Soldier';
 import { sunVisibility } from './sunlight';
-import { surfaceAt } from './surfaces';
+import { surfaceAt, type Surface } from './surfaces';
 import { SIGHTS_UP, Weapon } from './Weapon';
 import { buildWorld, SUN_DIR } from './World';
 import type { DamageIndicator, HudState, KillFeedItem } from './hud';
@@ -63,6 +68,19 @@ const BLOOD_NEAR = 1.5;
  */
 const OWN_BODY_BACK = 0.06;
 const OWN_BODY_TIP = 0.28;
+/** A grenade taken out for a quick throw comes up faster than a weapon switch (s). */
+const QUICK_DRAW = 0.25;
+/** What a grenade bouncing off each thing sounds like it hit. */
+const BOUNCE_SURFACE: Record<BoxKind | 'ground', Surface> = {
+  ground: 'sand',
+  sandbag: 'sand',
+  container: 'metal',
+  crate: 'wood',
+  concrete: 'stone',
+  barrier: 'stone',
+  wall: 'masonry',
+};
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
 /**
  * The gun pulls back from a wall or obstacle in front of you (updateWallBlock): it starts to come
  * back and up when the wall is `reach` metres from your eyes along your aim, and is fully raised
@@ -137,6 +155,23 @@ export class Engine {
   private reloading = false;
   private reloadStart = 0;
   private reloadJob = reloadPlan(WEAPONS.rifle, 1); // the reload in progress: its length and the gun's capacity after it
+  // The grenade: in hand instead of the gun (nadeOut), how many are left, and the throw under way.
+  // Fire throws it far, aim lobs it close: pressing draws the pin, letting go throws.
+  private nades: number = GRENADE.count;
+  private nadeOut = false;
+  private nadeStage: GrenadeStage = 'idle';
+  private nadeStageAt = 0;
+  private nadeStyle: ThrowStyle = 'far';
+  private nadeHeld = false; // the throw's button is held
+  private nadeArmed = false; // a throw button was pressed: the pin comes out once the grenade is up
+  private nadeKey: Action | null = null; // ... which button that is
+  private nadeQuick = false; // a quick throw: back to the gun after it
+  private nadeReleased = false; // this throw's grenade has left the hand
+  private drawTime = WEAPON_SWITCH_TIME; // how long what is in hand takes to come up
+  private grenades: Grenades; // grenades in the world
+  private shake = 0; // the camera shaking from a blast close by (0-1)
+  // Other soldiers' footsteps: where each was at the last state, and how far they have walked since a step
+  private remoteSteps = new Map<string, { pos: Vec3; dist: number; at: number }>();
   private nextFireAt = 0;
   private lastShotAt = -1;
   private triggerFresh = true;
@@ -189,6 +224,7 @@ export class Engine {
   private frameStats = new FrameStats();
   private disposed = false;
   private tmp = new THREE.Vector3();
+  private tmp2 = new THREE.Vector3();
   private seg = new THREE.Line3();
 
   constructor(
@@ -227,6 +263,9 @@ export class Engine {
     this.effects = new Effects(this.scene);
     this.effects.debris.onImpact = this.onDebrisImpact;
     this.audio = new GameAudio(opts.volume);
+    this.audio.occluded = (a, b) => !lineOfSight(a, b, MAP_BOXES);
+    this.grenades = new Grenades(this.scene);
+    this.grenades.onBounce = (b) => this.audio.grenadeBounce(b.pos, b.speed, BOUNCE_SURFACE[b.kind]);
     this.resize();
     // Compile every shader now, while the match loads. three.js compiles a material the first time
     // it is drawn, so a wall first coming into view, the first shot, the first blood or switching
@@ -336,6 +375,11 @@ export class Engine {
   private press(action: Action, repeat: boolean) {
     if (repeat) return; // held keys auto-repeat
     this.held.add(action);
+    // With a grenade in hand, fire throws it far and aim lobs it close (letting go throws)
+    if (this.nadeOut && (action === 'fire' || action === 'aim')) {
+      this.holdThrow(action, action === 'fire' ? 'far' : 'near');
+      return;
+    }
     if (isToggleAction(action) && this.opts.toggles[action] && !this.toggled.delete(action)) this.toggled.add(action);
     switch (action) {
       case 'aim':
@@ -360,7 +404,16 @@ export class Engine {
         this.switchWeapon('pistol');
         break;
       case 'switchWeapon':
-        this.switchWeapon(this.weaponId === 'rifle' ? 'pistol' : 'rifle');
+        // From the grenade, back to the gun you had
+        this.switchWeapon(this.nadeOut ? this.weaponId : this.weaponId === 'rifle' ? 'pistol' : 'rifle');
+        break;
+      case 'grenade':
+        this.selectGrenade(false);
+        break;
+      case 'throwGrenade':
+        // Out, pin drawn while held, thrown far when let go, then back to the gun
+        if (!this.nadeOut) this.selectGrenade(true);
+        if (this.nadeOut) this.holdThrow(action, 'far');
         break;
       case 'scoreboard':
         this.showScores = true;
@@ -371,6 +424,10 @@ export class Engine {
 
   private release(action: Action) {
     this.held.delete(action);
+    if (action === this.nadeKey) {
+      this.nadeHeld = false;
+      this.nadeKey = null;
+    }
     if (action === 'fire') this.triggerFresh = true;
     else if (action === 'scoreboard' && this.showScores) {
       this.showScores = false;
@@ -456,10 +513,13 @@ export class Engine {
     // Camera before gun: shots read the camera to place the muzzle, so it must already
     // be at this frame's position (otherwise tracers start where the gun was last frame)
     this.updateCamera(dt);
+    this.updateListener();
     this.updateWallBlock(dt);
     this.updateGun(dt);
+    this.updateGrenade();
     for (const s of this.soldiers.values()) s.update(dt);
     this.updateOwnBody(dt);
+    this.grenades.update(dt);
     this.effects.update(dt);
     this.muzzleLight.update(dt);
     const b = this.body;
@@ -468,13 +528,14 @@ export class Engine {
       speed: Math.hypot(b.vel[0], b.vel[2]),
       onGround: b.onGround,
       sprinting: this.sprinting,
-      reload: this.reloading ? (now - this.reloadStart) / this.reloadJob.time : null,
+      reload: this.reloading && !this.nadeOut ? (now - this.reloadStart) / this.reloadJob.time : null,
       reloadEmpty: this.reloading && !this.reloadJob.tactical,
       reloadTime: this.reloadJob.time,
       empty: this.gun.ammo === 0,
-      draw: (now - this.switchedAt) / WEAPON_SWITCH_TIME,
+      draw: (now - this.switchedAt) / this.drawTime,
       lookDX: this.lookDX,
       lookDY: this.lookDY,
+      grenade: this.nadeOut ? { stage: this.nadeStage, t: this.nadeProgress, style: this.nadeStyle } : null,
       wall: this.wallBlock,
       lean: this.lean,
     });
@@ -519,6 +580,15 @@ export class Engine {
     const target = sunVisibility(this.weapon.getSunProbes(this.camera));
     this.sunlight += (target - this.sunlight) * (1 - Math.exp(-dt * 12));
     this.weapon.setSunlight(this.sunlight, SUN_DIR, this.camera);
+  }
+
+  /** Your ears follow the camera: where sounds are heard from (Audio.ts). */
+  private updateListener() {
+    const c = this.camera;
+    c.updateMatrixWorld();
+    const f = this.tmp.set(0, 0, -1).applyQuaternion(c.quaternion);
+    const up = this.tmp2.set(0, 1, 0).applyQuaternion(c.quaternion);
+    this.audio.setListener([c.position.x, c.position.y, c.position.z], [f.x, f.y, f.z], [up.x, up.y, up.z]);
   }
 
   /** Your own body: where you are, facing where you look, a little behind the camera (OWN_BODY_BACK). */
@@ -623,7 +693,7 @@ export class Engine {
 
     if (!b.onGround) this.airTime += dt;
     else {
-      if (this.airTime > 0.3) this.audio.jumpLand();
+      if (this.airTime > 0.3) this.audio.jumpLand(surfaceAt(b.pos, [0, 1, 0]));
       this.airTime = 0;
     }
     const hs = Math.hypot(b.vel[0], b.vel[2]);
@@ -631,7 +701,7 @@ export class Engine {
       this.stepDist += hs * dt;
       if (this.stepDist > (this.sprinting ? 2.6 : 2.1)) {
         this.stepDist = 0;
-        this.audio.footstep(this.sprinting);
+        this.audio.footstep(surfaceAt(b.pos, [0, 1, 0]), this.sprinting);
       }
       this.bobPhase += hs * dt * 1.7;
     }
@@ -649,13 +719,18 @@ export class Engine {
   }
 
   private switchWeapon(id: WeaponId) {
-    if (!this.alive || id === this.weaponId) return;
+    if (!this.alive) return;
+    if (this.nadeOut) {
+      if (this.nadeStage !== 'idle') return; // the pin is out: the grenade has to be thrown
+      this.nadeOut = false;
+    } else if (id === this.weaponId) return;
     this.weaponId = id;
     if (this.reloading) {
       this.reloading = false; // putting a gun away cancels its reload
       this.audio.cancelReload();
     }
     this.switchedAt = this.now;
+    this.drawTime = WEAPON_SWITCH_TIME;
     // The aim ends with the gun that was aimed: the new gun comes up at the hip. A held aim key
     // needs a new press, and a toggled aim is switched off.
     this.toggled.delete('aim');
@@ -663,6 +738,138 @@ export class Engine {
     this.weapon.setGun(id);
     this.audio.weaponSwitch();
     this.emitHud();
+  }
+
+  /** Takes a grenade in hand. `quick`: a quick throw, up faster and back to the gun after. */
+  private selectGrenade(quick: boolean) {
+    if (!this.alive || this.phase !== 'playing' || this.nadeOut || this.nades <= 0) return;
+    if (this.reloading) {
+      this.reloading = false; // putting the gun away cancels its reload
+      this.audio.cancelReload();
+    }
+    this.nadeOut = true;
+    this.nadeQuick = quick;
+    this.setNadeStage('idle');
+    this.nadeHeld = false;
+    this.nadeKey = null;
+    this.switchedAt = this.now;
+    this.drawTime = quick ? QUICK_DRAW : WEAPON_SWITCH_TIME;
+    // As with a weapon switch, the aim ends: the gun that comes back after comes up at the hip
+    this.toggled.delete('aim');
+    this.aimNeedsPress = true;
+    this.audio.weaponSwitch(true);
+    this.emitHud();
+  }
+
+  /** The gun comes back up after the grenade. */
+  private putGrenadeAway() {
+    this.nadeOut = false;
+    this.setNadeStage('idle');
+    this.nadeHeld = false;
+    this.nadeKey = null;
+    this.switchedAt = this.now;
+    this.drawTime = WEAPON_SWITCH_TIME;
+    this.audio.weaponSwitch();
+    this.emitHud();
+  }
+
+  private setNadeStage(stage: GrenadeStage) {
+    this.nadeStage = stage;
+    this.nadeStageAt = this.now;
+    this.nadeArmed = false;
+  }
+
+  /** How far through its stage the grenade throw is (0-1; the pin and the throw are timed). */
+  private get nadeProgress() {
+    const age = this.now - this.nadeStageAt;
+    return this.nadeStage === 'pin' ? age / GRENADE.pinTime : this.nadeStage === 'throw' ? age / GRENADE.throwTime : 0;
+  }
+
+  /**
+   * A throw button pressed with the grenade in hand (`style`: far for fire, near for aim). The pin
+   * is drawn once the grenade is up, even if the button was only tapped, and letting go throws.
+   * Once a throw is under way, the other button does nothing; pressing the same one again (after a
+   * pause, say) takes up the throw.
+   */
+  private holdThrow(key: Action, style: ThrowStyle) {
+    if (this.nadeStage === 'throw') return;
+    if (this.nadeStage === 'idle' && !this.nadeArmed) {
+      this.nadeStyle = style;
+      this.nadeArmed = true;
+    } else if (style !== this.nadeStyle) return;
+    this.nadeHeld = true;
+    this.nadeKey = key;
+  }
+
+  /** The grenade in hand: the pin drawn, held ready, the throw, then the next grenade or back to the gun. */
+  private updateGrenade() {
+    if (!this.nadeOut) return;
+    const now = this.now;
+    const age = now - this.nadeStageAt;
+    const canAct = this.alive && this.phase === 'playing' && this.locked;
+    switch (this.nadeStage) {
+      case 'idle':
+        if (this.nadeArmed && canAct && now - this.switchedAt >= this.drawTime) {
+          this.setNadeStage('pin');
+          this.audio.pinPull(GRENADE.pinTime * PIN_PULL_FROM); // as the left hand draws it
+        }
+        break;
+      case 'pin':
+        if (age >= GRENADE.pinTime) this.setNadeStage('ready');
+        break;
+      case 'ready':
+        if (!this.nadeHeld && canAct) {
+          this.setNadeStage('throw');
+          this.nadeReleased = false;
+          this.audio.throwSwish(this.nadeStyle);
+        }
+        break;
+      case 'throw':
+        if (!this.nadeReleased && age >= GRENADE.throwTime * GRENADE.releaseAt) {
+          this.nadeReleased = true;
+          this.throwGrenade();
+        }
+        if (age >= GRENADE.throwTime) {
+          if (this.nades > 0 && !this.nadeQuick) {
+            // The next grenade comes up
+            this.setNadeStage('idle');
+            this.switchedAt = now;
+            this.drawTime = WEAPON_SWITCH_TIME;
+            this.audio.weaponSwitch(true);
+          } else this.putGrenadeAway();
+        }
+        break;
+    }
+  }
+
+  /**
+   * The grenade leaves the hand: the server is told, and it is shown flying at once from the same
+   * numbers the server will use (shared/grenade.ts). Its lever springs off.
+   */
+  private throwGrenade() {
+    this.camera.updateMatrixWorld();
+    const hand = this.weapon.getGrenadeWorld(this.camera);
+    const origin: Vec3 = [hand.x, hand.y, hand.z];
+    const dir = dirFromYawPitch(this.viewYaw, this.pitch + this.recoilPitch);
+    const carry = keepCarry(this.body.vel);
+    const style = this.nadeStyle;
+    this.net.send({ t: 'throw', style, origin, dir, carry, seq: this.spawnSeq });
+    this.nades--;
+    const eye = this.eyePos();
+    const fromHand = Math.hypot(origin[0] - eye[0], origin[1] - eye[1], origin[2] - eye[2]) < 1;
+    const start = throwOrigin(eye, fromHand ? origin : eye, MAP_BOXES).map(round3) as Vec3;
+    const vel = throwVelocity(style, dir, carry).map(round3) as Vec3;
+    this.grenades.predict(this.myId, start, vel);
+    this.flySpoon(start, vel);
+    this.audio.spoonRelease(null);
+    this.emitHud();
+  }
+
+  /** A thrown grenade's lever flying off, from `at`; the grenade is going at `vel`. */
+  private flySpoon(at: Vec3, vel: Vec3) {
+    const v = new THREE.Vector3(vel[0] * 0.35 + (Math.random() - 0.5) * 2, vel[1] * 0.35 + 2 + Math.random() * 1.5, vel[2] * 0.35 + (Math.random() - 0.5) * 2);
+    const spin = new THREE.Vector3((Math.random() - 0.5) * 40, (Math.random() - 0.5) * 40, (Math.random() - 0.5) * 40);
+    this.effects.debris.spawn('spoon', new THREE.Vector3(...at), v, new THREE.Quaternion().random(), spin);
   }
 
   private updateGun(dt: number) {
@@ -675,7 +882,7 @@ export class Engine {
       gun.reserve -= take;
       this.reloading = false;
     }
-    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading && !this.switching && !this.wallBlocked;
+    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading && !this.switching && !this.nadeOut && !this.wallBlocked;
     // Semi-automatic weapons need a fresh click for every shot
     if (this.fireHeld && canShoot && now >= this.nextFireAt && (w.auto || this.triggerFresh)) {
       if (gun.ammo > 0) {
@@ -694,7 +901,7 @@ export class Engine {
       this.recoilYaw *= d;
     }
     this.bloom *= Math.exp(-dt * 4);
-    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting && !this.switching && !this.wallBlocked ? 1 : 0;
+    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting && !this.switching && !this.nadeOut && !this.wallBlocked ? 1 : 0;
     this.adsT += (adsTarget - this.adsT) * (1 - Math.exp(-dt * 14));
   }
 
@@ -702,11 +909,11 @@ export class Engine {
     const gun = this.gun;
     const plan = reloadPlan(this.stats, gun.ammo);
     // A full magazine plus the chambered round can't take more
-    if (!this.alive || this.reloading || this.switching || gun.ammo >= plan.capacity || gun.reserve <= 0) return;
+    if (!this.alive || this.nadeOut || this.reloading || this.switching || gun.ammo >= plan.capacity || gun.reserve <= 0) return;
     this.reloading = true;
     this.reloadStart = this.now;
     this.reloadJob = plan;
-    this.audio.reload(plan.time, !plan.tactical);
+    this.audio.reload(plan.time, !plan.tactical, this.weaponId);
   }
 
   private currentSpread() {
@@ -747,26 +954,20 @@ export class Engine {
     this.effects.debris.spawn(id === 'rifle' ? 'rifleMag' : 'pistolMag', pos, vel, quat, spin);
   }
 
-  /** Clinks and thuds of casings and magazines hitting the ground nearby. */
+  /** Clinks and thuds of casings, magazines and grenade levers landing, by what they land on. */
   private onDebrisImpact = (kind: DebrisKind, at: THREE.Vector3) => {
-    const cam = this.camera.position;
-    const dist = at.distanceTo(cam);
-    if (kind === 'rifleMag' || kind === 'pistolMag') {
-      this.audio.magDrop(dist);
-      return;
-    }
-    const pan = -Math.sin(angleDiff(this.yaw, yawTowards(at.x - cam.x, at.z - cam.z))) * 0.8;
-    this.audio.casing(dist, pan, kind === 'pistol');
+    const p: Vec3 = [at.x, at.y, at.z];
+    const surface = surfaceAt(p, [0, 1, 0]);
+    if (kind === 'rifleMag' || kind === 'pistolMag') this.audio.magDrop(p);
+    else if (kind === 'spoon') this.audio.spoonLand(p, surface);
+    else this.audio.casing(p, kind, surface);
   };
 
   /** A bullet hitting the level: particles and a hole, and the sound of what it hit (surfaces.ts). */
   private bulletImpact(end: Vec3, normal: Vec3) {
     const surface = surfaceAt(end, normal);
     this.effects.impact(end, normal, surface);
-    const cam = this.camera.position;
-    const dx = end[0] - cam.x, dz = end[2] - cam.z;
-    const pan = -Math.sin(angleDiff(this.yaw, yawTowards(dx, dz))) * 0.8;
-    this.audio.impact(surface, Math.hypot(dx, end[1] - cam.y, dz), pan);
+    this.audio.impact(surface, end);
   }
 
   private shoot(now: number) {
@@ -809,7 +1010,7 @@ export class Engine {
     this.effects.muzzleSmoke(muzzle, fireDir, true);
     this.weapon.fire();
     this.ejectCasing();
-    this.audio.shot(true, 0, 0, this.weaponId);
+    this.audio.shot(this.weaponId, null);
 
     const ads = this.adsT > 0.5 ? 0.6 : 1;
     this.recoilPitch = Math.min(MAX_RECOIL_PITCH, this.recoilPitch + (w.recoil + Math.random() * w.recoilRandom) * ads);
@@ -831,10 +1032,15 @@ export class Engine {
       const hs = Math.hypot(this.body.vel[0], this.body.vel[2]);
       const moving = this.body.onGround ? Math.min(1, hs / WALK_SPEED) : 0;
       const bob = Math.sin(this.bobPhase * 2) * 0.03 * moving * (1 - 0.8 * this.adsT);
+      // A blast close by shakes the view (not your aim), dying away over a second or two
+      this.shake *= Math.exp(-dt * 2.5);
+      const t = this.now;
+      const sx = (Math.sin(t * 61) * 0.6 + Math.sin(t * 37 + 1) * 0.4) * this.shake;
+      const sy = (Math.sin(t * 53 + 2) * 0.6 + Math.sin(t * 29 + 3) * 0.4) * this.shake;
       // Leaning moves the eyes out to the side and tilts the view a little that way
       const eye = this.eyePos();
-      this.camera.position.set(eye[0], eye[1] + bob, eye[2]);
-      this.camera.rotation.set(this.pitch + this.recoilPitch, this.viewYaw, -this.lean * LEAN_ROLL);
+      this.camera.position.set(eye[0] + sx * 0.03, eye[1] + bob + sy * 0.03, eye[2]);
+      this.camera.rotation.set(this.pitch + this.recoilPitch + sy * 0.025, this.viewYaw + sx * 0.025, -this.lean * LEAN_ROLL + sx * 0.02);
     } else {
       // Death cam: drop to the ground and turn towards the killer
       const k = Math.min(1, (this.now - this.deathAt) / 0.8);
@@ -875,6 +1081,14 @@ export class Engine {
         this.aimNeedsPress = false;
         this.reloading = false;
         this.audio.cancelReload();
+        this.audio.respawned();
+        this.nades = GRENADE.count;
+        this.nadeOut = false;
+        this.setNadeStage('idle');
+        this.nadeHeld = false;
+        this.nadeKey = null;
+        this.drawTime = WEAPON_SWITCH_TIME;
+        this.shake = 0;
         this.killedBy = null;
         this.killerId = null;
         this.damageSources = [];
@@ -897,9 +1111,62 @@ export class Engine {
       case 'matchStart':
         this.matchEnd = null;
         this.killFeed = [];
+        this.grenades.clear();
         this.emitHud();
         break;
+      case 'grenade':
+        this.grenades.add(m.id, m.owner, m.pos, m.vel);
+        // Your own was shown (and its lever flew) the moment you let go
+        if (m.owner !== this.myId) {
+          this.flySpoon(m.pos, m.vel);
+          this.audio.spoonRelease(m.pos);
+        }
+        break;
+      case 'explode':
+        this.onExplode(m);
+        break;
     }
+  }
+
+  /** A grenade went off: the blast, its sound, and the view shaken and jolted if you are close. */
+  private onExplode(m: Extract<ServerMsg, { t: 'explode' }>) {
+    this.grenades.remove(m.id);
+    this.effects.explosion(m.pos);
+    this.audio.explosion(m.pos);
+    const c = this.camera.position;
+    const k = Math.max(0, 1 - Math.hypot(m.pos[0] - c.x, m.pos[1] - c.y, m.pos[2] - c.z) / 30);
+    if (this.alive && k > 0) {
+      this.shake = Math.max(this.shake, k * k);
+      this.recoilPitch = Math.min(MAX_RECOIL_PITCH, this.recoilPitch + 0.05 * k * k);
+    }
+  }
+
+  /**
+   * Another soldier's footsteps, from how far they moved since the last state: a step every stride
+   * while they walk or run on the ground (none in the air, nor for a respawn's jump across the map).
+   */
+  private remoteFootsteps(p: PlayerSnapshot) {
+    const now = this.now;
+    const prev = this.remoteSteps.get(p.id);
+    if (!prev || !p.alive) {
+      this.remoteSteps.set(p.id, { pos: [...p.pos], dist: 0, at: now });
+      return;
+    }
+    const dx = p.pos[0] - prev.pos[0], dy = p.pos[1] - prev.pos[1], dz = p.pos[2] - prev.pos[2];
+    const moved = Math.hypot(dx, dz);
+    const speed = moved / Math.max(1e-3, now - prev.at);
+    prev.pos = [...p.pos];
+    prev.at = now;
+    if (Math.abs(dy) > 0.05 || moved > 3) {
+      prev.dist = 0;
+      return;
+    }
+    if (speed < 1.2) return;
+    prev.dist += moved;
+    const sprint = speed > (WALK_SPEED + SPRINT_SPEED) / 2;
+    if (prev.dist < (sprint ? 2.6 : 2.1)) return;
+    prev.dist = 0;
+    this.audio.remoteStep(p.pos, surfaceAt(p.pos, [0, 1, 0]), p.crouching ? 'crouch' : sprint ? 'sprint' : 'walk');
   }
 
   private onState(m: Extract<ServerMsg, { t: 'state' }>) {
@@ -920,6 +1187,7 @@ export class Engine {
         if (!p.alive && this.alive) this.die(null);
         continue;
       }
+      this.remoteFootsteps(p);
       let s = this.soldiers.get(p.id);
       const fresh = !s;
       if (!s) {
@@ -938,6 +1206,7 @@ export class Engine {
       this.soldiers.delete(id);
     }
     for (const id of [...this.players.keys()]) if (!seen.has(id)) this.players.delete(id);
+    for (const id of [...this.remoteSteps.keys()]) if (!seen.has(id)) this.remoteSteps.delete(id);
   }
 
   private onRemoteShot(m: Extract<ServerMsg, { t: 'shot' }>) {
@@ -965,17 +1234,14 @@ export class Engine {
     }
 
     const cam = this.camera.position;
-    const dx = m.origin[0] - cam.x;
-    const dz = m.origin[2] - cam.z;
-    const dist = Math.hypot(dx, m.origin[1] - cam.y, dz);
-    const pan = -Math.sin(angleDiff(this.yaw, yawTowards(dx, dz))) * 0.8;
-    this.audio.shot(false, dist, pan, m.weapon);
+    const dist = Math.hypot(m.origin[0] - cam.x, m.origin[1] - cam.y, m.origin[2] - cam.z);
+    this.audio.shot(m.weapon, m.origin);
 
-    // Near miss: bullet passed close to our head
+    // Near miss: the bullet's crack as it passed close to your head (heard before the shot itself)
     if (this.alive && dist > 4) {
       this.seg.set(new THREE.Vector3(...m.origin), end);
       this.seg.closestPointToPoint(cam, true, this.tmp);
-      if (this.tmp.distanceTo(cam) < 2.2) this.audio.whiz(pan);
+      if (this.tmp.distanceTo(cam) < 2.2) this.audio.bulletPass([this.tmp.x, this.tmp.y, this.tmp.z]);
     }
   }
 
@@ -985,7 +1251,7 @@ export class Engine {
       this.hitMarkerUntil = this.now + 0.3;
       if (this.opts.hitmarker.sound) this.audio.hitmarker(m.head);
     }
-    const impact = impactOf(m.caliber);
+    const impact = impactOf(m.cause, m.damage);
     if (m.victim === this.myId) {
       this.damageSources.push({ key: ++this.uid, from: m.from, time: this.now });
       this.lastDamageAt = this.now;
@@ -994,8 +1260,9 @@ export class Engine {
       // the recoil's cap, or the next shot would snap the view back down)
       this.recoilPitch = Math.min(MAX_RECOIL_PITCH, this.recoilPitch + 0.014 * impact * (m.head ? 1.5 : 1));
       this.recoilYaw += (Math.random() - 0.5) * 0.012 * impact;
-      this.audio.hurt();
+      this.audio.hurt(m.head);
     } else {
+      if (m.cause !== 'frag') this.audio.bodyHit(m.at ?? m.from, m.head);
       // (a server older than this client sends no `at`: the hit then has no direction and shoves nothing)
       this.soldiers.get(m.victim)?.hit(new THREE.Vector3(...m.from), new THREE.Vector3(...(m.at ?? m.from)), m.head, impact);
     }
@@ -1012,6 +1279,7 @@ export class Engine {
       victim: v?.name ?? '?',
       victimColor: v?.color ?? 0xffffff,
       head: m.head,
+      grenade: !!m.grenade,
       mine: m.killer === this.myId || m.victim === this.myId,
       time: this.now,
     });
@@ -1033,6 +1301,10 @@ export class Engine {
       this.audio.killConfirm();
     }
     if (m.victim === this.myId) this.die(m.killer);
+    else {
+      const fallen = this.soldiers.get(m.victim);
+      if (fallen) this.audio.bodyFall(fallen.position);
+    }
     this.emitHud();
   }
 
@@ -1042,6 +1314,10 @@ export class Engine {
     this.alive = false;
     this.reloading = false;
     this.audio.cancelReload(); // no magazine or bolt clicks over the death cam
+    this.nadeOut = false; // (a grenade with its pin out is lost with you)
+    this.setNadeStage('idle');
+    this.nadeHeld = false;
+    this.nadeKey = null;
     this.weapon.visible = false;
     this.adsT = 0;
     this.killerId = killer;
@@ -1074,12 +1350,14 @@ export class Engine {
       hp: this.hp,
       alive: this.alive,
       shielded: this.shielded && this.alive,
-      weaponName: this.stats.name,
+      weaponName: this.nadeOut ? GRENADE.name : this.stats.name,
       magSize: this.stats.magSize,
       ammo: this.gun.ammo,
       reserve: this.gun.reserve,
       reloading: this.reloading,
       reloadProgress: this.reloading ? clamp((now - this.reloadStart) / this.reloadJob.time, 0, 1) : 0,
+      grenades: this.nades,
+      grenadeOut: this.nadeOut,
       crosshairGap: gap,
       ads: this.adsT > SIGHTS_UP, // crosshair hides as the red dot appears
       timeLeft: this.timeLeft,

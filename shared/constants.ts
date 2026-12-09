@@ -148,11 +148,21 @@ export const CALIBERS: Record<CaliberId, CaliberStats> = {
   '9x19': { name: '9×19mm Parabellum', impact: 0.7 }, // a pistol round hits a little lighter
 };
 
+/** What wounded someone: a round (its caliber), or a grenade's blast and fragments ('frag'). */
+export type HitCause = CaliberId | 'frag';
+
+/** How hard a grenade going off right beside someone shoves them (less with distance: see impactOf). */
+const FRAG_IMPACT = 2.8;
+
 /**
- * How hard a hit with this round shoves a body (CaliberStats.impact): 1 for a round this build
- * doesn't know, as a message from an older or newer server may carry.
+ * How hard a hit shoves a body (CaliberStats.impact, 1 = a rifle round). A blast shoves harder the
+ * more damage it did (`damage`), which is the closer it was. 1 for a cause this build doesn't know,
+ * as a message from an older or newer server may carry.
  */
-export const impactOf = (caliber: CaliberId) => (Object.hasOwn(CALIBERS, caliber) ? CALIBERS[caliber].impact : 1);
+export function impactOf(cause: HitCause, damage = 0): number {
+  if (cause === 'frag') return FRAG_IMPACT * Math.min(1, Math.max(0.25, damage / GRENADE.maxDamage));
+  return Object.hasOwn(CALIBERS, cause) ? CALIBERS[cause].impact : 1;
+}
 
 // Weapons. Every player carries both. Medium and Hard bots draw the pistol when the rifle runs
 // dry in a fight (server/bot.ts, manageWeapons); Easy bots only use the rifle.
@@ -240,6 +250,42 @@ export function reloadPlan(w: WeaponStats, ammo: number) {
 
 /** True only for a real weapon id (not an inherited name such as "constructor"). */
 export const isWeaponId = (v: unknown): v is WeaponId => typeof v === 'string' && Object.hasOwn(WEAPONS, v);
+
+// Fragmentation grenade (M67). Every player spawns with GRENADE.count. Held like a weapon (its own
+// key) or thrown straight from a gun (quick throw); the fire button throws it far (overhand), the
+// aim button lobs it close (underhand). The pin comes out when the button is pressed; the fuse
+// starts when the grenade leaves the hand and the lever flies off, as on the real thing.
+export type ThrowStyle = 'far' | 'near';
+export const isThrowStyle = (v: unknown): v is ThrowStyle => v === 'far' || v === 'near';
+
+export const GRENADE = {
+  name: 'M67 Frag',
+  count: 2, // per life
+  fuse: 3, // seconds from the throw to the blast
+  radius: 0.032, // the body is 64 mm across
+  /** How fast it leaves the hand (m/s) and how far above the aim it goes (radians). */
+  throws: {
+    far: { speed: 19, lift: 0.14 }, // overhand: about 17 m aiming level, 38 m aiming 30° up
+    near: { speed: 7, lift: 0.42 }, // underhand lob: about 6 m aiming level, 3.5 m aiming 30° down
+  } as Record<ThrowStyle, { speed: number; lift: number }>,
+  maxDamage: 180, // right beside it
+  /** No damage beyond this far (m). It kills out to about 3 m and wounds out to 8. */
+  damageRadius: 9,
+  falloff: 1.4, // damage = maxDamage × (1 − distance / damageRadius) ^ falloff
+  pinTime: 0.5, // seconds to pull the pin
+  throwTime: 0.45, // the throwing motion
+  releaseAt: 0.42, // ... of which the grenade leaves the hand at this share
+} as const;
+
+/**
+ * Blast damage at `distance` (m) from a grenade, with `exposure` (0-1) of the body in the open
+ * from it (parts behind cover take none).
+ */
+export function blastDamage(distance: number, exposure: number): number {
+  const k = 1 - distance / GRENADE.damageRadius;
+  if (k <= 0 || exposure <= 0) return 0;
+  return Math.round(GRENADE.maxDamage * Math.pow(k, GRENADE.falloff) * exposure);
+}
 
 // One per player slot (MAX_PLAYERS)
 export const PLAYER_COLORS = [

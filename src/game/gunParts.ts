@@ -259,7 +259,7 @@ function greyMap(v: Float32Array) {
   return dataTexture(d);
 }
 
-export type Surface = 'anodized' | 'steel' | 'polymer' | 'stipple' | 'fabric';
+export type Surface = 'anodized' | 'steel' | 'polymer' | 'stipple' | 'fabric' | 'paint';
 
 export interface SurfaceMaps {
   normal: THREE.Texture;
@@ -321,6 +321,18 @@ function surface(kind: Surface): SurfaceMaps {
         ),
         rough: greyMap(field((u, v) => 0.9 + 0.1 * fbm(u, v, 8, 8, 2, 41))),
         tile: 0.03,
+      };
+      break;
+    case 'paint': // painted steel (the grenade): a slight orange peel, and worn, shinier spots
+      maps = {
+        normal: normalMap(field((u, v) => fbm(u, v, 24, 24, 3, 43) + 0.15 * noise(u, v, 128, 128, 47)), 0.8),
+        rough: greyMap(
+          field((u, v) => {
+            const wear = THREE.MathUtils.smoothstep(fbm(u, v, 6, 6, 4, 53), 0.62, 0.78); // rubbed bare
+            return 0.92 - 0.35 * wear + 0.08 * fbm(u, v, 32, 32, 2, 59);
+          }),
+        ),
+        tile: 0.04,
       };
       break;
   }

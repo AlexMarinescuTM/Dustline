@@ -1,4 +1,4 @@
-import type { BotSkill, CaliberId, MatchRules, WeaponId } from './constants';
+import type { BotSkill, HitCause, MatchRules, ThrowStyle, WeaponId } from './constants';
 import type { Vec3 } from './math';
 
 /** Network messages (JSON over a WebSocket). `t` is the message type. */
@@ -44,9 +44,20 @@ export type ServerMsg =
   | { t: 'spawn'; pos: Vec3; yaw: number; seq: number }
   /** `hitPlayer`: the bullet wounded someone (so there is blood); `head`: in the head (only with hitPlayer) */
   | { t: 'shot'; from: string; weapon: WeaponId; origin: Vec3; end: Vec3; normal: Vec3 | null; hitPlayer: boolean; head: boolean }
-  /** `from`: the attacker's eyes; `at`: where the bullet struck; `caliber`: the round, which sets how hard the hit shoves the body */
-  | { t: 'hit'; attacker: string; victim: string; damage: number; head: boolean; from: Vec3; at: Vec3; caliber: CaliberId }
-  | { t: 'kill'; killer: string; victim: string; head: boolean }
+  /**
+   * `from`: the attacker's eyes (for a grenade: where it went off); `at`: where it struck; `cause`:
+   * the round, or 'frag' for a grenade, which sets how hard the hit shoves the body
+   */
+  | { t: 'hit'; attacker: string; victim: string; damage: number; head: boolean; from: Vec3; at: Vec3; cause: HitCause }
+  /** `grenade`: killed by a grenade (the killer threw it; the killer is the victim if they blew themselves up) */
+  | { t: 'kill'; killer: string; victim: string; head: boolean; grenade?: boolean }
+  /**
+   * A grenade left someone's hand: it flies from `pos` at `vel` (shared/grenade.ts steps it the same
+   * everywhere) and goes off `fuse` seconds after this message. `style`: overhand or lob.
+   */
+  | { t: 'grenade'; id: number; owner: string; pos: Vec3; vel: Vec3; fuse: number; style: ThrowStyle }
+  /** Grenade `id` went off at `pos`. */
+  | { t: 'explode'; id: number; pos: Vec3 }
   | { t: 'matchEnd'; winner: string | null; standings: Standing[]; restartIn: number }
   | { t: 'matchStart' };
 
@@ -58,4 +69,9 @@ export type ClientMsg =
   | { t: 'join'; name: string; bots?: BotSkill[]; rules?: MatchRules }
   /** `lean`: -1 .. 1 (left .. right); a client that leaves it out never leans */
   | { t: 'input'; pos: Vec3; yaw: number; pitch: number; crouch: boolean; lean?: number; seq: number }
-  | { t: 'shoot'; weapon: WeaponId; origin: Vec3; dir: Vec3; seq: number };
+  | { t: 'shoot'; weapon: WeaponId; origin: Vec3; dir: Vec3; seq: number }
+  /**
+   * Throw a grenade from the hand at `origin`, towards where you look (`dir`), as `style`.
+   * `carry`: your own velocity, which the grenade keeps.
+   */
+  | { t: 'throw'; style: ThrowStyle; origin: Vec3; dir: Vec3; carry: Vec3; seq: number };

@@ -1,9 +1,9 @@
-// Bullet tracers, impact particles, blood, and bullet-hole and blood decals.
+// Bullet tracers, impact particles, blood, grenade blasts, and bullet-hole, blood and scorch decals.
 import * as THREE from 'three';
 import { MAP_BOXES, type Box } from '../../shared/map';
 import type { Vec3 } from '../../shared/math';
 import { raycastWorld } from '../../shared/physics';
-import { bloodDripTexture, bloodSplatTexture, bulletHoleTexture } from './textures';
+import { bloodDripTexture, bloodSplatTexture, bulletHoleTexture, scorchTexture } from './textures';
 import { boxAt, type Surface } from './surfaces';
 import { Debris } from './debris';
 
@@ -42,7 +42,23 @@ const POOL_SPREAD = 1.2;
 /** Drips running down from a wall splatter: at most this many, slowing as they go (time constant, s). */
 const DRIPS_MAX = 3;
 const DRIP_SLOW = 1.3;
+// Grenade blasts
+const BLAST_LIGHT = 90; // the flash's peak brightness
+const BLAST_LIGHT_LIFE = 0.28; // seconds for the flash to die away
+const SCORCH_SIZE = 2.6; // how wide a blast's scorch mark is (m)
+const SCORCH_MAX = 8;
+const SCORCH_LIFE = 45;
+const SCORCH_FADE = 10;
+/** How far a blast's dust and smoke are moved from their colour towards grey (0: not at all, 1: fully grey). */
+const SMOKE_GREY = 0.25;
 
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** Moves `c` the share `k` of the way to the grey of the same brightness (takes out that much of its colour). */
+function towardsGrey(c: THREE.Color, k: number) {
+  const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+  return c.setRGB(c.r + (l - c.r) * k, c.g + (l - c.g) * k, c.b + (l - c.b) * k);
+}
 type Range = readonly [number, number];
 const rand = ([lo, hi]: Range) => lo + Math.random() * (hi - lo);
 
@@ -85,8 +101,9 @@ interface Tracer {
 }
 
 /**
- * Draw order of the see-through effects (renderOrder), lowest first. Blood on surfaces (splatters,
- * pools and drips) keeps the default 0. Bullet holes come next, so a hole in the blood shows.
+ * Draw order of the see-through effects (renderOrder), lowest first. A blast's scorch mark is first
+ * (SCORCH_ORDER), under everything else on a surface. Blood on surfaces (splatters, pools and
+ * drips) keeps the default 0. Bullet holes come next, so a hole in the blood shows.
  * Things in the air (particles: smoke, dust, sparks, blood drops and mist; and tracers) come last,
  * so smoke in front of a hole or a splatter shades it. Without this, three.js sorts see-through
  * objects by how far away the centre of their bounding sphere is, and works that sphere out the
@@ -95,6 +112,7 @@ interface Tracer {
  * the holes (made later) were drawn over the smoke, and a splatter nearer the camera than the map's
  * centre was drawn over the holes in it.
  */
+const SCORCH_ORDER = -1;
 const HOLE_ORDER = 1;
 const AIR_ORDER = 2;
 
@@ -226,6 +244,13 @@ export class Effects {
   });
   private sparks = new Particles(400, true);
   private dust = new Particles(500, false);
+  private smoke = new Particles(300, false, 0, true); // a blast's cloud: soft, so the big puffs blend
+  private blastLight = new THREE.PointLight(0xffa860, 0, 30, 2);
+  private blastT = 0;
+  private scorches: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; born: number }[] = [];
+  private scorchIndex = 0;
+  private scorchGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  private scorchTextures = [1, 2, 3].map((seed) => scorchTexture(seed));
   /** Blood drops, and soft blood mist. Their own pools, so heavy gunfire can't cut a blood burst
    * short. They stay at least a few pixels wide, so hits still read at long range. */
   private gore = new Particles(600, false, 0.004);
@@ -263,7 +288,9 @@ export class Effects {
   private tmpColor = new THREE.Color();
 
   constructor(private scene: THREE.Scene) {
-    scene.add(this.sparks.points, this.dust.points, this.gore.points, this.goreMist.points);
+    // The blast light is always there (dark until a grenade goes off), so the first blast doesn't
+    // make every material rebuild its shader for one more light
+    scene.add(this.sparks.points, this.dust.points, this.smoke.points, this.gore.points, this.goreMist.points, this.blastLight);
     this.decals.count = 0;
     this.decals.renderOrder = HOLE_ORDER;
     this.decals.frustumCulled = false; // holes are spread over the whole level; the bounds would go stale
@@ -279,12 +306,14 @@ export class Effects {
     const blood = new THREE.Mesh(this.splatGeo, this.bloodMaterial(this.splatTextures[0]));
     blood.visible = false;
     scene.add(tracer, blood);
+    this.scorchSlot(0); // the first blast's scorch mark (hidden until then)
     this.debris = new Debris(scene);
   }
 
   setPointScale(scale: number) {
     this.sparks.material.uniforms.uScale.value = scale;
     this.dust.material.uniforms.uScale.value = scale;
+    this.smoke.material.uniforms.uScale.value = scale;
     this.gore.material.uniforms.uScale.value = scale;
     this.goreMist.material.uniforms.uScale.value = scale;
   }
@@ -339,6 +368,105 @@ export class Effects {
     this.decals.instanceMatrix.needsUpdate = true;
     this.decals.count = Math.max(this.decals.count, this.decalIndex + 1);
     this.decalIndex = (this.decalIndex + 1) % DECAL_MAX;
+  }
+
+  /**
+   * A grenade going off at `at` (its centre). A white flash that lights everything round it, a
+   * short orange fireball, fragments streaking out low in every direction, a ring of dust kicked
+   * along the ground by the shock wave, grit thrown up that rains back down, and a dirty cloud of
+   * dust and smoke that boils up and hangs. It leaves a scorch on whatever it lay on.
+   */
+  explosion(at: Vec3) {
+    const p = new THREE.Vector3(...at);
+    const c = this.tmpColor;
+    // What it lay on: the dust and grit take its colour
+    const down = raycastWorld(at, [0, -1, 0], 0.5, MAP_BOXES);
+    const under = down ? boxAt([at[0], at[1] - down.t, at[2]], [0, 1, 0]) : null;
+    const surface: Surface = under ? (under.kind === 'container' ? 'metal' : under.kind === 'crate' ? 'wood' : under.kind === 'sandbag' ? 'sand' : under.kind === 'wall' ? 'masonry' : 'stone') : 'sand';
+    const [dr, dg, db] = IMPACT_LOOK[surface].color;
+    const sandy = surface === 'sand';
+
+    this.blastLight.position.copy(p).y += 0.6;
+    this.blastT = BLAST_LIGHT_LIFE;
+    // The flash: a white-hot core, gone in a blink
+    for (let i = 0; i < 10; i++) {
+      const v = this.randomSphere().multiplyScalar(2 + Math.random() * 4);
+      this.sparks.emit(p, v, c.setRGB(1, 0.88, 0.66), 0.06 + Math.random() * 0.05, 0.8 + Math.random() * 0.7, 1.5, 0);
+    }
+    // The fireball: orange, short-lived, swelling
+    for (let i = 0; i < 18; i++) {
+      const v = this.randomHemi(UP).multiplyScalar(2.5 + Math.random() * 5);
+      this.sparks.emit(p, v, c.setRGB(1, 0.5 + Math.random() * 0.2, 0.16), 0.12 + Math.random() * 0.12, 0.45 + Math.random() * 0.4, 2.2, -2);
+    }
+    // Fragments: hot specks flung out fast, mostly low and level
+    for (let i = 0; i < 48; i++) {
+      const v = this.tmp.set(Math.random() * 2 - 1, Math.random() * 0.7 - 0.08, Math.random() * 2 - 1).normalize().multiplyScalar(28 + Math.random() * 30);
+      this.sparks.emit(p, v, c.setRGB(1, 0.78, 0.42), 0.08 + Math.random() * 0.14, 0.022, 0, 9.8);
+    }
+    // The shock wave's ring of dust along the ground
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2 + Math.random() * 0.2;
+      const speed = 5 + Math.random() * 5;
+      const v = this.tmp.set(Math.cos(a) * speed, 0.6 + Math.random() * 1.2, Math.sin(a) * speed);
+      const shade = 0.8 + Math.random() * 0.25;
+      towardsGrey(c.setRGB(dr * shade, dg * shade, db * shade), SMOKE_GREY);
+      this.smoke.emit(p, v, c, 1.2 + Math.random() * 1, 0.35 + Math.random() * 0.25, 4, 0.6, 0.6);
+    }
+    // The cloud: dust and dirty grey smoke boiling up, then hanging. Kept light: a frag grenade's
+    // cloud is thin and soon gone (it isn't a smoke grenade)
+    for (let i = 0; i < 30; i++) {
+      const v = this.randomHemi(UP).multiplyScalar(0.6 + Math.random() * 2.2);
+      v.y += 1 + Math.random() * 0.8;
+      const smoky = Math.random() < 0.45;
+      const shade = 0.75 + Math.random() * 0.3;
+      if (smoky) c.setRGB(0.3 * shade, 0.29 * shade, 0.28 * shade);
+      else c.setRGB(dr * shade * 0.9, dg * shade * 0.9, db * shade * 0.9);
+      towardsGrey(c, SMOKE_GREY);
+      const start = this.tmp.copy(p).add(this.randomSphere().multiplyScalar(0.35));
+      this.smoke.emit(start, v, c, 2.7 + Math.random() * 2.2, 0.65 + Math.random() * 0.45, 3, 0.4, 0.65);
+    }
+    // Grit and clods thrown up, raining back down
+    for (let i = 0; i < (sandy ? 40 : 22); i++) {
+      const v = this.randomHemi(UP).multiplyScalar(3 + Math.random() * 9);
+      const shade = 0.45 + Math.random() * 0.35;
+      this.dust.emit(p, v, c.setRGB(dr * shade, dg * shade, db * shade), 0.9 + Math.random() * 0.8, 0.03 + Math.random() * 0.045, 0, 9.8);
+    }
+    if (down) this.scorch([at[0], at[1] - down.t, at[2]], under);
+  }
+
+  /** Scorch mark slot `i`, made (hidden) the first time it is needed. */
+  private scorchSlot(i: number) {
+    let s = this.scorches[i];
+    if (!s) {
+      const mat = new THREE.MeshBasicMaterial({ map: this.scorchTextures[0], transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+      s = { mesh: new THREE.Mesh(this.scorchGeo, mat), mat, born: 0 };
+      s.mesh.renderOrder = SCORCH_ORDER;
+      s.mesh.visible = false;
+      this.scorches[i] = s;
+      this.scene.add(s.mesh);
+    }
+    return s;
+  }
+
+  /** A scorch mark on the floor or box top at `at` (kept within the top of `box`, if on one). */
+  private scorch(at: Vec3, box: Box | null) {
+    const s = this.scorchSlot(this.scorchIndex);
+    this.scorchIndex = (this.scorchIndex + 1) % SCORCH_MAX;
+    s.mat.map = this.scorchTextures[Math.floor(Math.random() * this.scorchTextures.length)];
+    s.mat.opacity = 1;
+    s.mat.needsUpdate = true;
+    const size = box ? Math.min(SCORCH_SIZE, box.max[0] - box.min[0], box.max[2] - box.min[2]) : SCORCH_SIZE;
+    s.mesh.scale.set(size, 1, size);
+    s.mesh.position.set(at[0], at[1] + 0.006, at[2]);
+    if (box) {
+      // Kept on the box top
+      s.mesh.position.x = Math.min(box.max[0] - size / 2, Math.max(box.min[0] + size / 2, at[0]));
+      s.mesh.position.z = Math.min(box.max[2] - size / 2, Math.max(box.min[2] + size / 2, at[2]));
+    }
+    s.mesh.rotation.y = Math.random() * Math.PI * 2;
+    if (box) s.mesh.rotation.y = Math.round(s.mesh.rotation.y / (Math.PI / 2)) * (Math.PI / 2); // square to the box
+    s.mesh.visible = true;
+    s.born = this.time;
   }
 
   /**
@@ -602,6 +730,10 @@ export class Effects {
     return half / SPLAT_RADIUS;
   }
 
+  private randomSphere() {
+    return new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize();
+  }
+
   private randomHemi(n: THREE.Vector3) {
     const v = new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize();
     if (v.dot(n) < 0) v.negate();
@@ -611,6 +743,15 @@ export class Effects {
   update(dt: number) {
     this.time += dt;
     this.debris.update(dt);
+    this.blastT = Math.max(0, this.blastT - dt);
+    const flash = this.blastT / BLAST_LIGHT_LIFE;
+    this.blastLight.intensity = BLAST_LIGHT * flash * flash * flash;
+    for (const s of this.scorches) {
+      if (!s.mesh.visible) continue;
+      const age = this.time - s.born;
+      if (age > SCORCH_LIFE + SCORCH_FADE) s.mesh.visible = false;
+      else s.mat.opacity = 1 - Math.max(0, age - SCORCH_LIFE) / SCORCH_FADE;
+    }
     if (this.pendingSplats.length) {
       for (const s of this.pendingSplats) if (s.due <= this.time) this.placeSplat(s.at, s.normal, s.size, s.dir);
       this.pendingSplats = this.pendingSplats.filter((s) => s.due > this.time);
@@ -642,6 +783,7 @@ export class Effects {
     }
     this.sparks.update(dt);
     this.dust.update(dt);
+    this.smoke.update(dt);
     this.gore.update(dt);
     this.goreMist.update(dt);
   }

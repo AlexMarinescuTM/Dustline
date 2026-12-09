@@ -2,7 +2,7 @@
 
 A simple browser military FPS. There is one mode: **free-for-all against 1–8 bots**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. You choose how many bots there are, how hard each one is, the time limit (1–30 minutes) and the kill limit (5–100). Friends who join take a bot's place, so you can play alone or with friends.
 
-Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image or sound files: the textures are drawn on canvases and the sounds are made with the Web Audio API.
+Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image or sound files: the textures are drawn on canvases and the sounds are synthesized in code and played with the Web Audio API.
 
 ## Run it
 
@@ -82,9 +82,13 @@ Default keys:
 | Q / E       | Lean left / right |
 | R           | Reload           |
 | 1 / 2       | Rifle / Pistol   |
+| 3           | Grenade          |
+| G           | Quick throw grenade |
 | X           | Switch weapon    |
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
+
+With the grenade in hand (3), **left click throws it far** (overhand) and **right click lobs it close** (underhand): press to pull the pin, hold to keep it ready, let go to throw. **G** throws one far straight from your gun and brings the gun back.
 
 You can remap every control except Esc in **Options → Controls**. Click an action, then press a key or a mouse button (Esc cancels). Each action has one key. If you pick a key that another action already uses, the two actions swap keys. Sprint, crouch and aim down sights can each be set to **Hold** (the default: only while the key is down) or **Toggle** (press once to start, press again to stop). A toggled sprint also ends when you stop, aim, fire or crouch, and the next sprint needs a new press. **Revert to default** puts every key back and sets all three to Hold. Your choices are saved with the other settings, and the pause screen in a match lists them.
 
@@ -95,9 +99,10 @@ Switch weapon used to be on Q. If you saved your keys before leaning was added, 
 - Two weapons, and you spawn with the rifle:
   - **M4 carbine** (1) with a red-dot sight. Full auto, 30-round magazine, 600 rpm, 25 damage per body hit, 50 per headshot (100 HP).
   - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 30 damage per body hit, 60 per headshot.
+- Two **M67 frag grenades** per life, refilled when you respawn. Throw far with left click or lob close with right click; holding the pin out doesn't start the fuse, which burns for **3 s** once the grenade leaves your hand. It bounces off whatever it hits (a little in sand, a lot off steel), and its blast kills out to about 3 m and wounds out to 8 m. Cover blocks it, and your own grenade can hurt you. You can't switch away while the pin is out.
 - Reload before you run dry. With rounds left, a reload is quicker (rifle 1.9 s, pistol 1.3 s) and you keep the round in the chamber, so you end up with 30 + 1 or 12 + 1. From empty it is slower (rifle 2.6 s, pistol 1.8 s), because you have to chamber a round: you pull the rifle's charging handle, or rack the pistol's slide, and let it slam home. Bots play by the same rules.
 - A hit shoves the body: soldiers flinch, twist and stagger where the bullet strikes, and a headshot snaps the head back. The rifle's 5.56 mm round hits harder than the pistol's 9 mm. Damage is still set per gun for now.
-- Switching weapons (1, 2 or X) takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it, and switching while aiming down sights stops aiming: the new gun comes up at the hip, and you press aim again to use its sights.
+- Switching weapons (1, 2 or X) takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it, and switching while aiming down sights stops aiming: the new gun comes up at the hip, and you press aim again to use its sights. Taking out a grenade does the same.
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
 - Hold Q or E to lean left or right around a corner. Your view moves about 35 cm to that side, from the hips, and tilts slightly. Leaning works standing or crouched, walking and while aiming down sights. If you hold both keys, the one you pressed last wins. Sprinting ends a lean. You can't lean through a wall: next to one, you lean only as far as the gap allows. Other players see you lean, and your head and upper body really move, so they can hit what they see (and bots can spot a head leaning out from cover).
 - Walk up close to a wall or other cover and your gun pulls back and tilts up, so the barrel never pokes into it. The closer you are, the further it comes back. Once it is fully raised (almost touching) you can't fire or aim down sights until you step back, or lean out past the wall's edge. Other soldiers raise their rifles the same way.
@@ -109,6 +114,7 @@ Switch weapon used to be on Q. If you saved your keys before leaning was added, 
   - **Medium** is a fair fight. When its rifle runs dry in a fight, or you catch it reloading, it draws its pistol, and it reloads the rifle only once it's in the clear.
   - **Hard** aims fast and well, handles its pistol like Medium, and fights with tactics: it hears gunfire, goes after whoever killed it or whoever is leading, flanks, backs off to cover when it is losing and waits for whoever follows. It also learns between matches: where players tend to be (each player by name), where fights are won and lost, and which fighting style works best. Learning is new, so expect it to be tuned after real games.
 - The lobby holds the number of bots + 1. Each friend who joins takes a bot's place, and the bot comes back when they leave.
+- Every sound is synthesized: no audio files. Sounds come from where they happen: panned around your head, quieter and duller with distance, late by the speed of sound, muffled behind cover, with an outdoor echo. Footsteps, bullet impacts and grenade bounces sound like the surface they hit, you can hear other players' footsteps, and a grenade going off close leaves your ears ringing.
 - The map is symmetric: shipping containers, sandbags, jersey barriers and crates, with a walled compound in the middle. Crate "stairs" next to the middle containers let you climb on top of them.
 
 ## Project layout
@@ -119,6 +125,7 @@ shared/            code used by both client and server
   map.ts           level layout (boxes) and spawn points
   physics.ts       collision, raycasts, hitboxes
   protocol.ts      network message types
+  grenade.ts       grenade flight and blasts, the same on the server and every client
 server/
   index.ts         HTTP + WebSocket server, game loop
   game.ts          FFA match logic, hit detection, respawns
@@ -141,14 +148,20 @@ src/
     Soldier.ts     other players' models (camouflage, gear), their walk, run and sprint, and how hits shove them; also your own body, seen when you look down
     soldierHead.ts the soldiers' sculpted heads and faces, helmets and headsets, each soldier's look from their name
     ragdoll.ts     dead bodies: ragdoll physics against the level
-    Weapon.ts      first-person rifle and pistol
+    Weapon.ts      first-person rifle, pistol and grenade
+    viewParts.ts   materials, hands and forearms shared by the first-person views
+    grenadeModel.ts the M67 grenade model
+    grenadeView.ts the grenade in your hands: the pin pull and the far and near throws
+    grenades.ts    grenades flying, bouncing and rolling in the world
     muzzleFlash.ts muzzle flash flame and its shadow-casting light
     parts.ts       builds models from simple shapes (merged per material)
     gunParts.ts    shapes and surface textures for the first-person guns
-    debris.ts      spent casings and dropped magazines that bounce and settle
-    Effects.ts     tracers, impacts, bullet holes, gun smoke, blood (spray, mist, splatters that dry, pools, drips)
+    debris.ts      spent casings, dropped magazines and grenade levers that bounce and settle
+    Effects.ts     tracers, impacts, bullet holes, gun smoke, blood (spray, mist, splatters that dry, pools, drips), grenade blasts and scorch marks
     surfaces.ts    what a bullet hit and its material (block wall, concrete, metal, wood, sand)
-    Audio.ts       synthesized sounds, including a bullet impact sound for each material
+    Audio.ts       places each sound in the world (direction, distance, delay, cover, echo) and mixes them
+    audioSynth.ts  every sound, synthesized sample by sample
+    audioWorker.ts makes the sounds in the background at the first click
     menuSound.ts   the main menu's click sound
     textures.ts    procedural textures (surfaces, blood, camouflage)
 ```
@@ -161,5 +174,5 @@ This keeps the game simple and responsive for a small game among friends. It is 
 
 ## Tweaking
 
-- Change the rules (kill limit, match time, damage, speeds) in `shared/constants.ts`.
+- Change the rules (kill limit, match time, damage, speeds, grenades) in `shared/constants.ts`.
 - Edit the map in `shared/map.ts`. Everything is axis-aligned boxes, and one quadrant is rotated four times so the map stays fair. Bots path-find on whatever boxes you add.

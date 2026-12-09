@@ -3,8 +3,10 @@ import * as THREE from 'three';
 import type { WeaponId } from '../../shared/constants';
 import { MuzzleFlash } from './muzzleFlash';
 import { PartBuilder, type V3 } from './parts';
-import { along, lathe, picatinny, projectUVs, rbox, side, slottedPanel, withSurface } from './gunParts';
+import { along, lathe, picatinny, rbox, side, slottedPanel, withSurface } from './gunParts';
 import { penumbraScale } from './softShadows';
+import { aimHand, armMesh, bake, box, CUFF, cylX, cylY, cylZ, finger, forearm, handGroup, ORIGIN, type Arm, type Materials } from './viewParts';
+import { GRENADE_HIP, GrenadeView, type GrenadeFrame } from './grenadeView';
 
 const SIGHT_H = 0.05; // how far the rifle's rail sits below the sight line
 /** Aim-down-sights progress (0-1) past which the sights count as up: the red dot appears and the HUD crosshair hides. */
@@ -34,6 +36,7 @@ export interface WeaponFrame {
   draw: number; // 0..1 while raising a weapon after a switch, 1 when it is ready
   lookDX: number; // mouse movement this frame (for sway)
   lookDY: number;
+  grenade: GrenadeFrame | null; // a grenade is in hand instead of the gun (draw still raises it)
   wall: number; // 0..1: how far a wall in front pushes the gun back and up (1: fully raised)
   lean: number; // -1 (left) .. 1 (right): the gun cants a little with a lean
 }
@@ -157,99 +160,6 @@ interface GunModel {
   tactical: Reload; // the reload with rounds left
   magRest: THREE.Matrix4;
   magHold: THREE.Matrix4; // the magazine relative to the hand while held
-}
-
-interface Materials {
-  metal: THREE.Material; // black anodised metal (receivers, rails, pistol slide)
-  steel: THREE.Material; // barrel, flash hider, small parts
-  polymer: THREE.Material; // tan furniture (handguard, stock)
-  dark: THREE.Material; // black polymer and rubber, slots and openings
-  grip: THREE.Material; // the rifle's stippled tan grip
-  gripDark: THREE.Material; // the pistol's stippled grip panels
-  glove: THREE.Material;
-  sleeve: THREE.Material;
-}
-
-const ORIGIN: V3 = [0, 0, 0]; // for parts already shaped in the gun's space
-const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-/** Cylinders along each axis. */
-const cylZ = (r: number, len: number, seg = 16) => new THREE.CylinderGeometry(r, r, len, seg).rotateX(Math.PI / 2);
-const cylX = (r: number, len: number, seg = 12) => new THREE.CylinderGeometry(r, r, len, seg).rotateZ(Math.PI / 2);
-const cylY = (r: number, len: number, seg = 12) => new THREE.CylinderGeometry(r, r, len, seg);
-
-/**
- * Merges a builder's parts into `parent` (one mesh per material), casting and receiving shadows,
- * with box-projected UVs where the material has surface maps.
- */
-function bake(b: PartBuilder, parent: THREE.Object3D) {
-  const before = parent.children.length;
-  b.build(parent, true);
-  for (const m of parent.children.slice(before)) {
-    const mesh = m as THREE.Mesh;
-    if ((mesh.material as THREE.MeshStandardMaterial).normalMap) projectUVs(mesh.geometry);
-  }
-}
-
-/** A finger bent at the middle knuckle: two short capsules through three points. */
-function finger(b: PartBuilder, m: THREE.Material, pts: V3[], r: number) {
-  for (let i = 0; i < pts.length - 1; i++) b.limb(pts[i], pts[i + 1], r, m, 0, 1, 8);
-  b.add(new THREE.SphereGeometry(r, 8, 6), m, pts[pts.length - 1]);
-}
-
-/** Glove cuff and sleeve from the wrist to the elbow (off screen). */
-function forearm(b: PartBuilder, mats: Materials, wrist: V3, elbow: V3) {
-  b.limb(wrist, elbow, 0.03, mats.glove, 0, 0.14, 14); // glove cuff
-  b.limb(wrist, elbow, 0.042, mats.sleeve, 0.1, 1, 14);
-  b.limb(wrist, elbow, 0.045, mats.sleeve, 0.1, 0.17, 14); // rolled sleeve edge
-}
-
-/**
- * A forearm that follows a moving hand: glove cuff, rolled sleeve edge and a sleeve stretched to
- * the elbow, laid along +Y from the wrist.
- */
-interface Arm {
-  group: THREE.Group;
-  sleeve: THREE.Mesh;
-}
-const CUFF = 0.06; // where the sleeve starts, from the wrist
-function armMesh(mats: Materials): Arm {
-  const group = new THREE.Group();
-  const b = new PartBuilder();
-  b.limb([0, 0, 0], [0, CUFF + 0.02, 0], 0.03, mats.glove, 0, 1, 14);
-  b.add(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 14), mats.sleeve, [0, CUFF + 0.017, 0]);
-  bake(b, group);
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1, 14).translate(0, 0.5, 0), mats.sleeve);
-  projectUVs(sleeve.geometry);
-  sleeve.castShadow = sleeve.receiveShadow = true;
-  sleeve.position.y = CUFF;
-  group.add(sleeve);
-  return { group, sleeve };
-}
-
-/**
- * A rotation (Euler XYZ) that turns a hand from its rest pose so its palm faces `palmTo` and its
- * forearm runs towards `wristTo` (both in the gun's space). `palm` and `wrist` are those
- * directions at rest. This keeps the wrist from bending unnaturally.
- */
-function aimHand(palm: V3, wrist: V3, palmTo: V3, wristTo: V3): V3 {
-  const frame = (n: V3, w: V3) => {
-    const e1 = new THREE.Vector3(...n).normalize();
-    const w2 = new THREE.Vector3(...w);
-    const e2 = w2.addScaledVector(e1, -w2.dot(e1)).normalize();
-    return new THREE.Matrix4().makeBasis(e1, e2, new THREE.Vector3().crossVectors(e1, e2));
-  };
-  const rot = frame(palmTo, wristTo).multiply(frame(palm, wrist).transpose());
-  const e = new THREE.Euler().setFromRotationMatrix(rot);
-  return [e.x, e.y, e.z];
-}
-
-/** Builds the left hand into its own group with its origin at `origin` (gun space). */
-function handGroup(b: PartBuilder, origin: V3) {
-  const hand = new THREE.Group();
-  bake(b, hand);
-  for (const m of hand.children) (m as THREE.Mesh).geometry.translate(-origin[0], -origin[1], -origin[2]);
-  hand.position.set(...origin);
-  return hand;
 }
 
 /** Fills in the parts of a GunModel that are worked out from its reload plan. */
@@ -760,6 +670,8 @@ export class Weapon {
   private root = new THREE.Group();
   private guns: Record<WeaponId, GunModel>;
   private gun: GunModel;
+  private nade: GrenadeView;
+  private nadeOut = false; // the grenade is in hand instead of the gun
   private kick = 0;
   private kickSide = 0;
   private flashLight = new THREE.PointLight(0xffb878, 0, 1.2, 2); // the flash lighting the gun and hands
@@ -823,6 +735,9 @@ export class Weapon {
       this.root.add(g.group);
       this.pose(g, null, false);
     }
+    this.nade = new GrenadeView(materials);
+    this.nade.group.visible = false;
+    this.root.add(this.nade.group);
     this.gun = this.guns.rifle;
     this.gun.group.visible = true;
     this.gun.muzzle.add(this.flashLight);
@@ -885,6 +800,10 @@ export class Weapon {
    */
   getSunProbes(cam: THREE.PerspectiveCamera): readonly THREE.Vector3[] {
     this.scene.updateMatrixWorld();
+    if (this.nadeOut) {
+      this.nade.probes().forEach((o, i) => this.viewToWorld(o.getWorldPosition(this.probes[i]), cam));
+      return this.probes;
+    }
     const gun = this.gun;
     const [muzzle, receiver, hand, grip] = this.probes;
     this.viewToWorld(gun.muzzle.getWorldPosition(muzzle), cam);
@@ -910,6 +829,12 @@ export class Weapon {
     const fill = SHADE_FILL + (1 - SHADE_FILL) * sunlight;
     this.sky.intensity = SKY_INTENSITY * fill;
     this.scene.environmentIntensity = ENV_INTENSITY * fill;
+  }
+
+  /** The grenade in the hand, in world space where it shows on screen (where a throw starts). */
+  getGrenadeWorld(cam: THREE.PerspectiveCamera, out = new THREE.Vector3()) {
+    this.scene.updateMatrixWorld();
+    return this.viewToWorld(this.nade.grenade.getWorldPosition(out), cam);
   }
 
   /** Where a spent casing leaves the gun, how it is turned and which way it flies (world space). */
@@ -1037,6 +962,11 @@ export class Weapon {
 
   update(dt: number, f: WeaponFrame) {
     const gun = this.gun;
+    // The grenade in hand, or the gun
+    this.nadeOut = f.grenade !== null;
+    gun.group.visible = !this.nadeOut;
+    this.nade.group.visible = this.nadeOut;
+    if (f.grenade) this.nade.pose(f.grenade);
     // A red dot is only seen when looking through the sight
     if (gun.reticle) gun.reticle.visible = f.ads > SIGHTS_UP;
     // Kick recovery
@@ -1065,6 +995,25 @@ export class Weapon {
     this.sway.y += (f.lookDY * 0.0004 * swayScale - this.sway.y) * Math.min(1, dt * 8);
     this.sway.clampScalar(-0.04, 0.04);
 
+    // After a switch the gun comes up from below the screen, fast at first then settling
+    const lower = Math.pow(1 - Math.min(1, Math.max(0, f.draw)), 3);
+
+    if (f.grenade) {
+      // The grenade hands carry their own poses; the whole view still bobs, sways, comes up and
+      // cants with a lean (it is held close, so a wall in front doesn't push it back)
+      this.root.position.set(
+        GRENADE_HIP.x + bx + this.sway.x + this.sprintT * -0.05,
+        GRENADE_HIP.y + by + this.sway.y - this.landDip * 0.03 - this.sprintT * 0.04 - lower * 0.25,
+        GRENADE_HIP.z,
+      );
+      this.root.rotation.set(
+        SPRINT_ROT.x * this.sprintT * 0.6 - lower * 0.6,
+        SPRINT_ROT.y * this.sprintT * 0.4 + this.sway.x * 1.5,
+        SPRINT_ROT.z * this.sprintT * 0.5 - f.lean * LEAN_CANT,
+      );
+      return;
+    }
+
     // Reload
     const r = f.reload === null ? null : Math.min(1, Math.max(0, f.reload));
     const rl = f.reloadEmpty ? gun : gun.tactical;
@@ -1072,9 +1021,6 @@ export class Weapon {
     if (r !== null && this.lastReload !== null && this.lastReload < drop && r >= drop) this.droppedMag = gun.id;
     this.lastReload = r;
     const reload = this.pose(gun, r, f.empty, rl, f.reloadTime);
-
-    // After a switch the gun comes up from below the screen, fast at first then settling
-    const lower = Math.pow(1 - Math.min(1, Math.max(0, f.draw)), 3);
 
     // Against a wall the gun comes back towards the chest with the muzzle up and in, so the barrel
     // never pokes into it (eased in and out: smoothstep on the engine's 0..1)

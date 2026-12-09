@@ -1,36 +1,58 @@
-// All sounds are synthesized with the Web Audio API – no audio files needed.
-import type { WeaponId } from '../../shared/constants';
+// The game's sound, heard from where you stand. Every sound is synthesized (audioSynth.ts, run in
+// a worker: audioWorker.ts); here they are placed in the world and mixed.
+//
+// A sound in the world comes from somewhere: it is panned round your head (HRTF), quieter with
+// distance (6 dB for each doubling, as sound falls off outdoors), duller with distance as the air
+// soaks up the highs, late by the time sound takes to get there (343 m/s, so a far shot's crack
+// arrives after its bullet), muffled and quieter behind walls, and it echoes off the level (a short
+// outdoor reverb, wetter far away and behind cover). Far gunshots and blasts crossfade to their
+// distant versions. Desert wind blows under everything. A limiter keeps the loudest moments clean.
+// A grenade going off close leaves your ears ringing and the world muffled for a few seconds, as
+// does dying.
+import type { ThrowStyle, WeaponId } from '../../shared/constants';
+import type { Vec3 } from '../../shared/math';
+import { MAG_SEAT, synthesize, type Mono, type ReloadPart, type SoundSamples } from './audioSynth';
 import type { Surface } from './surfaces';
 
-/** Bullet impacts are heard up to this far away (m). */
-const IMPACT_RANGE = 60;
-/** ...at full loudness within this distance (m), then half as loud with each doubling of it. */
-const IMPACT_NEAR = 3;
+const SPEED_OF_SOUND = 343; // m/s
+const MAX_DELAY = 0.45; // the longest a sound waits for its trip to you (s)
+const AMBIENCE = 0.05; // the wind's level
+const UNMUFFLED = 20000; // the world's low-pass when your hearing is fine (Hz)
+
+/** The samples as AudioBuffers, laid out the same (the reverb's two channels in one buffer). */
+type Buffers<T> = T extends Mono ? AudioBuffer : T extends [Mono, Mono] ? AudioBuffer : T extends Mono[] ? AudioBuffer[] : { [K in keyof T]: Buffers<T[K]> };
+type Bank = Buffers<SoundSamples>;
+
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
-/**
- * How loud a bullet impact is at `distance` metres: 1 (as loud as before) within IMPACT_NEAR, then
- * half as loud each time the distance doubles, as sound spreads in open air (-6 dB), fading out
- * over the last quarter of the range. (It used to fade over the whole range, so an impact 15 m away
- * was only 4.4 dB quieter than one 2 m away, and near and far sounded alike.)
- */
-export function impactLoudness(distance: number): number {
-  if (distance >= IMPACT_RANGE) return 0;
-  const spread = IMPACT_NEAR / Math.max(distance, IMPACT_NEAR);
-  const edge = Math.min(1, (IMPACT_RANGE - distance) / (IMPACT_RANGE / 4));
-  return spread * edge;
-}
-
-/** The highest frequencies left in an impact `distance` metres away (Hz): halved every 18 m. */
-export function impactCutoff(distance: number): number {
-  return Math.min(18000, 18000 * Math.pow(0.5, Math.max(0, distance - IMPACT_NEAR) / 18));
+/** How a sound in the world is heard. */
+interface Place {
+  gain: number; // its loudness within `ref`
+  ref?: number; // full loudness within this distance (m); half at twice it, and so on
+  range?: number; // past this it isn't heard (it fades out over the last fifth)
+  rate?: number; // playback rate (pitch); varied a little by default
+  wet?: number; // extra reverb on top of what distance adds
+  delay?: number; // seconds from now, before the trip to you
 }
 
 export class GameAudio {
   private ctx: AudioContext | null = null;
+  private bank: Bank | null = null;
   private master: GainNode | null = null;
-  private noise: AudioBuffer | null = null;
+  private world: GainNode | null = null; // everything heard in the world (muffled when deafened)
+  private muffle: BiquadFilterNode | null = null;
+  private reverbIn: GainNode | null = null;
+  private convolver: ConvolverNode | null = null;
+  private ears: Vec3 = [0, 0, 0];
   private reloadSounds: AudioBufferSourceNode[] = [];
+  private last = new Map<AudioBuffer[], AudioBuffer>();
+  private dead = false;
+  /** True when something blocks the straight line between two points (a wall between you and a sound). */
+  occluded: ((from: Vec3, to: Vec3) => boolean) | null = null;
 
   constructor(private volume: number) {}
 
@@ -39,18 +61,87 @@ export class GameAudio {
     try {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AC();
+      this.ctx = ctx;
+      // master (volume) -> limiter -> speakers; the world and the reverb's return feed the master
+      // through the muffle filter; the HUD's ticks go straight to the master
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -8;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 14;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.2;
       this.master = ctx.createGain();
       this.master.gain.value = this.volume;
-      this.master.connect(ctx.destination);
-      const len = ctx.sampleRate;
-      this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = this.noise.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-      this.ctx = ctx;
+      this.master.connect(limiter).connect(ctx.destination);
+      this.muffle = ctx.createBiquadFilter();
+      this.muffle.type = 'lowpass';
+      this.muffle.frequency.value = UNMUFFLED;
+      this.muffle.Q.value = 0.5;
+      this.muffle.connect(this.master);
+      this.world = ctx.createGain();
+      this.world.connect(this.muffle);
+      this.convolver = ctx.createConvolver();
+      this.reverbIn = ctx.createGain();
+      const reverbOut = ctx.createGain();
+      reverbOut.gain.value = 0.9;
+      this.reverbIn.connect(this.convolver).connect(reverbOut).connect(this.world);
+      this.makeSounds(ctx.sampleRate);
     } catch {
+      this.ctx = null;
       return null;
     }
     return this.ctx;
+  }
+
+  /**
+   * Builds the sounds in a worker, so the game doesn't stall for the half second it takes (here,
+   * if a worker can't be had). Sounds asked for before they are ready are skipped.
+   */
+  private makeSounds(sr: number) {
+    const done = (s: SoundSamples) => {
+      if (!this.ctx) return; // closed meanwhile
+      this.bank = this.toBuffers(s);
+      this.convolver!.buffer = this.bank.reverb;
+      this.startWind();
+    };
+    try {
+      const worker = new Worker(new URL('./audioWorker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (e: MessageEvent<SoundSamples>) => {
+        worker.terminate();
+        done(e.data);
+      };
+      worker.onerror = () => {
+        worker.terminate();
+        done(synthesize(sr));
+      };
+      worker.postMessage({ sr });
+    } catch {
+      done(synthesize(sr));
+    }
+  }
+
+  /** The synthesized samples as AudioBuffers (one channel; two for the reverb). */
+  private toBuffers(s: SoundSamples): Bank {
+    const ctx = this.ctx!;
+    const one = (x: Mono) => {
+      const b = ctx.createBuffer(1, x.length, ctx.sampleRate);
+      b.copyToChannel(x as Float32Array<ArrayBuffer>, 0);
+      return b;
+    };
+    const convert = (v: unknown): unknown => {
+      if (v instanceof Float32Array) return one(v);
+      if (Array.isArray(v)) {
+        if (v === s.reverb) {
+          const b = ctx.createBuffer(2, v[0].length, ctx.sampleRate);
+          b.copyToChannel(v[0], 0);
+          b.copyToChannel(v[1], 1);
+          return b;
+        }
+        return v.map(convert);
+      }
+      return Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, convert(x)]));
+    };
+    return convert(s) as Bank;
   }
 
   resume() {
@@ -62,138 +153,254 @@ export class GameAudio {
     this.ctx = null;
   }
 
-  /** Where a sound goes: panned left or right (`pan`), and through a low-pass filter if `lowpass` (Hz). */
-  private out(pan = 0, lowpass = 0): AudioNode | null {
+  /** Ready to play: the context exists and is running. */
+  private get live() {
     const ctx = this.ensure();
-    if (!ctx || !this.master || ctx.state !== 'running') return null;
-    let dest: AudioNode = this.master;
-    if (pan && typeof ctx.createStereoPanner === 'function') {
-      const p = ctx.createStereoPanner();
-      p.pan.value = Math.max(-1, Math.min(1, pan));
-      p.connect(dest);
-      dest = p;
-    }
-    if (lowpass) {
-      const f = ctx.createBiquadFilter();
-      f.type = 'lowpass';
-      f.frequency.value = lowpass;
-      f.Q.value = 0.5; // a gentle slope, no peak
-      f.connect(dest);
-      dest = f;
-    }
-    return dest;
+    return !!ctx && ctx.state === 'running' && !!this.bank;
   }
 
-  private noiseBurst(dest: AudioNode, at: number, dur: number, vol: number, type: BiquadFilterType, freq: number, freqEnd?: number, q = 1) {
+  /** One of a sound's variants, not the same one twice running. */
+  private pick(list: AudioBuffer[]) {
+    if (list.length === 1) return list[0];
+    let b = list[Math.floor(Math.random() * list.length)];
+    if (b === this.last.get(list)) b = list[(list.indexOf(b) + 1) % list.length];
+    this.last.set(list, b);
+    return b;
+  }
+
+  /** Where you hear from (your head, world space) and which way you face. Called every frame. */
+  setListener(pos: Vec3, forward: Vec3, up: Vec3) {
+    this.ears = pos;
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const l = ctx.listener;
+    if (l.positionX) {
+      l.positionX.value = pos[0];
+      l.positionY.value = pos[1];
+      l.positionZ.value = pos[2];
+      l.forwardX.value = forward[0];
+      l.forwardY.value = forward[1];
+      l.forwardZ.value = forward[2];
+      l.upX.value = up[0];
+      l.upY.value = up[1];
+      l.upZ.value = up[2];
+    } else {
+      l.setPosition(...pos);
+      l.setOrientation(...forward, ...up);
+    }
+  }
+
+  /** Plays a sound in your own head or hands: not placed, a little reverb. Returns its source. */
+  private local(buf: AudioBuffer, gain: number, opts: { rate?: number; at?: number; wet?: number; ui?: boolean } = {}) {
     const ctx = this.ctx!;
     const src = ctx.createBufferSource();
-    src.buffer = this.noise;
-    const f = ctx.createBiquadFilter();
-    f.type = type;
-    f.Q.value = q;
-    f.frequency.setValueAtTime(freq, at);
-    if (freqEnd) f.frequency.exponentialRampToValueAtTime(freqEnd, at + dur);
+    src.buffer = buf;
+    src.playbackRate.value = opts.rate ?? rnd(0.98, 1.02);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, at);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), at + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-    src.connect(f).connect(g).connect(dest);
-    src.start(at, Math.random() * 0.5);
-    src.stop(at + dur + 0.05);
+    g.gain.value = gain;
+    src.connect(g).connect(opts.ui ? this.master! : this.world!);
+    if (!opts.ui) {
+      const send = ctx.createGain();
+      send.gain.value = opts.wet ?? 0.1;
+      g.connect(send).connect(this.reverbIn!);
+    }
+    src.start(opts.at ?? ctx.currentTime);
     return src;
   }
 
-  private tone(dest: AudioNode, at: number, dur: number, vol: number, type: OscillatorType, freq: number, freqEnd?: number) {
+  /** Plays a sound from a point in the world, heard from where you are (see the top of the file). */
+  private at(buf: AudioBuffer, pos: Vec3, p: Place) {
     const ctx = this.ctx!;
-    const o = ctx.createOscillator();
-    o.type = type;
-    o.frequency.setValueAtTime(freq, at);
-    if (freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd, at + dur);
+    const e = this.ears;
+    const d = Math.hypot(pos[0] - e[0], pos[1] - e[1], pos[2] - e[2]);
+    const range = p.range ?? 100;
+    if (d > range) return null;
+    const ref = p.ref ?? 2;
+    const blocked = d > 1 && !!this.occluded?.(e, pos);
+    const gain = p.gain * Math.min(1, ref / Math.max(ref, d)) * (blocked ? 0.45 : 1) * (1 - smoothstep(range * 0.8, range, d));
+    if (gain < 0.002) return null;
+    let cutoff = Math.min(UNMUFFLED, 24000 / (1 + d / 14));
+    if (blocked) cutoff = Math.min(cutoff, 700 + 2600 / (1 + d / 12));
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = p.rate ?? rnd(0.97, 1.03);
+    const air = ctx.createBiquadFilter();
+    air.type = 'lowpass';
+    air.frequency.value = cutoff;
+    air.Q.value = 0.5;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(Math.max(0.0002, vol), at);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-    o.connect(g).connect(dest);
-    o.start(at);
-    o.stop(at + dur + 0.05);
+    g.gain.value = gain;
+    const pan = ctx.createPanner();
+    pan.panningModel = d < 40 ? 'HRTF' : 'equalpower';
+    pan.distanceModel = 'linear';
+    pan.rolloffFactor = 0; // the distance loss is ours, above
+    if (pan.positionX) {
+      pan.positionX.value = pos[0];
+      pan.positionY.value = pos[1];
+      pan.positionZ.value = pos[2];
+    } else pan.setPosition(...pos);
+    src.connect(air).connect(g).connect(pan).connect(this.world!);
+    const send = ctx.createGain();
+    send.gain.value = (p.wet ?? 0) + 0.1 + 0.4 * Math.min(1, d / 70) + (blocked ? 0.25 : 0);
+    g.connect(send).connect(this.reverbIn!);
+    src.start(ctx.currentTime + (p.delay ?? 0) + Math.min(MAX_DELAY, d / SPEED_OF_SOUND));
+    return src;
   }
 
-  /** Gunshot. `distance` muffles and quietens shots from other players. */
-  shot(local: boolean, distance = 0, pan = 0, weapon: WeaponId = 'rifle') {
-    const dest = this.out(pan);
-    if (!dest) return;
-    const t = this.ctx!.currentTime;
-    const far = Math.min(1, distance / 80);
-    if (weapon === 'pistol') {
-      // Sharper and shorter than the rifle, with less low end
-      const vol = local ? 0.6 : Math.max(0.05, 0.5 * (1 - far));
-      this.noiseBurst(dest, t, local ? 0.18 : 0.28, vol, 'lowpass', local ? 7500 : 4500 - far * 3000, 500);
-      this.tone(dest, t, 0.08, vol * (local ? 0.8 : 0.5), 'sine', 240, 70);
-      if (local) this.noiseBurst(dest, t, 0.025, 0.14, 'highpass', 4500);
-      return;
-    }
-    const vol = local ? 0.75 : Math.max(0.06, 0.6 * (1 - far));
-    this.noiseBurst(dest, t, local ? 0.28 : 0.4, vol, 'lowpass', local ? 6000 : 4000 - far * 3000, 350);
-    this.tone(dest, t, 0.14, vol * (local ? 1 : 0.6), 'sine', 160, 42);
-    if (local) this.noiseBurst(dest, t, 0.03, 0.12, 'highpass', 3500);
+  private distance(pos: Vec3) {
+    const e = this.ears;
+    return Math.hypot(pos[0] - e[0], pos[1] - e[1], pos[2] - e[2]);
   }
 
-  hitmarker(head: boolean) {
-    const dest = this.out();
-    if (!dest) return;
-    const t = this.ctx!.currentTime;
-    this.tone(dest, t, 0.06, 0.22, 'triangle', head ? 2400 : 1600);
-    if (head) this.tone(dest, t + 0.03, 0.08, 0.16, 'triangle', 3200);
-  }
-
-  killConfirm() {
-    const dest = this.out();
-    if (!dest) return;
-    const t = this.ctx!.currentTime;
-    this.tone(dest, t, 0.09, 0.18, 'sine', 880);
-    this.tone(dest, t + 0.08, 0.16, 0.18, 'sine', 1320);
-  }
-
-  hurt() {
-    const dest = this.out();
-    if (!dest) return;
-    const t = this.ctx!.currentTime;
-    this.noiseBurst(dest, t, 0.18, 0.5, 'lowpass', 500, 120);
-    this.tone(dest, t, 0.2, 0.4, 'sine', 90, 50);
-  }
-
-  death() {
-    const dest = this.out();
-    if (!dest) return;
-    const t = this.ctx!.currentTime;
-    this.tone(dest, t, 0.6, 0.4, 'sawtooth', 220, 55);
-    this.noiseBurst(dest, t, 0.4, 0.3, 'lowpass', 800, 100);
+  private startWind() {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = this.bank!.wind;
+    src.loop = true;
+    const g = ctx.createGain();
+    g.gain.value = AMBIENCE;
+    src.connect(g).connect(this.world!);
+    src.start();
   }
 
   /**
-   * Reload clicks, spread over the reload time `T` (seconds). Only a reload from empty racks
-   * the bolt (or slide); a tactical reload keeps its chambered round.
+   * Your hearing dulled: the world low-passed down to `to` Hz from `at` (context time), then
+   * clearing over `recover` seconds (never, if 0).
    */
-  reload(T: number, empty: boolean) {
-    const dest = this.out();
-    if (!dest) return;
-    const t = this.ctx!.currentTime;
-    this.reloadSounds = empty
-      ? [
-          // Timed with the reload animation (Weapon.ts ReloadPlan)
-          this.noiseBurst(dest, t + T * 0.12, 0.05, 0.25, 'bandpass', 2200, undefined, 3), // mag release
-          this.noiseBurst(dest, t + T * 0.55, 0.06, 0.35, 'bandpass', 1500, undefined, 3), // mag in
-          this.noiseBurst(dest, t + T * 0.8, 0.04, 0.3, 'highpass', 3000), // bolt back
-          this.noiseBurst(dest, t + T * 0.88, 0.05, 0.35, 'bandpass', 1800, undefined, 2), // bolt forward
-        ]
-      : [
-          // The tactical animation is the same magazine change, stretched (Weapon.ts tacticalPlan)
-          this.noiseBurst(dest, t + T * 0.15, 0.05, 0.25, 'bandpass', 2200, undefined, 3), // mag release
-          this.noiseBurst(dest, t + T * 0.68, 0.06, 0.35, 'bandpass', 1500, undefined, 3), // mag in
-          this.noiseBurst(dest, t + T * 0.76, 0.03, 0.18, 'bandpass', 1200, undefined, 2), // palm tap on the mag
-        ];
+  private deafen(to: number, at: number, recover: number) {
+    const f = this.muffle!.frequency;
+    f.cancelScheduledValues(at);
+    f.setValueAtTime(Math.max(f.value, to), at);
+    f.exponentialRampToValueAtTime(to, at + 0.03);
+    if (recover > 0) f.exponentialRampToValueAtTime(UNMUFFLED, at + 0.03 + recover);
   }
 
-  /** Silences the rest of a reload that was interrupted (for example by switching weapons). */
+  /** Ears ringing after a blast: a high tone (two close pitches, so it wavers) fading over `len` s. */
+  private ring(at: number, level: number, len: number) {
+    const ctx = this.ctx!;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(level, at + 0.15);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+    g.connect(this.master!);
+    const f = rnd(3600, 4200);
+    for (const pitch of [f, f + rnd(4, 9)]) {
+      const o = ctx.createOscillator();
+      o.frequency.value = pitch;
+      o.connect(g);
+      o.start(at);
+      o.stop(at + len + 0.05);
+    }
+  }
+
+  // ---- Weapons ------------------------------------------------------------------------
+
+  /** A gunshot: yours (`from` null), or another soldier's from `from`. */
+  shot(weapon: WeaponId, from: Vec3 | null) {
+    if (!this.live) return;
+    const b = this.bank!;
+    if (!from) {
+      this.local(this.pick(b.gunshot[weapon]), weapon === 'rifle' ? 0.9 : 0.78, { rate: rnd(0.97, 1.03), wet: 0.4 });
+      this.local(this.pick(b.action[weapon]), 0.3, { rate: rnd(0.96, 1.04) });
+      return;
+    }
+    const d = this.distance(from);
+    const near = 1 - smoothstep(20, 90, d);
+    const far = smoothstep(15, 70, d);
+    if (near > 0.01) this.at(this.pick(b.gunshot[weapon]), from, { gain: 1.1 * near, ref: 4, range: 400 });
+    if (far > 0.01) this.at(this.pick(b.gunshotFar[weapon]), from, { gain: 1.2 * far, ref: 4, range: 400, wet: 0.2 });
+  }
+
+  /** A bullet passing close to you, at its closest point: the supersonic crack. */
+  bulletPass(at: Vec3) {
+    if (!this.live) return;
+    this.at(this.pick(this.bank!.crack), at, { gain: 0.75, ref: 1, range: 10 });
+  }
+
+  /** A bullet hitting the level at `at`, by what it hit (audioSynth.ts impact); sometimes it ricochets. */
+  impact(surface: Surface, at: Vec3) {
+    if (!this.live) return;
+    const b = this.bank!;
+    this.at(this.pick(b.impact[surface]), at, { gain: 0.55, ref: 3, range: 60 }); // full within 3 m, then -6 dB per doubling (as PR #30 tuned it)
+    const ricochet = surface === 'metal' ? 0.3 : surface === 'stone' ? 0.15 : surface === 'masonry' ? 0.08 : 0;
+    if (Math.random() < ricochet) this.at(this.pick(b.ricochet), at, { gain: 0.33, ref: 3, range: 60, delay: 0.008 });
+  }
+
+  /** A bullet striking another soldier at `at`. */
+  bodyHit(at: Vec3, head: boolean) {
+    if (!this.live) return;
+    const b = this.bank!;
+    this.at(this.pick(head ? b.headHit : b.bodyHit), at, { gain: 0.9, ref: 2, range: 45 });
+  }
+
+  /** You were hit: the blow, and your hearing jolted for a moment. */
+  hurt(head: boolean) {
+    if (!this.live) return;
+    const ctx = this.ctx!;
+    this.local(this.pick(this.bank!.hurt), 0.85);
+    if (this.dead) return;
+    this.deafen(head ? 900 : 2400, ctx.currentTime, head ? 1.2 : 0.35);
+    if (head) this.ring(ctx.currentTime, 0.03, 1.4);
+  }
+
+  /** You died: you fall, and the world goes dull and distant until you respawn. */
+  death() {
+    if (!this.live) return;
+    this.local(this.pick(this.bank!.bodyFall), 0.7);
+    this.dead = true;
+    this.deafen(650, this.ctx!.currentTime + 0.05, 0);
+  }
+
+  /** You are back in the fight: your hearing clears. */
+  respawned() {
+    this.dead = false;
+    if (!this.ctx || !this.muffle) return;
+    const t = this.ctx.currentTime;
+    const f = this.muffle.frequency;
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(Math.max(100, f.value), t);
+    f.exponentialRampToValueAtTime(UNMUFFLED, t + 0.4);
+  }
+
+  /** Another soldier falling dead at `at`. */
+  bodyFall(at: Vec3) {
+    if (!this.live) return;
+    this.at(this.pick(this.bank!.bodyFall), at, { gain: 0.8, ref: 2, range: 40 });
+  }
+
+  /**
+   * Reload sounds, timed to the hands over the reload time `T` (seconds) (Weapon.ts ReloadPlan:
+   * magazine out at 0.12, in at 0.55, bolt or slide worked at 0.8 and home at 0.88). Only a reload
+   * from empty works the bolt or slide; a tactical reload keeps its chambered round, and its
+   * magazine change is stretched (in at 0.68, then a palm tap).
+   */
+  reload(T: number, empty: boolean, weapon: WeaponId = 'rifle') {
+    if (!this.live) return;
+    const r = this.bank!.reload;
+    const t0 = this.ctx!.currentTime;
+    const parts: [ReloadPart, number, number][] = empty
+      ? [
+          ['magRelease', 0.12, 0.5],
+          ['pouch', 0.26, 0.4],
+          ['magIn', 0.55, 0.55],
+          ...((weapon === 'rifle'
+            ? [['chargeBack', 0.8, 0.5], ['boltHome', 0.88, 0.65]]
+            : [['slideBack', 0.77, 0.5], ['slideHome', 0.875, 0.6]]) as [ReloadPart, number, number][]),
+        ]
+      : [
+          ['magRelease', 0.15, 0.5],
+          ['pouch', 0.36, 0.4],
+          ['magIn', 0.68, 0.55],
+          ['tap', 0.76, 0.45],
+        ];
+    this.cancelReload();
+    for (const [part, when, gain] of parts) {
+      const lead = part === 'magIn' ? MAG_SEAT : 0; // its click is the seating
+      this.reloadSounds.push(this.local(this.pick(r[part]), gain, { at: t0 + Math.max(0, T * when - lead), wet: 0.06 }));
+    }
+  }
+
+  /** Silences the rest of a reload that was interrupted (switching weapons, dying). */
   cancelReload() {
     for (const s of this.reloadSounds) {
       try {
@@ -205,127 +412,128 @@ export class GameAudio {
     this.reloadSounds = [];
   }
 
-  weaponSwitch() {
-    const dest = this.out();
-    if (!dest) return;
-    const t = this.ctx!.currentTime;
-    this.noiseBurst(dest, t, 0.05, 0.18, 'bandpass', 1200, undefined, 2);
-    this.noiseBurst(dest, t + 0.18, 0.04, 0.22, 'bandpass', 2400, undefined, 3);
+  /** Bringing up a gun, or a grenade. */
+  weaponSwitch(grenade = false) {
+    if (!this.live) return;
+    const b = this.bank!;
+    this.local(this.pick(grenade ? b.switchGrenade : b.switchGun), 0.45, { wet: 0.05 });
   }
 
+  /** The trigger pulled on an empty chamber. */
   dryFire() {
-    const dest = this.out();
-    if (!dest) return;
-    this.noiseBurst(dest, this.ctx!.currentTime, 0.03, 0.25, 'highpass', 4000);
+    if (!this.live) return;
+    this.local(this.pick(this.bank!.reload.dry), 0.5, { wet: 0.05 });
   }
 
-  footstep(sprint: boolean) {
-    const dest = this.out();
-    if (!dest) return;
-    this.noiseBurst(dest, this.ctx!.currentTime, 0.09, sprint ? 0.16 : 0.1, 'lowpass', 700, 200);
+  // ---- Movement -----------------------------------------------------------------------
+
+  /** Your own footstep on `surface`; running adds your kit rattling. */
+  footstep(surface: Surface, sprint: boolean) {
+    if (!this.live) return;
+    const b = this.bank!;
+    this.local(this.pick(b.footstep[surface]), sprint ? 0.3 : 0.2, { rate: rnd(0.93, 1.07), wet: 0.04 });
+    if (sprint) this.local(this.pick(b.gear), 0.1, { rate: rnd(0.9, 1.1), wet: 0.02 });
   }
 
-  jumpLand() {
-    const dest = this.out();
-    if (!dest) return;
-    this.noiseBurst(dest, this.ctx!.currentTime, 0.12, 0.22, 'lowpass', 500, 150);
+  /** Another soldier's footstep at `at` (their feet): sneaking is near silent, running loud. */
+  remoteStep(at: Vec3, surface: Surface, pace: 'crouch' | 'walk' | 'sprint') {
+    if (!this.live) return;
+    const b = this.bank!;
+    const gain = pace === 'crouch' ? 0.18 : pace === 'walk' ? 0.45 : 0.75;
+    this.at(this.pick(b.footstep[surface]), at, { gain, ref: 2, range: pace === 'crouch' ? 12 : 35, rate: rnd(0.93, 1.07) });
+    if (pace === 'sprint') this.at(this.pick(b.gear), at, { gain: 0.25, ref: 2, range: 16 });
   }
 
-  /** A spent casing hitting the ground: a light metallic clink, quieter further away. */
-  casing(distance: number, pan: number, pistol: boolean) {
-    const dest = this.out(pan);
-    if (!dest) return;
-    const t = this.ctx!.currentTime;
-    const vol = 0.07 * Math.max(0, 1 - distance / 12);
-    if (vol < 0.004) return;
-    const f = (pistol ? 5200 : 4300) * (0.9 + Math.random() * 0.2);
-    this.tone(dest, t, 0.07, vol, 'triangle', f, f * 0.94);
-    this.tone(dest, t, 0.05, vol * 0.5, 'sine', f * 1.52);
+  /** Landing from a jump or a fall. */
+  jumpLand(surface: Surface) {
+    if (!this.live) return;
+    const b = this.bank!;
+    this.local(this.pick(b.footstep[surface]), 0.45, { rate: 0.85, wet: 0.05 });
+    this.local(this.pick(b.gear), 0.22);
   }
 
-  /** An empty magazine hitting the ground. */
-  magDrop(distance: number) {
-    const dest = this.out();
-    if (!dest) return;
-    const t = this.ctx!.currentTime;
-    const vol = 0.22 * Math.max(0, 1 - distance / 15);
-    if (vol < 0.01) return;
-    this.noiseBurst(dest, t, 0.1, vol, 'lowpass', 900, 250);
-    this.tone(dest, t, 0.06, vol * 0.4, 'triangle', 1400, 1100);
+  // ---- Things falling --------------------------------------------------------------
+
+  /** A spent casing landing at `at` (brass rings on hard ground; a dull tick on sand). */
+  casing(at: Vec3, gun: WeaponId, surface: Surface) {
+    if (!this.live) return;
+    const b = this.bank!;
+    this.at(this.pick(surface === 'sand' ? b.casingSand : b.casing[gun]), at, { gain: 0.35, ref: 1, range: 14 });
+  }
+
+  /** A magazine landing at `at`. */
+  magDrop(at: Vec3) {
+    if (!this.live) return;
+    this.at(this.pick(this.bank!.magDrop), at, { gain: 0.55, ref: 1, range: 20 });
+  }
+
+  /** A grenade's lever landing at `at`: a light tink (deeper than brass), or a tick on sand. */
+  spoonLand(at: Vec3, surface: Surface) {
+    if (!this.live) return;
+    const b = this.bank!;
+    this.at(this.pick(surface === 'sand' ? b.casingSand : b.casing.rifle), at, { gain: 0.3, ref: 1, range: 14, rate: rnd(0.5, 0.6) });
+  }
+
+  // ---- The HUD ----------------------------------------------------------------------
+
+  hitmarker(head: boolean) {
+    if (!this.live) return;
+    const b = this.bank!;
+    this.local(head ? b.headTick[0] : b.hitTick[0], 0.32, { ui: true, rate: 1 });
+  }
+
+  killConfirm() {
+    if (!this.live) return;
+    this.local(this.bank!.killTick[0], 0.32, { ui: true, rate: 1 });
+  }
+
+  // ---- Grenades -----------------------------------------------------------------------
+
+  /** You draw the pin, `after` seconds from now. */
+  pinPull(after = 0) {
+    if (!this.live) return;
+    this.local(this.pick(this.bank!.pinPull), 0.5, { at: this.ctx!.currentTime + after, wet: 0.04 });
+  }
+
+  /** Your arm swinging through a throw. */
+  throwSwish(style: ThrowStyle) {
+    if (!this.live) return;
+    const b = this.bank!;
+    this.local(this.pick(style === 'far' ? b.swishFar : b.swishNear), 0.4, { wet: 0.02 });
+  }
+
+  /** A grenade's lever springing off as it is thrown: yours (`at` null), or another soldier's at `at`. */
+  spoonRelease(at: Vec3 | null) {
+    if (!this.live) return;
+    const buf = this.pick(this.bank!.spoon);
+    if (at) this.at(buf, at, { gain: 0.5, ref: 1.5, range: 25 });
+    else this.local(buf, 0.45, { wet: 0.05 });
+  }
+
+  /** A grenade bouncing at `at`, hitting at `speed` m/s, off `surface`. */
+  grenadeBounce(at: Vec3, speed: number, surface: Surface) {
+    if (!this.live) return;
+    const gain = Math.min(1, speed / 8) * 0.9;
+    this.at(this.pick(this.bank!.bounce[surface]), at, { gain, ref: 2, range: 45, rate: rnd(0.94, 1.06) });
   }
 
   /**
-   * A bullet hitting the level, by what it hit (surfaces.ts). `distance` (m) from the listener:
-   * half as loud with each doubling of it (impactLoudness), duller (the air and the ground take
-   * the highs first: impactCutoff) and later (sound takes 3 ms a metre); `pan`: -1 left .. 1 right.
-   * - metal (containers): a bright tick, then the steel rings (inharmonic partials, the higher ones
-   *   dying first) over the container's hollow boom; sometimes a ricochet whines off
-   * - wood (crates): a dull thunk with splinters crackling
-   * - stone (concrete walls, barriers): a hard crack and a short ping, then grit trickling down;
-   *   now and then a ricochet
-   * - masonry (block walls): a duller crack and a thud, and a longer crumble of falling bits
-   * - sand (sandbags, the ground): a soft thud and a puff
+   * A grenade going off at `at`. Close, it is deafening: the world muffled and your ears ringing,
+   * for longer the closer you were.
    */
-  impact(surface: Surface, distance: number, pan: number) {
-    const loud = impactLoudness(distance);
-    if (loud <= 0) return;
-    const dest = this.out(pan, impactCutoff(distance));
-    if (!dest) return;
-    const t = this.ctx!.currentTime + distance / 343;
-    const vol = 0.34 * loud;
-    const dull = 1 - 0.6 * Math.min(1, distance / 40); // the high end fades first with distance
-    const grit = (count: number, over: number, v: number, lo: number, hi: number) => {
-      for (let i = 0; i < count; i++) this.noiseBurst(dest, t + rnd(0.01, over), rnd(0.008, 0.02), v * rnd(0.5, 1), 'bandpass', rnd(lo, hi) * dull, undefined, 4);
-    };
-    switch (surface) {
-      case 'metal': {
-        this.noiseBurst(dest, t, 0.012, vol * 0.9, 'highpass', 3200 * dull);
-        const f0 = rnd(360, 620);
-        const modes: [number, number, number][] = [[1, 0.5, 0.5], [2.32, 0.32, 0.34], [4.25, 0.22 * dull, 0.22], [6.63, 0.12 * dull, 0.13]];
-        for (const [ratio, gain, len] of modes) this.tone(dest, t, len * rnd(0.8, 1.2), vol * gain, 'sine', f0 * ratio * rnd(0.98, 1.02));
-        this.tone(dest, t, 0.24, vol * 0.45, 'sine', rnd(95, 140), rnd(65, 85));
-        if (Math.random() < 0.3) this.ricochet(dest, t + 0.008, vol);
-        break;
-      }
-      case 'wood':
-        this.noiseBurst(dest, t, 0.09, vol * 0.95, 'lowpass', 1300 * dull, 300);
-        this.tone(dest, t, 0.1, vol * 0.6, 'sine', rnd(170, 240), rnd(105, 140));
-        grit(4, 0.06, vol * 0.28, 2600, 5200);
-        break;
-      case 'stone':
-        this.noiseBurst(dest, t, 0.03, vol, 'highpass', 1900 * dull);
-        this.noiseBurst(dest, t, 0.045, vol * 0.45, 'bandpass', rnd(2300, 3000) * dull, undefined, 6);
-        this.noiseBurst(dest, t + 0.02, 0.26, vol * 0.2, 'lowpass', 2600 * dull, 600);
-        grit(5, 0.28, vol * 0.1, 1500, 4200);
-        if (Math.random() < 0.15) this.ricochet(dest, t + 0.006, vol * 0.8);
-        break;
-      case 'masonry':
-        this.noiseBurst(dest, t, 0.045, vol * 1.9, 'bandpass', 1400 * dull, undefined, 1.2);
-        this.noiseBurst(dest, t, 0.08, vol * 0.7, 'lowpass', 600, 200);
-        this.noiseBurst(dest, t + 0.03, 0.32, vol * 0.24, 'lowpass', 1800 * dull, 400);
-        grit(7, 0.38, vol * 0.1, 1200, 3600);
-        if (Math.random() < 0.08) this.ricochet(dest, t + 0.006, vol * 0.7);
-        break;
-      case 'sand':
-        this.noiseBurst(dest, t, 0.12, vol * 1.3, 'lowpass', 380, 120);
-        this.noiseBurst(dest, t, 0.1, vol * 0.55, 'bandpass', 900, undefined, 0.8);
-        this.noiseBurst(dest, t + 0.01, 0.07, vol * 0.08 * dull, 'highpass', 2500);
-        break;
+  explosion(at: Vec3) {
+    if (!this.live) return;
+    const b = this.bank!;
+    const d = this.distance(at);
+    const near = 1 - smoothstep(25, 110, d);
+    const far = smoothstep(15, 80, d);
+    if (near > 0.01) this.at(this.pick(b.explosion), at, { gain: 1.4 * near, ref: 6, range: 700, rate: rnd(0.95, 1.05), wet: 0.3 });
+    if (far > 0.01) this.at(this.pick(b.explosionFar), at, { gain: 1.5 * far, ref: 6, range: 700, rate: rnd(0.95, 1.05), wet: 0.3 });
+    const k = 1 - d / 14;
+    if (k > 0 && !this.dead) {
+      const arrive = this.ctx!.currentTime + Math.min(MAX_DELAY, d / SPEED_OF_SOUND) + 0.04;
+      this.deafen(2500 - 2150 * k, arrive, 1.5 + 3.5 * k);
+      this.ring(arrive, 0.02 + 0.06 * k, 2 + 3 * k);
     }
-  }
-
-  /** A bullet glancing off and flying on: a falling whine with a slight wobble, and a hiss. */
-  private ricochet(dest: AudioNode, at: number, vol: number) {
-    const f = rnd(2600, 3900);
-    const len = rnd(0.3, 0.5);
-    this.tone(dest, at, len, vol * 0.35, 'sine', f, f * rnd(0.25, 0.35));
-    this.tone(dest, at, len * 0.9, vol * 0.18, 'sine', f * 1.03, f * rnd(0.26, 0.34));
-    this.noiseBurst(dest, at, len * 0.7, vol * 0.12, 'bandpass', f * 0.8, f * 0.3, 3);
-  }
-
-  whiz(pan: number) {
-    const dest = this.out(pan);
-    if (!dest) return;
-    this.noiseBurst(dest, this.ctx!.currentTime, 0.14, 0.22, 'bandpass', 3500, 1200, 4);
   }
 }

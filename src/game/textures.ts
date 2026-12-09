@@ -257,6 +257,64 @@ export function bulletHoleTexture() {
 }
 
 /**
+ * The scorch a grenade leaves where it went off: a sooty, uneven burn darkest at the centre, with
+ * streaks and pocks from the fragments thrown out low across the surface. Transparent round the
+ * edge; everything stays within 0.48 of the size from the centre. Each `seed` gives a different one.
+ */
+export function scorchTexture(seed: number) {
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = s;
+  const g = c.getContext('2d')!;
+  const r = rng(seed);
+  const mid = s / 2;
+  // An uneven burn: soot blotches over a soft dark centre
+  const base = g.createRadialGradient(mid, mid, 0, mid, mid, s * 0.36);
+  base.addColorStop(0, 'rgba(14,12,10,0.95)');
+  base.addColorStop(0.35, 'rgba(22,19,15,0.85)');
+  base.addColorStop(0.7, 'rgba(35,30,24,0.45)');
+  base.addColorStop(1, 'rgba(40,34,26,0)');
+  g.fillStyle = base;
+  g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 26; i++) {
+    const a = r() * Math.PI * 2, d = r() * s * 0.2, rad = s * (0.04 + r() * 0.09);
+    const x = mid + Math.cos(a) * d, y = mid + Math.sin(a) * d;
+    const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+    grd.addColorStop(0, `rgba(10,9,8,${0.35 + r() * 0.3})`);
+    grd.addColorStop(1, 'rgba(10,9,8,0)');
+    g.fillStyle = grd;
+    g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  // Streaks from the fragments, thin and fading outwards
+  g.lineCap = 'round';
+  for (let i = 0; i < 70; i++) {
+    const a = r() * Math.PI * 2;
+    const d0 = s * (0.06 + r() * 0.1), d1 = d0 + s * (0.08 + r() * 0.26);
+    const end = Math.min(d1, s * 0.47);
+    const grd = g.createLinearGradient(mid + Math.cos(a) * d0, mid + Math.sin(a) * d0, mid + Math.cos(a) * end, mid + Math.sin(a) * end);
+    grd.addColorStop(0, `rgba(16,14,12,${0.45 + r() * 0.35})`);
+    grd.addColorStop(1, 'rgba(16,14,12,0)');
+    g.strokeStyle = grd;
+    g.lineWidth = 0.8 + r() * 2.2;
+    g.beginPath();
+    g.moveTo(mid + Math.cos(a) * d0, mid + Math.sin(a) * d0);
+    g.lineTo(mid + Math.cos(a) * end, mid + Math.sin(a) * end);
+    g.stroke();
+  }
+  // Pocks where fragments struck
+  for (let i = 0; i < 90; i++) {
+    const a = r() * Math.PI * 2, d = s * (0.1 + Math.sqrt(r()) * 0.36);
+    g.fillStyle = `rgba(12,11,10,${0.4 + r() * 0.5})`;
+    g.beginPath();
+    g.arc(mid + Math.cos(a) * d, mid + Math.sin(a) * d, 0.6 + r() * 1.6, 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/**
  * A blood splatter for walls and floors, the way gunshot spatter really lands: a thick, almost
  * black core that thins to red at its edge, spines thrown out from it, elongated drops with tails
  * pointing away from the centre, and a fine spray of tiny dots (most of a high-speed spatter is
