@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { PartBuilder, type V3 } from './parts';
 import { projectUVs } from './gunParts';
+import type { PosedHand } from './handPoses';
 
 export interface Materials {
   metal: THREE.Material; // black anodised metal (receivers, rails, pistol slide)
@@ -11,7 +12,9 @@ export interface Materials {
   dark: THREE.Material; // black polymer and rubber, slots and openings
   grip: THREE.Material; // the rifle's stippled tan grip
   gripDark: THREE.Material; // the pistol's stippled grip panels
-  glove: THREE.Material;
+  glove: THREE.Material; // the glove's stretch fabric
+  gloveGuard: THREE.Material; // its moulded knuckle guard and finger pads
+  gloveTrim: THREE.Material; // its suede palm and fingertips
   sleeve: THREE.Material;
 }
 
@@ -35,11 +38,26 @@ export function bake(b: PartBuilder, parent: THREE.Object3D) {
   }
 }
 
-/** A finger bent at the middle knuckle: two short capsules through three points. */
-export function finger(b: PartBuilder, m: THREE.Material, pts: V3[], r: number) {
-  for (let i = 0; i < pts.length - 1; i++) b.limb(pts[i], pts[i + 1], r, m, 0, 1, 8);
-  b.add(new THREE.SphereGeometry(r, 8, 6), m, pts[pts.length - 1]);
+/**
+ * Adds a posed gloved hand (handPoses.ts) to `b`: the glove, its rubber guard and its suede patches.
+ * Returns where its forearm starts (inside the glove's cuff), in the same space.
+ */
+export function gloveHand(b: PartBuilder, mats: Materials, hand: PosedHand): V3 {
+  const parts: [THREE.BufferGeometry | null, THREE.Material][] = [
+    [hand.geo.glove, mats.glove],
+    [hand.geo.guard, mats.gloveGuard],
+    [hand.geo.trim, mats.gloveTrim],
+  ];
+  for (const [geo, mat] of parts) {
+    if (!geo) continue;
+    const g = geo.clone(); // the builder merges (and frees) what it's given; the hand is shared
+    projectUVs(g); // every part merged together needs UVs
+    b.add(g, mat, ORIGIN);
+  }
+  return hand.geo.skeleton.at(0, CUFF_IN, 0);
 }
+/** How far inside the glove (back from the wrist joint, along the hand) its forearm starts. */
+const CUFF_IN = -0.03;
 
 /** Glove cuff and sleeve from the wrist to the elbow (off screen). */
 export function forearm(b: PartBuilder, mats: Materials, wrist: V3, elbow: V3) {

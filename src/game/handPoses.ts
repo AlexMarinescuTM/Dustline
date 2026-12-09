@@ -1,0 +1,271 @@
+// Every posed hand in the game, and the boots: how each hand holds its gun or grenade (bent round
+// the shapes it holds, see hand.ts), built once and kept. Building them all takes a couple of
+// seconds, so prewarmHands() starts a worker on them as soon as the game loads (while the menu is
+// up); whatever isn't ready when it's wanted is built there and then.
+import * as THREE from 'three';
+import { GRENADE } from '../../shared/constants';
+import { bootGeometry, primeBootGeometry, type BootGeometry } from './boot';
+import { HANDGUARD, PISTOL_FRAME, PISTOL_PANELS, PISTOL_PANELS_W, RIFLE_GRIP, RIFLE_GRIP_W } from './gunShapes';
+import { buildHand, curlFinger, curlThumb, handPose, handScene, hookPoint, seat, skeleton, type HandDetail, type HandGeometry, type HandPose } from './hand';
+import { profileX, RoundBox, union, type Sdf, type V3 } from './sdfMesh';
+
+// ---- What the hands hold ------------------------------------------------------------------
+
+/** The rifle's handguard for the hand to grip: an eight-sided tube along z (Inigo Quilez's octagon). */
+function handguardSdf(): Sdf {
+  const { y: y0, apothem, z0, z1 } = HANDGUARD;
+  const kx = -0.9238795325, ky = 0.3826834323, kz = 0.4142135623;
+  return (x, y, z) => {
+    let px = Math.abs(x), py = Math.abs(y - y0);
+    let d = 2 * Math.min(kx * px + ky * py, 0);
+    px -= d * kx; py -= d * ky;
+    d = 2 * Math.min(-kx * px + ky * py, 0);
+    px += d * kx; py -= d * ky;
+    px -= Math.min(Math.max(px, -kz * apothem), kz * apothem);
+    py -= apothem;
+    const across = Math.hypot(px, py) * Math.sign(py);
+    const along = Math.max(z0 - z, z - z1);
+    return Math.min(Math.max(across, along), 0) + Math.hypot(Math.max(across, 0), Math.max(along, 0));
+  };
+}
+
+const R = GRENADE.radius;
+/** A point `r` from the grenade's centre at height `y`, `deg` degrees round from the camera side (towards +x). */
+const around = (deg: number, r: number, y: number): V3 => {
+  const a = (deg * Math.PI) / 180;
+  return [Math.sin(a) * r, y, Math.cos(a) * r];
+};
+/** The grenade's body for the fingers to close round: a ball, a little proud of it where the lever lies. */
+const BALL: Sdf = (x, y, z) => Math.hypot(x, y, z) - R - 0.0015;
+/** Where the grenade's pull ring sits on the left index finger (the left hand's origin, grenadeView). */
+export const LEFT_HOOK_AT: V3 = [-0.017, 0.004, 0.013];
+
+// The soldier's rifle (Soldier.ts): its pistol grip and handguard, as drawn there
+export const SOLDIER_GUN_X = 0.1;
+export const SOLDIER_GRIP = { at: [SOLDIER_GUN_X, -0.18, -0.22] as V3, tilt: 0.3, half: [0.016, 0.045, 0.0225] as V3 };
+export const SOLDIER_GUARD = { at: [SOLDIER_GUN_X, -0.095, -0.54] as V3, half: [0.03, 0.033, 0.13] as V3 };
+const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
+
+// ---- The poses ---------------------------------------------------------------------------
+
+/** Other soldiers' hands: seen from a few metres (coarser, and the fingers thin out). */
+const BODY: HandDetail = { cell: 0.005, detail: null };
+
+const POSES = {
+  /** The rifle: the right hand round the grip, the index finger on the trigger, the thumb round the far side (body space). */
+  rifleRight: () => {
+    const grip = profileX(RIFLE_GRIP, RIFLE_GRIP_W / 2);
+    const p = handPose(1, [0.025, -0.183, 0.158], [0.05, 0.65, -0.76], [1, 0, 0.15]);
+    p.cup = 0.6;
+    seat(p, grip, 0.0006);
+    for (const i of [1, 2, 3]) curlFinger(p, i, grip);
+    curlFinger(p, 0, grip, { aim: [0.002, -0.121, 0.022] }); // its pad on the trigger's face
+    curlThumb(p, grip, { aim: [-0.026, -0.118, 0.082] });
+    return p;
+  },
+  /** ...the left hand under the handguard, the fingers side by side up its right side, the thumb up its left. */
+  rifleLeft: () => {
+    const guard = handguardSdf();
+    const p = handPose(-1, [-0.022, -0.115, -0.235], [0.55, 0.12, -0.83], [0.1, -0.98, 0.04]);
+    seat(p, guard, 0.0006);
+    const together = [-0.07, 0, 0.04, 0.08]; // not fanned out
+    for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: together[i] });
+    curlThumb(p, guard);
+    return p;
+  },
+  /** The pistol: the right hand round the grip, the index finger on the trigger, the thumb forward along the frame's left side. */
+  pistolRight: () => {
+    const grip = pistolGrip();
+    const p = handPose(1, [0.02, -0.152, 0.095], [0.03, 0.68, -0.73], [1, 0, 0.2]);
+    p.cup = 0.5;
+    seat(p, grip, 0.0006);
+    for (const i of [1, 2, 3]) curlFinger(p, i, grip);
+    curlFinger(p, 0, grip, { aim: [0.001, -0.073, -0.019] }); // its pad on the trigger's face
+    curlThumb(p, grip, { aim: [-0.024, -0.05, -0.004] });
+    return p;
+  },
+  /** ...the left hand wrapped over the right hand's fingers, its thumb forward under the right one. */
+  pistolLeft: () => {
+    const rightHand = handScene(skeleton(pose('pistolRight')));
+    const held = union(pistolGrip(), (x, y, z) => rightHand.d(x, y, z));
+    const p = handPose(-1, [-0.03, -0.158, 0.088], [-0.08, 0.68, -0.73], [-1, 0, 0.3]);
+    p.cup = 0.4;
+    seat(p, held, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, held, { spread: [-0.05, 0, 0.03, 0.06][i] });
+    curlThumb(p, held, { aim: [-0.024, -0.062, -0.03] });
+    return p;
+  },
+  /** The grenade (its centre at the origin): the palm over the lever, the fingers round the far side, the thumb across the front. */
+  grenadeRight: () => {
+    const p = grenadeHold();
+    for (let i = 0; i < 4; i++) curlFinger(p, i, BALL);
+    curlThumb(p, BALL, { aim: around(-14, R + 0.009, 0.012) });
+    return p;
+  },
+  /** ...letting go of it: the fingers straighten and spread, the thumb lifts away. */
+  grenadeOpen: () => {
+    const p = grenadeHold();
+    p.fingers = [
+      { mcp: 0.3, pip: 0.35, dip: 0.15, spread: 0.06 },
+      { mcp: 0.25, pip: 0.35, dip: 0.15 },
+      { mcp: 0.3, pip: 0.4, dip: 0.2, spread: -0.05 },
+      { mcp: 0.35, pip: 0.45, dip: 0.25, spread: -0.1 },
+    ];
+    p.thumb = { abduct: 0.55, flex: 0.05, mcp: 0.15, ip: 0.15 };
+    return p;
+  },
+  /**
+   * The left hand pulling the pin: palm down, the index finger hooked (the inside of the hook at
+   * LEFT_HOOK_AT), the other fingers curled, the thumb along the index. Its fingers point along +x,
+   * the index on top, the palm towards +z.
+   */
+  grenadeLeft: () => {
+    const p = handPose(-1, [-0.12, -0.02, 0.0], [1, 0, 0], [0, 0, -1]);
+    p.fingers = [
+      { mcp: 0.75, pip: 1.45, dip: 0.55 }, // the hook
+      { mcp: 1.25, pip: 1.6, dip: 0.9 },
+      { mcp: 1.3, pip: 1.6, dip: 0.9, spread: -0.03 },
+      { mcp: 1.3, pip: 1.55, dip: 0.85, spread: -0.08 },
+    ];
+    p.thumb = { abduct: 0.25, flex: 0.45, mcp: 0.3, ip: 0.25 };
+    p.cup = 0.5;
+    const hook = hookPoint(p);
+    p.wrist = [p.wrist[0] + LEFT_HOOK_AT[0] - hook[0], p.wrist[1] + LEFT_HOOK_AT[1] - hook[1], p.wrist[2] + LEFT_HOOK_AT[2] - hook[2]];
+    return p;
+  },
+  /** A soldier's right hand round his rifle's grip (Soldier.ts, shoulder space). */
+  soldierRight: () => {
+    const { at, tilt, half } = SOLDIER_GRIP;
+    const c = Math.cos(tilt), s = Math.sin(tilt);
+    const box = new RoundBox(at, [X, [0, c, s], [0, -s, c]], half, 0.01);
+    const grip: Sdf = (x, y, z) => box.d(x, y, z);
+    const p = handPose(1, [SOLDIER_GUN_X + 0.025, -0.215, -0.17], [-0.05, 0.7, -0.71], [1, 0, 0.1]);
+    p.cup = 0.6;
+    seat(p, grip, 0.0008);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, grip);
+    curlThumb(p, grip, { aim: [SOLDIER_GUN_X - 0.024, -0.15, -0.205] });
+    return p;
+  },
+  /** ...and his left hand under the handguard, the fingers up its right side and over the top. */
+  soldierLeft: () => {
+    const box = new RoundBox(SOLDIER_GUARD.at, [X, Y, Z], SOLDIER_GUARD.half, 0.01);
+    const guard: Sdf = (x, y, z) => box.d(x, y, z);
+    const p = handPose(-1, [SOLDIER_GUN_X - 0.038, -0.155, -0.44], [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
+    seat(p, guard, 0.0008);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: [-0.07, 0, 0.04, 0.08][i] });
+    curlThumb(p, guard);
+    return p;
+  },
+} satisfies Record<string, () => HandPose>;
+export type HandId = keyof typeof POSES;
+const DETAIL: Partial<Record<HandId, HandDetail>> = { soldierRight: BODY, soldierLeft: BODY };
+
+/** The pistol's grip: its panels, and the frame behind the trigger guard. */
+function pistolGrip(): Sdf {
+  const frame = profileX(PISTOL_FRAME, 0.014);
+  return union(profileX(PISTOL_PANELS, PISTOL_PANELS_W / 2), (x, y, z) => (z < 0.012 ? 1 : frame(x, y, z)));
+}
+
+/** The right hand placed round the grenade, before its fingers close. */
+function grenadeHold(): HandPose {
+  const p = handPose(1, [0.036, -0.012, 0.078], [0.34, 0.12, -0.94], [0.94, 0, 0.34]);
+  p.cup = 0.5;
+  seat(p, BALL, 0.0006);
+  return p;
+}
+
+// ---- Building and keeping them -----------------------------------------------------------
+
+export interface PosedHand {
+  pose: HandPose;
+  geo: HandGeometry;
+}
+const poses = new Map<HandId, HandPose>();
+const hands = new Map<HandId, PosedHand>();
+
+/** A hand's pose (solved once). */
+function pose(id: HandId): HandPose {
+  let p = poses.get(id);
+  if (!p) poses.set(id, (p = POSES[id]()));
+  return p;
+}
+
+/** A posed hand and its geometry (shared: clone the geometry to merge it into a mesh). */
+export function posedHand(id: HandId): PosedHand {
+  let h = hands.get(id);
+  if (!h) {
+    const p = pose(id);
+    hands.set(id, (h = { pose: p, geo: buildHand(p, DETAIL[id]) }));
+  }
+  return h;
+}
+
+// What the worker sends back: each part's arrays
+interface Arrays {
+  position: Float32Array;
+  normal: Float32Array;
+  index: Uint32Array;
+}
+export interface Built {
+  hands: { id: HandId; pose: HandPose; glove: Arrays; guard: Arrays | null; trim: Arrays | null }[];
+  boot: { upper: Arrays; sole: Arrays; laces: Arrays };
+}
+const toArrays = (g: THREE.BufferGeometry): Arrays => ({
+  position: g.attributes.position.array as Float32Array,
+  normal: g.attributes.normal.array as Float32Array,
+  index: Uint32Array.from(g.index!.array),
+});
+const fromArrays = (a: Arrays): THREE.BufferGeometry => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(a.position, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(a.normal, 3));
+  g.setIndex(new THREE.BufferAttribute(a.index, 1));
+  return g;
+};
+
+/** Builds every hand and the boot (in the worker), as arrays to send back, and the buffers to hand over with them. */
+export function buildAll(): { built: Built; transfer: ArrayBuffer[] } {
+  const transfer: ArrayBuffer[] = [];
+  const out = (g: THREE.BufferGeometry | null) => {
+    if (!g) return null;
+    const a = toArrays(g);
+    transfer.push(a.position.buffer as ArrayBuffer, a.normal.buffer as ArrayBuffer, a.index.buffer as ArrayBuffer);
+    return a;
+  };
+  const list = (Object.keys(POSES) as HandId[]).map((id) => {
+    const h = posedHand(id);
+    return { id, pose: h.pose, glove: out(h.geo.glove)!, guard: out(h.geo.guard), trim: out(h.geo.trim) };
+  });
+  const b = bootGeometry();
+  return { built: { hands: list, boot: { upper: out(b.upper)!, sole: out(b.sole)!, laces: out(b.laces)! } }, transfer };
+}
+
+/** Keeps what the worker built (anything already built here stays as it is). */
+function accept(built: Built) {
+  for (const h of built.hands) {
+    if (hands.has(h.id)) continue;
+    poses.set(h.id, h.pose);
+    const glove = fromArrays(h.glove);
+    hands.set(h.id, { pose: h.pose, geo: { glove, guard: h.guard && fromArrays(h.guard), trim: h.trim && fromArrays(h.trim), skeleton: skeleton(h.pose) } });
+  }
+  const boot: BootGeometry = { upper: fromArrays(built.boot.upper), sole: fromArrays(built.boot.sole), laces: fromArrays(built.boot.laces) };
+  primeBootGeometry(boot);
+}
+
+let started = false;
+/** Starts building every hand and the boot in a worker, so they're ready by the time a match starts. */
+export function prewarmHands() {
+  if (started || typeof Worker === 'undefined') return;
+  started = true;
+  try {
+    const worker = new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<Built>) => {
+      accept(e.data);
+      worker.terminate();
+    };
+    worker.onerror = () => worker.terminate(); // they'll be built when wanted instead
+    worker.postMessage('build');
+  } catch {
+    // No module workers here: they'll be built when wanted
+  }
+}

@@ -22,6 +22,8 @@ import { MuzzleFlash } from './muzzleFlash';
 import { PartBuilder, type V3 } from './parts';
 import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
 import { addHead, headLook } from './soldierHead';
+import { bootGeometry } from './boot';
+import { posedHand, SOLDIER_GRIP, SOLDIER_GUARD, SOLDIER_GUN_X } from './handPoses';
 import { SHADOW_ONLY_LAYER } from './World';
 
 // Proportions (metres). The head centre stays at 1.6 m standing and 1.1 m crouched, where the
@@ -39,7 +41,15 @@ const HEAD_Y = 0.2; // head centre above the shoulder pivot (0.9 + 0.5 + 0.2 = 1
 // the handguard
 const R_SHOULDER: V3 = [0.2, -0.03, 0.01], R_ELBOW: V3 = [0.25, -0.26, -0.09], R_HAND: V3 = [0.115, -0.17, -0.22];
 const L_SHOULDER: V3 = [-0.2, -0.03, 0.01], L_ELBOW: V3 = [-0.17, -0.25, -0.23], L_HAND: V3 = [0.07, -0.13, -0.46];
-const GUN_X = 0.1;
+const GUN_X = SOLDIER_GUN_X;
+// The rifle's pistol grip and handguard, which the hands close round (handPoses.ts)
+const { at: GRIP_AT, tilt: GRIP_TILT, half: GRIP_HALF } = SOLDIER_GRIP;
+const { at: GUARD_AT, half: GUARD_HALF } = SOLDIER_GUARD;
+/** A soldier's gloved hand round his rifle, and where the forearm's sleeve ends (over the glove's cuff). */
+function soldierHand(id: 'soldierRight' | 'soldierLeft') {
+  const h = posedHand(id);
+  return { glove: h.geo.glove, sleeveEnd: h.geo.skeleton.at(0, -0.055, 0) };
+}
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -215,6 +225,7 @@ export class Soldier {
     shades.transparent = true;
     shades.opacity = 0.86;
     const boots = mat(0x88725a, 0.95); // suede desert boots
+    const sole = mat(0x4a3d2f, 0.85); // their rubber soles
     const dark = mat(0x1e1c19, 0.6); // soles, rails, mounts, frames
     const glove = cloth(0x5c5847, false, 1.2, 0.9);
     const gun = withSurface(mat(0x1c1d1f, 0.5, 0.35), 'polymer', 0.6);
@@ -261,12 +272,11 @@ export class Soldier {
       ankle.position.y = -SHIN;
       knee.add(ankle);
       const boot = new PartBuilder(true);
-      boot.add(new THREE.CylinderGeometry(0.066, 0.074, 0.14, 12), boots, [0, 0.02, 0.005]); // shaft
-      boot.add(rbox(0.118, 0.085, 0.22, 0.03), boots, [0, -0.035, -0.045]); // foot
-      boot.add(new THREE.SphereGeometry(0.06, 12, 8), boots, [0, -0.042, -0.15], [0, 0, 0], [1, 0.72, 1.15]); // toe
-      boot.add(rbox(0.128, 0.026, 0.285, 0.008), dark, [0, -0.068, -0.058]); // sole
-      boot.add(rbox(0.035, 0.012, 0.1, 0.004), dark, [0, 0.0, -0.09], [-0.55, 0, 0]); // laces
-      boot.build(ankle, only(boots));
+      const shape = bootGeometry(); // suede upper, rubber sole, laces (boot.ts)
+      boot.add(shape.upper.clone(), boots, [0, 0, 0]);
+      boot.add(shape.sole.clone(), sole, [0, 0, 0]);
+      boot.add(shape.laces.clone(), dark, [0, 0, 0]);
+      boot.build(ankle, only(boots, sole));
 
       this.pelvis.add(hip);
       this.legs.push({ side, hip, knee, ankle });
@@ -319,33 +329,34 @@ export class Soldier {
       b.limb(R_SHOULDER, R_ELBOW, 0.06, top, 0, 1, 12);
       b.limb(R_SHOULDER, R_ELBOW, 0.065, band, 0.35, 0.58, 12); // armband
     });
+    const hands = { right: soldierHand('soldierRight'), left: soldierHand('soldierLeft') };
     arm((b) => {
-      b.limb(R_ELBOW, R_HAND, 0.05, top, 0, 0.82, 12);
+      b.limb(R_ELBOW, hands.right.sleeveEnd, 0.05, top, 0, 1, 12);
       b.add(new THREE.SphereGeometry(0.05, 10, 8), gear, R_ELBOW, [0, 0, 0], [1, 1.1, 0.85]); // elbow pad
-      b.add(rbox(0.06, 0.09, 0.075, 0.02), glove, R_HAND, [0.3, 0, 0]); // hand on the grip
+      b.add(hands.right.glove.clone(), glove, [0, 0, 0]); // hand round the grip
     });
     arm((b) => {
       b.limb(L_SHOULDER, L_ELBOW, 0.06, top, 0, 1, 12);
       b.limb(L_SHOULDER, L_ELBOW, 0.065, band, 0.35, 0.58, 12);
     });
     arm((b) => {
-      b.limb(L_ELBOW, L_HAND, 0.05, top, 0, 0.86, 12);
+      b.limb(L_ELBOW, hands.left.sleeveEnd, 0.05, top, 0, 1, 12);
       b.add(new THREE.SphereGeometry(0.05, 10, 8), gear, L_ELBOW, [0, 0, 0], [1, 1.1, 0.85]);
-      b.add(rbox(0.085, 0.05, 0.09, 0.02), glove, L_HAND, [0, 0.3, 0]); // hand under the handguard
+      b.add(hands.left.glove.clone(), glove, [0, 0, 0]); // hand under the handguard
     });
     // Rifle: an M4 with a rail, an optic, a curved magazine and a collapsible stock
     const gx = GUN_X;
     const rb = new PartBuilder(true);
     rb.add(rbox(0.05, 0.075, 0.24, 0.006), gun, [gx, -0.1, -0.3]); // upper receiver
     rb.add(rbox(0.044, 0.05, 0.14, 0.006), gun, [gx, -0.145, -0.32]); // lower receiver
-    rb.add(rbox(0.06, 0.066, 0.26, 0.01), gun, [gx, -0.095, -0.54]); // handguard
+    rb.add(rbox(GUARD_HALF[0] * 2, GUARD_HALF[1] * 2, GUARD_HALF[2] * 2, 0.01), gun, GUARD_AT); // handguard
     rb.add(rbox(0.022, 0.012, 0.5, 0.002), dark, [gx, -0.056, -0.43]); // top rail
     rb.add(new THREE.CylinderGeometry(0.012, 0.012, 0.13, 8), gun, [gx, -0.09, -0.735], [Math.PI / 2, 0, 0]); // barrel
     rb.add(new THREE.CylinderGeometry(0.017, 0.017, 0.06, 8), dark, [gx, -0.09, -0.83], [Math.PI / 2, 0, 0]); // flash hider
     rb.add(new THREE.CylinderGeometry(0.016, 0.016, 0.14, 8), gun, [gx, -0.092, -0.12], [Math.PI / 2, 0, 0]); // buffer tube
     rb.add(rbox(0.04, 0.07, 0.15, 0.014), gun, [gx, -0.118, -0.06]); // stock
     rb.add(rbox(0.044, 0.12, 0.03, 0.01), dark, [gx, -0.13, 0.015]); // butt pad
-    rb.add(rbox(0.032, 0.09, 0.045, 0.01), gun, [gx, -0.18, -0.22], [0.3, 0, 0]); // pistol grip
+    rb.add(rbox(GRIP_HALF[0] * 2, GRIP_HALF[1] * 2, GRIP_HALF[2] * 2, 0.01), gun, GRIP_AT, [GRIP_TILT, 0, 0]); // pistol grip
     rb.add(rbox(0.026, 0.1, 0.06, 0.006), gun, [gx, -0.2, -0.355], [-0.12, 0, 0]); // magazine...
     rb.add(rbox(0.026, 0.085, 0.058, 0.006), gun, [gx, -0.28, -0.38], [-0.38, 0, 0]); // ...curving forwards
     rb.add(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 12), dark, [gx, -0.025, -0.3], [Math.PI / 2, 0, 0]); // optic

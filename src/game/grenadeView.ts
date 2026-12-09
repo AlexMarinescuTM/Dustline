@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import { GRENADE, type ThrowStyle } from '../../shared/constants';
 import { buildM67, type M67 } from './grenadeModel';
 import { PartBuilder, type V3 } from './parts';
-import { armMesh, CUFF, finger, handGroup, type Arm, type Materials } from './viewParts';
+import { armMesh, bake, CUFF, gloveHand, handGroup, type Arm, type Materials } from './viewParts';
+import { LEFT_HOOK_AT, posedHand } from './handPoses';
 
 export type GrenadeStage = 'idle' | 'pin' | 'ready' | 'throw';
 
@@ -20,7 +21,6 @@ export interface GrenadeFrame {
 /** Where the grenade is held at rest (view space). Weapon pivots the view here (sway, sprint, draw). */
 export const GRENADE_HIP = new THREE.Vector3(0.1, -0.11, -0.3);
 
-const R = GRENADE.radius;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const ORDER = 'YXZ'; // poses turn the hand by roll, then pitch, then yaw (like a head turning)
 const smooth = (x: number) => {
@@ -29,17 +29,7 @@ const smooth = (x: number) => {
 };
 const span = (t: number, a: number, b: number) => smooth((t - a) / (b - a));
 
-/** A point `r` from the grenade's centre at height `y`, `deg` degrees round from the camera side (towards +x). */
-const around = (deg: number, r: number, y: number): V3 => {
-  const a = THREE.MathUtils.degToRad(deg);
-  return [Math.sin(a) * r, y, Math.cos(a) * r];
-};
 const offset = (p: V3, d: V3, k = 1): V3 => [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k];
-/** Which way a finger wrapped round the grenade runs at `deg` (the tangent). */
-const tangent = (deg: number): V3 => {
-  const a = THREE.MathUtils.degToRad(deg);
-  return [Math.cos(a), 0, -Math.sin(a)];
-};
 
 /**
  * A hand pose in view space: position, rotation (Euler, ORDER) and where its elbow is. The forearm
@@ -128,49 +118,25 @@ const LEFT_AWAY: Pose = { p: [-0.24, -0.34, -0.1], r: [1.2, 0.5, 0.6], e: [-0.35
 const GRENADE_TURN = THREE.MathUtils.degToRad(60); // the lever towards the palm, the ring towards the camera
 const RING_HOOK = new THREE.Vector3(-0.0365, 0.0315, 0.0108); // where the finger takes the ring (grenade space)
 
-/**
- * The right hand round the grenade (its origin at the grenade's centre): the palm over the lever,
- * the fingers wrapped round the far side and the thumb across the front, or (`open`) letting go.
- */
-function rightHand(glove: THREE.Material, open: boolean) {
+/** The right hand round the grenade (its origin at the grenade's centre), or (`open`) letting go of it. Returns the hand and where its forearm starts. */
+function rightHand(mats: Materials, open: boolean): { hand: THREE.Group; wrist: THREE.Vector3 } {
   const b = new PartBuilder();
-  b.limb(around(56, 0.047, 0.016), around(64, 0.049, -0.034), 0.022, glove, 0, 1, 12); // palm
-  const heights = [0.014, -0.002, -0.017, -0.029];
-  const radii = [0.0086, 0.0088, 0.0085, 0.0077];
-  heights.forEach((y, i) => {
-    const rr = Math.sqrt(Math.max(0, R * R - y * y)); // the grenade's radius at this height
-    const knuckle = around(92, rr + 0.015, y);
-    if (open) {
-      const mid = offset(knuckle, tangent(96), 0.042);
-      finger(b, glove, [knuckle, mid, offset(mid, tangent(118), 0.032)], radii[i]);
-    } else finger(b, glove, [knuckle, around(148, rr + 0.009, y), around(200, rr + 0.007, y * 0.9)], radii[i]);
-  });
-  const thumb = around(32, 0.046, 0.006);
-  if (open) finger(b, glove, [thumb, around(14, 0.06, 0.018), around(0, 0.078, 0.026)], 0.0088);
-  else finger(b, glove, [thumb, around(6, 0.043, 0.012), around(-20, 0.039, 0.012)], 0.0088);
-  const g = new THREE.Group();
-  b.build(g);
-  return g;
+  const wrist = gloveHand(b, mats, posedHand(open ? 'grenadeOpen' : 'grenadeRight'));
+  const hand = new THREE.Group();
+  bake(b, hand);
+  return { hand, wrist: new THREE.Vector3(...wrist) };
 }
-const RIGHT_WRIST = new THREE.Vector3(...around(36, 0.062, -0.01));
 
 /**
  * The left hand, palm down with the index finger hooked (its origin at the inside of the hook,
- * where the ring's wire sits); the other fingers curled, the thumb along the index.
+ * where the ring's wire sits); the other fingers curled, the thumb along the index. Returns the
+ * hand and where its forearm starts (hand space).
  */
-const LEFT_HOOK_AT: V3 = [-0.017, 0.004, 0.013];
-function leftHand(glove: THREE.Material) {
+function leftHand(mats: Materials): { hand: THREE.Group; wrist: THREE.Vector3 } {
   const b = new PartBuilder();
-  b.limb([-0.066, 0.002, 0.008], [-0.066, -0.046, 0.01], 0.022, glove, 0, 1, 12); // palm
-  finger(b, glove, [[-0.042, 0.004, 0.002], [-0.018, 0.005, 0.004], [-0.006, 0.003, 0.019]], 0.0088); // index
-  for (let i = 0; i < 3; i++) {
-    const y = -0.013 - 0.0145 * i;
-    finger(b, glove, [[-0.044, y, 0.004], [-0.026, y, 0.012], [-0.036, y, 0.026]], [0.0088, 0.0085, 0.0078][i]);
-  }
-  finger(b, glove, [[-0.07, 0.014, 0.022], [-0.05, 0.018, 0.03], [-0.032, 0.014, 0.03]], 0.009); // thumb
-  return handGroup(b, LEFT_HOOK_AT);
+  const wrist = gloveHand(b, mats, posedHand('grenadeLeft'));
+  return { hand: handGroup(b, LEFT_HOOK_AT), wrist: new THREE.Vector3(...wrist).sub(new THREE.Vector3(...LEFT_HOOK_AT)) };
 }
-const LEFT_WRIST = new THREE.Vector3(-0.094, -0.022, 0.012).sub(new THREE.Vector3(...LEFT_HOOK_AT));
 
 export class GrenadeView {
   /** In the view's space, offset so its parent can pivot it at GRENADE_HIP. */
@@ -180,6 +146,8 @@ export class GrenadeView {
   private open: THREE.Group;
   private m67: M67;
   private rightArm: Arm;
+  private rightWrist: THREE.Vector3; // where the forearms start, in their hands' space
+  private leftWrist: THREE.Vector3;
   private left: THREE.Group;
   private leftArm: Arm;
   private pinTracks: Record<ThrowStyle, Track> = { far: pinTrack('far'), near: pinTrack('near') };
@@ -195,12 +163,15 @@ export class GrenadeView {
     this.m67 = buildM67();
     this.m67.group.rotation.y = GRENADE_TURN;
     this.m67.group.updateMatrix();
-    this.closed = rightHand(mats.glove, false);
-    this.open = rightHand(mats.glove, true);
-    for (const g of [this.closed, this.open]) for (const c of g.children) c.castShadow = c.receiveShadow = true;
+    const closed = rightHand(mats, false);
+    this.closed = closed.hand;
+    this.open = rightHand(mats, true).hand;
+    this.rightWrist = closed.wrist;
     this.right.add(this.m67.group, this.closed, this.open);
     this.rightArm = armMesh(mats);
-    this.left = leftHand(mats.glove);
+    const left = leftHand(mats);
+    this.left = left.hand;
+    this.leftWrist = left.wrist;
     this.leftArm = armMesh(mats);
     this.group.add(this.right, this.rightArm.group, this.left, this.leftArm.group);
     this.pose({ stage: 'idle', t: 0, style: 'far' });
@@ -244,7 +215,7 @@ export class GrenadeView {
     m67.group.visible = !thrown;
     this.closed.visible = !thrown;
     this.open.visible = thrown;
-    this.layArm(this.rightArm, right, RIGHT_WRIST, this.rightElbow);
+    this.layArm(this.rightArm, right, this.rightWrist, this.rightElbow);
 
     // The pin: in the fuze, drawn by the left hand, then gone with it
     m67.pin.position.set(0, 0, 0);
@@ -277,6 +248,6 @@ export class GrenadeView {
         m67.pin.position.copy(left.position).applyMatrix4(this.m).sub(RING_HOOK);
       }
     }
-    this.layArm(this.leftArm, left, LEFT_WRIST, this.leftElbow);
+    this.layArm(this.leftArm, left, this.leftWrist, this.leftElbow);
   }
 }
