@@ -21,7 +21,7 @@ import {
 } from '../shared/constants';
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
 import { clamp, dist2D, dist3, isVec3, normalize, type Vec3 } from '../shared/math';
-import { raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
+import { bodyPoint, leanLimit, raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
 import type { ClientMsg, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
 import { Bot } from './bot';
 import { BotBrain } from './brain';
@@ -49,6 +49,8 @@ export class Player {
   respawnAt = 0;
   shieldUntil = 0;
   crouching = false;
+  /** -1 .. 1: leaning left .. right (players only; bots stand straight) */
+  lean = 0;
   shotBudget = SHOT_BURST * RIFLE.fireInterval; // seconds
   shotBudgetAt = 0;
   spawnSeq = 0;
@@ -184,6 +186,9 @@ export class Game {
     p.yaw = msg.yaw;
     p.pitch = clamp(msg.pitch, -1.5, 1.5);
     p.crouching = msg.crouch === true;
+    // The lean, no further than the walls beside the player allow (see leanLimit)
+    const lean = typeof msg.lean === 'number' && Number.isFinite(msg.lean) ? clamp(msg.lean, -1, 1) : 0;
+    p.lean = lean === 0 ? 0 : Math.sign(lean) * Math.min(Math.abs(lean), leanLimit(p.pos, p.crouching, p.yaw, lean, MAP_BOXES));
   }
 
   private handleShoot(p: Player, msg: Extract<ClientMsg, { t: 'shoot' }>) {
@@ -196,12 +201,17 @@ export class Game {
     p.shotBudgetAt = now;
     if (p.shotBudget < interval - 1e-9) return; // firing faster than the weapon can
     p.shotBudget -= interval;
-    const eye: Vec3 = [p.pos[0], p.pos[1] + eyeHeight(p.crouching), p.pos[2]];
+    const eye = this.eyeOf(p);
     const origin: Vec3 = dist3(o, eye) < 1.5 ? o : eye;
     this.fire(p, origin, normalize(d), msg.weapon);
   }
 
   // ---- Combat ---------------------------------------------------------------
+  /** Where a player's eyes are: lower when crouched, out to the side when leaning. */
+  private eyeOf(p: Player): Vec3 {
+    return bodyPoint(p.pos, eyeHeight(p.crouching), p.crouching, p.yaw, p.lean);
+  }
+
   fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle') {
     const w = WEAPONS[weapon];
     shooter.shieldUntil = 0; // shooting ends spawn protection
@@ -212,7 +222,7 @@ export class Game {
     let head = false;
     for (const o of this.players.values()) {
       if (o === shooter || !o.alive) continue;
-      const hit = rayPlayer(origin, dir, o.pos, maxT, o.crouching);
+      const hit = rayPlayer(origin, dir, o.pos, maxT, o.crouching, o.yaw, o.lean);
       if (hit && hit.t < maxT) {
         maxT = hit.t;
         victim = o;
@@ -240,7 +250,7 @@ export class Game {
     if (this.time < victim.shieldUntil) return;
     const dealt = Math.min(amount, victim.hp); // the health actually taken: no credit for overkill
     victim.hp -= dealt;
-    const from: Vec3 = [attacker.pos[0], attacker.pos[1] + eyeHeight(attacker.crouching), attacker.pos[2]];
+    const from = this.eyeOf(attacker);
     this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from, at: [round(at[0]), round(at[1]), round(at[2])], caliber });
     victim.bot?.onHurt(attacker, this.time, dealt);
     attacker.bot?.onDealt(victim, dealt, victim.hp <= 0);
@@ -272,6 +282,7 @@ export class Game {
     p.hp = MAX_HP;
     p.alive = true;
     p.crouching = false;
+    p.lean = 0;
     p.shieldUntil = this.time + SPAWN_PROTECTION;
     p.spawnSeq++;
     if (p.bot) p.bot.onSpawn();
@@ -359,6 +370,7 @@ export class Game {
       skill: p.bot?.skill,
       shielded: this.time < p.shieldUntil,
       crouching: p.alive && p.crouching,
+      lean: p.alive ? round(p.lean) : 0,
     }));
     const timeLeft = this.phase === 'playing' ? this.matchEndsAt - this.time : this.restartAt - this.time;
     this.broadcast({ t: 'state', players, timeLeft: Math.max(0, timeLeft), phase: this.phase });

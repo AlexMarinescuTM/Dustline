@@ -2,8 +2,10 @@
 // Every bot fights every other player, bots included (free-for-all).
 import {
   CROUCH_EYE_HEIGHT,
+  CROUCH_HEAD_CENTER_Y,
   CROUCH_SPEED,
   CROUCH_SPREAD,
+  HEAD_CENTER_Y,
   PISTOL,
   RIFLE,
   SPRINT_SPEED,
@@ -18,7 +20,7 @@ import {
   type WeaponId,
 } from '../shared/constants';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, dist3, yawTowards, type Vec3 } from '../shared/math';
-import { lineOfSight } from '../shared/physics';
+import { bodyPoint, lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
 import { findPath, randomFreePoint, segmentClear } from './nav';
 import type { Game, Player } from './game';
@@ -288,7 +290,24 @@ export class Bot {
   // ---- Crouching ---------------------------------------------------------------
   /** Where a soldier's eyes are: lower when crouched. */
   protected eyeOf(p: Player): Vec3 {
-    return [p.pos[0], p.pos[1] + eyeHeight(p.crouching), p.pos[2]];
+    return bodyPoint(p.pos, eyeHeight(p.crouching), p.crouching, p.yaw, p.lean);
+  }
+
+  /** `o`'s chest: where bots look for and aim at a soldier (out to the side when leaning). */
+  protected chestOf(o: Player): Vec3 {
+    return bodyPoint(o.pos, chestHeight(o.crouching), o.crouching, o.yaw, o.lean);
+  }
+
+  /**
+   * The part of `o` in sight from `eye`: the chest; or, when `o` leans out from cover with the
+   * chest still behind it, the head. null if neither can be seen.
+   */
+  protected sightOf(eye: Vec3, o: Player): Vec3 | null {
+    const chest = this.chestOf(o);
+    if (lineOfSight(eye, chest, MAP_BOXES)) return chest;
+    if (Math.abs(o.lean) < 0.3) return null;
+    const head = bodyPoint(o.pos, o.crouching ? CROUCH_HEAD_CENTER_Y : HEAD_CENTER_Y, o.crouching, o.yaw, o.lean);
+    return lineOfSight(eye, head, MAP_BOXES) ? head : null;
   }
 
   /**
@@ -307,7 +326,7 @@ export class Bot {
   /** Crouched here, the bot could still see `target`'s chest (over the cover in front of it). */
   protected seesFromCrouch(me: Player, target: Player): boolean {
     const eye: Vec3 = [me.pos[0], me.pos[1] + CROUCH_EYE_HEIGHT, me.pos[2]];
-    return lineOfSight(eye, [target.pos[0], target.pos[1] + chestHeight(target.crouching), target.pos[2]], MAP_BOXES);
+    return this.sightOf(eye, target) !== null;
   }
 
   /**
@@ -426,14 +445,14 @@ export class Bot {
     let bestScore = Infinity;
     for (const o of game.players.values()) {
       if (o === me || !o.alive) continue;
-      const chest: Vec3 = [o.pos[0], o.pos[1] + chestHeight(o.crouching), o.pos[2]];
+      const chest = this.chestOf(o);
       const d = dist3(eye, chest);
       if (d > this.s.view) continue;
       const yawTo = yawTowards(chest[0] - eye[0], chest[2] - eye[2]);
       const inFov = Math.abs(angleDiff(me.yaw, yawTo)) < HALF_FOV;
       const alerted = this.lastAttacker === o.id && now - this.lastHurtAt < 2.5;
       if (!inFov && !alerted && d > 5) continue;
-      if (!lineOfSight(eye, chest, MAP_BOXES)) continue;
+      if (!this.sightOf(eye, o)) continue;
       // Prefer the current target, then whoever is closest
       const score = d - (o.id === this.targetId ? 8 : 0) - (alerted ? 6 : 0);
       if (score < bestScore) {
@@ -461,9 +480,12 @@ export class Bot {
   }
 
   private fight(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
-    // Mid-chest, lower when the target crouches (standing: 1.25 as before)
-    const aimY = target.pos[1] + chestHeight(target.crouching) + 0.05;
-    this.aimAndShoot(me, game, eye, [target.pos[0], aimY, target.pos[2]], dt, now);
+    // Mid-chest, lower when the target crouches (standing: 1.25 as before); the head when only
+    // that shows, leaning out from cover
+    const seen = this.sightOf(eye, target);
+    const chest = this.chestOf(target);
+    const aim: Vec3 = seen && seen !== chest ? seen : [chest[0], chest[1] + 0.05, chest[2]];
+    this.aimAndShoot(me, game, eye, aim, dt, now);
     // Crouched in cover or kneeling: hold the spot instead of strafing
     if (me.crouching) me.body.vel[0] = me.body.vel[2] = 0;
     else this.fightMove(me, target.pos, now, 7, 24);

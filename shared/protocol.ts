@@ -20,6 +20,8 @@ export interface PlayerSnapshot {
   /** true while the player is protected right after spawning */
   shielded: boolean;
   crouching: boolean;
+  /** -1 (leaning fully left) .. 1 (fully right); see leanShift */
+  lean: number;
 }
 
 export interface Standing {
@@ -54,5 +56,6 @@ export type ClientMsg =
    * first human on an empty server; otherwise ignored.
    */
   | { t: 'join'; name: string; bots?: BotSkill[]; rules?: MatchRules }
-  | { t: 'input'; pos: Vec3; yaw: number; pitch: number; crouch: boolean; seq: number }
+  /** `lean`: -1 .. 1 (left .. right); a client that leaves it out never leans */
+  | { t: 'input'; pos: Vec3; yaw: number; pitch: number; crouch: boolean; lean?: number; seq: number }
   | { t: 'shoot'; weapon: WeaponId; origin: Vec3; dir: Vec3; seq: number };
