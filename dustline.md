@@ -251,7 +251,7 @@ src/
     Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean, the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
-    Weapon.ts         first-person rifle, pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; the rifle turns in the right hand at the wrist, has weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt slams home), flicks the old magazine out to fly free, and opens the left hand as it lets go; from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
+    Weapon.ts         first-person rifle, pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol drops it); the rifle opens the left hand as it lets go; the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light; warmUp draws its shadow once, dark, with two invisible stand-ins, one textured and one not, so all its shadow shaders and the sun's compile ahead of the first shot)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
     viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim), shape shortcuts, gloveHand (adds a posed hand) and forearms
@@ -309,13 +309,62 @@ src/
 | 24 | Leftovers from `chore/test-suite`. **The required check:** the ruleset `require-test-run` (id 29085177) requires Test Run, from GitHub Actions only, on `dev` and `main`. It also requires the branch to be up to date with its base, and it has no bypass, owner included. A direct push to `dev` or `main` goes through only with commits that already passed Test Run. A pull request opened before the workflow existed gets its first Test Run at its next push. **Not covered by the tests:** anything that needs a browser (rendering, Engine, input, Audio's mixing, the menus) and `server/index.ts`, which starts the server when it is imported (message parsing, HTTP). The browser checks from earlier changes were one-off scripts and are not in the repo. The bot lobby test plays with real randomness, so it checks rules that always hold (positions in the arena, no errors), not exact outcomes. **Found by the tests, not changed:** the comment on `GRENADE.throws` in `shared/constants.ts`, §5 and the `feat/frag-grenade-sounds` entry say a far throw aimed 30° up goes about 38 m. On open ground it lands at about 30 m and stops at about 33 m. The other three figures fit. | Open |
 | 25 | Leftovers from `fix/warmup-gaps`: the first-person warm-up draws every part once more while the match loads (about 90 ms here); in the main scene, shaders are compiled at load but set up at their first draw (blood, tracers, the thrown grenade), which didn't show as slow frames here; not measured on a weaker GPU or on Windows, where compiling is slower. Not play-tested by hand. | Open |
 | 26 | Leftovers from `feat/realistic-hands-feet`: the hand poses are fixed shapes, so fingers don't move during reloads, on the trigger as you fire, or as the left hand reaches for the pistol's slide (item 15; since `feat/rifle-reload` the rifle's left hand swaps to an open shape as it lets go, item 27); if a match starts before the background build finishes (about 2.7 s of work from the moment the game loads), or module workers aren't available, the hands are built at once instead, a one-time stall of about 2.4 s; each soldier gains roughly 25,000 triangles (two hands and two boots) and the first-person view draws about 80,000 for its two hands, not measured on a real GPU; the boot's heel is still a little rounded; the closed grenade hand hides much of the grenade; looking down shows your chest rig rather than your boots (as before, item 17). Not play-tested by hand. | Open |
-| 27 | Leftovers from `feat/rifle-reload`: only the rifle's reload was redone; the pistol's is as before (its reload with rounds left turns the gun about 30 ms later at the start, now stretched with its hand); the right hand doesn't move, so its trigger finger doesn't press the magazine release while the gun cants (the cant alone shows it); the left hand swaps between its gripping and open shapes from one frame to the next; the left forearm still comes close to the camera while the hand works the charging handle (it sits about 30 cm from the eye); other players still show no reload (item 10); the reload times are unchanged (2.6 s from empty, 1.9 s with rounds left; the video's takes about 2.9 s). Not play-tested by hand. | Open |
+| 27 | Leftovers from `feat/rifle-reload`: the pistol's reload was redone too (item 28); the right hand doesn't move, so its trigger finger doesn't press the magazine release while the gun cants (the cant alone shows it); the left hand swaps between its gripping and open shapes from one frame to the next; the left forearm still comes close to the camera while the hand works the charging handle (it sits about 30 cm from the eye); other players still show no reload (item 10); the reload times are unchanged (2.6 s from empty, 1.9 s with rounds left; the video's takes about 2.9 s). Not play-tested by hand. | Open |
+| 28 | Leftovers from `feat/pistol-reload`: the pistol's left hand keeps one gripping shape throughout (no open hand, unlike the rifle); the right forearm takes a fixed share of the gun's turn rather than an elbow and shoulder working it out, so at the most turned moments the wrist bends further than a real one would; the left hand over the slide is large in the view as it racks; the reload times are unchanged (the video's from empty takes about 2.3 s, the game's 1.8 s); other players still show no reload (item 10). Not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-09 · `feat/pistol-reload`
+**Status:** merged into `dev` (PR #47), after the required Test Run check passed.
+
+After the rifle's reload (`feat/rifle-reload`), the owner asked:
+
+> love it. i would for the piston to get the same treatment.
+
+*How the request was read:*
+- "Piston" means the pistol.
+- "The same treatment" means what the rifle got:
+  - the gun turns in the right hand at the wrist and has weight;
+  - the old magazine falls free;
+  - the moves follow the same video, here its compact pistol's reload.
+- As before, only the feel and the order of the moves are recreated. Nothing was copied from the other game.
+
+**The video's pistol reload from empty (about 2.3 s):**
+- The left hand lets go. The wrist turns the pistol muzzle up and left and cants it over to the right, its side to you, so the grip points down and left. The thumb drops the magazine.
+- The wrist cants it a little further and raises it, so the grip's well faces the left hand. The hand brings a new magazine up from below and pushes it in.
+- The wrist rolls the gun back, muzzle still up and left, its top towards you. The hand grips the locked-back slide over the top, pulls it and lets go.
+
+**The pistol's new reload (`Weapon.ts`)**
+- **The moves follow the video.** The pistol had two fixed poses before. It now has gun keys:
+  - turned muzzle up and left, canted over, as the magazine drops;
+  - canted further and raised while the new magazine goes in, and pushed up a little as it seats;
+  - from empty, rolled back with its top towards you for the slide;
+  - back to rest.
+  - The poses were solved from the muzzle and top directions seen in the video. The left hand's path and its timing are the same as before, so the sounds still match.
+- **Turned at the wrist** (`pivot`), as the rifle is.
+- **The right forearm stays put** (`RightArm`). It used to be part of the gun's mesh, so turning the gun at the wrist swung the whole sleeve across the screen. It is now its own forearm from the right wrist. It takes 30 % of the reload's turn, and the hand turns the rest at the wrist. At rest it lies exactly where it did. The rifle keeps its forearm in its mesh.
+- **The left forearm runs down to the elbow** while the hand pushes the magazine in. Before, it stuck out sideways across the view.
+- **The gun has weight** (`Heft`): the same spring as the rifle's, slightly faster for the lighter gun (3.6 Hz, damping 0.55). The magazine seating and the slide slamming home kick it.
+- **The old magazine falls free** out of the grip, followed in the space the gun is held in, as the rifle's is.
+- **With rounds left:** the same magazine change, worked out from the plan as before. The gun stays turned until the end, then turns back.
+- **Unchanged:** the reload times (1.8 s from empty, 1.3 s with rounds left) and the sounds (`Audio.ts`).
+
+*Checked against the video:* the render rig used for the rifle compared the video and the game side by side at 12 matching fractions of the reload, from empty and with rounds left.
+
+Files: `src/game/Weapon.ts`, `dustline.md` (§6 file map, §7 items 27 and 28, this entry).
+
+*Verification:*
+- `npm test`: 231 tests pass. `npx tsc --noEmit` and `npm run build` pass.
+- In the built game against the real server with 1 easy bot:
+  - the rifle is reloaded from empty (0 / 120 to 30 / 90) and with rounds left;
+  - then the pistol is emptied and reloaded from empty (0 / 48 to 12 / 36), then with rounds left (to 13 / 32);
+  - no console errors;
+  - no frame over 8 ms and no new shaders from spawn to the end (43 programs at the start and at the end).
+- Not play-tested by hand.
 
 ### 2026-12-09 · `feat/rifle-reload`
 **Status:** merged into `dev` (PR #46), after the required Test Run check passed.

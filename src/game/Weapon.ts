@@ -207,6 +207,7 @@ interface GunModel {
   reticle: THREE.Object3D | null; // the red dot (rifle only); shown only while aiming down sights
   kick: number; // how much the gun flips up when it fires
   pivot: THREE.Vector3 | null; // the reload turns the gun about this point (the right wrist, gun space); else about the gun's origin
+  rightArm: RightArm | null; // a right forearm the wrist turns the gun against; else it is part of the gun
   plan: ReloadPlan; // the reload from empty
   // Worked out from the plan
   keyPos: THREE.Vector3[];
@@ -245,6 +246,18 @@ function fromViewPoint(pose: Pose, d: V3, bodyY: number): V3 {
   const v = new THREE.Vector3(d[0] - pose.p[0], d[1] - pose.p[1], d[2] - pose.p[2]);
   v.applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(...pose.r)).invert());
   return [v.x, v.y - bodyY, v.z];
+}
+
+/**
+ * A right forearm apart from the gun, so the reload can turn the gun at the wrist without
+ * swinging the forearm with it: it starts at `wrist` and runs along `fore` (gun space, at rest)
+ * and takes only `follow` of the reload's turn.
+ */
+interface RightArm {
+  arm: Arm;
+  wrist: THREE.Vector3;
+  fore: THREE.Vector3;
+  follow: number;
 }
 
 /** Where a gun turned as in `pose` about `pivot` (gun space) ends up: the pose, moved so the pivot stays put. */
@@ -475,7 +488,7 @@ function buildRifle(mats: Materials): GunModel {
   const restRot: V3 = [0, 0, 0];
   // The wrist: the gun turns about it (the right hand's wrist, in the gun's space)
   const pivot = new THREE.Vector3(...posedHand('rifleRight').geo.skeleton.at(0, 0, 0)).add(body.position);
-  const magPose: Pose = { p: [-0.07, 0.12, -0.07], r: [0.95, 0.3, -1.0] }; // muzzle up, the well turned to the left towards the hand
+  const magPose: Pose = { p: [-0.04, 0.12, -0.03], r: [1.158, 0.476, -1.285] }; // muzzle up, the well turned to the left towards the hand
   const rackPose: Pose = { p: [-0.06, 0.15, -0.3], r: [0.35, 0.6, 0.5] }; // rolled the other way: the back of the receiver in view
   const chargeFore = fromView(rackPose, [-0.3, -0.85, 0.45]);
   const POUCH = fromViewPoint(turnedAbout(magPose, pivot), [-0.42, -0.42, 0.12], body.position.y); // on the vest, below the view
@@ -558,6 +571,7 @@ function buildRifle(mats: Materials): GunModel {
     reticle: dot,
     kick: 1,
     pivot,
+    rightArm: null,
     plan,
   });
 }
@@ -621,7 +635,15 @@ function buildPistol(mats: Materials): GunModel {
 
   // Two-handed grip: right hand round the grip, the index finger on the trigger; the left hand
   // wraps over its fingers, both thumbs forward along the left side of the frame
-  forearm(b, mats, gloveHand(b, mats, posedHand('pistolRight')), [0.13, -0.4, 0.42]);
+  // (its forearm is apart from the gun, so the reload turns the gun at the wrist)
+  const rightWrist = gloveHand(b, mats, posedHand('pistolRight'));
+  const rightElbow: V3 = [0.13, -0.4, 0.42];
+  const rightArm = armMesh(mats);
+  const rightFore = new THREE.Vector3(...rightElbow).sub(new THREE.Vector3(...rightWrist));
+  rightArm.group.position.set(...rightWrist); // at rest; Weapon.placeRightArm lays it from here on
+  rightArm.group.quaternion.setFromUnitVectors(Y_AXIS, rightFore.clone().normalize());
+  rightArm.sleeve.scale.y = rightFore.length() - CUFF;
+  g.add(rightArm.group);
   bake(b, g);
 
   // The left hand (it lets go to reload)
@@ -656,16 +678,18 @@ function buildPistol(mats: Materials): GunModel {
   const flash = new MuzzleFlash(0.28);
   muzzle.add(flash.group);
 
-  // Reload: the right thumb drops the magazine, the left hand fetches a new one and pushes it up
-  // into the grip. From empty the gun is then canted in, and the hand grips the locked-back slide
-  // over the top, pulls it to the end of its travel and lets go, so it flies forward and chambers
-  // a round.
+  // Reload: the gun turns in the right hand at the wrist. The left hand lets go and the wrist turns
+  // the pistol muzzle-right, its left side to you, as the thumb drops the magazine, then rolls it
+  // over so the grip's well faces the left hand, which brings a new magazine from the vest and
+  // pushes it in from the side. From empty the wrist then turns the pistol muzzle up and left, and
+  // the hand grips the locked-back slide over the top, pulls it to the end of its travel and lets
+  // go, so it flies forward and chambers a round. The gun has weight: it overshoots and settles
+  // after each turn, and jolts as the magazine seats and as the slide slams home.
   const leftSk = left.geo.skeleton;
   const palm: V3 = [-leftSk.Z[0], -leftSk.Z[1], -leftSk.Z[2]], fore: V3 = [elbow[0] - wrist[0], elbow[1] - wrist[1], elbow[2] - wrist[2]];
   const INSERT: V3 = [0, -0.19, 0.06]; // palm under the magazine's base
   const insertRot = aimHand(palm, fore, [0, 1, 0], [-0.3, -0.75, 0.6]);
   const down: V3 = [0, -0.087, 0.022]; // a magazine length down the grip
-  const POUCH: V3 = [-0.22, -0.42, 0.12];
   const pouchRot = aimHand(palm, fore, [0.3, 0.6, -0.5], [-0.3, -0.8, 0.5]);
   // Palm down behind the locked-back slide, fingers forward over its top and hooked down onto the
   // rear serrations, the thumb along its right side (aimHand turns the fingers here, which point
@@ -673,11 +697,18 @@ function buildPistol(mats: Materials): GunModel {
   const RACK: V3 = [-0.006, 0.026, 0.079 + PISTOL_LOCK];
   const rackRot = aimHand(palm, leftSk.Y, [0, -1, 0], [0, 0, -1]);
   const PULL = PISTOL_TRAVEL - PISTOL_LOCK; // how far the hand drags the slide
-  // Turned left and canted in, so the slide runs across the view (it moves along the line of sight
-  // otherwise) with its top towards the camera
-  const rackPose: Pose = { p: [-0.03, 0, -0.05], r: [0.25, 0.6, 0.35] };
-  const magPose: Pose = { p: [-0.08, 0.14, -0.08], r: [0.45, 0.5, -0.5] }; // magazine well turned towards the camera
+  // The wrist: the gun turns about it (the right hand's wrist, in the gun's space)
+  const pivot = new THREE.Vector3(...posedHand('pistolRight').geo.skeleton.at(0, 0, 0));
+  // Muzzle up and left, canted over to the right; then canted on until the grip lies across the
+  // view, its well towards the left hand; then, for the slide, rolled back so the top faces you
+  // (poses solved from the muzzle's and the top's directions)
+  const dropPose: Pose = { p: [-0.03, 0.1, -0.02], r: [0.965, 0.564, -1.08] };
+  const magPose: Pose = { p: [-0.04, 0.12, -0.03], r: [1.158, 0.476, -1.285] };
+  const seatPose: Pose = { p: [-0.04, 0.125, -0.03], r: [1.188, 0.444, -1.298] }; // pushed up by the magazine
+  const rackPose: Pose = { p: [-0.05, 0.05, -0.1], r: [0.983, 0.463, -0.451] };
   const rackFore = fromView(rackPose, [-0.45, -0.85, 0.3]);
+  const insertFore = fromView(magPose, [-0.45, -0.8, 0.4]); // the left forearm, down to the elbow
+  const POUCH = fromViewPoint(turnedAbout(magPose, pivot), [-0.3, -0.42, 0.1], 0); // on the vest, below the view
   const awayRot = aimHand(palm, fore, [0.5, 0.6, -0.4], [-0.5, -0.7, 0.5]);
   const restRot: V3 = [0, 0, 0];
   const plan: ReloadPlan = {
@@ -686,9 +717,9 @@ function buildPistol(mats: Materials): GunModel {
       { t: 0.1, p: [-0.09, -0.17, 0.1], r: awayRot },
       { t: 0.22, p: POUCH, r: pouchRot },
       { t: 0.3, p: POUCH, r: pouchRot },
-      { t: 0.44, p: add3(INSERT, down), r: insertRot },
-      { t: 0.53, p: add3(INSERT, [0, 0.006, 0]), r: insertRot },
-      { t: 0.56, p: INSERT, r: insertRot },
+      { t: 0.44, p: add3(INSERT, down), r: insertRot, f: insertFore },
+      { t: 0.53, p: add3(INSERT, [0, 0.006, 0]), r: insertRot, f: insertFore },
+      { t: 0.56, p: INSERT, r: insertRot, f: insertFore },
       { t: 0.68, p: add3(RACK, [-0.03, 0.03, 0.02]), r: rackRot, f: rackFore }, // reaching over
       { t: 0.76, p: RACK, r: rackRot, f: rackFore }, // gripped
       { t: 0.835, p: add3(RACK, [0, 0, PULL]), r: rackRot, f: rackFore }, // the slide at the end of its travel
@@ -699,22 +730,32 @@ function buildPistol(mats: Materials): GunModel {
     holdKey: 6,
     seated: 0.56,
     oldMag: null,
-    drop: 0.12,
-    dropVel: [0, -0.6, 0.15],
-    thrown: null,
+    drop: 0.14,
+    dropVel: [0, 0, 0],
+    thrown: [0.05, -0.4, 0.05], // it drops out of the grip
     newMag: [0.3, 0.56],
     pull: { key: 8, span: [0.76, 0.86], max: PISTOL_TRAVEL },
     gunKeys: [
       { t: 0, ...REST },
-      { t: 0.12, ...magPose },
-      { t: 0.56, ...magPose },
-      { t: 0.66, ...rackPose },
-      { t: 0.88, ...rackPose },
+      { t: 0.1, ...dropPose }, // the magazine dropped
+      { t: 0.2, ...magPose }, // rolled over
+      { t: 0.5, ...magPose },
+      { t: 0.6, ...seatPose },
+      { t: 0.68, ...rackPose },
+      { t: 0.86, ...rackPose },
+      { t: 0.9, p: [-0.04, 0.04, -0.08], r: [0.709, 0.363, -0.393] },
       { t: 1, ...REST },
     ],
     slam: 0.875, // the slide flies forward
     open: [],
-    heft: null,
+    heft: {
+      freq: 3.6,
+      damping: 0.55,
+      hits: [
+        { t: 0.56, p: [0.15, 0.05, 0], r: [0.4, 0, -0.5] }, // the magazine seats
+        { t: 0.875, p: [0, -0.08, -0.06], r: [-0.9, 0, 0] }, // the slide slams home
+      ],
+    },
   };
 
   return finish({
@@ -741,7 +782,13 @@ function buildPistol(mats: Materials): GunModel {
     flash,
     reticle: null, // iron sights
     kick: 2,
-    pivot: null,
+    pivot,
+    rightArm: {
+      arm: rightArm,
+      wrist: new THREE.Vector3(...rightWrist),
+      fore: rightFore,
+      follow: 0.3,
+    },
     plan,
   });
 }
@@ -846,6 +893,7 @@ export class Weapon {
   private v = new THREE.Vector3();
   private v2 = new THREE.Vector3();
   private q = new THREE.Quaternion();
+  private qArm = new THREE.Quaternion();
   private m = new THREE.Matrix4();
   private m2 = new THREE.Matrix4();
   private one = new THREE.Vector3(1, 1, 1);
@@ -1039,6 +1087,16 @@ export class Weapon {
     curve(keys, rl.keyPos, r, rl.plan.heft !== null, pos);
     quat.slerpQuaternions(rl.keyQuat[i], rl.keyQuat[i + 1], u);
     fore?.lerpVectors(rl.keyFore[i], rl.keyFore[i + 1], u).normalize();
+  }
+
+  /** Lays the right forearm from its wrist, taking only part of the reload's turn `rot` of the gun. */
+  private placeRightArm(ra: RightArm, rot: THREE.Vector3) {
+    const back = this.q.setFromEuler(this.e.set(rot.x, rot.y, rot.z)).invert();
+    const turn = this.qArm.identity().slerp(back, 1 - ra.follow);
+    const len = ra.fore.length();
+    ra.arm.group.position.copy(ra.wrist);
+    ra.arm.group.quaternion.setFromUnitVectors(Y_AXIS, this.v2.copy(ra.fore).divideScalar(len).applyQuaternion(turn));
+    ra.arm.sleeve.scale.set(1, Math.max(0.01, len - CUFF), 1);
   }
 
   /** Puts a magazine where the hand holds it (`hand`: the hand's matrix). */
@@ -1240,6 +1298,7 @@ export class Weapon {
     }
     // Turned at the wrist: moved so the wrist stays where the reload's keys put it
     if (gun.pivot) reload.pos.add(this.v.copy(gun.pivot).negate().applyEuler(this.e.set(reload.rot.x, reload.rot.y, reload.rot.z)).add(gun.pivot));
+    if (gun.rightArm) this.placeRightArm(gun.rightArm, reload.rot);
     this.throwMag(gun, rl.plan, dropped, dt, reload);
 
     // Against a wall the gun comes back towards the chest with the muzzle up and in, so the barrel
