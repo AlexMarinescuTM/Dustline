@@ -139,7 +139,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 - **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries both guns, with endless reserve ammo and the players' reload rules (`reloadPlan`, tactical vs empty).
   - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the rifle runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the rifle (2.6 s). Shot while reloading the rifle (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
   - *In the clear* (neither of those): back to the rifle, and only now is the rifle reloaded. When it is also quiet (Hard: nothing seen or heard for 2 s, or holding in cover after a retreat), they top up the pistol below half a magazine once the rifle is loaded.
-  - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (30 per hit, 100 m).
+  - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (25 per hit, 100 m).
 - **Crouching** (`postureFor` in `server/bot.ts`):
   - *Low cover:* the bot's spot is low cover when a crouched body (0.9 m) is hidden from every enemy it knows about, but standing (chest at 1.2 m) it can see over to at least one of them.
   - *In low cover:* every bot crouches and holds still there while it can't shoot (reloading, switching, empty), facing the threat. Medium and Hard also fight from it, crouched, when the target can be seen from a crouch (eyes at 1.12 m), and stand up to shoot otherwise.
@@ -183,9 +183,9 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 | Wall pull-back | rays from the eyes (and the barrel at the hip) along the aim, against the level only · rifle from 1.0 m to fully raised at 0.45 m, pistol 0.62 → 0.38 m · raised 0.75 or more: no firing or aiming down sights · other soldiers' rifles come up from 0.95 m to 0.4 m from their shoulders |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
 | Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills (a Play Offline host can pick 5–100) · 5 min (1–30) · intermission 10 s |
-| M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
+| M4 Carbine (key 1) | full auto · 30 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
-| M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
+| M9 Pistol (key 2) | semi-auto (one shot per click) · 25 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
 | Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): M4 5.56×45 mm NATO impact 1 · M9 9×19 mm Parabellum impact 0.7 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
 | Weapons | spawn with the rifle · switching (1, 2 or X) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off; taking out a grenade does the same) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 120, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
@@ -331,6 +331,24 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-09 · `fix/swap-weapon-damage`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked to swap the two guns' damage ("regarding the damage can you please inverse ?"), after seeing the table of the swapped values first.
+
+| | Before | Now |
+|---|---|---|
+| M4 Carbine, body / headshot | 25 / 50 | **30 / 60** |
+| M9 Pistol, body / headshot | 30 / 60 | **25 / 50** |
+
+- **Hits to kill (100 HP) don't change:** both guns still need 4 body hits or 2 headshots. Rifle: 3 × 30 = 90, so it takes a fourth. Pistol: 4 × 25 = 100.
+- **Damage per second:** rifle about 300 (was 250), pistol at most 125 (was 150). The rifle is now about 2.4 times the pistol (was 1.7). That makes the bots' switch to the pistol mid-fight (§4) a bigger step down. Bots use the same numbers as players.
+- Only `RIFLE.damage` and `PISTOL.damage` changed (`shared/constants.ts`); the server works out every hit from them, and the unit tests compute their expectations from them too.
+
+Files: `shared/constants.ts`, `README.md` (Gameplay), `dustline.md` (§4 Bots pistol line, §5 weapon rows, this entry).
+
+*Verification:* `npm run build` (type-check and production build) passes on Node 22.23.2, and the unit tests (`npm test`) pass: 257 of 257 in 14 files. Not play-tested by hand.
 
 ### 2026-12-09 · `perf/review-fixes`
 **Status:** merged into `dev` (PR #51), after the required Test Run check passed.
