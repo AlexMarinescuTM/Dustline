@@ -194,6 +194,12 @@ export class MuzzleFlash {
 
 const LIGHT_RANGE = 10; // metres the flash lights and casts shadows
 
+function whitePixel() {
+  const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  t.needsUpdate = true;
+  return t;
+}
+
 /**
  * The flash of light from a shot. It casts shadows, but its shadow map is only redrawn
  * while it is lit, so it costs nothing between shots. The light stays in the scene even when
@@ -205,8 +211,27 @@ export class MuzzleLight {
   private t = 0;
   private warmFrames = 0;
   private static readonly LIFE = 0.06;
+  /**
+   * Two invisible stand-ins, one with a texture and one without, drawn into the shadow maps (this
+   * light's and the sun's) during a warm-up. three.js gives its shared shadow material each caster's
+   * texture but only switches shader when the kind of mesh changes, so which of its two shaders gets
+   * compiled first is down to drawing order: the untextured one, which soldiers need, used to wait
+   * for a shot near one. Each stand-in makes it pick again, so both compile while the match loads.
+   * A millimetre across, they cast while it's dark and draw nothing on screen.
+   */
+  private probes = [null, whitePixel()].map((map) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.001, 0.001, 0.001), new THREE.MeshBasicMaterial({ map, colorWrite: false, depthWrite: false }));
+    m.castShadow = true;
+    m.frustumCulled = false; // drawn into every shadow map wherever it is
+    m.visible = false;
+    m.onBeforeShadow = (_r, _o, _c, _s, _g, shadowMaterial) => {
+      shadowMaterial.needsUpdate = true;
+    };
+    return m;
+  });
 
   constructor(scene: THREE.Scene) {
+    scene.add(...this.probes);
     const l = this.light;
     l.castShadow = true;
     l.shadow.mapSize.set(512, 512);
@@ -220,10 +245,7 @@ export class MuzzleLight {
 
   /** `at`: the muzzle; `dir`: the way the gun fires. The light sits in the fireball just ahead. */
   flash(at: THREE.Vector3, dir: THREE.Vector3, strength = 1) {
-    if (this.warmFrames > 0) {
-      this.warmFrames = 0;
-      this.setRange(LIGHT_RANGE);
-    }
+    if (this.warmFrames > 0) this.endWarmUp();
     this.light.position.copy(at).addScaledVector(dir, 0.3);
     this.peak = (4 + Math.random() * 2) * strength;
     this.t = MuzzleLight.LIFE;
@@ -238,9 +260,19 @@ export class MuzzleLight {
   warmUp(at: THREE.Vector3, range = LIGHT_RANGE) {
     if (this.t > 0) return;
     this.light.position.copy(at);
+    for (const p of this.probes) {
+      p.position.copy(at);
+      p.visible = true;
+    }
     this.setRange(range);
     this.light.shadow.needsUpdate = true;
     this.warmFrames = 2; // this frame's update, the render, then back to normal at the next update
+  }
+
+  private endWarmUp() {
+    this.warmFrames = 0;
+    for (const p of this.probes) p.visible = false;
+    this.setRange(LIGHT_RANGE);
   }
 
   private setRange(r: number) {
@@ -251,7 +283,7 @@ export class MuzzleLight {
   }
 
   update(dt: number) {
-    if (this.warmFrames > 0 && --this.warmFrames === 0) this.setRange(LIGHT_RANGE);
+    if (this.warmFrames > 0 && --this.warmFrames === 0) this.endWarmUp();
     this.t = Math.max(0, this.t - dt);
     const f = this.t / MuzzleLight.LIFE;
     this.light.intensity = this.peak * f * f;

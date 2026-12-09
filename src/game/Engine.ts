@@ -273,7 +273,10 @@ export class Engine {
     // slowly, as on Windows). This covers hidden objects too; soldiers are done as they join.
     // Shadow shaders aren't covered: a first, dark flash over the whole map does those.
     this.renderer.compile(this.scene, this.camera);
-    this.renderer.compile(this.weapon.scene, this.weapon.camera);
+    // The first-person view is drawn once instead (clipped to nothing), as it's seen: compiled
+    // while hidden (until you spawn), its shaders lacked the gun's flash light, and your first shot
+    // compiled the flame again (9-14 ms here)
+    this.weapon.warmUp(this.renderer);
     this.muzzleLight.warmUp(this.camera.position, 400);
 
     document.addEventListener('keydown', this.onKeyDown);

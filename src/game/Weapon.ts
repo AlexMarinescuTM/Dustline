@@ -658,6 +658,26 @@ const smooth = (x: number) => {
 const smoothstep = (a: number, b: number, x: number) => smooth((x - a) / (b - a));
 const bump = (x: number, at: number, width: number) => Math.max(0, 1 - Math.abs(x - at) / width);
 
+/**
+ * Draws `scene` once with every part showing but those in `hide`, clipped to nothing (a zero-size
+ * scissor), so the screen doesn't change. three.js compiles a shader when it is first needed and
+ * finishes setting it up (checks it, reads its settings) the first time it draws with it.
+ */
+function drawClipped(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, hide: THREE.Object3D[] = []) {
+  const was = new Map<THREE.Object3D, boolean>();
+  scene.traverse((o) => {
+    was.set(o, o.visible);
+    o.visible = !hide.includes(o);
+  });
+  const size = renderer.getSize(new THREE.Vector2());
+  renderer.setScissorTest(true);
+  renderer.setScissor(0, 0, 0, 0);
+  renderer.render(scene, camera);
+  renderer.setScissor(0, 0, size.x, size.y);
+  renderer.setScissorTest(false);
+  for (const [o, v] of was) o.visible = v;
+}
+
 export interface Ejection {
   pos: THREE.Vector3; // world space
   quat: THREE.Quaternion; // the casing's orientation (its +Y: the bullet end)
@@ -742,6 +762,17 @@ export class Weapon {
     this.gun.group.visible = true;
     this.gun.muzzle.add(this.flashLight);
     this.root.position.copy(this.gun.hip);
+  }
+
+  /**
+   * Draws every part once while the match loads, clipped to nothing, in both lightings it's seen
+   * in: a gun out, whose flash light shows, and a grenade out, with the guns and that light hidden.
+   * Each shader is then compiled and set up before the first shot or grenade: only compiling them
+   * (renderer.compile) still left your first shot ~9 ms of setting up the flame's.
+   */
+  warmUp(renderer: THREE.WebGLRenderer) {
+    drawClipped(renderer, this.scene, this.camera);
+    drawClipped(renderer, this.scene, this.camera, Object.values(this.guns).map((g) => g.group));
   }
 
   /** Sky lighting for the guns (the level's environment map), so metal reflects the sky. */
