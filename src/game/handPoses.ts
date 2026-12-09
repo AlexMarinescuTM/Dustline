@@ -92,23 +92,23 @@ const POSES = {
   /** The pistol: the right hand round the grip, the index finger on the trigger, the thumb forward along the frame's left side. */
   pistolRight: () => {
     const grip = pistolGrip();
-    const p = handPose(1, [0.02, -0.152, 0.095], [0.03, 0.68, -0.73], [1, 0, 0.2]);
+    const p = handPose(1, [0.02, -0.158, 0.081], [0.03, 0.68, -0.73], [1, 0, 0.2]);
     p.cup = 0.5;
     seat(p, grip, 0.0006);
     for (const i of [1, 2, 3]) curlFinger(p, i, grip);
-    curlFinger(p, 0, grip, { aim: [0.001, -0.073, -0.019] }); // its pad on the trigger's face
-    curlThumb(p, grip, { aim: [-0.024, -0.05, -0.004] });
+    curlFinger(p, 0, grip, { aim: [0.001, -0.062, -0.025] }); // its pad on the trigger's face
+    curlThumb(p, grip, { aim: [-0.022, -0.041, -0.008] });
     return p;
   },
   /** ...the left hand wrapped over the right hand's fingers, its thumb forward under the right one. */
   pistolLeft: () => {
     const rightHand = handScene(skeleton(pose('pistolRight')));
     const held = union(pistolGrip(), (x, y, z) => rightHand.d(x, y, z));
-    const p = handPose(-1, [-0.03, -0.158, 0.088], [-0.08, 0.68, -0.73], [-1, 0, 0.3]);
+    const p = handPose(-1, [-0.03, -0.164, 0.074], [-0.08, 0.68, -0.73], [-1, 0, 0.3]);
     p.cup = 0.4;
     seat(p, held, 0.0006);
     for (let i = 0; i < 4; i++) curlFinger(p, i, held, { spread: [-0.05, 0, 0.03, 0.06][i] });
-    curlThumb(p, held, { aim: [-0.024, -0.062, -0.03] });
+    curlThumb(p, held, { aim: [-0.024, -0.05, -0.036] });
     return p;
   },
   /** The grenade (its centre at the origin): the palm over the lever, the fingers round the far side, the thumb across the front. */
@@ -176,10 +176,10 @@ const POSES = {
 export type HandId = keyof typeof POSES;
 const DETAIL: Partial<Record<HandId, HandDetail>> = { soldierRight: BODY, soldierLeft: BODY };
 
-/** The pistol's grip: its panels, and the frame behind the trigger guard. */
+/** The pistol's grip: its panels, and the frame behind the trigger guard (the guard is solid in the outline, so it is left out). */
 function pistolGrip(): Sdf {
   const frame = profileX(PISTOL_FRAME, 0.014);
-  return union(profileX(PISTOL_PANELS, PISTOL_PANELS_W / 2), (x, y, z) => (z < 0.012 ? 1 : frame(x, y, z)));
+  return union(profileX(PISTOL_PANELS, PISTOL_PANELS_W / 2), (x, y, z) => (z < 0.0035 ? 1 : frame(x, y, z)));
 }
 
 /** The right hand placed round the grenade, before its fingers close. */
