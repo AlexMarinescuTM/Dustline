@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 import { bootGeometry } from '../src/game/boot';
-import { RIFLE_GRIP, RIFLE_GRIP_W } from '../src/game/gunShapes';
+import { PISTOL_SLIDE, RIFLE_GRIP, RIFLE_GRIP_W } from '../src/game/gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, seat, skeleton, type HandPose } from '../src/game/hand';
 import { buildEach, posedHand, type Built } from '../src/game/handPoses';
 import { profileX } from '../src/game/sdfMesh';
@@ -61,12 +61,19 @@ describe('hand', () => {
   });
 
   it('builds every posed hand in the game, finite and in one piece', () => {
-    for (const id of ['rifleRight', 'pistolLeft', 'grenadeLeft', 'soldierRight'] as const) {
+    for (const id of ['rifleRight', 'pistolLeft', 'pistolMag', 'pistolRack', 'grenadeLeft', 'soldierRight'] as const) {
       const { geo } = posedHand(id);
       expect(finite(geo.glove), id).toBe(true);
       expect(geo.glove.index!.count / 3, id).toBeGreaterThan(1000);
       const [w, h, d] = bounds(geo.glove);
       expect(Math.max(w, h, d), id).toBeLessThan(0.28); // no stray pieces far off
+    }
+  });
+  it('racks the pistol slide overhand with the whole hand: knuckles over the top, all four fingers round its right side', () => {
+    const sk = skeleton(posedHand('pistolRack').pose);
+    for (const f of sk.fingers) {
+      expect(f.joints[0][1]).toBeGreaterThan(PISTOL_SLIDE.y1); // the knuckle above the slide's top
+      expect((f.joints[1][0] + f.joints[2][0]) / 2).toBeGreaterThan(PISTOL_SLIDE.halfWidth); // the middle bone down its right side
     }
   });
 });
