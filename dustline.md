@@ -139,7 +139,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 - **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries both guns, with endless reserve ammo and the players' reload rules (`reloadPlan`, tactical vs empty).
   - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the rifle runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the rifle (2.6 s). Shot while reloading the rifle (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
   - *In the clear* (neither of those): back to the rifle, and only now is the rifle reloaded. When it is also quiet (Hard: nothing seen or heard for 2 s, or holding in cover after a retreat), they top up the pistol below half a magazine once the rifle is loaded.
-  - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (30 per hit, 100 m).
+  - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (25 per hit, 100 m).
 - **Crouching** (`postureFor` in `server/bot.ts`):
   - *Low cover:* the bot's spot is low cover when a crouched body (0.9 m) is hidden from every enemy it knows about, but standing (chest at 1.2 m) it can see over to at least one of them.
   - *In low cover:* every bot crouches and holds still there while it can't shoot (reloading, switching, empty), facing the threat. Medium and Hard also fight from it, crouched, when the target can be seen from a crouch (eyes at 1.12 m), and stand up to shoot otherwise.
@@ -183,9 +183,9 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 | Wall pull-back | rays from the eyes (and the barrel at the hip) along the aim, against the level only · rifle from 1.0 m to fully raised at 0.45 m, pistol 0.62 → 0.38 m · raised 0.75 or more: no firing or aiming down sights · other soldiers' rifles come up from 0.95 m to 0.4 m from their shoulders |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
 | Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills (a Play Offline host can pick 5–100) · 5 min (1–30) · intermission 10 s |
-| M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
+| M4 Carbine (key 1) | full auto · 30 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
-| M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
+| M9 Pistol (key 2) | semi-auto (one shot per click) · 25 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
 | Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): M4 5.56×45 mm NATO impact 1 · M9 9×19 mm Parabellum impact 0.7 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
 | Weapons | spawn with the rifle · switching (1, 2 or X) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off; taking out a grenade does the same) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 120, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
@@ -266,12 +266,12 @@ src/
     viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim, brass and copper for the pistol's rounds), shape shortcuts, gloveHand (adds a posed hand) and forearms
     sdfMesh.ts        the shape modeller for organic models: signed-distance shapes (round cones, ellipsoids, rounded boxes) with smooth blends, SdfScene (a base and blended groups), meshSdf (surface nets, vertices moved onto the true surface, folded creases fixed)
     hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger, curlThumb, seat), the knuckle guard and seams as raised layers; buildHand
-    handPoses.ts      every hand pose (first person: rifle, pistol and grenade hands, the rifle's open left hand, and the pistol's left hand open, holding a magazine, pushing it home and racking the slide; the soldiers' two hands on the M4), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up, keeping each as it arrives
+    handPoses.ts      every hand pose (first person: rifle, pistol and grenade hands, the rifle's open left hand, the grenade's open left hand, and the pistol's left hand open, holding a magazine, pushing it home and racking the slide; the soldiers' two hands on the M4), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up, keeping each as it arrives
     handWorker.ts     the Web Worker that runs handPoses' buildEach, sending each hand and then the boot as soon as it is built
     gunShapes.ts      the grip, handguard and pistol frame (traced from a side view of the UDP Compact) and trigger guard outlines, and the pistol's slide and magazine measurements, shared by the gun models and the hand fitting
     boot.ts           the soldiers' desert boot (upper, laces with eyelets, lugged sole), built with sdfMesh
     grenadeModel.ts   the M67 grenade model (body, band, fuze, safety lever, pin and ring) at real size; the lever's swept shape (also used for the flying lever)
-    grenadeView.ts    the grenade in your hands: keyframed poses for the draw, the pin pull (the left hand hooks the ring and draws it), holding ready, and the overhand (far) and underhand (near) throws, with the hand opening on release
+    grenadeView.ts    the grenade in your hands: keyframed poses for the hold (the left hand resting), the pin pull (the left hand hooks the ring and draws it), holding ready (for the far throw: cocked high on the right, the open left hand reaching out), and the overhand (far) and underhand (near) throws, with the hand opening on release; a throw blends in from wherever the hands are
     grenades.ts       grenades in the world: flown with the shared steps from the server's message (your own shown at once from your numbers, then lined up with the server's), tumbling as they fly; reports bounces for their sound; a hidden one in the scene so the load-time compile covers its shaders
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs and a choice of which edges stay crisp, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness, including a painted steel one for the grenade)
     debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level
@@ -325,6 +325,7 @@ src/
 | 29 | Leftovers from `feat/pistol-model` and `feat/pistol-detail`: the pistol's colours are unchanged (a grey steel slide on a dark frame; the reference is blued black all over, and the rifle is tan and black). The grip's stippling is a surface map, not relief (the back strap's checkering is modelled). The slide's markings aren't modelled. The world's dropped pistol magazine has no rounds. The threaded muzzle's 1.6 cm is between the two references (about 2 cm and 1.2 cm). The rack pose (from empty) is as before and still holds the gun close. The third-person soldiers still carry only the rifle. Not play-tested by hand. | Open |
 | 30 | Leftovers from `feat/sound-overhaul`: **listened to only by the owner, not by the person who built it** (it was checked by measurement: levels, timing, decoding); only the guns are recorded so far: bullet cracks, ricochets, impacts, footsteps, body hits, casings, the magazine drop, the grenade (pin, lever, bounces, blast), the pouch, the palm tap, weapon switches, wind and the HUD ticks are still synthesized (the build tool is ready for CC0 footsteps, impacts and a blast when they are downloaded; no real grenade recording under CC0 was found); the rifle has one magazine-in take and one charging-handle take, the pistol one magazine-out take; the recordings are of an AR-15 and a Walther PPQ, close to but not exactly the game's M4 and pistol; your own shot's recording includes the range it was recorded on, as well as the echoes the level adds; the pistol's "near" takes are both microphones of the same shots, so some variants are alike; other players' guns are heard as the rifle unless they switch (item 8); a browser that can't decode AAC (Firefox on Linux without system codecs) keeps the synthesized guns; echoes are first order only (no echo of an echo) and off box faces only (not the ground or soldiers); headless Chrome runs audio at 16 kHz, so the measurements forced 48 kHz. | Open |
 | 31 | Leftovers from `perf/review-fixes`: **heavy fire sounds a little different** and wasn't listened to: echoes are panned with equal power (no HRTF height or front-back cues), another soldier's shot has its 3 strongest echoes (not 6), and past 48 echoes or 24 HRTF sounds playing at once, new ones are left out or panned the cheap way (the limits were picked, not tuned by ear); when a shot and a blast are lit at the same moment, only the one brighter where you stand lights the scene (both did before); the kept sounds stay in memory while the page is open (the same a match held anyway); the frame-time gains (particles, the second light, garbage) weren't measured, only checked to give the same pictures; Easy and Medium bots now aim 5 cm higher, as first intended; what that does to their hits wasn't measured. Not play-tested by hand. | Open |
+| 32 | Leftovers from `feat/grenade-throw-animation`: the hands are fixed shapes, so the fingers don't move while the grenade is held or as the left hand reaches out (the right hand still swaps to an open shape on release); the throw keeps its old timing (0.45 s), quicker than the reference's (about 0.9 s from the wind-up to the end of the follow-through); the reference's grenade is a different one, held in the fingers, so the M67 sits a little deeper in the fist with its lever under the palm; the left hand reaching out sits low and left of the aim, and stays there for as long as the throw is held ready; other players still don't see the throw (item 23). Checked in renders of the real first-person view, not play-tested by hand. | Open |
 | 33 | Leftovers from `feat/pistol-hands-reload`: the shapes swap from one frame to the next, not blended, so the fingers snap open or closed; the right hand still doesn't move (its thumb doesn't press the magazine release, and its fingers don't shift as the gun cants); the hand is fitted to the magazine and slide only, so at the very end of the push and on the slide it can touch the right hand's fingers; the rifle's left hand still holds its magazine and charging handle in its handguard grip (only the pistol got the new shapes); the press check seen in the video (1:44–1:48) wasn't added; the hip hold is closer than before, which blocks a little more of the view at the bottom right; other players still show no reload (item 10). Not play-tested by hand. | Open |
 
 ---
@@ -382,6 +383,53 @@ Four new left-hand poses, each solved against the real shape it holds:
 **Not done:** see §7 item 33.
 
 Files: `src/game/Weapon.ts`, `src/game/handPoses.ts`, `src/game/gunShapes.ts`, `tests/hands.test.ts`, `dustline.md` (§6 file map, §7 items 26, 28 and 33, the `feat/lean-wall-pullback` status, this entry).
+### 2026-12-09 · `feat/grenade-throw-animation`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked for the long throw to look like a reference video (a first-person shooter, 0:20–0:23), paying close attention to how the hands hold the grenade and how they move. The animation is our own: keyframes for our hands and our M67, matched to what the video shows. No footage, models or sounds from it are used.
+
+**The reference.** Only that clip (0:18–0:25) was downloaded, with `yt-dlp` installed in a temporary folder (not in the project), and read frame by frame (20 fps through the throw, close-ups of the hold, the cocked arm and the release):
+- *Hold:* the right fist low on the right, seen from the back of the hand, the forearm coming up from the bottom right corner, the fuze sticking out of the top of the fist between the thumb and the index finger and tipped in towards the middle of the screen. The left hand rests low on the left.
+- *Pin:* the right hand brings the grenade in low, the left index finger hooks the ring and pulls it away.
+- *Long throw:* the right hand drops out of sight, swings out to the side and comes up cocked high on the right (the arm out sideways, the palm down, the fuze pointing in), while the open left hand reaches out towards the target. Then the left arm drops, the right arm comes over the top, lets go high and forward with the palm towards the target and the fingers opening, and follows through down and away.
+
+**What changed (first person only):**
+
+| | Before | Now |
+|---|---|---|
+| Hold | the palm side towards you, the fuze straight up, the hand close in | the back of the fist towards you, the forearm from the bottom right corner, the fuze tipped up and in |
+| Grip | the fuze out of the thumb side of the fist | the grenade turned 40° in the fist (`GRIP_TILT`), so the fuze comes out between the thumb and the index finger, leaning towards the fingers. The hand's shape is unchanged (its fingers close round a ball), and the lever stays under the palm |
+| Left hand | only during the pin pull, coming in from off screen | rests low on the left with the grenade up and reaches over from there |
+| Long throw, held ready | the hand drawn back beside the head | the hand drops away and swings up cocked high on the right, the arm out sideways, while the open left hand reaches out low and left of the aim (a new open-hand pose, `grenadeReach`) |
+| Long throw | a swing over the shoulder, let go in front of the face | back behind the head, over the top, let go high on the right with the palm towards the target, then down in front and away. The left arm drops as the throw starts |
+| Short throw (lob) | — | unchanged, apart from the new hold and pin pull it starts from |
+
+- **Timing is unchanged:** the pin takes 0.5 s and the throw 0.45 s, and the grenade still leaves the hand 42% of the way through. So nothing about when a grenade flies changes. The release point is now higher and further right (about 18 cm right and 15 cm up of the eye, was 5 cm and 3 cm). The server takes any hand position within 1 m of the eye, so throws still start from the hand.
+- **The ready stage now has a progress:** `Engine.nadeProgress` reports 0–1 over `READY_TIME` (0.35 s, `grenadeView.ts`) while the throw is held ready, so the hands can settle into the long throw's stance. They then stay there. Before, it was always 0.
+- **A throw starts from wherever the hands are.** A quick tap throws as soon as the pin is out, before the stance has settled. So the view keeps where the hands were as the throw started and blends into the throw over its first 15% (`THROW_BLEND`).
+- **How the poses were made:** each key was worked out from where the hand should be on screen, which way its forearm runs and which way the fuze (or the back of the left hand) points. A small solver turned that into the rotation, so each forearm lines up with its hand (with up to about 20° of wrist bend). Several candidate holds were rendered side by side, and the one closest to the reference was kept.
+
+Files: `src/game/grenadeView.ts` (the poses, the grip turn, the left hand's rest, reach and drop, the throw's blend-in), `src/game/handPoses.ts` (the `grenadeReach` pose, after `grenadeLeft`), `src/game/Engine.ts` (the ready stage's progress), `tests/hands.test.ts` (builds `grenadeReach` too), `README.md` (How to play), `dustline.md` (§6 `grenadeView.ts` and `handPoses.ts`, §7 item 32, this entry).
+
+*Verification:* `npm run build` (type-check and production build) passes on Node 22.23.2, and the unit tests (`npm test`) pass: 257 of 257 in 14 files. The first-person view was rendered in headless Chrome through the real `Weapon` class (its camera, lights and materials, with an environment map like the game's), frame by frame through both throws, before and after, and a quick-tap throw. Not play-tested by hand.
+
+### 2026-12-09 · `fix/swap-weapon-damage`
+**Status:** merged into `dev` (PR #54).
+
+The owner asked to swap the two guns' damage ("regarding the damage can you please inverse ?"), after seeing the table of the swapped values first.
+
+| | Before | Now |
+|---|---|---|
+| M4 Carbine, body / headshot | 25 / 50 | **30 / 60** |
+| M9 Pistol, body / headshot | 30 / 60 | **25 / 50** |
+
+- **Hits to kill (100 HP) don't change:** both guns still need 4 body hits or 2 headshots. Rifle: 3 × 30 = 90, so it takes a fourth. Pistol: 4 × 25 = 100.
+- **Damage per second:** rifle about 300 (was 250), pistol at most 125 (was 150). The rifle is now about 2.4 times the pistol (was 1.7). That makes the bots' switch to the pistol mid-fight (§4) a bigger step down. Bots use the same numbers as players.
+- Only `RIFLE.damage` and `PISTOL.damage` changed (`shared/constants.ts`); the server works out every hit from them, and the unit tests compute their expectations from them too.
+
+Files: `shared/constants.ts`, `README.md` (Gameplay), `dustline.md` (§4 Bots pistol line, §5 weapon rows, this entry).
+
+*Verification:* `npm run build` (type-check and production build) passes on Node 22.23.2, and the unit tests (`npm test`) pass: 257 of 257 in 14 files. Not play-tested by hand.
 
 ### 2026-12-09 · `perf/review-fixes`
 **Status:** merged into `dev` (PR #51), after the required Test Run check passed.

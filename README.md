@@ -105,7 +105,7 @@ Default keys:
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
 
-With the grenade in hand (3), **left click throws it far** (overhand) and **right click lobs it close** (underhand): press to pull the pin, hold to keep it ready, let go to throw. **G** throws one far straight from your gun and brings the gun back.
+With the grenade in hand (3), **left click throws it far** (overhand) and **right click lobs it close** (underhand): press to pull the pin, hold to keep it ready (for a far throw your free hand reaches out towards where you aim), let go to throw. **G** throws one far straight from your gun and brings the gun back.
 
 You can remap every control except Esc in **Options → Controls**. Click an action, then press a key or a mouse button (Esc cancels). Each action has one key. If you pick a key that another action already uses, the two actions swap keys. Sprint, crouch and aim down sights can each be set to **Hold** (the default: only while the key is down) or **Toggle** (press once to start, press again to stop). A toggled sprint also ends when you stop, aim, fire or crouch, and the next sprint needs a new press. **Revert to default** puts every key back and sets all three to Hold. Your choices are saved with the other settings, and the pause screen in a match lists them.
 
@@ -114,8 +114,8 @@ Switch weapon used to be on Q. If you saved your keys before leaning was added, 
 ## Gameplay
 
 - Two weapons, and you spawn with the rifle:
-  - **M4 carbine** (1) with a red-dot sight. Full auto, 30-round magazine, 600 rpm, 25 damage per body hit, 50 per headshot (100 HP).
-  - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 30 damage per body hit, 60 per headshot.
+  - **M4 carbine** (1) with a red-dot sight. Full auto, 30-round magazine, 600 rpm, 30 damage per body hit, 60 per headshot (100 HP).
+  - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 25 damage per body hit, 50 per headshot.
 - Two **M67 frag grenades** per life, refilled when you respawn. Throw far with left click or lob close with right click; holding the pin out doesn't start the fuse, which burns for **3 s** once the grenade leaves your hand. It bounces off whatever it hits (a little in sand, a lot off steel), and its blast kills out to about 3 m and wounds out to 8 m. Cover blocks it, and your own grenade can hurt you. You can't switch away while the pin is out.
 - Reload before you run dry. With rounds left, a reload is quicker (rifle 1.9 s, pistol 1.3 s) and you keep the round in the chamber, so you end up with 30 + 1 or 12 + 1. From empty it is slower (rifle 2.6 s, pistol 1.8 s), because you have to chamber a round: you pull the rifle's charging handle, or rack the pistol's slide, and let it slam home. Bots play by the same rules.
 - A hit shoves the body: soldiers flinch, twist and stagger where the bullet strikes, and a headshot snaps the head back. The rifle's 5.56 mm round hits harder than the pistol's 9 mm. Damage is still set per gun for now.
