@@ -318,7 +318,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-09 · `feat/rifle-reload`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #46), after the required Test Run check passed.
 
 The owner shared a video of reload animations from another game and asked whether the weapon animation could look like that. They then asked:
 
