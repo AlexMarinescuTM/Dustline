@@ -320,7 +320,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-09 · `feat/pistol-detail`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #49), after the required Test Run check passed.
 
 After the pistol was rebuilt to the UDP Compact's proportions (`feat/pistol-model`), the owner wrote:
 
