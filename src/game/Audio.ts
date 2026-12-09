@@ -369,30 +369,41 @@ export class GameAudio {
   }
 
   /**
-   * Reload sounds, timed to the hands over the reload time `T` (seconds) (Weapon.ts ReloadPlan:
-   * magazine out at 0.12, in at 0.55, bolt or slide worked at 0.8 and home at 0.88). Only a reload
-   * from empty works the bolt or slide; a tactical reload keeps its chambered round, and its
-   * magazine change is stretched (in at 0.68, then a palm tap).
+   * Reload sounds, timed to the hands over the reload time `T` (seconds) (Weapon.ts, each gun's
+   * ReloadPlan). Only a reload from empty works the bolt or slide; a tactical reload keeps its
+   * chambered round, and its magazine change is stretched (in at 0.68, then a palm tap).
+   * - The rifle from empty: the release pressed as the magazine is flicked out (0.17), the hand in
+   *   the pouch (0.27), the magazine seated (0.645), the charging handle drawn back (0.8) and the
+   *   bolt slamming home (0.88).
+   * - The pistol from empty: the magazine dropped (0.12), the pouch (0.26), the magazine in
+   *   (0.55), the slide drawn back (0.77) and let go (0.875).
    */
   reload(T: number, empty: boolean, weapon: WeaponId = 'rifle') {
     if (!this.live) return;
     const r = this.bank!.reload;
     const t0 = this.ctx!.currentTime;
-    const parts: [ReloadPart, number, number][] = empty
+    const parts: [ReloadPart, number, number][] = !empty
       ? [
-          ['magRelease', 0.12, 0.5],
-          ['pouch', 0.26, 0.4],
-          ['magIn', 0.55, 0.55],
-          ...((weapon === 'rifle'
-            ? [['chargeBack', 0.8, 0.5], ['boltHome', 0.88, 0.65]]
-            : [['slideBack', 0.77, 0.5], ['slideHome', 0.875, 0.6]]) as [ReloadPart, number, number][]),
-        ]
-      : [
-          ['magRelease', 0.15, 0.5],
-          ['pouch', 0.36, 0.4],
+          ['magRelease', weapon === 'rifle' ? 0.18 : 0.15, 0.5],
+          ['pouch', weapon === 'rifle' ? 0.3 : 0.36, 0.4],
           ['magIn', 0.68, 0.55],
           ['tap', 0.76, 0.45],
-        ];
+        ]
+      : weapon === 'rifle'
+        ? [
+            ['magRelease', 0.17, 0.5],
+            ['pouch', 0.27, 0.4],
+            ['magIn', 0.645, 0.55],
+            ['chargeBack', 0.8, 0.5],
+            ['boltHome', 0.88, 0.65],
+          ]
+        : [
+            ['magRelease', 0.12, 0.5],
+            ['pouch', 0.26, 0.4],
+            ['magIn', 0.55, 0.55],
+            ['slideBack', 0.77, 0.5],
+            ['slideHome', 0.875, 0.6],
+          ];
     this.cancelReload();
     for (const [part, when, gain] of parts) {
       const lead = part === 'magIn' ? MAG_SEAT : 0; // its click is the seating
