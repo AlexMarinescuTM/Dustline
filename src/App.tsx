@@ -12,6 +12,7 @@ import {
 } from './game/crosshair';
 import { FOV_DEFAULT, parseFov } from './game/fov';
 import { DEFAULT_GRAPHICS, parseGraphics } from './game/graphics';
+import { DEFAULT_HITMARKER, parseHitmarker } from './game/hitmarker';
 import { Network, type Welcome } from './game/Network';
 import { DEFAULT_BOTS, DEFAULT_RULES, parseBotList, parseMatchRules, type BotSkill } from '../shared/constants';
 
@@ -24,6 +25,7 @@ const DEFAULTS: Settings = {
   crosshairType: CROSSHAIR_TYPE_DEFAULT,
   crosshairColor: CROSSHAIR_COLOR_DEFAULT,
   crosshairSize: CROSSHAIR_DEFAULT,
+  hitmarker: { ...DEFAULT_HITMARKER },
   server: '',
   bots: Array<BotSkill>(DEFAULT_BOTS).fill('medium'),
   match: { ...DEFAULT_RULES },
@@ -36,7 +38,7 @@ function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
     // Older saves have no bot list, match rules, key bindings, toggles, FOV, crosshair type, color or
-    // size, or graphics, and a hand-edited one may be invalid
+    // size, hitmarker options, or graphics, and a hand-edited one may be invalid
     return {
       ...DEFAULTS,
       ...saved,
@@ -48,6 +50,7 @@ function loadSettings(): Settings {
       crosshairType: parseCrosshairType(saved?.crosshairType),
       crosshairColor: parseCrosshairColor(saved?.crosshairColor),
       crosshairSize: parseCrosshairSize(saved?.crosshairSize),
+      hitmarker: parseHitmarker(saved?.hitmarker),
       graphics: parseGraphics(saved?.graphics),
     };
   } catch {
@@ -113,6 +116,7 @@ export default function App() {
           bindings: settings.bindings,
           toggles: settings.toggles,
           graphics: settings.graphics,
+          hitmarker: settings.hitmarker,
         }}
         crosshairType={settings.crosshairType}
         crosshairColor={settings.crosshairColor}

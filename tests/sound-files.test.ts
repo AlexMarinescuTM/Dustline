@@ -1,0 +1,74 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { distanceMix } from '../src/game/Audio';
+import { synthesize } from '../src/game/audioSynth';
+import { SOUND_FILES, SOUND_GAINS, SOUND_LEADS } from '../src/game/soundFiles';
+
+// The recorded sounds (public/sounds/, listed in soundFiles.ts by tools/sounds/build.ts) replace
+// synthesized ones by their place in the sound bank. These check the list, the files and the bank
+// agree, that every recording's license lets it sit in a public repository, and the distance mix.
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SOUNDS = path.join(ROOT, 'public/sounds');
+const recipe = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/sounds/recipe.json'), 'utf8')) as {
+  sources: Record<string, { license: string; url: string }>;
+  slots: Record<string, { src: string }[]>;
+};
+
+describe('recorded sounds', () => {
+  it('each replaces a list of variants in the synthesized bank', () => {
+    const bank = synthesize(8000) as unknown as Record<string, unknown>;
+    for (const slot of Object.keys(SOUND_FILES)) {
+      let v: unknown = bank;
+      for (const k of slot.split('.')) v = (v as Record<string, unknown> | undefined)?.[k];
+      expect(Array.isArray(v), slot).toBe(true);
+    }
+  });
+
+  it('every listed file is there, and nothing else, within the size budget', () => {
+    const want = Object.entries(SOUND_FILES).flatMap(([slot, n]) => Array.from({ length: n }, (_, i) => `${slot}-${i}.m4a`));
+    const have = fs.readdirSync(SOUNDS).filter((f) => f.endsWith('.m4a'));
+    expect(have.sort()).toEqual(want.sort());
+    const bytes = have.reduce((s, f) => s + fs.statSync(path.join(SOUNDS, f)).size, 0);
+    expect(bytes).toBeLessThan(2 * 1024 * 1024);
+  });
+
+  it('the list matches the recipe, and gains and timings only name recorded sounds', () => {
+    expect(Object.fromEntries(Object.entries(recipe.slots).map(([k, v]) => [k, v.length]))).toEqual(SOUND_FILES);
+    for (const k of [...Object.keys(SOUND_GAINS), ...Object.keys(SOUND_LEADS)]) expect(SOUND_FILES[k], k).toBeGreaterThan(0);
+  });
+
+  it('every recording is public domain (CC0) and credited', () => {
+    const credits = fs.readFileSync(path.join(SOUNDS, 'CREDITS.md'), 'utf8');
+    const used = new Set(Object.values(recipe.slots).flatMap((takes) => takes.map((t) => t.src)));
+    for (const src of used) {
+      expect(recipe.sources[src]?.license, src).toMatch(/CC0/);
+      expect(credits).toContain(recipe.sources[src].url);
+    }
+  });
+});
+
+describe('distanceMix', () => {
+  it('crossfades close → mid → far at equal power', () => {
+    for (let d = 0; d <= 120; d += 0.5) {
+      const [n, m, f] = distanceMix(d);
+      expect(n * n + m * m + f * f).toBeCloseTo(1, 9);
+      for (const w of [n, m, f]) expect(w).toBeGreaterThanOrEqual(-1e-12);
+    }
+    expect(distanceMix(5)).toEqual([1, 0, 0]);
+    expect(distanceMix(35)[1]).toBeCloseTo(1);
+    expect(distanceMix(90)[2]).toBeCloseTo(1);
+  });
+
+  it('the close share only falls and the far share only rises with distance', () => {
+    let last = distanceMix(0);
+    for (let d = 1; d <= 120; d++) {
+      const now = distanceMix(d);
+      expect(now[0]).toBeLessThanOrEqual(last[0] + 1e-12);
+      expect(now[2]).toBeGreaterThanOrEqual(last[2] - 1e-12);
+      last = now;
+    }
+  });
+});

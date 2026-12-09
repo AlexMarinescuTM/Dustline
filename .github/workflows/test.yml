@@ -1,0 +1,43 @@
+# Test Run: the type check, the production build and the unit tests (npm test), on every pull
+# request and on every push to dev and main. "Test Run" (the job below) is a required status check
+# on dev and main, so a pull request can only be merged once it passes. See dustline.md §3.
+name: Test Run
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its run still in progress; runs on dev and main always finish.
+concurrency:
+  group: test-run-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    # The required status check matches this name: rename it there too if it ever changes
+    name: Test Run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Type check and build
+        run: npm run build
+
+      - name: Unit tests
+        run: npm test

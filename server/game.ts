@@ -4,6 +4,7 @@ import type { WebSocket } from 'ws';
 import {
   BOT_NAMES,
   DEFAULT_RULES,
+  GRENADE,
   INTERMISSION,
   MAX_HP,
   NO_BOTS_LOBBY,
@@ -12,16 +13,20 @@ import {
   RIFLE,
   SPAWN_PROTECTION,
   WEAPONS,
+  blastDamage,
+  chestHeight,
   eyeHeight,
+  isThrowStyle,
   isWeaponId,
   type BotSkill,
-  type CaliberId,
+  type HitCause,
   type MatchRules,
   type WeaponId,
 } from '../shared/constants';
+import { GRENADE_STEP, blastReach, keepCarry, stepGrenade, throwOrigin, throwVelocity, type GrenadeState } from '../shared/grenade';
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
 import { clamp, dist2D, dist3, isVec3, normalize, type Vec3 } from '../shared/math';
-import { raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
+import { bodyPoint, leanLimit, raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
 import type { ClientMsg, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
 import { Bot } from './bot';
 import { BotBrain } from './brain';
@@ -36,6 +41,18 @@ let nextId = 1;
 // never dropped.
 const SHOT_BURST = 3;
 const wallClock = () => performance.now() / 1000;
+/** The quickest a player can throw grenade after grenade: pulling a pin and throwing takes this long (s). */
+const THROW_INTERVAL = 0.8;
+
+/** A live grenade: who threw it, its flight (shared/grenade.ts), when it was thrown and when it goes off. */
+interface LiveGrenade {
+  id: number;
+  owner: Player;
+  state: GrenadeState;
+  born: number;
+  steps: number; // flight steps taken so far
+  explodeAt: number;
+}
 
 export class Player {
   readonly id = String(nextId++);
@@ -49,9 +66,13 @@ export class Player {
   respawnAt = 0;
   shieldUntil = 0;
   crouching = false;
+  /** -1 .. 1: leaning left .. right (players only; bots stand straight) */
+  lean = 0;
   shotBudget = SHOT_BURST * RIFLE.fireInterval; // seconds
   shotBudgetAt = 0;
   spawnSeq = 0;
+  grenades: number = GRENADE.count;
+  lastThrowAt = -99;
 
   constructor(
     public name: string,
@@ -79,6 +100,8 @@ export class Game {
   readonly noises: { id: string; pos: Vec3; time: number; seq: number }[] = [];
   private noiseSeq = 0;
   private nextObserve = 0;
+  private liveGrenades: LiveGrenade[] = [];
+  private nextGrenadeId = 1;
 
   /**
    * `defaultBots`: the bot list used when the first human doesn't send one (from BOTS / BOT_SKILL).
@@ -172,6 +195,7 @@ export class Game {
   handleMessage(p: Player, msg: ClientMsg) {
     if (msg.t === 'input') this.handleInput(p, msg);
     else if (msg.t === 'shoot') this.handleShoot(p, msg);
+    else if (msg.t === 'throw') this.handleThrow(p, msg);
   }
 
   private handleInput(p: Player, msg: Extract<ClientMsg, { t: 'input' }>) {
@@ -184,6 +208,9 @@ export class Game {
     p.yaw = msg.yaw;
     p.pitch = clamp(msg.pitch, -1.5, 1.5);
     p.crouching = msg.crouch === true;
+    // The lean, no further than the walls beside the player allow (see leanLimit)
+    const lean = typeof msg.lean === 'number' && Number.isFinite(msg.lean) ? clamp(msg.lean, -1, 1) : 0;
+    p.lean = lean === 0 ? 0 : Math.sign(lean) * Math.min(Math.abs(lean), leanLimit(p.pos, p.crouching, p.yaw, lean, MAP_BOXES));
   }
 
   private handleShoot(p: Player, msg: Extract<ClientMsg, { t: 'shoot' }>) {
@@ -196,12 +223,81 @@ export class Game {
     p.shotBudgetAt = now;
     if (p.shotBudget < interval - 1e-9) return; // firing faster than the weapon can
     p.shotBudget -= interval;
-    const eye: Vec3 = [p.pos[0], p.pos[1] + eyeHeight(p.crouching), p.pos[2]];
+    const eye = this.eyeOf(p);
     const origin: Vec3 = dist3(o, eye) < 1.5 ? o : eye;
     this.fire(p, origin, normalize(d), msg.weapon);
   }
 
+  private handleThrow(p: Player, msg: Extract<ClientMsg, { t: 'throw' }>) {
+    if (this.phase !== 'playing' || !p.alive || msg.seq !== p.spawnSeq) return;
+    const { origin: o, dir: d, carry: c } = msg;
+    if (!isThrowStyle(msg.style) || !isVec3(o) || !isVec3(d) || !isVec3(c) || Math.hypot(d[0], d[1], d[2]) < 1e-6) return;
+    if (p.grenades <= 0 || this.time - p.lastThrowAt < THROW_INTERVAL) return;
+    this.throwGrenade(p, msg.style, o, normalize(d), c);
+  }
+
+  /**
+   * `p` throws a grenade from the hand at `hand` (else from their eyes) along `dir`, carrying `carry`
+   * (their own velocity, kept within running and jumping speeds).
+   */
+  throwGrenade(p: Player, style: 'far' | 'near', hand: Vec3, dir: Vec3, carry: Vec3) {
+    p.grenades--;
+    p.lastThrowAt = this.time;
+    p.shieldUntil = 0; // throwing ends spawn protection, like shooting
+    const eye = this.eyeOf(p);
+    const start = throwOrigin(eye, dist3(hand, eye) < 1 ? hand : eye, MAP_BOXES);
+    // Rounded before it is used here and sent, so every client starts from exactly the same numbers
+    const pos = start.map(round) as Vec3;
+    const vel = throwVelocity(style, dir, keepCarry(carry)).map(round) as Vec3;
+    const g: LiveGrenade = {
+      id: this.nextGrenadeId++,
+      owner: p,
+      state: { pos: [...pos] as Vec3, vel: [...vel] as Vec3, resting: false },
+      born: this.time,
+      steps: 0,
+      explodeAt: this.time + GRENADE.fuse,
+    };
+    this.liveGrenades.push(g);
+    this.broadcast({ t: 'grenade', id: g.id, owner: p.id, pos, vel, fuse: GRENADE.fuse, style });
+  }
+
+  /** Flies every live grenade up to now (or to its blast), and sets off those whose fuse has burnt down. */
+  private updateGrenades() {
+    for (const g of [...this.liveGrenades]) {
+      const until = Math.min(this.time, g.explodeAt);
+      const due = Math.floor((until - g.born) / GRENADE_STEP + 1e-9);
+      while (g.steps < due) {
+        stepGrenade(g.state, MAP_BOXES);
+        g.steps++;
+      }
+      if (this.time >= g.explodeAt) {
+        this.liveGrenades.splice(this.liveGrenades.indexOf(g), 1);
+        this.explode(g);
+      }
+    }
+  }
+
+  /** A grenade goes off: everyone in reach and not behind cover is hurt, more the closer they are. */
+  private explode(g: LiveGrenade) {
+    const pos = g.state.pos.map(round) as Vec3;
+    this.broadcast({ t: 'explode', id: g.id, pos });
+    if (this.phase !== 'playing') return;
+    for (const v of [...this.players.values()]) {
+      if (!v.alive) continue;
+      const reach = blastReach(pos, v.pos, v.crouching, MAP_BOXES);
+      const amount = blastDamage(reach.distance, reach.exposure);
+      if (amount <= 0) continue;
+      const chest: Vec3 = [v.pos[0], v.pos[1] + chestHeight(v.crouching), v.pos[2]];
+      this.damage(v, g.owner, amount, false, chest, 'frag', pos);
+    }
+  }
+
   // ---- Combat ---------------------------------------------------------------
+  /** Where a player's eyes are: lower when crouched, out to the side when leaning. */
+  private eyeOf(p: Player): Vec3 {
+    return bodyPoint(p.pos, eyeHeight(p.crouching), p.crouching, p.yaw, p.lean);
+  }
+
   fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle') {
     const w = WEAPONS[weapon];
     shooter.shieldUntil = 0; // shooting ends spawn protection
@@ -212,7 +308,7 @@ export class Game {
     let head = false;
     for (const o of this.players.values()) {
       if (o === shooter || !o.alive) continue;
-      const hit = rayPlayer(origin, dir, o.pos, maxT, o.crouching);
+      const hit = rayPlayer(origin, dir, o.pos, maxT, o.crouching, o.yaw, o.lean);
       if (hit && hit.t < maxT) {
         maxT = hit.t;
         victim = o;
@@ -235,25 +331,32 @@ export class Game {
     if (victim && wounded) this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head, end, w.caliber);
   }
 
-  /** `at`: where the bullet struck; `caliber`: the round (how hard the hit shoves the body, on clients). */
-  private damage(victim: Player, attacker: Player, amount: number, head: boolean, at: Vec3, caliber: CaliberId) {
+  /**
+   * `at`: where it struck; `cause`: the round, or 'frag' for a grenade (how hard the hit shoves the
+   * body, on clients); `source`: where it came from (default: the attacker's eyes; a grenade: where
+   * it went off). A player's own grenade can hurt and kill them, without a kill to their name.
+   */
+  private damage(victim: Player, attacker: Player, amount: number, head: boolean, at: Vec3, cause: HitCause, source?: Vec3) {
     if (this.time < victim.shieldUntil) return;
+    const self = victim === attacker;
     const dealt = Math.min(amount, victim.hp); // the health actually taken: no credit for overkill
     victim.hp -= dealt;
-    const from: Vec3 = [attacker.pos[0], attacker.pos[1] + eyeHeight(attacker.crouching), attacker.pos[2]];
-    this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from, at: [round(at[0]), round(at[1]), round(at[2])], caliber });
-    victim.bot?.onHurt(attacker, this.time, dealt);
-    attacker.bot?.onDealt(victim, dealt, victim.hp <= 0);
+    const from = source ?? this.eyeOf(attacker);
+    this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from, at: [round(at[0]), round(at[1]), round(at[2])], cause });
+    if (!self) {
+      victim.bot?.onHurt(attacker, this.time, dealt);
+      attacker.bot?.onDealt(victim, dealt, victim.hp <= 0);
+    }
     if (victim.hp <= 0) {
       victim.alive = false;
       victim.deaths++;
       victim.respawnAt = this.time + RESPAWN_TIME;
       victim.body.vel = [0, 0, 0];
-      attacker.kills++;
+      if (!self) attacker.kills++;
       victim.bot?.onDeath(attacker, this.time);
       this.brain.onKill(attacker, victim);
-      this.broadcast({ t: 'kill', killer: attacker.id, victim: victim.id, head });
-      if (attacker.kills >= this.rules.killLimit) this.endMatch();
+      this.broadcast({ t: 'kill', killer: attacker.id, victim: victim.id, head, ...(cause === 'frag' ? { grenade: true } : {}) });
+      if (!self && attacker.kills >= this.rules.killLimit) this.endMatch();
     }
   }
 
@@ -272,7 +375,10 @@ export class Game {
     p.hp = MAX_HP;
     p.alive = true;
     p.crouching = false;
+    p.lean = 0;
     p.shieldUntil = this.time + SPAWN_PROTECTION;
+    p.grenades = GRENADE.count;
+    p.lastThrowAt = -99;
     p.spawnSeq++;
     if (p.bot) p.bot.onSpawn();
     else this.send(p, { t: 'spawn', pos: pick.pos, yaw: pick.yaw, seq: p.spawnSeq });
@@ -310,6 +416,7 @@ export class Game {
   private resetMatch(announce = true) {
     this.phase = 'playing';
     this.matchEndsAt = this.time + this.rules.minutes * 60;
+    this.liveGrenades = []; // a new match starts clean (clients drop theirs on matchStart)
     for (const p of this.players.values()) {
       p.kills = 0;
       p.deaths = 0;
@@ -326,6 +433,7 @@ export class Game {
     if (this.players.size === 0) return;
     this.time += dt;
     while (this.noises.length && this.time - this.noises[0].time > 3) this.noises.shift();
+    this.updateGrenades();
     if (this.phase === 'playing') {
       if (this.time >= this.nextObserve) {
         this.nextObserve = this.time + 0.5;
@@ -359,6 +467,7 @@ export class Game {
       skill: p.bot?.skill,
       shielded: this.time < p.shieldUntil,
       crouching: p.alive && p.crouching,
+      lean: p.alive ? round(p.lean) : 0,
     }));
     const timeLeft = this.phase === 'playing' ? this.matchEndsAt - this.time : this.restartAt - this.time;
     this.broadcast({ t: 'state', players, timeLeft: Math.max(0, timeLeft), phase: this.phase });

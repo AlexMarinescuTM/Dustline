@@ -193,20 +193,65 @@ export class MuzzleFlash {
 }
 
 const LIGHT_RANGE = 10; // metres the flash lights and casts shadows
+const LIGHT_DECAY = 1.6;
+// A grenade blast's flash: brighter and wider, and without shadows
+const BLAST_LIGHT = 90; // its peak brightness
+const BLAST_LIFE = 0.28; // seconds for it to die away
+const BLAST_RANGE = 30;
+const BLAST_DECAY = 2;
+const BLAST_COLOR = new THREE.Color(0xffa860);
+
+/** How much of a point light's brightness reaches `d` metres away (three.js's falloff for its lights). */
+function reach(d: number, range: number, decay: number): number {
+  const edge = Math.min(1, Math.max(0, 1 - (d / range) ** 4));
+  return (edge * edge) / Math.max(d ** decay, 0.01);
+}
+
+function whitePixel() {
+  const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  t.needsUpdate = true;
+  return t;
+}
 
 /**
- * The flash of light from a shot. It casts shadows, but its shadow map is only redrawn
- * while it is lit, so it costs nothing between shots. The light stays in the scene even when
- * dark, so turning it on never recompiles shaders.
+ * The flash of light from a shot, and from a grenade blast. It casts shadows, but its shadow map is
+ * only redrawn while a shot lights it, so it costs nothing between shots. The light stays in the
+ * scene even when dark, so turning it on never recompiles shaders. One light does both, so the
+ * level's shaders work out one point light instead of two on every pixel; when a shot and a blast
+ * are lit at once, it shows the one that lights the spot you're at more.
  */
 export class MuzzleLight {
-  readonly light = new THREE.PointLight(0xffa858, 0, LIGHT_RANGE, 1.6);
+  readonly light = new THREE.PointLight(0xffa858, 0, LIGHT_RANGE, LIGHT_DECAY);
   private peak = 0;
   private t = 0;
+  private at = new THREE.Vector3(); // the last shot's light: where, and its colour
+  private colour = new THREE.Color();
+  private blastAt = new THREE.Vector3();
+  private blastT = 0;
+  private showing: 'shot' | 'blast' = 'shot';
   private warmFrames = 0;
   private static readonly LIFE = 0.06;
+  /**
+   * Two invisible stand-ins, one with a texture and one without, drawn into the shadow maps (this
+   * light's and the sun's) during a warm-up. three.js gives its shared shadow material each caster's
+   * texture but only switches shader when the kind of mesh changes, so which of its two shaders gets
+   * compiled first is down to drawing order: the untextured one, which soldiers need, used to wait
+   * for a shot near one. Each stand-in makes it pick again, so both compile while the match loads.
+   * A millimetre across, they cast while it's dark and draw nothing on screen.
+   */
+  private probes = [null, whitePixel()].map((map) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.001, 0.001, 0.001), new THREE.MeshBasicMaterial({ map, colorWrite: false, depthWrite: false }));
+    m.castShadow = true;
+    m.frustumCulled = false; // drawn into every shadow map wherever it is
+    m.visible = false;
+    m.onBeforeShadow = (_r, _o, _c, _s, _g, shadowMaterial) => {
+      shadowMaterial.needsUpdate = true;
+    };
+    return m;
+  });
 
   constructor(scene: THREE.Scene) {
+    scene.add(...this.probes);
     const l = this.light;
     l.castShadow = true;
     l.shadow.mapSize.set(512, 512);
@@ -220,27 +265,59 @@ export class MuzzleLight {
 
   /** `at`: the muzzle; `dir`: the way the gun fires. The light sits in the fireball just ahead. */
   flash(at: THREE.Vector3, dir: THREE.Vector3, strength = 1) {
-    if (this.warmFrames > 0) {
-      this.warmFrames = 0;
-      this.setRange(LIGHT_RANGE);
-    }
-    this.light.position.copy(at).addScaledVector(dir, 0.3);
+    if (this.warmFrames > 0) this.endWarmUp();
+    this.at.copy(at).addScaledVector(dir, 0.3);
     this.peak = (4 + Math.random() * 2) * strength;
     this.t = MuzzleLight.LIFE;
-    this.light.color.setHSL(0.07 + Math.random() * 0.02, 1, 0.62);
+    this.colour.setHSL(0.07 + Math.random() * 0.02, 1, 0.62);
+  }
+
+  /** A grenade went off at `at` (its centre): the light flares just above it. */
+  blast(at: readonly [number, number, number]) {
+    if (this.warmFrames > 0) this.endWarmUp();
+    this.blastAt.set(at[0], at[1] + 0.6, at[2]);
+    this.blastT = BLAST_LIFE;
   }
 
   /**
    * Draws the shadow map once with the light still dark, reaching `range` metres around `at`: the
    * shaders for the shadows of what's there are compiled now instead of at the first shot near it.
-   * Skipped while a shot is lit (its own shadow is being drawn then).
+   * Skipped while a shot is lit (its own shadow is being drawn then), or a blast.
    */
   warmUp(at: THREE.Vector3, range = LIGHT_RANGE) {
-    if (this.t > 0) return;
+    if (this.t > 0 || this.blastT > 0) return;
+    this.show('shot');
     this.light.position.copy(at);
+    for (const p of this.probes) {
+      p.position.copy(at);
+      p.visible = true;
+    }
     this.setRange(range);
     this.light.shadow.needsUpdate = true;
     this.warmFrames = 2; // this frame's update, the render, then back to normal at the next update
+  }
+
+  private endWarmUp() {
+    this.warmFrames = 0;
+    for (const p of this.probes) p.visible = false;
+    if (this.showing === 'shot') this.setRange(LIGHT_RANGE);
+  }
+
+  /** Sets the light up as a shot's flash (with its shadow) or a blast's (wider, falling off faster, no shadow). */
+  private show(what: 'shot' | 'blast') {
+    if (this.showing === what) return;
+    this.showing = what;
+    const l = this.light;
+    if (what === 'blast') {
+      l.color.copy(BLAST_COLOR);
+      l.distance = BLAST_RANGE;
+      l.decay = BLAST_DECAY;
+      l.shadow.intensity = 0; // its map stays as the last shot left it, and unused
+    } else {
+      this.setRange(LIGHT_RANGE);
+      l.decay = LIGHT_DECAY;
+      l.shadow.intensity = 1;
+    }
   }
 
   private setRange(r: number) {
@@ -250,11 +327,29 @@ export class MuzzleLight {
     cam.updateProjectionMatrix(); // three only does this itself when the light's distance changes it
   }
 
-  update(dt: number) {
-    if (this.warmFrames > 0 && --this.warmFrames === 0) this.setRange(LIGHT_RANGE);
+  /** `eye`: where you are (when a shot and a blast are lit at once, it picks the one brighter there). */
+  update(dt: number, eye: THREE.Vector3) {
+    if (this.warmFrames > 0 && --this.warmFrames === 0) this.endWarmUp();
     this.t = Math.max(0, this.t - dt);
+    this.blastT = Math.max(0, this.blastT - dt);
     const f = this.t / MuzzleLight.LIFE;
-    this.light.intensity = this.peak * f * f;
-    if (this.light.intensity > 0) this.light.shadow.needsUpdate = true;
+    const shot = this.peak * f * f;
+    const b = this.blastT / BLAST_LIFE;
+    const blast = BLAST_LIGHT * b * b * b;
+    const l = this.light;
+    if (blast > 0 && (shot === 0 || blast * reach(eye.distanceTo(this.blastAt), BLAST_RANGE, BLAST_DECAY) > shot * reach(eye.distanceTo(this.at), LIGHT_RANGE, LIGHT_DECAY))) {
+      this.show('blast');
+      l.position.copy(this.blastAt);
+      l.intensity = blast;
+      return;
+    }
+    this.show('shot');
+    l.intensity = shot;
+    if (shot > 0) {
+      // (Dark, it is left where it is: a warm-up may have moved it)
+      l.position.copy(this.at);
+      l.color.copy(this.colour);
+      l.shadow.needsUpdate = true;
+    }
   }
 }

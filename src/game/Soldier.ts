@@ -12,13 +12,18 @@
 // you see your torso, legs and boots when you look down, and the whole body casts your shadow.
 import * as THREE from 'three';
 import type { PlayerSnapshot } from '../../shared/protocol';
-import { angleDiff, type Vec3 } from '../../shared/math';
+import { LEAN_ROLL, rightOf } from '../../shared/constants';
+import { MAP_BOXES } from '../../shared/map';
+import { angleDiff, dirFromYawPitch, type Vec3 } from '../../shared/math';
+import { raycastWorld } from '../../shared/physics';
 import { camoTexture, nameTagTexture } from './textures';
 import { rbox, withSurface } from './gunParts';
 import { MuzzleFlash } from './muzzleFlash';
 import { PartBuilder, type V3 } from './parts';
 import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
 import { addHead, headLook } from './soldierHead';
+import { bootGeometry } from './boot';
+import { posedHand, SOLDIER_GRIP, SOLDIER_GUARD, SOLDIER_GUN_X } from './handPoses';
 import { SHADOW_ONLY_LAYER } from './World';
 
 // Proportions (metres). The head centre stays at 1.6 m standing and 1.1 m crouched, where the
@@ -36,7 +41,15 @@ const HEAD_Y = 0.2; // head centre above the shoulder pivot (0.9 + 0.5 + 0.2 = 1
 // the handguard
 const R_SHOULDER: V3 = [0.2, -0.03, 0.01], R_ELBOW: V3 = [0.25, -0.26, -0.09], R_HAND: V3 = [0.115, -0.17, -0.22];
 const L_SHOULDER: V3 = [-0.2, -0.03, 0.01], L_ELBOW: V3 = [-0.17, -0.25, -0.23], L_HAND: V3 = [0.07, -0.13, -0.46];
-const GUN_X = 0.1;
+const GUN_X = SOLDIER_GUN_X;
+// The rifle's pistol grip and handguard, which the hands close round (handPoses.ts)
+const { at: GRIP_AT, tilt: GRIP_TILT, half: GRIP_HALF } = SOLDIER_GRIP;
+const { at: GUARD_AT, half: GUARD_HALF } = SOLDIER_GUARD;
+/** A soldier's gloved hand round his rifle, and where the forearm's sleeve ends (over the glove's cuff). */
+function soldierHand(id: 'soldierRight' | 'soldierLeft') {
+  const h = posedHand(id);
+  return { glove: h.geo.glove, sleeveEnd: h.geo.skeleton.at(0, -0.055, 0) };
+}
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -87,6 +100,16 @@ const REACT_STIFFNESS = 110; // 1/s²: swings back in about a third of a second
 const REACT_DAMPING = 12; // 1/s: settles after one small overshoot
 const UPPER_STEADY = 0.65; // share of a hit's pitch and roll of the torso that the shoulders and head take back
 const OWN_LEAN = 0.35; // how far your own body (firstPerson) leans into a run or a crouch, of the full lean
+// Leaning sideways (the player's lean, -1 left .. 1 right): the hips shift LEAN_HIPS (m) that way
+// with the feet planted, the torso tips LEAN_TRUNK (rad) from them, and the shoulders and head
+// take most of that back, so they stay tilted as much as the player's view (LEAN_ROLL). The head
+// then ends up where the server's leaning head sphere is (leanShift: 0.34 m out at a full lean).
+const LEAN_HIPS = 0.08;
+const LEAN_TRUNK = 0.48;
+// The rifle comes up when a wall is close in front (the anti-clipping the player's own gun does):
+// from WALL_REACH (m from the shoulders along the aim) to fully raised at WALL_RAISED
+const WALL_REACH = 0.95;
+const WALL_RAISED = 0.4;
 
 interface Leg {
   side: number; // -1 left, +1 right
@@ -130,6 +153,9 @@ export class Soldier {
   private air = 0; // 0 grounded .. 1 clearly airborne, smoothed
   private crouch = 0; // 0 standing .. 1 crouched, smoothed
   private targetCrouch = 0;
+  private lean = 0; // -1 (left) .. 1 (right), smoothed
+  private targetLean = 0;
+  private wallRaise = 0; // 0 .. 1: the rifle raised against a wall in front
   private time = Math.random() * 10;
   private hitT = 0;
   private tmp = new THREE.Vector3();
@@ -199,6 +225,7 @@ export class Soldier {
     shades.transparent = true;
     shades.opacity = 0.86;
     const boots = mat(0x88725a, 0.95); // suede desert boots
+    const sole = mat(0x4a3d2f, 0.85); // their rubber soles
     const dark = mat(0x1e1c19, 0.6); // soles, rails, mounts, frames
     const glove = cloth(0x5c5847, false, 1.2, 0.9);
     const gun = withSurface(mat(0x1c1d1f, 0.5, 0.35), 'polymer', 0.6);
@@ -245,12 +272,11 @@ export class Soldier {
       ankle.position.y = -SHIN;
       knee.add(ankle);
       const boot = new PartBuilder(true);
-      boot.add(new THREE.CylinderGeometry(0.066, 0.074, 0.14, 12), boots, [0, 0.02, 0.005]); // shaft
-      boot.add(rbox(0.118, 0.085, 0.22, 0.03), boots, [0, -0.035, -0.045]); // foot
-      boot.add(new THREE.SphereGeometry(0.06, 12, 8), boots, [0, -0.042, -0.15], [0, 0, 0], [1, 0.72, 1.15]); // toe
-      boot.add(rbox(0.128, 0.026, 0.285, 0.008), dark, [0, -0.068, -0.058]); // sole
-      boot.add(rbox(0.035, 0.012, 0.1, 0.004), dark, [0, 0.0, -0.09], [-0.55, 0, 0]); // laces
-      boot.build(ankle, only(boots));
+      const shape = bootGeometry(); // suede upper, rubber sole, laces (boot.ts)
+      boot.add(shape.upper.clone(), boots, [0, 0, 0]);
+      boot.add(shape.sole.clone(), sole, [0, 0, 0]);
+      boot.add(shape.laces.clone(), dark, [0, 0, 0]);
+      boot.build(ankle, only(boots, sole));
 
       this.pelvis.add(hip);
       this.legs.push({ side, hip, knee, ankle });
@@ -303,33 +329,34 @@ export class Soldier {
       b.limb(R_SHOULDER, R_ELBOW, 0.06, top, 0, 1, 12);
       b.limb(R_SHOULDER, R_ELBOW, 0.065, band, 0.35, 0.58, 12); // armband
     });
+    const hands = { right: soldierHand('soldierRight'), left: soldierHand('soldierLeft') };
     arm((b) => {
-      b.limb(R_ELBOW, R_HAND, 0.05, top, 0, 0.82, 12);
+      b.limb(R_ELBOW, hands.right.sleeveEnd, 0.05, top, 0, 1, 12);
       b.add(new THREE.SphereGeometry(0.05, 10, 8), gear, R_ELBOW, [0, 0, 0], [1, 1.1, 0.85]); // elbow pad
-      b.add(rbox(0.06, 0.09, 0.075, 0.02), glove, R_HAND, [0.3, 0, 0]); // hand on the grip
+      b.add(hands.right.glove.clone(), glove, [0, 0, 0]); // hand round the grip
     });
     arm((b) => {
       b.limb(L_SHOULDER, L_ELBOW, 0.06, top, 0, 1, 12);
       b.limb(L_SHOULDER, L_ELBOW, 0.065, band, 0.35, 0.58, 12);
     });
     arm((b) => {
-      b.limb(L_ELBOW, L_HAND, 0.05, top, 0, 0.86, 12);
+      b.limb(L_ELBOW, hands.left.sleeveEnd, 0.05, top, 0, 1, 12);
       b.add(new THREE.SphereGeometry(0.05, 10, 8), gear, L_ELBOW, [0, 0, 0], [1, 1.1, 0.85]);
-      b.add(rbox(0.085, 0.05, 0.09, 0.02), glove, L_HAND, [0, 0.3, 0]); // hand under the handguard
+      b.add(hands.left.glove.clone(), glove, [0, 0, 0]); // hand under the handguard
     });
     // Rifle: an M4 with a rail, an optic, a curved magazine and a collapsible stock
     const gx = GUN_X;
     const rb = new PartBuilder(true);
     rb.add(rbox(0.05, 0.075, 0.24, 0.006), gun, [gx, -0.1, -0.3]); // upper receiver
     rb.add(rbox(0.044, 0.05, 0.14, 0.006), gun, [gx, -0.145, -0.32]); // lower receiver
-    rb.add(rbox(0.06, 0.066, 0.26, 0.01), gun, [gx, -0.095, -0.54]); // handguard
+    rb.add(rbox(GUARD_HALF[0] * 2, GUARD_HALF[1] * 2, GUARD_HALF[2] * 2, 0.01), gun, GUARD_AT); // handguard
     rb.add(rbox(0.022, 0.012, 0.5, 0.002), dark, [gx, -0.056, -0.43]); // top rail
     rb.add(new THREE.CylinderGeometry(0.012, 0.012, 0.13, 8), gun, [gx, -0.09, -0.735], [Math.PI / 2, 0, 0]); // barrel
     rb.add(new THREE.CylinderGeometry(0.017, 0.017, 0.06, 8), dark, [gx, -0.09, -0.83], [Math.PI / 2, 0, 0]); // flash hider
     rb.add(new THREE.CylinderGeometry(0.016, 0.016, 0.14, 8), gun, [gx, -0.092, -0.12], [Math.PI / 2, 0, 0]); // buffer tube
     rb.add(rbox(0.04, 0.07, 0.15, 0.014), gun, [gx, -0.118, -0.06]); // stock
     rb.add(rbox(0.044, 0.12, 0.03, 0.01), dark, [gx, -0.13, 0.015]); // butt pad
-    rb.add(rbox(0.032, 0.09, 0.045, 0.01), gun, [gx, -0.18, -0.22], [0.3, 0, 0]); // pistol grip
+    rb.add(rbox(GRIP_HALF[0] * 2, GRIP_HALF[1] * 2, GRIP_HALF[2] * 2, 0.01), gun, GRIP_AT, [GRIP_TILT, 0, 0]); // pistol grip
     rb.add(rbox(0.026, 0.1, 0.06, 0.006), gun, [gx, -0.2, -0.355], [-0.12, 0, 0]); // magazine...
     rb.add(rbox(0.026, 0.085, 0.058, 0.006), gun, [gx, -0.28, -0.38], [-0.38, 0, 0]); // ...curving forwards
     rb.add(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 12), dark, [gx, -0.025, -0.3], [Math.PI / 2, 0, 0]); // optic
@@ -394,6 +421,7 @@ export class Soldier {
     if (respawned) this.endRagdoll();
     this.alive = p.alive;
     this.targetCrouch = p.alive && p.crouching ? 1 : 0;
+    this.targetLean = p.alive ? (p.lean ?? 0) : 0;
     this.shield.visible = p.alive && p.shielded;
   }
 
@@ -402,7 +430,7 @@ export class Soldier {
    * the camera is there too, then animated. Hidden while dead, as the death cam drops to where the
    * body stood; it appears standing again at the next spawn.
    */
-  follow(dt: number, alive: boolean, pos: Vec3, yaw: number, pitch: number, crouching: boolean) {
+  follow(dt: number, alive: boolean, pos: Vec3, yaw: number, pitch: number, crouching: boolean, lean = 0) {
     this.root.visible = alive;
     if (!alive) {
       this.alive = false;
@@ -412,6 +440,7 @@ export class Soldier {
     this.targetYaw = this.yaw = yaw;
     this.targetPitch = this.pitch = pitch;
     this.targetCrouch = crouching ? 1 : 0;
+    this.targetLean = this.lean = lean;
     if (!this.alive || this.target.distanceTo(this.root.position) > 4) {
       // Just spawned: no burst of speed from the jump, and the crouch as it is
       this.last.copy(this.target);
@@ -481,6 +510,7 @@ export class Soldier {
     this.root.position.lerp(this.target, k);
     this.yaw += angleDiff(this.yaw, this.targetYaw) * k;
     this.pitch += (this.targetPitch - this.pitch) * k;
+    this.lean += (this.targetLean - this.lean) * k;
     this.root.rotation.y = this.yaw;
 
     const p = this.root.position;
@@ -497,6 +527,7 @@ export class Soldier {
       this.ragdoll.apply(this.ragdollParts);
     } else {
       for (const s of Object.values(this.react)) s.update(dt);
+      this.updateWallRaise(dt);
       this.animate(dt);
       if (!this.alive) this.startRagdoll(); // from the pose it was in
     }
@@ -516,6 +547,23 @@ export class Soldier {
       }
     }
     this.muzzleFlash.update(dt);
+  }
+
+  /**
+   * The rifle comes up against a wall or obstacle close in front, as the player's own gun does:
+   * a ray from the shoulders along the aim, against the level.
+   */
+  private updateWallRaise(dt: number) {
+    let target = 0;
+    if (this.alive) {
+      const p = this.root.position;
+      const [rx, rz] = rightOf(this.yaw);
+      const side = this.lean * (LEAN_HIPS + SHOULDER_Y * Math.sin(LEAN_TRUNK));
+      const o: Vec3 = [p.x + rx * side, p.y + HIP_Y + SHOULDER_Y - CROUCH_DROP * this.crouch, p.z + rz * side];
+      const t = raycastWorld(o, dirFromYawPitch(this.yaw, this.pitch), WALL_REACH, MAP_BOXES)?.t ?? WALL_REACH;
+      target = THREE.MathUtils.clamp((WALL_REACH - t) / (WALL_REACH - WALL_RAISED), 0, 1);
+    }
+    this.wallRaise += (target - this.wallRaise) * (1 - Math.exp(-dt * 12));
   }
 
   /**
@@ -581,7 +629,8 @@ export class Soldier {
     const sway = 0.012 * idle * Math.sin(this.time * 0.6) + shift; // and the idle weight shift
     const hipRoll = -0.05 * g * step * (1 - 0.5 * this.crouch);
 
-    this.pelvis.position.set(sway, hipY, 0);
+    const leanX = LEAN_HIPS * this.lean; // the hips move over with a lean; the feet stay put
+    this.pelvis.position.set(sway + leanX, hipY, 0);
     this.pelvis.rotation.set(0, hipYaw, hipRoll);
 
     // Legs: foot targets in body space, then two-bone IK
@@ -621,7 +670,7 @@ export class Soldier {
         fz = THREE.MathUtils.lerp(fz, i === 0 ? -0.18 : 0.12, a);
         toe = THREE.MathUtils.lerp(toe, -0.4, a);
       }
-      this.solveLeg(leg, fx, fy, fz, hipY, hipYaw, hipRoll, sway, toe);
+      this.solveLeg(leg, fx, fy, fz, hipY, hipYaw, hipRoll, sway + leanX, toe);
     });
 
     // Torso: lean into the run, the sprint and the crouch, turn against the hips, rock a little
@@ -632,21 +681,28 @@ export class Soldier {
       (this.firstPerson ? OWN_LEAN : 1);
     const rock = 0.025 * g * step * (1 - this.crouch);
     const roll = -0.06 * g * dirX * run + rock + 0.01 * breathe * idle;
-    this.trunk.position.set(sway * 0.6, hipY + bob * 0.3, 0);
-    this.trunk.rotation.set(lean + react.pitch.x, -hipYaw * 0.6 + react.twist.x, roll + react.roll.x);
+    // A sideways lean tips the torso over from the hips (LEAN_TRUNK)
+    const tip = -LEAN_TRUNK * this.lean;
+    this.trunk.position.set(sway * 0.6 + leanX, hipY + bob * 0.3, 0);
+    this.trunk.rotation.set(lean + react.pitch.x, -hipYaw * 0.6 + react.twist.x, roll + react.roll.x + tip);
     // Aim: the head and rifle follow the view whatever the torso does (the head steadies itself).
     // A hit's jolt is mostly taken back here too (UPPER_STEADY): the torso shows it, while the head
     // stays close to the server's head sphere, which doesn't move, so shots at the head you see
     // still land.
     const steady = UPPER_STEADY;
-    this.upper.rotation.set(THREE.MathUtils.clamp(this.pitch, -1, 1) - lean - steady * react.pitch.x, hipYaw * 0.6, -roll - steady * react.roll.x);
+    // ...and the shoulders and head take most of that back, staying tilted as far as the view is
+    const untip = -tip - LEAN_ROLL * this.lean;
+    this.upper.rotation.set(THREE.MathUtils.clamp(this.pitch, -1, 1) - lean - steady * react.pitch.x, hipYaw * 0.6, -roll - steady * react.roll.x + untip);
     this.head.rotation.set(react.headPitch.x, 0, react.headRoll.x); // a headshot snaps the head
     this.upper.position.y = SHOULDER_Y + 0.006 * breathe * idle + 0.01 * g * Math.cos(4 * Math.PI * this.phase);
     // The rifle bounces a little with the steps; sprinting, it comes down across the chest
     // (muzzle low and to the left) and swings with the stride
+    // (and against a wall in front it comes back and up, muzzle high)
     const swing = Math.sin(2 * Math.PI * this.phase);
+    const raise = this.wallRaise * this.wallRaise * (3 - 2 * this.wallRaise) * (1 - sprint);
+    this.hold.position.set(0, -0.04 * raise, 0.08 * raise);
     this.hold.rotation.set(
-      -0.62 * sprint - 0.02 * g * (1 - sprint) * Math.cos(4 * Math.PI * (this.phase - duty / 2)),
+      -0.62 * sprint - 0.02 * g * (1 - sprint) * Math.cos(4 * Math.PI * (this.phase - duty / 2)) + 0.85 * raise,
       0.3 * sprint + 0.1 * sprint * swing,
       -0.25 * sprint + 0.02 * g * swing,
     );

@@ -9,11 +9,15 @@ export type Action =
   | 'jump'
   | 'sprint'
   | 'crouch'
+  | 'leanLeft'
+  | 'leanRight'
   | 'fire'
   | 'aim'
   | 'reload'
   | 'rifle'
   | 'pistol'
+  | 'grenade'
+  | 'throwGrenade'
   | 'switchWeapon'
   | 'scoreboard';
 
@@ -26,11 +30,15 @@ export const ACTIONS: { id: Action; label: string }[] = [
   { id: 'jump', label: 'Jump' },
   { id: 'sprint', label: 'Sprint' },
   { id: 'crouch', label: 'Crouch' },
+  { id: 'leanLeft', label: 'Lean left' },
+  { id: 'leanRight', label: 'Lean right' },
   { id: 'fire', label: 'Fire' },
   { id: 'aim', label: 'Aim down sights' },
   { id: 'reload', label: 'Reload' },
   { id: 'rifle', label: 'Rifle' },
   { id: 'pistol', label: 'Pistol' },
+  { id: 'grenade', label: 'Grenade' },
+  { id: 'throwGrenade', label: 'Quick throw grenade' },
   { id: 'switchWeapon', label: 'Switch weapon' },
   { id: 'scoreboard', label: 'Scoreboard' },
 ];
@@ -46,12 +54,16 @@ export const DEFAULT_BINDINGS: Readonly<Bindings> = {
   jump: 'Space',
   sprint: 'ShiftLeft',
   crouch: 'KeyC',
+  leanLeft: 'KeyQ',
+  leanRight: 'KeyE',
   fire: 'Mouse0',
   aim: 'Mouse2',
   reload: 'KeyR',
   rifle: 'Digit1',
   pistol: 'Digit2',
-  switchWeapon: 'KeyQ',
+  grenade: 'Digit3',
+  throwGrenade: 'KeyG',
+  switchWeapon: 'KeyX',
   scoreboard: 'Tab',
 };
 
@@ -66,11 +78,18 @@ const isCode = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-
 /**
  * Bindings from saved settings. Valid saved entries are kept; an action that has none (or a
  * duplicate) gets its default, unless that key is already taken, in which case it is unbound.
+ *
+ * Settings saved before leaning existed still have Switch weapon on Q, its old default. It moves
+ * to X, its new default, when nothing uses X, so that Q leans left as it does for new players.
  */
 export function parseBindings(v: unknown): Bindings {
   const out = { ...DEFAULT_BINDINGS } as Bindings;
   if (!v || typeof v !== 'object') return out;
-  const saved = v as Record<string, unknown>;
+  let saved = v as Record<string, unknown>;
+  const beforeLean = !Object.hasOwn(saved, 'leanLeft') && !Object.hasOwn(saved, 'leanRight');
+  if (beforeLean && saved.switchWeapon === 'KeyQ' && !ACTIONS.some(({ id }) => saved[id] === 'KeyX')) {
+    saved = { ...saved, switchWeapon: 'KeyX' };
+  }
   const used = new Set<string>();
   const kept = new Set<Action>();
   for (const { id } of ACTIONS) {

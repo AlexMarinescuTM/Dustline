@@ -15,6 +15,7 @@ For how to install, run and play the game, see [README.md](README.md).
 5. Pull requests **always target `dev`**.
 6. The `/code-review` skill runs only when the owner asks for it.
 7. Every change is recorded in this file (`dustline.md`) so it can be traced.
+8. A pull request into `dev` or `main` can be merged only after the **Test Run** check passes, on a branch that is up to date with its base. Test Run is a GitHub Actions workflow (`.github/workflows/test.yml`) that runs the type check, the production build and the unit tests (`npm test`). The GitHub ruleset `require-test-run` enforces this, with no bypass. When another PR lands first, update the branch from its base (GitHub's "Update branch" button, or a merge of `dev`) and let Test Run pass again. Run `npm test` before staging.
 
 Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `fix/respawn-timer` or `chore/node-engines`.
 
@@ -29,7 +30,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends. A Play Offline host can choose 1–30 minutes and 5–100 kills. |
 | **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
 | **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
-| **Assets** | None. Textures are drawn on canvases and sounds are made with the Web Audio API. |
+| **Assets** | Textures are drawn on canvases. The guns' sounds (shots near, mid and far, your own shot, magazines, bolt, slide, dry fire) are real recordings from The Free Firearm Sound Library (CC0), in `public/sounds/` (credits in `public/sounds/CREDITS.md`); every other sound is synthesized in code (`audioSynth.ts`). All are played with the Web Audio API. |
 
 ---
 
@@ -46,6 +47,8 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | Server transport | `ws` (WebSocket) | ^8.18.0 |
 | Server runner | `tsx` (runs TypeScript directly, no build step) | ^4.20.0 |
 | Dev orchestration | `concurrently` | ^9.2.0 |
+| Unit tests | Vitest (`vitest.config.ts`, tests in `tests/`) | ^5.1.2 |
+| CI | GitHub Actions: **Test Run** (`.github/workflows/test.yml`) on `ubuntu-latest` with Node 22 | `actions/checkout@v7`, `actions/setup-node@v7` |
 
 ### npm scripts
 
@@ -56,7 +59,9 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | `npm run dev:client` | Vite only |
 | `npm run build` | Type-checks, then builds the client into `dist/` |
 | `npm start` | Production: one server on port 3001 serves `dist/` and the WebSocket |
-| `npm run typecheck` | `tsc --noEmit` |
+| `npm run typecheck` | `tsc --noEmit` (covers `tests/` and `tools/` too) |
+| `npm test` | Runs the unit tests once (`vitest run`, about 1 s, no browser needed). `npx vitest` keeps them running and reruns them on every save. |
+| `npx tsx tools/sounds/build.ts <downloads> [--scan]` | Not an npm script: rebuilds the recorded sounds in `public/sounds/` from downloaded recordings, as `tools/sounds/recipe.json` says (needs ffmpeg); `--scan` lists every file in the folder with where its sounds start |
 
 ### Server environment variables
 
@@ -90,9 +95,11 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 - **The client owns its own movement.** It runs the shared physics locally and sends `input` (position, yaw, pitch, crouch) 30 times a second. The server uses the crouch flag for that player's hitbox and eye height.
 - **The server owns everything else**: HP, hit detection, kills, respawns, the match clock and the bots. It runs a fixed 30 Hz tick and broadcasts a `state` snapshot every tick.
 - **Shots:** the client sends `shoot` (weapon, origin, direction) and draws a predicted impact right away. The server raycasts the shot against the level boxes and the player hitboxes with that weapon's range and damage, then broadcasts `shot` (which names the weapon, so other clients play the right sound), `hit` and `kill`.
+- **Grenades:** the client sends `throw` (style, hand position, view direction, its own velocity) when the grenade leaves the hand. The server checks it, works out the start (from the hand, pulled back from a wall right in front) and the throw velocity, rounds both to 1 mm and 1 mm/s, and broadcasts `grenade`. The server and every client then fly it with the same fixed steps (`stepGrenade` in `shared/grenade.ts`, 1/120 s, plain arithmetic only), so they agree on every bounce and where it stops without sending positions. The thrower's own client shows it flying at once from the same numbers and lines up with the server's copy when it arrives. After the 3 s fuse the server broadcasts `explode`, then `hit` and `kill` for everyone it reaches.
 - **Server-side checks:**
   - **Message shape.** Anything that isn't a JSON object is ignored. `pos`, `origin` and `dir` must each be exactly 3 finite numbers (`isVec3` in `shared/math.ts`), and `dir` can't be zero. `weapon` must be a real weapon id (`isWeaponId` in `shared/constants.ts`, which uses `Object.hasOwn`). Message handling is wrapped in try/catch, and every socket has an `error` listener, so one bad client can't crash the server.
   - **Fire rate.** Each player has a budget of seconds that refills on the wall clock. Every shot costs its weapon's `fireInterval` (rifle 0.1 s, pistol 0.2 s), and the budget holds up to 3 shots of the weapon being fired to absorb network jitter. A full magazine of legitimate fire always gets through, while firing faster than the weapon's rate is capped on average, even when switching back and forth between weapons.
+  - **Throws.** `style` must be `far` or `near`, `origin`, `dir` and `carry` must be vectors and `dir` non-zero, the player must have a grenade left, and throws are at least 0.8 s apart. The hand must be within 1 m of the eye (otherwise the throw starts at the eye), and the carried velocity is capped at sprint speed across and jump speed up (`keepCarry`).
   - **Other checks.** The shot origin must be within 1.5 m of the eye (otherwise the eye position is used), positions are clamped to the arena, a `seq` check ignores messages from before a respawn, and player names are stripped of unusual characters and cut to 16 characters.
 - **HTTP server hardening.** Bad `%` encoding gets a 400. Requests must resolve inside `dist/` (checked with `path.relative`, not a string prefix). A file that disappears mid-request (for example during a rebuild) fails only that request. A port that's already in use prints a clear message and exits.
 - **Not cheat-proof.** This is deliberate: the game is meant for friends.
@@ -103,21 +110,22 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name, bots?, rules?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
-| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+| Client → Server | `join {name, bots?, rules?}` · `input {pos, yaw, pitch, crouch, lean?, seq}` · `shoot {weapon, origin, dir, seq}` · `throw {style, origin, dir, carry, seq}` |
+| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit {attacker, victim, damage, head, from, at, cause}` · `kill {killer, victim, head, grenade?}` · `grenade {id, owner, pos, vel, fuse, style}` · `explode {id, pos}` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
-Each player in a `state` snapshot carries `crouching` (false while dead), so other clients can show the pose and predict hits on the smaller hitbox.
+Each player in a `state` snapshot carries `crouching` (false while dead) and `lean` (−1 left .. 1 right, 0 while dead), so other clients can show the pose and predict hits on the moved hitbox. The server clamps a client's `lean` to −1..1 and to the walls beside it (`leanLimit`); a client that sends no `lean` never leans. A `hit`'s `cause` is the round (`'5.56x45'`, `'9x19'`) or `'frag'` for a grenade, and sets how hard the hit shoves the body (`impactOf`). For a grenade, `from` is where it went off.
 
 ### Match flow (`server/game.ts`)
 
 - The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`) and the match rules (`{minutes, killLimit}`, 1–30 and 5–100, checked with `parseMatchRules`), and it resets the match. Anyone else's bot list and rules are ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`); without rules, 5 minutes and 20 kills. `welcome` sends the lobby's kill limit.
 - **Lobby size = bot count + 1** (4 humans with `BOTS=off`). Each bot has a fixed slot (its name and difficulty). Each human who joins takes the place of the highest-numbered bot, and that bot comes back when they leave. A human who would go over the lobby size gets `full {max}`. When the last human leaves, every bot is removed, so the next host's list applies cleanly.
-- Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires. A protected player still stops bullets, but takes no damage and shows no blood.
+- Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires or throws a grenade. A protected player still stops bullets, but takes no damage (from grenades either) and shows no blood. Every spawn comes with 2 grenades.
 - The match ends at the lobby's kill limit (default 20) or when its time runs out (default 5 minutes). If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
 ### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
 
 - Bots run on the server. They roam, react to being shot by heading toward the shooter, and fight anything in view, bots included (free-for-all), checking line of sight against the map boxes.
+- A soldier leaning out from cover is seen where their chest really is; when only the head shows past the cover (|lean| ≥ 0.3), bots see and shoot at the head (`sightOf` in `server/bot.ts`). Bots don't lean themselves.
 - Navigation uses a 1 m grid over the arena with A* path finding. The grid is built at startup from map boxes lower than 1 m, so map edits need no extra work.
 - Each bot has its own difficulty (`SKILLS` in `server/bot.ts`):
 
@@ -170,7 +178,9 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² |
 | Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m |
 | Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
-| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
+| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · Q/E lean left/right · left click fire · right click aim · R reload · 1 rifle · 2 pistol · 3 grenade · G quick throw grenade · X switch (Q until `feat/lean-wall-pullback`; an old save's Q moves to X if X is free; from the grenade: back to your gun) · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
+| Lean | hold Q/E (hold only) · the body tips from the hips (0.9 m, 0.4 m crouched): eyes 0.35 m sideways and 7 cm down at a full lean, head 0.34 m, mid-torso 0.13 m, legs stay · eases in 0.15 s · view tilts 0.14 rad · the last key pressed wins · sprinting, pausing and dying end it · stops 0.22 m short of a wall (`leanLimit`, checked by the server too) · the head sphere and the torso box move with it (`leanShift`, `leanDrop`) |
+| Wall pull-back | rays from the eyes (and the barrel at the hip) along the aim, against the level only · rifle from 1.0 m to fully raised at 0.45 m, pistol 0.62 → 0.38 m · raised 0.75 or more: no firing or aiming down sights · other soldiers' rifles come up from 0.95 m to 0.4 m from their shoulders |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
 | Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills (a Play Offline host can pick 5–100) · 5 min (1–30) · intermission 10 s |
 | M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
@@ -178,7 +188,10 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
 | Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): M4 5.56×45 mm NATO impact 1 · M9 9×19 mm Parabellum impact 0.7 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
-| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 120, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
+| Weapons | spawn with the rifle · switching (1, 2 or X) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off; taking out a grenade does the same) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 120, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
+| M67 Frag grenade (key 3, or G) | 2 per life, refilled at every spawn (kills don't give grenades) · **left click (fire) throws far** (overhand: 19 m/s, 0.14 rad, about 8°, above the aim; about 17 m aiming level, 38 m aiming 30° up) · **right click (aim) lobs close** (underhand: 7 m/s, 0.42 rad, about 24°, above the aim; about 6 m aiming level, 3.5 m aiming 30° down) · pressing pulls the pin (0.5 s), holding keeps it ready, letting go throws (0.45 s, the grenade leaves the hand 42% of the way through); a tap throws as soon as the pin is out · **fuse 3 s from the throw** (the lever flies off then; holding it ready doesn't burn the fuse) · it keeps the thrower's velocity (capped at sprint and jump speed) · after a throw the next grenade comes up in 0.35 s · **G** quick throw: up in 0.25 s, pin, thrown far on release, then back to the gun · no switching while the pin is out; no firing, aiming down sights or reloading with the grenade in hand · server: at least 0.8 s between throws |
+| Grenade flight (`shared/grenade.ts`) | fixed 1/120 s steps · real gravity 9.81 m/s² · drag 15% of the speed per second · 32 mm radius · per surface, the speed kept into / along it and the rolling friction: sand 0.22 / 0.55 / 6 m/s² · sandbags 0.12 / 0.4 / 7 · crates 0.3 / 0.72 / 2.5 · containers 0.42 / 0.78 / 1.6 · concrete, barriers and walls about 0.35 / 0.75 / 2 |
+| Grenade blast | damage = 180 × (1 − distance / 9 m)^1.4 × exposure: kills (100+) out to about 3 m, wounds out to 8 m, nothing past 9 m · exposure: the share of the legs, chest and head in line of sight of the blast (cover blocks it), and the distance is to the nearest part in the open · your own grenade hurts and can kill you (a death, no kill) · a protected player takes no damage · the hit shoves the body with impact 2.8 (2.8 rifle rounds) at full damage, scaled with the damage down to a quarter of that (`FRAG_IMPACT`, `impactOf`) · camera shake within 30 m · deafened and ringing ears within 14 m |
 | Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
 **Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
@@ -190,49 +203,87 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 ```
 index.html            Vite entry HTML
 vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001
-tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server
+vitest.config.ts      unit tests: tests/**/*.test.ts, in Node (no React plugin, no dev server)
+tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server, tests
+.github/workflows/
+  test.yml            Test Run: on every pull request and on pushes to dev and main, runs npm ci, npm run build (type check and build) and npm test; the required status check on dev and main
+tests/                unit tests (Vitest, npm test)
+  math.test.ts        isVec3, angles, yaw/pitch, normalize, the spread cone
+  constants.test.ts   blastDamage, impactOf, reloadPlan, the network id checks, parseMatchRules, parseBotList, lean geometry, tables that must line up
+  physics.test.ts     stepBody (landing, walls, sliding, step-up, ceilings, long frames), rays, hitboxes (crouch, lean), leanLimit, line of sight
+  grenade.test.ts     stepGrenade (deterministic, pinned resting spots on the real map, rests, throw distances, bounce per surface, no passing through walls or ground), throwVelocity, keepCarry, throwOrigin, blastReach
+  controls.test.ts    parseBindings (the Q → X move, new actions' defaults, duplicates, broken keys), rebind, toggles, key labels
+  settings.test.ts    FOV, crosshair, hitmarker and graphics parsers; parseSkill
+  server-game.test.ts the server's Game through fake sockets on the real map: joining, input checks, shooting (damage, walls, spawn protection, fire rate, malformed shots), grenades (limits, fuse, damage by distance and cover, self-kills), kills, the match flow, bot aim, a minute of play against every bot difficulty
+  audio-synth.test.ts every synthesized sound: real numbers, no clipping, not silent, the same every time
+  sdf-mesh.test.ts    the shape modeller (sdfMesh.ts): closed, outward-facing meshes on the true surface, volume, blends, the round cone
+  hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, posed hands build, the boot's size and triangle budget, the hand worker's messages (one per hand, first-person first, the boot last, each with its own buffers)
+  reflections.test.ts the echoes off the level: reflection point and delay, nothing from behind a face, past its edge or round a box, soft faces quieter, the strongest in sight kept, fewer is the start of the full list, on the real map
+  muzzle-light.test.ts MuzzleLight as the shots' and the blasts' one light: a blast's set-up and fade, back to a shot's, both lit at once, warm-ups
+  particles.test.ts   the effects' particles: idle with none alive, only the slots in use sent, colours only after an emit, the step itself
+  sound-files.test.ts the recorded sounds: each replaces a list in the synthesized bank, the files match the list and the recipe within 2 MB, every recording CC0 and credited; distanceMix
 public/favicon.svg
+public/sounds/        the recorded sounds (AAC .m4a, mono), named by their place in the sound bank (gunshotOwn.rifle-0.m4a); CREDITS.md: each source and its license
+tools/sounds/
+  build.ts            builds public/sounds/ and src/game/soundFiles.ts from downloaded recordings: cuts, high-passes, limits, levels and encodes each take, writes the credits (needs ffmpeg; --scan lists a folder's files and where their sounds start)
+  recipe.json         every recorded take: its source file, start, length and microphone; per sound the limiter, the gain trim and the sync point; the sources and their licenses
 shared/
-  constants.ts        every gameplay number, including the calibers (impact per round)
+  constants.ts        every gameplay number, including the calibers (impact per round), the lean geometry (leanShift, leanDrop, leanPivot, rightOf) and the grenade (GRENADE, blastDamage)
   map.ts              level boxes, quadrant rotation, spawn points
-  physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player; line of sight
+  physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player (with a lean); line of sight; leanLimit (how far a lean can go beside a wall); bodyPoint (a point on a leaning body)
   math.ts             Vec3, angles, yaw/pitch → direction, spread cone
   protocol.ts         ClientMsg and ServerMsg types
+  grenade.ts          grenade flight in fixed steps (bounce, slide, roll per surface; the same on server and clients), throw velocity and start, keepCarry, blastReach (how much of a soldier a blast reaches past cover)
 server/
   index.ts            HTTP static server for dist/, WebSocket /ws, 30 Hz loop, heartbeat
-  game.ts             Player and Game classes: join/leave, bot top-up, combat, respawn, match flow
+  game.ts             Player and Game classes: join/leave, bot top-up, combat, grenades (throws, flight, blasts), respawn, match flow
   bot.ts              bot AI and skill presets (Easy and Medium use Bot as is)
   hardBot.ts          HardBot: the Hard bot's tactics (extends Bot)
   brain.ts            BotBrain: what Hard bots learn, shared; saved to and loaded from a JSON file
   nav.ts              nav grid and A* (MinHeap) with optional extra cost, cover search, free spots
 data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
 src/
-  main.tsx            React root (StrictMode left out on purpose: it would create two engines)
-  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type and size, and graphics) saved to localStorage ("dustline-settings") on every change
-  components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, and the graphics switches / Exit), GameView, Hud (including the crosshair, also used by the Options preview, and the FPS and frame time counters), Scoreboard, util
+  main.tsx            React root (StrictMode left out on purpose: it would create two engines); starts building the hands in the background (prewarmHands)
+  App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type, color and size, hitmarker options, and graphics) saved to localStorage ("dustline-settings") on every change
+  components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, the hitmarker switches, and the graphics switches (both through one Off / On switch list, `Switches`) / Exit), GameView, Hud (including the crosshair, also used by the Options preview, the hitmarker as its settings ask, and the FPS and frame time counters), Scoreboard, util
   game/
-    controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
+    controls.ts       actions (lean left and right on Q/E), default bindings, parseBindings (validates saved keys; moves an old save's Switch weapon from Q to X), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; color: CROSSHAIR_COLORS (6 presets), any "#rrggbb" as a custom color, parseCrosshairColor, crosshairColorName; size (33–100% of the full size) with limits and parseCrosshairSize (the parsers validate saved values); crosshairStyle (line length, gap and circle radius, dot size, and the fill and outline colors as CSS variables)
+    hitmarker.ts      hitmarker settings (Options → Crosshair): show the X, the tick sound, red on headshots; DEFAULT_HITMARKER (all on) and parseHitmarker (validates saved values)
     graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
-    Engine.ts         renderer (compiles every shader while the match loads, and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
+    Engine.ts         renderer (compiles every shader while the match loads, the first-person view by drawing it once (Weapon.warmUp), and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, lean (updateLean), the gun's pull-back near walls (updateWallBlock), shooting, recoil, grenades (draw, pin, throw, quick throw, blasts and camera shake), network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes (merged into one mesh per material: the level never moves), lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
-    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
+    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean, the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
-    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim); from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point
-    muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light; warmUp draws its shadow once, dark, so its shaders compile ahead of the first shot)
+    Weapon.ts         first-person rifle, pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol drops it); the rifle opens the left hand as it lets go; the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty (the pistol's slide on a timed cycle of its full travel, its barrel tipping to unlock, its hammer rocked back, and its slide stop rising as it locks back; the barrel's hood shows in its cut-through ejection port, and the guide rod in front of it when it is back; a magazine dropped from empty has no round on top); casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
+    muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light, and a grenade blast's flash without a shadow (blast), so the level lights one point light: with both lit, the one brighter where you stand; warmUp draws its shadow once, dark, with two invisible stand-ins, one textured and one not, so all its shadow shaders and the sun's compile ahead of the first shot)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
-    gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness)
-    debris.ts         spent casings and dropped magazines: instanced, with bounce physics against the level
-    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); owns the debris
+    viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim, brass and copper for the pistol's rounds), shape shortcuts, gloveHand (adds a posed hand) and forearms
+    sdfMesh.ts        the shape modeller for organic models: signed-distance shapes (round cones, ellipsoids, rounded boxes) with smooth blends, SdfScene (a base and blended groups), meshSdf (surface nets, vertices moved onto the true surface, folded creases fixed)
+    hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger, curlThumb, seat), the knuckle guard and seams as raised layers; buildHand
+    handPoses.ts      every hand pose (first person: rifle, pistol and grenade hands, and the rifle's open left hand; the soldiers' two hands on the M4), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up, keeping each as it arrives
+    handWorker.ts     the Web Worker that runs handPoses' buildEach, sending each hand and then the boot as soon as it is built
+    gunShapes.ts      the grip, handguard and pistol frame (traced from a side view of the UDP Compact) and trigger guard outlines shared by the gun models and the hand fitting
+    boot.ts           the soldiers' desert boot (upper, laces with eyelets, lugged sole), built with sdfMesh
+    grenadeModel.ts   the M67 grenade model (body, band, fuze, safety lever, pin and ring) at real size; the lever's swept shape (also used for the flying lever)
+    grenadeView.ts    the grenade in your hands: keyframed poses for the draw, the pin pull (the left hand hooks the ring and draws it), holding ready, and the overhand (far) and underhand (near) throws, with the hand opening on release
+    grenades.ts       grenades in the world: flown with the shared steps from the server's message (your own shown at once from your numbers, then lined up with the server's), tumbling as they fly; reports bounces for their sound; a hidden one in the scene so the load-time compile covers its shaders
+    gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs and a choice of which edges stay crisp, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness, including a painted steel one for the grenade)
+    debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level
+    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); grenade blasts (flash, fireball, fragments, dust ring, smoke, grit, a scorch mark that fades after 45 s; the light is MuzzleLight's); particle pools that do nothing while none are alive; owns the debris
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
-    Audio.ts          synthesized sound effects, including bullet impacts per material with ricochets; with distance they fade (half as loud per doubling: impactLoudness), are muffled (low-pass: impactCutoff) and come later
+    Audio.ts          the sound mix: places each sound in the world (HRTF panning close by, up to 24 at once, equal power for echoes and far sounds; distance loss of 6 dB per doubling (bullet impacts at full loudness within 3 m and heard to 60 m, as `fix/performance-findings` tuned them), air absorption, the speed-of-sound delay, muffling behind cover, reverb) and plays it; gunshots from close, mid and far recordings crossfaded by distance (distanceMix), and gunshots and blasts echoing off the level (reflections.ts; 3 echoes for another soldier's shot, none added past 48 playing); swaps in the recorded sounds as they decode (soundFiles.ts), their gain trims applied as they play; keeps the synthesized and decoded sounds for the next match; wind; deafening and ringing ears after a close blast, muffled while dead; a limiter and a soft clip on the output
+    audioSynth.ts     every sound synthesized sample by sample, standing in for the recorded ones until they load and for good for the rest (gunshots near and far, bullet cracks, ricochets, impacts and footsteps per material, body hits, reload parts, casings, grenade pin, lever, swish, bounces and blasts, wind, the reverb's echo), in several variants each
+    audioWorker.ts    runs audioSynth in a Web Worker at the first click (once per page: later matches reuse the sounds), so the game doesn't stall while the sounds are made
+    reflections.ts    the echoes of a sound off the level's upright faces (image-source method): where each is heard from, its path, and how much and how brightly each kind of box sends it back; ranked first, then checked for visibility strongest first until enough are found
+    soundFiles.ts     written by tools/sounds/build.ts: which sounds have recordings and how many, their gain trims, and where a magazine's seating click falls in them
     menuSound.ts      the main menu's synthesized click (buttons, sliders) and the heavier clack for Deploy and Connect; suspended during a match
-    textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip and the soldiers' desert camouflage)
+    textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip, the soldiers' desert camouflage and the blast scorch mark)
     hud.ts            HudState types
   styles.css
 ```
@@ -250,19 +301,30 @@ src/
 | 5 | The installed Node is 22.23.2. Security releases 22.23.4 and 22.23.5 are available. This is an update on the local machine, not a code change. | Open |
 | 6 | **Play Online** doesn't accept a full `http://` or `https://` URL, such as a tunnel link. `Network.connect` (`src/game/Network.ts`) turns `https://example.com` into `ws://https://example.com/ws` and fails with "Invalid server address". The README suggests tunnels, so this should map `http(s)://` to `ws(s)://`. | Open |
 | 7 | **Hard bots: adaptive AI (PR 2 of the bot work).** Done in `feat/hard-bot-ai`. The tactics clearly help. The learning works, but in simulation it shows **no measurable gain** over tactics alone (see that change log entry). It needs play-testing against real players, whose habits may be easier to exploit than the scripted test player's, and tuning after that. | Partly done |
-| 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), and the same goes for bots, which now use the pistol too (its shots sound like a pistol and throw pistol casings, from the rifle the model holds); the kill feed shows the same gun icon for both weapons; and there is no mouse-wheel switching. | Open |
+| 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), and the same goes for bots, which now use the pistol too (its shots sound like a pistol and throw pistol casings, from the rifle the model holds); the kill feed shows the same gun icon for both weapons (grenade kills have their own icon since `feat/frag-grenade-sounds`); and there is no mouse-wheel switching. | Open |
 | 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound). Bots never crouched: resolved in `feat/realism-pack` (they crouch behind low cover and kneel at long range, §4). | Open |
 | 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
 | 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own dead body (your death camera still drops to the ground and turns to the killer, as before; since `feat/crosshair-size-body` you see your living body when you look down, item 17); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
 | 12 | Blood leftovers from `feat/blood-effects`: each client places its splatters with its own randomness, so they differ a little between screens; splatters were unlit like the bullet holes (resolved in `feat/realism-pack`: they are lit and dry); a splatter that lands where two boxes meet is shrunk to fit one box's face; a dead body leaves no pool of its own beyond the splatters of its hits; there are no wound marks on the soldier models. | Open |
 | 13 | Shadow leftovers from `feat/realistic-shadows`: only the level's boxes shade your own gun and hands, so another soldier standing between you and the sun (or a ragdoll, or a dropped magazine) doesn't darken them, and the muzzle flash light doesn't reach them either; the gun is shaded as a whole from 4 points, so a shadow's edge doesn't show as a line across the gun; you had no body, so you cast no shadow of your own (resolved in `feat/crosshair-size-body`: your body casts a full shadow, item 17); sun shadows cover the 80 m arena square only (as before); the softer shadows cost more on the GPU (33 shadow-map reads per pixel, against 5) and this was not measured on real hardware. | Open |
-| 14 | Leftovers from `feat/realism-pack`: bullets that hit a player make no impact sound (only the blood shows); bots don't crouch-walk, lean or peek around corners; the ground always sounds like sand; two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200; about 22,000 since `feat/heads-cocking-impact`, item 15), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
+| 14 | Leftovers from `feat/realism-pack`: bullets that hit a player made no impact sound (resolved in `feat/frag-grenade-sounds`: a body hit and a headshot each have their own sound, heard from where they land); bots don't crouch-walk, lean or peek around corners; the ground always sounded like sand (resolved in `feat/frag-grenade-sounds`: footsteps, landings, casings and grenade bounces follow the surface); two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200; about 22,000 since `feat/heads-cocking-impact`, item 15), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
 | 15 | Leftovers from `feat/heads-cocking-impact`: damage is still set per gun, and the caliber sets only the impact (caliber-based damage is planned); each client works out hit reactions and death falls from the hit message with its own randomness, so they differ a little between screens; faces don't move (no blinking, no talking); a soldier's look (glasses, facial hair, headset, hair colour) comes from their name, so two players can look alike; the head is about 12,000 of a soldier's 22,000 triangles (13,000 before) and adds 6 meshes per soldier (46, was 40), not measured on a real GPU; the left hand has one rigid shape, so its fingers only roughly meet the charging handle and the slide; other players still don't show reloads (item 10). Not play-tested by hand. | Open |
 | 16 | Graphics leftovers from `feat/graphics-settings`: the graphics settings can be changed only from the main menu, not from the pause screen, and apply from the next match; VSync off has no frame rate limit to choose (such as 144 or 240); the frame time counter measures the time between frames, not how long the GPU takes. | Open |
 | 17 | Leftovers from `feat/crosshair-size-body`. **Your body:** the arms and rifle you see are the first-person ones, so your shadow holds the rifle the way other players see it: it shows no reload, and it shows a rifle even with the pistol out (item 8); the body turns with your view at once, so its feet don't stay planted when you turn on the spot; it doesn't flinch when you are hit (your view does, as before); to show your legs rather than the top of your chest rig, it stands up to 0.34 m behind the camera as you look down (as if your head tipped forward), so with your back to a wall its back (out of sight) is partly inside the wall; it costs one more soldier per frame (about 22,000 triangles, drawn into the sun's shadow map too), not measured on a real GPU. **Crosshair:** the size can be changed only from the main menu, not from the pause screen; the lines stay 2 px thick at every size; the hit markers keep their size. Not play-tested by hand. | Open |
-| 18 | Leftovers from `fix/performance-findings`: there is no shadow quality option for weaker GPUs (the soft sun shadows read the 4096 map 33 times per pixel, item 13); the sun's shadow map is still redrawn in full every frame, static level included; the flash light's shadow draws the merged level meshes whole on each of its 6 faces (they span the arena, so they can't be left out per face), which is cheap here but not measured on a weaker GPU; a soldier who joins while a flash is lit skips the shadow warm-up, so their shadow's shader (if new) compiles at the first shot near them; VSync off lets 4 frames wait for the GPU; all numbers come from one Mac (M4 Pro) in headless Chrome; the impact sound was checked by its levels, not by ear. Not play-tested by hand. | Open |
+| 18 | Leftovers from `fix/performance-findings`: there is no shadow quality option for weaker GPUs (the soft sun shadows read the 4096 map 33 times per pixel, item 13); the sun's shadow map is still redrawn in full every frame, static level included; the flash light's shadow draws the merged level meshes whole on each of its 6 faces (they span the arena, so they can't be left out per face), which is cheap here but not measured on a weaker GPU; shader stalls at your first shot and at the first shot near a soldier were left over (resolved in `fix/warmup-gaps`); VSync off lets 4 frames wait for the GPU; all numbers come from one Mac (M4 Pro) in headless Chrome; the impact sound was checked by its levels, not by ear. Not play-tested by hand. | Open |
 | 19 | Leftovers from `feat/crosshair-types`: the crosshair's colour couldn't be changed (resolved in `feat/crosshair-color`: 6 presets and any custom color); the Dot type doesn't show the gun's spread (the lines and the circle do); the circle grows with spread exactly like the lines' gap, so with a lot of spread (sprinting, in the air) it gets large (up to 160 px across at full size); the type, like the size and the color, can be changed only from the main menu, not from the pause screen. Not play-tested by hand. | Open |
 | 20 | Leftovers from `feat/match-settings`, `feat/menu-polish` and `feat/menu-click-sound`: a server that friends join with Play Online always uses 5 minutes and 20 kills unless its first player came through Play Offline (there is no environment variable for the rules); the rules are set when a lobby is created and can't be changed mid-match or from the pause screen; the pause screen's Leave match button doesn't click; the menu's motion and click were only seen and measured in headless Chrome, not on a real screen or by ear. | Open |
+| 21 | Leftovers from `feat/hitmarker-options`: the hitmarker options can be changed only from the main menu, not from the pause screen, and apply from the next match (like the other options); Options doesn't play the tick or show the X when you change them; "Red on headshots" off doesn't change a kill's X (bigger and red), which marks the kill; the kill chime has no switch of its own. Not play-tested by hand. | Open |
+| 22 | Leftovers from `feat/lean-wall-pullback`. **Lean:** hold only (a Hold/Toggle choice could follow, as for crouch); bots don't lean or peek (item 14); a lean doesn't change your speed or spread; the torso hitbox moves as one box, a rough fit for the tipped torso (the head sphere matches the drawn head closely); other players see your lean through the 30 Hz snapshots, smoothed. **Pull-back:** the crosshair stays up while the gun is raised, and nothing but the pose says why you can't fire; a partly raised gun still fires from your eyes, where the crosshair is; cover lower than your eyes (sandbags, crates) raises the gun only when you aim down at it; other soldiers' raised rifles are worked out on each screen from the snapshots, not sent, so they can differ a little between screens. Not play-tested by hand. | Open |
+| 23 | Leftovers from `feat/frag-grenade-sounds`. **Grenades:** bots don't throw grenades and don't run from them; other players don't show the grenade in their hands or the throw (their grenade appears from their hand, and you hear its lever fly off); dying with the pin out loses that grenade instead of dropping it live; grenades bounce off the level only, so they pass through soldiers, ragdolls and debris, and a blast doesn't push ragdolls or debris; the lob aimed level lands about 6–7 m away, inside the 9 m damage radius, so with nothing in between it costs the thrower about 27 health (measured: aim it up for more distance); a blast in mid-air leaves no scorch mark, and scorch marks go on the ground or a box top, never on walls; there are no grenade pickups. the grenade in your hand cants with a lean but isn't pushed back by a wall in front (the guns are). **Sounds:** checked by measuring the output in headless Chrome (every sound plays, distance and cover make it quieter, a close blast muffles and rings), not by ear, so the HRTF panning and the reverb are untested by listening; other players' footsteps are timed by how far they move between snapshots, not by their legs' animation; the sounds take about 0.25 s to make after the first click, and anything in that moment is silent (since `perf/review-fixes`, only in a page's first match). Not play-tested by hand. | Open |
+| 24 | Leftovers from `chore/test-suite`. **The required check:** the ruleset `require-test-run` (id 29085177) requires Test Run, from GitHub Actions only, on `dev` and `main`. It also requires the branch to be up to date with its base, and it has no bypass, owner included. A direct push to `dev` or `main` goes through only with commits that already passed Test Run. A pull request opened before the workflow existed gets its first Test Run at its next push. **Not covered by the tests:** anything that needs a browser (rendering, Engine, input, Audio's mixing, the menus) and `server/index.ts`, which starts the server when it is imported (message parsing, HTTP). The browser checks from earlier changes were one-off scripts and are not in the repo. The bot lobby test plays with real randomness, so it checks rules that always hold (positions in the arena, no errors), not exact outcomes. **Found by the tests, not changed:** the comment on `GRENADE.throws` in `shared/constants.ts`, §5 and the `feat/frag-grenade-sounds` entry say a far throw aimed 30° up goes about 38 m. On open ground it lands at about 30 m and stops at about 33 m. The other three figures fit. | Open |
+| 25 | Leftovers from `fix/warmup-gaps`: the first-person warm-up draws every part once more while the match loads (about 90 ms here); in the main scene, shaders are compiled at load but set up at their first draw (blood, tracers, the thrown grenade), which didn't show as slow frames here; not measured on a weaker GPU or on Windows, where compiling is slower. Not play-tested by hand. | Open |
+| 26 | Leftovers from `feat/realistic-hands-feet`: the hand poses are fixed shapes, so fingers don't move during reloads, on the trigger as you fire, or as the left hand reaches for the pistol's slide (item 15; since `feat/rifle-reload` the rifle's left hand swaps to an open shape as it lets go, item 27); if a match starts before the background build finishes (about 2.7 s of work from the moment the game loads), or module workers aren't available, the hands are built at once instead, a one-time stall of about 2.4 s (since `perf/review-fixes` the worker sends each hand as it is built, so an early match builds only those still missing); each soldier gains roughly 25,000 triangles (two hands and two boots) and the first-person view draws about 80,000 for its two hands, not measured on a real GPU; the boot's heel is still a little rounded; the closed grenade hand hides much of the grenade; looking down shows your chest rig rather than your boots (as before, item 17). Not play-tested by hand. | Open |
+| 27 | Leftovers from `feat/rifle-reload`: the pistol's reload was redone too (item 28); the right hand doesn't move, so its trigger finger doesn't press the magazine release while the gun cants (the cant alone shows it); the left hand swaps between its gripping and open shapes from one frame to the next; the left forearm still comes close to the camera while the hand works the charging handle (it sits about 30 cm from the eye); other players still show no reload (item 10); the reload times are unchanged (2.6 s from empty, 1.9 s with rounds left; the video's takes about 2.9 s). Not play-tested by hand. | Open |
+| 28 | Leftovers from `feat/pistol-reload`: the pistol's left hand keeps one gripping shape throughout (no open hand, unlike the rifle); the right forearm takes a fixed share of the gun's turn rather than an elbow and shoulder working it out, so at the most turned moments the wrist bends further than a real one would; the left hand over the slide is large in the view as it racks; the reload times are unchanged (the video's from empty takes about 2.3 s, the game's 1.8 s); other players still show no reload (item 10). Not play-tested by hand. | Open |
+| 29 | Leftovers from `feat/pistol-model` and `feat/pistol-detail`: the pistol's colours are unchanged (a grey steel slide on a dark frame; the reference is blued black all over, and the rifle is tan and black). The grip's stippling is a surface map, not relief (the back strap's checkering is modelled). The slide's markings aren't modelled. The world's dropped pistol magazine has no rounds. The threaded muzzle's 1.6 cm is between the two references (about 2 cm and 1.2 cm). The rack pose (from empty) is as before and still holds the gun close. The third-person soldiers still carry only the rifle. Not play-tested by hand. | Open |
+| 30 | Leftovers from `feat/sound-overhaul`: **listened to only by the owner, not by the person who built it** (it was checked by measurement: levels, timing, decoding); only the guns are recorded so far: bullet cracks, ricochets, impacts, footsteps, body hits, casings, the magazine drop, the grenade (pin, lever, bounces, blast), the pouch, the palm tap, weapon switches, wind and the HUD ticks are still synthesized (the build tool is ready for CC0 footsteps, impacts and a blast when they are downloaded; no real grenade recording under CC0 was found); the rifle has one magazine-in take and one charging-handle take, the pistol one magazine-out take; the recordings are of an AR-15 and a Walther PPQ, close to but not exactly the game's M4 and pistol; your own shot's recording includes the range it was recorded on, as well as the echoes the level adds; the pistol's "near" takes are both microphones of the same shots, so some variants are alike; other players' guns are heard as the rifle unless they switch (item 8); a browser that can't decode AAC (Firefox on Linux without system codecs) keeps the synthesized guns; echoes are first order only (no echo of an echo) and off box faces only (not the ground or soldiers); headless Chrome runs audio at 16 kHz, so the measurements forced 48 kHz. | Open |
+| 31 | Leftovers from `perf/review-fixes`: **heavy fire sounds a little different** and wasn't listened to: echoes are panned with equal power (no HRTF height or front-back cues), another soldier's shot has its 3 strongest echoes (not 6), and past 48 echoes or 24 HRTF sounds playing at once, new ones are left out or panned the cheap way (the limits were picked, not tuned by ear); when a shot and a blast are lit at the same moment, only the one brighter where you stand lights the scene (both did before); the kept sounds stay in memory while the page is open (the same a match held anyway); the frame-time gains (particles, the second light, garbage) weren't measured, only checked to give the same pictures; Easy and Medium bots now aim 5 cm higher, as first intended; what that does to their hits wasn't measured. Not play-tested by hand. | Open |
 
 ---
 
@@ -270,8 +332,946 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-09 · `perf/review-fixes`
+**Status:** merged into `dev` (PR #51), after the required Test Run check passed.
+
+The owner asked for a code review focused on speed:
+
+> [Code Review] - please use the skill /code-review but i would like to focus on perfromance and optimization without changing the graphics.
+
+It found 13 issues. The owner then asked:
+
+> ok i would like for you fix all of the findings, and also after the fixes please check if the text cases need updating.
+
+Before the fixes, the owner was told that two of them change what you hear and see: the gunfire fix (heavy fire sounds a little different) and the bot fix (bots aim 5 cm higher, as first intended). The owner said to fix them all.
+
+**1. Heavy gunfire is lighter on the audio thread (`Audio.ts`, `Engine.ts`)**
+- **The problem:** each placed sound gets its own panner, and every one closer than 40 m used HRTF, which convolves on every audio block. Another soldier's shot played 1–2 distance layers plus up to 6 echoes × 2 layers, each about a second long. One rifle on full auto 20 m away could keep 100–140 HRTF voices going, and several could make the audio crackle.
+- **The fix:**
+  - **Echoes are panned the cheap way** (equal power). An echo comes off a wall from all over, so HRTF adds little to it.
+  - **Another soldier's shot keeps its 3 strongest echoes** (was 6). Your own shot and blasts keep 6.
+  - **Under heavy fire:** once 48 echoes are playing, another soldier's new shot adds none (the ones already ringing fill in). Once 24 HRTF sounds are playing, further sounds use equal-power panning until some end. Your own shot's echoes and a blast's are never dropped.
+- **What you hear differently:** echoes lose HRTF's cues for height and front and back; other soldiers' shots have up to 3 echoes, not 6; in a big firefight, some new echoes are left out. A single shot heard on its own is otherwise unchanged.
+
+**2. The sounds are kept for the next match (`Audio.ts`)**
+- **The problem:** each match makes a new `GameAudio`. Its first sounds waited for the synth worker again (about half a second of silence), and all 54 recordings were fetched and decoded again.
+- **The fix:** the synthesized sounds and each decoded recording are kept, by sample rate, for as long as the page is open. An AudioBuffer can be played by any audio context, so the next match starts with them. A recording that fails is dropped from the cache, so the next match tries it again. One still decoding when its match ends is started again.
+- *Measured in the built game:* the second match in a page asked for 0 sound files and started no synth worker (before: 54 files and a worker).
+
+**3. A recording's level is set as it plays (`Audio.ts`)**
+- **The problem:** each recording's gain trim (`SOUND_GAINS`) was written into its samples, one by one, on the main thread, as it loaded.
+- **The fix:** the trim goes into the gain node when the sound plays. It sounds the same. It also had to change for the cache: a cached recording would otherwise be trimmed again each match.
+
+**4. A wall is checked once per sound (`Audio.ts`)**
+- **The problem:** another soldier's shot in the 8–75 m crossfade, and a blast, checked the line to you for walls once per layer.
+- **The fix:** `shot()` and `explosion()` check once and pass the answer to every layer.
+
+**5. Echoes stop looking once they have enough (`reflections.ts`)**
+- **The problem:** every face that could reflect a sound had two 59-box visibility checks, before the list was sorted and cut to 6.
+- **The fix:** the faces are ranked first (the rank doesn't depend on visibility), then checked strongest first, stopping at the number wanted. It gives exactly the same echoes in the same order: checked against the old version on 12,000 random pairs of points on the real map, for 6, 3 and 1 echoes.
+- *Measured:* about 8.6 → 7.7 µs a call for 6 echoes, and 4.8 µs for 3.
+
+**6. The blast's light is the muzzle flash's light (`muzzleFlash.ts`, `Effects.ts`, `Engine.ts`)**
+- **The problem:** the grenade blast had its own point light, always in the scene (dark between blasts, so the first blast didn't recompile shaders). Every lit pixel of the level worked out one more point light, every frame, for a light lit 0.28 s per blast.
+- **The fix:** `MuzzleLight`, already always there for the shots' flash, now also makes the blast's flash (`blast()`). For a blast it takes the blast's colour, range (30 m), falloff and brightness, with its shadow turned off (`shadow.intensity` 0, a uniform, so no shader changes). Then it goes back to being a shot's light. The level's shaders now light one point light instead of two.
+- **What you see differently:** only when a shot and a blast are lit at the same moment. Before, both lit the scene; now the light shows the one that is brighter where you stand. A blast on its own and a shot on its own look the same as before.
+
+**7. Particles rest when there are none (`Effects.ts`)**
+- **The problem:** the five particle pools (2,100 particles) were stepped and all sent to the GPU every frame, about 67 KB a frame, even with none alive. The colours were sent every frame, though they only change when a particle is made.
+- **The fix:** with none alive, a pool does nothing and isn't drawn. When some are alive, only the slots used so far are stepped and sent. Colours are sent only after new particles. The draw is still made with nothing in it, so its shader still compiles with the rest at load.
+
+**8. Bots aim mid-chest again (`server/bot.ts`, `server/hardBot.ts`)**
+- **The problem:** an Easy or Medium bot meant to aim 5 cm above the chest point (1.25 m on a standing soldier), unless only the head showed. It told the two apart by comparing two different arrays, which never matched, so it aimed at 1.20 m.
+- **The fix:** `sightOf` takes the chest it is asked about and returns that same array when the chest is in sight. Target picking passes its chest too, which saves working it out twice. Hard bots' engage step is unchanged.
+
+**9. The gun view makes less garbage (`Weapon.ts`)**
+- **The problem:** the spring that carries a gun's weight built three small arrays on each of its sub-steps, every frame, for the whole match. The old magazine's flight did its matrix work and made new objects every frame, even with no magazine in the air.
+- **The fix:** the spring's two updates are written out. It skips its steps when it is exactly at rest with nothing kicking it, and it settles onto its keys once within a thousandth of a millimetre. The magazine's flight returns at once when nothing is flying, and it uses kept objects.
+- *Checked:* reloads rendered with the old and new code (both guns, from empty, and the rifle's tactical) are pixel for pixel the same at every moment, except one pixel off by one level once the rifle has settled (the snap onto its keys).
+
+**10. Grenade flight makes no garbage (`shared/grenade.ts`)**
+- **The problem:** each step built two arrays per box per sub-step, and another per sub-step: up to about 56,000 a second per grenade, on the server and in every client.
+- **The fix:** the same comparisons on plain numbers, and kept objects for the move and the hit. The arithmetic is the same, so the flight is the same to the last bit: checked against the old version over 1,500 random throws (290,000 steps). It is also about 27% faster.
+
+**11. The boot's sole builds faster (`boot.ts`)**
+- **The problem:** the sole's shape made a new ellipsoid (and three arrays) each time it was measured, tens of thousands of times per build.
+- **The fix:** it is made once.
+
+**12. Hands arrive from the worker one by one (`handPoses.ts`, `handWorker.ts`)**
+- **The problem:** the worker sent every hand and the boot in one message, about 2.8 s after the page loaded. A match started before then built them all again on the main thread, freezing for seconds, and threw away what the worker had done.
+- **The fix:** the worker sends each hand as soon as it is built (the first-person ones first), then the boot. A match that starts early builds only what is still missing.
+- *Measured in the built game:* the first hand arrives 0.4 s after the page loads, the last at 2.8 s.
+
+**13. A comment back in its place (`Hud.tsx`)**
+- `FrameCounters`' description had ended up above `GrenadeIcon`.
+
+**The tests.** No existing test needed changing: all 243 passed after the fixes. Fourteen tests were added for what changed:
+- `server-game.test.ts`: a bot aims 5 cm over the chest point at a soldier in plain sight, standing and crouched. It fails on the old code (1.20 m) and passes now.
+- `reflections.test.ts`: a strong face hidden behind a box makes room for a weaker one; asking for fewer echoes gives the start of the full list, in order.
+- `grenade.test.ts`: two fixed throws on the real map come to rest on pinned spots, to the last bit (the values the old step gives too). One bounces off a box.
+- `muzzle-light.test.ts` (new): one point light; a blast's colour, range, falloff, shadow and 0.28 s fade; back to a shot's light after it; with both lit, the one brighter where you stand; a warm-up neither broken by a blast nor started during one.
+- `particles.test.ts` (new): nothing done or drawn before the first particle; only the slots in use sent; colours only after an emit; one last send of zeros when all are gone, then nothing; a particle moves and fades as before. `Particles` is now exported for these.
+- `hands.test.ts`: the worker's messages: one per hand, the first-person ones before the soldiers', the boot last, each handing over only its own buffers.
+
+Files: `src/game/Audio.ts`, `src/game/reflections.ts`, `src/game/muzzleFlash.ts`, `src/game/Effects.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/boot.ts`, `src/game/handPoses.ts`, `src/game/handWorker.ts`, `src/components/Hud.tsx`, `shared/grenade.ts`, `server/bot.ts`, `server/hardBot.ts`, `tests/server-game.test.ts`, `tests/reflections.test.ts`, `tests/grenade.test.ts`, `tests/hands.test.ts`, `tests/muzzle-light.test.ts` (new), `tests/particles.test.ts` (new), `dustline.md` (§6 file map, §7 items 23, 26 and 31, this entry).
+
+*Verification:*
+- `npm test`: 257 tests pass (243 before). `npx tsc --noEmit` and `npm run build` pass.
+- **The built game against the real server, old and new side by side** (headless Chrome, Apple M4 Pro, ANGLE on Metal), drawing a grenade, two throws and two blasts, a quick throw and rifle fire:
+  - both compile the same 43 shaders at load and none during play, with no slow frames and no errors;
+  - the level now has one point light where it had two;
+  - the blasts' smoke, dust and fireball show as before.
+- **The equivalence checks above:** reflections (12,000 cases), grenade flight (290,000 steps) and the gun view during reloads (pixel comparison).
+- **Not play-tested by hand.** The gunfire change was not listened to, and the frame-time gains were not measured.
+
+### 2026-12-09 · `feat/sound-overhaul`
+**Status:** merged into `dev` (PR #50), after the required Test Run check passed. The owner listened before it was committed.
+
+The owner asked:
+
+> [Sounds] - the sounds honestly are not good. I would like a complete overhaul for this. Use more realistic sounds. Please do a little reseaarch before actually starting the implementation.
+
+**The research**
+- **Big shooters record their guns.** Infinity Ward took each gun for Modern Warfare (2019) to a desert, with 90 microphones.
+- **A shot is layered, and its version changes with distance.** The layers are the mechanism, the crack, the body, the low boom and the tail. Separate close, mid and far versions are crossfaded as the listener moves away.
+- **Echoes are placed in the world.** Modern Warfare traces rays into the level and plays reflections where they land, with different sets in town and in the open.
+- **Dustline built every sound from noise bursts and sine tones** (`audioSynth.ts`). That is why they sounded synthetic.
+- **Free recordings:** the one large free library of real guns is The Free Firearm Sound Library, from a 2014 Kickstarter by Ben Jaszczak (Still North Media), released under CC0. It has the guns recorded from several microphone positions, and every mechanical action as its own track. The repository is public, so only CC0-style licenses are safe; the Sonniss GDC bundles, for example, don't allow passing the files on.
+- **Where to get it:** OpenGameArt and BigSoundBank refuse automated downloads. A full CC0 mirror on GitHub ([buddingmonkey/FreeFirearmsSFXLibrary](https://github.com/buddingmonkey/FreeFirearmsSFXLibrary)) let the tracks be fetched directly.
+- The owner chose recordings over better synthesis, and to listen before anything is committed.
+
+**1. Real recordings of both guns (`public/sounds/`, `tools/sounds/`)**
+- **Which guns:** the AR-15 / M4 (5.56) for the rifle and the Walther PPQ (9 mm) for the pistol, from the library's master tracks.
+- **Which sounds now come from them:**
+
+  | In the game | Rifle (AR-15) | Pistol (Walther PPQ) |
+  |---|---|---|
+  | Your own shot (`gunshotOwn`, new) | microphones behind the shooter, 5 takes | behind the shooter, 6 takes |
+  | Another soldier close by (`gunshot`) | near microphones, one at a time, 5 takes | near, 6 takes |
+  | Mid distance (`gunshotMid`, new) | mid distance, 4 takes | mid distance, 4 takes |
+  | Far (`gunshotFar`) | far, 4 takes | far, 4 takes |
+  | Magazine out, magazine in | detach empty and loaded; insert loaded | detach; insert loaded (2 takes) |
+  | Charging handle, bolt home | handle pulled back; bolt dropped (3 takes) | slide pulled back; released or dropped |
+  | Dry fire | AR-15 dry fire | PPQ dry fire (`pistolDry`, new) |
+
+  That is 18 sounds and 54 files, 546 KB in all (AAC in `.m4a`, mono, 96 kb/s).
+- **How the takes were chosen:**
+  - Every take was measured: clipping, the noise before it, how long it rings, and how alike its two microphones are.
+  - The "near" pairs are two spaced microphones whose signals cancel when mixed, so each take uses one microphone.
+  - One noisy pistol mid-distance file was left out.
+  - Peak levels sit exactly at full scale, so a few samples per take read as clipped. No take is audibly clipped.
+- **The build tool (`tools/sounds/build.ts`, `tools/sounds/recipe.json`):**
+  - `--scan` lists every file in a downloads folder, with where each shot or click in it starts.
+  - The build cuts each take as the recipe says: start, length, channel, a high-pass under 30 Hz, fades.
+  - It runs a look-ahead limiter (`limits`), levels each take to the synthesized sounds' peak, and encodes it.
+  - It writes `src/game/soundFiles.ts` (which sounds have recordings and how many, their gain trims and their sync points) and `public/sounds/CREDITS.md` (each source, its license and the files used).
+  - It needs ffmpeg. The downloads themselves (311 MB) are not in the repository: the recipe names the files to fetch from the mirror again.
+- **Loudness:**
+  - A real gunshot is a needle-sharp spike with little behind it. Levelled to the same peak, the recordings came out 12–15 dB quieter than the dense synthesized shots.
+  - The limiter takes 16 dB off the close shots' spikes (10 dB mid, 6 dB far). Gain trims (`SOUND_GAINS`, applied as the files are decoded) make up most of the rest.
+  - The engine's limiter takes 2 ms to act, so a soft clipper now follows it, rounding anything over 0.8 off towards 1 rather than letting the speakers clip it hard.
+  - Measured on the master bus, averaged over four shots, with audio at 48 kHz:
+
+  | | Synthesized | Recorded |
+  |---|---|---|
+  | Your rifle shot | -6.2 dB | -8.2 dB |
+  | Your pistol shot | -10.5 dB | -12.5 dB |
+  | An enemy rifle 6 m away | -5.9 dB | -10.7 dB |
+  | 25 m away | -19.6 dB | -21.9 dB |
+  | 60 m away | -37.5 dB | -37.4 dB |
+  | Rifle reload | -20.7 dB | -20.4 dB |
+  | Pistol dry fire | -28.8 dB | -30.4 dB |
+
+  (Loudest 100 ms. The shots are left about 2 dB under the old ones on purpose: a real shot's sharp start sounds punchier at the same level, and the synthesized ones were dense to the point of fatigue. The balance is for the owner's ears.)
+
+**2. Echoes off the level (`reflections.ts`, new)**
+- A gunshot or a blast, yours or another soldier's, now slaps back off each wall, container and crate that can reflect it to you.
+- **How:** the first-order reflections are found exactly with the image-source method. The source is mirrored in each upright face; the line from you to its mirror image crosses the face at the reflection point. The echo is heard if that point is on the face and nothing blocks either leg of its path.
+- Each echo plays from its point on the face, late by the extra length of its path. Its loudness and air absorption are worked out over the whole path.
+- **By surface:** containers send back the most and brightest, concrete and walls nearly as much, crates a dull knock, sandbags almost nothing. Small faces send back less.
+- At most 6 echoes per sound, none over 140 m of path, none within 1.5 m of the sound itself (they would merge with it).
+- A blast's echoes are traced from a metre up (its fireball), not from the grenade on the ground, where low cover hid every wall.
+- **Measured in the browser:**
+  - in a corner, two slaps 12 ms after your shot (walls 2 m away);
+  - beside a container, a slap at 8 ms;
+  - in the open, the compound wall answers at 34 ms and the side perimeter walls at about 175 ms;
+  - a grenade 8 m away in the open: the blast at 21 ms and an echo at 28 ms.
+- The convolution reverb stays as the diffuse tail behind them.
+
+**3. The mix (`Audio.ts`)**
+- **Three distance layers:** close, mid and far, crossfaded at equal power (`distanceMix`): the close recording alone within 8 m, the mid one by 28 m, the far one past 75 m. It was two layers before.
+- **Your own shot** is the recording from behind the gun, which has the gun's action in it. The synthesized action layer is added only while the synthesized shot plays.
+- **The pistol's own magazine and trigger sounds:** `pistolMagRelease`, `pistolMagIn`, `pistolDry`. `dryFire` takes the weapon.
+- **A magazine going in is timed by its seating click.** That is at `MAG_SEAT` (0.06 s) into a synthesized one, and wherever the recording has it in a recorded one (`SOUND_LEADS`: 0.32 s for the rifle, 0.12 s for the pistol).
+- **Loading:**
+  - The recordings load once the synthesized bank is ready.
+  - Each sound keeps its synthesized version until all its recordings decode, and for good if any fails (an old browser, a missing file).
+  - Everything without a recording stays synthesized: bullet cracks, ricochets, impacts, footsteps, body hits, casings, the grenade, wind and the HUD ticks.
+- **Server:** the game server sends `.m4a` files as `audio/mp4` (`server/index.ts`).
+
+*Verification:*
+- **Tests:** `npm test` (243 tests, 12 of them new) and `npm run build` pass.
+  - New `tests/reflections.test.ts`: the slap off a wall beside you from the right point and delay; equal angles; no echo from behind a face, past its edge, or around a blocking box; soft faces quieter and duller; strongest first; sensible numbers on the real map.
+  - New `tests/sound-files.test.ts`: every recorded sound replaces a list in the synthesized bank; every listed file is there, and nothing else, within 2 MB; the list matches the recipe; every recording is CC0 and credited; `distanceMix` keeps equal power and moves only one way.
+- **Headless Chrome, built game on the real server, a match against an easy bot:**
+  - all 54 files decode;
+  - 5 rifle shots start 30 recorded sounds (each shot and its echoes);
+  - 3 pistol shots start 15;
+  - both reloads play their recorded magazine sounds;
+  - no errors.
+  - Headless Chrome has no sound card and runs its audio at 16 kHz, which cuts off the recordings' highs, so the measurements force 48 kHz, as a real sound card runs.
+- Not listened to: the owner listens before it is committed.
+
+Files:
+- New: `src/game/reflections.ts`, `src/game/soundFiles.ts`, `tools/sounds/build.ts`, `tools/sounds/recipe.json`, `public/sounds/` (54 `.m4a` files and `CREDITS.md`), `tests/reflections.test.ts`, `tests/sound-files.test.ts`.
+- Changed: `src/game/Audio.ts`, `src/game/audioSynth.ts`, `src/game/Engine.ts`, `server/index.ts`, `tsconfig.json` (type-checks `tools/`), `README.md`, `dustline.md` (§2 assets, §3, §6 file map, §7 item 30, this entry).
+
+### 2026-12-09 · `feat/pistol-detail`
+**Status:** merged into `dev` (PR #49), after the required Test Run check passed.
+
+After the pistol was rebuilt to the UDP Compact's proportions (`feat/pistol-model`), the owner wrote:
+
+> the pistol looks good, but i need more detail added to it. I would like for it to match the rifle.
+
+*How the request was read:* the rifle is built from many small parts: a rail, pins through the receiver, turned parts, slots cut through, a bolt seen in its port, and five materials. The pistol had far fewer. The aim is the same level of detail, following the reference renders. Its shape and colours stay as they were, since the owner said it looks good. A tan frame like the rifle's furniture would be a one-line change if wanted.
+
+**The slide (`Weapon.ts`)**
+- **Ejection port:** cut through on the right and across the top to the middle, no longer a dark inset. The barrel's hood shows in it, flush under the slide's top, and it is dark inside. When the slide locks back, the hood's tilt shows through the port.
+- **Its body** is now three lengths: in front of the port, the port's own, and behind it, with thin pieces rounding the nose and the back face.
+- **Back face:** the hammer's channel and the firing pin.
+- **Front:** a dark ring round the barrel, and the guide rod's hole.
+- **Smaller parts:** the front post sits on a dovetail base, and the extractor has its pin.
+
+**The barrel:** the threaded tip is a turned part with a chamfered crown and a real bore, dark deep inside.
+
+**The frame**
+- **Guide rod** under the barrel, fixed to the frame. It shows in front of the slide when the slide is back.
+- **Four pins** through the frame: the trigger's, one behind it, the hammer's and the slide stop's.
+- **Paddle magazine release** at the back of the trigger guard, on both sides.
+- **Ridges** on the slide stop's and the control lever's thumb pieces.
+- **A red dot** by the control lever: ready to fire.
+- **Back strap checkering:** 13 rows of five small pyramids, square to the strap, from under the swell to near the foot.
+
+**The hammer:** a pivot boss, and grooves across the back of its spur.
+
+**The magazine**
+- **Feed lips**, and a top round: a brass case with a copper bullet, pointing forward.
+- **Witness holes** down its back.
+- **Drops:** a magazine dropped in a reload from empty has no round on top; one dropped with rounds left keeps it.
+- **On the ground:** the world's dropped pistol magazine (`debris.ts`) now has the new magazine's shape.
+
+**A shading fix found on the way (`gunParts.ts`)**
+- **The problem:** the slide's chamfers meet its sides at 39°. The default crease of 40° smoothed that edge, and did so unevenly from one end of each length to the other. With the slide in one piece this barely showed. Split at the port, each length shaded differently and the port's showed as a lighter band.
+- **The fix:** extrusions can now be given their own crease. The slide's is 31.5°, so its chamfer edges are crisp, as on the reference.
+
+**Materials (`viewParts.ts`, `Weapon.ts`):** brass and copper for the round, made like the steel (same surface maps), so they share its shader. The red dot shares the sight dots' shader.
+
+*Checked:*
+- Renders of both sides, the front and the back, close up.
+- The slide locked back: the hood and guide rod show.
+- The reload from empty and with rounds left, at the drop and with the new magazine in the hand.
+- The hip view in the built game.
+
+Files: `src/game/Weapon.ts`, `src/game/gunParts.ts`, `src/game/viewParts.ts`, `src/game/debris.ts`, `dustline.md` (§6 file map, §7 item 29, this entry).
+
+*Verification:*
+- `npm test`: 231 tests pass. `npx tsc --noEmit` and `npm run build` pass.
+- In the built game against the real server with 1 easy bot:
+  - the rifle is reloaded from empty (0 / 120 to 30 / 90) and with rounds left (to 31 / 85);
+  - the pistol is emptied and reloaded from empty (0 / 48 to 12 / 36), then with rounds left (to 13 / 32);
+  - no console errors;
+  - no slow frames and no new shaders from spawn to the end (43 programs at the start and at the end).
+- Not play-tested by hand.
+
+### 2026-12-09 · `feat/pistol-model`
+**Status:** merged into `dev` (PR #48), after the required Test Run check passed.
+
+After the pistol's reload was redone (`feat/pistol-reload`), the owner wrote:
+
+> i really don't like how the pistol looks. It seems very stubby.
+> modifiy the pistol to look more like the UDP Compact, to have the same proportions
+> include the slider action
+
+A first, shorter version was shown. The owner answered:
+
+> the pistol grip looks very weird and the proportions look very weird. check this link for how it should look: https://www.artstation.com/artwork/oJyoRB
+
+The owner then sent three renders from that page, and later a side view of the pistol "to help with proportions".
+
+*How the request was read:*
+- "UDP Compact" is the pistol in the reference video the reloads follow, and in the owner's renders. The aim is its proportions and its working slide. Its model and textures weren't copied: our parts are still built from our own boxes and outlines, and the reference was only measured.
+- **"Slider action"** means the slide working as it should:
+  - it goes all the way back with each shot and comes home, rather than jumping part of the way;
+  - the barrel unlocks;
+  - the hammer is rocked back;
+  - it stays locked back on an empty magazine.
+
+**What looked wrong:**
+- **The grip.** The old grip was 6.5 cm from front to back, against about 4.8 cm on the reference. Its foot was 2.4 cm further back, well behind the slide. With its long upswept beavertail, it looked like a block hung under the gun.
+- **The front.** The trigger guard was deeper and the trigger sat at its back. The dust cover under the slide was thinner and stopped short of the nose.
+- **The slide.** It was a little too tall, with the bore set low in it.
+
+**How it was measured:** the frame outline was traced from the owner's side view, scaled so the slide keeps its 17.2 cm. Our model was then rendered from the same side and laid over that image. The slide, dust cover, trigger guard, grip, tang and the notch at the foot now sit on the reference's outline. The renders taken at an angle were used for the details the side view can't show.
+
+**The new model (`Weapon.ts`, `gunShapes.ts`)**
+- **Slide:** 17.2 cm long, 2.6 cm tall to the top of its flat, 2.7 cm wide. It has wide chamfers along its top and eight deep serrations at the back. The ejection port and extractor are on the right. The rear sight has a long base, with its two white dots on the ears.
+- **Barrel:** the bore sits high in the slide. A threaded muzzle sticks 1.6 cm out of the nose: the side view shows about 2 cm and the angled render about 1.2 cm, so this is between the two.
+- **Frame:**
+  - The dust cover is 1.5 cm deep and flush with the slide's nose, with a groove along each side and four cross slots under it.
+  - The trigger guard is squared off and raked at the front, and is 2.4 cm deep inside.
+  - The trigger sits in the middle of the guard, curved, its tip forward.
+  - Two levers on the left: the slide stop over the trigger, and a control lever at the back.
+- **Grip:**
+  - 4.8 cm from front to back and raked about 16°, under the slide's rear.
+  - A short tang over the web of the hand, and a swell in the back strap.
+  - Stippled side panels shaped like the reference's, and a checkered strip down the back strap.
+  - At the foot, a notch either side shows the magazine. The magazine's base plate is the bottom of the grip, with a lip proud at the front.
+- **Hammer:** behind the slide. The slide rocks it back as it recoils.
+- **Overall:** 18.3 cm long without the threaded muzzle (19.9 cm with it) and 13.2 cm tall: 1.39 times as long as tall, as on the side view (1.38).
+
+**The hands (`handPoses.ts`)**
+- Both hands sit 1.4 cm further forward and 6 mm lower, to follow the grip.
+- The trigger finger's target moved forward with the trigger.
+- Both thumbs sit higher along the frame, above the guard: the right one over the slide stop, the left one under it.
+- The frame the hands are fitted to now starts at the back of the trigger guard (it started 8.5 mm further back), so the fingers close on the front strap.
+
+**The slide action (`Weapon.ts`)**
+- **Each shot:** the slide runs its full 42 mm travel and comes home over 90 ms: back in the first 30 %, then home more slowly. Before, it jumped 24 mm back and eased home with the gun's kick. The pistol fires at most every 0.2 s, so each cycle finishes before the next shot. The rifle's bolt is unchanged.
+- **The barrel unlocks:** it rides back with the slide for its first 3 mm, then tips its breech down (2°) about the slide's nose.
+- **The hammer** is rocked back over the slide's first 18 mm and comes down again as the slide closes.
+- **Locked back:** with the magazine empty, the slide stays locked back and the slide stop's thumb piece rises.
+
+**The reload**
+- **Magazine phase:** the gun keys are re-aimed. The gun is held 8–10 cm further out, with the muzzle across the view and the top of the slide turned towards you. It now sits at the size and angle of the reference's at the same moments.
+- **Magazine and left hand:** the magazine follows the new grip, and the left hand's palm meets its base plate where it now is.
+- The moves, timing and sounds are unchanged.
+
+*Checked:*
+- Our side view was laid over the owner's side view. Views at the angle of the owner's render were set beside it.
+- The hands were rendered from both sides and from the front, against the pistol on `dev`.
+- The reload from empty was rendered at 12 moments.
+- A shot's slide cycle was rendered at 240 frames a second, and the slide locked back on empty from both sides.
+- The hip view was checked in the built game.
+
+Files: `src/game/Weapon.ts`, `src/game/gunShapes.ts`, `src/game/handPoses.ts`, `dustline.md` (§6 file map, §7 item 29, this entry).
+
+*Verification:*
+- `npm test`: 231 tests pass. `npx tsc --noEmit` and `npm run build` pass.
+- In the built game against the real server with 1 easy bot:
+  - the rifle is reloaded from empty (0 / 120 to 30 / 90) and with rounds left (to 31 / 85);
+  - the pistol is emptied and reloaded from empty (0 / 48 to 12 / 36), then with rounds left (to 13 / 32);
+  - no console errors;
+  - no slow frames and no new shaders from spawn to the end (43 programs at the start and at the end).
+- Not play-tested by hand.
+
+### 2026-12-09 · `feat/pistol-reload`
+**Status:** merged into `dev` (PR #47), after the required Test Run check passed.
+
+After the rifle's reload (`feat/rifle-reload`), the owner asked:
+
+> love it. i would for the piston to get the same treatment.
+
+*How the request was read:*
+- "Piston" means the pistol.
+- "The same treatment" means what the rifle got:
+  - the gun turns in the right hand at the wrist and has weight;
+  - the old magazine falls free;
+  - the moves follow the same video, here its compact pistol's reload.
+- As before, only the feel and the order of the moves are recreated. Nothing was copied from the other game.
+
+**The video's pistol reload from empty (about 2.3 s):**
+- The left hand lets go. The wrist turns the pistol muzzle up and left and cants it over to the right, its side to you, so the grip points down and left. The thumb drops the magazine.
+- The wrist cants it a little further and raises it, so the grip's well faces the left hand. The hand brings a new magazine up from below and pushes it in.
+- The wrist rolls the gun back, muzzle still up and left, its top towards you. The hand grips the locked-back slide over the top, pulls it and lets go.
+
+**The pistol's new reload (`Weapon.ts`)**
+- **The moves follow the video.** The pistol had two fixed poses before. It now has gun keys:
+  - turned muzzle up and left, canted over, as the magazine drops;
+  - canted further and raised while the new magazine goes in, and pushed up a little as it seats;
+  - from empty, rolled back with its top towards you for the slide;
+  - back to rest.
+  - The poses were solved from the muzzle and top directions seen in the video. The left hand's path and its timing are the same as before, so the sounds still match.
+- **Turned at the wrist** (`pivot`), as the rifle is.
+- **The right forearm stays put** (`RightArm`). It used to be part of the gun's mesh, so turning the gun at the wrist swung the whole sleeve across the screen. It is now its own forearm from the right wrist. It takes 30 % of the reload's turn, and the hand turns the rest at the wrist. At rest it lies exactly where it did. The rifle keeps its forearm in its mesh.
+- **The left forearm runs down to the elbow** while the hand pushes the magazine in. Before, it stuck out sideways across the view.
+- **The gun has weight** (`Heft`): the same spring as the rifle's, slightly faster for the lighter gun (3.6 Hz, damping 0.55). The magazine seating and the slide slamming home kick it.
+- **The old magazine falls free** out of the grip, followed in the space the gun is held in, as the rifle's is.
+- **With rounds left:** the same magazine change, worked out from the plan as before. The gun stays turned until the end, then turns back.
+- **Unchanged:** the reload times (1.8 s from empty, 1.3 s with rounds left) and the sounds (`Audio.ts`).
+
+*Checked against the video:* the render rig used for the rifle compared the video and the game side by side at 12 matching fractions of the reload, from empty and with rounds left.
+
+Files: `src/game/Weapon.ts`, `dustline.md` (§6 file map, §7 items 27 and 28, this entry).
+
+*Verification:*
+- `npm test`: 231 tests pass. `npx tsc --noEmit` and `npm run build` pass.
+- In the built game against the real server with 1 easy bot:
+  - the rifle is reloaded from empty (0 / 120 to 30 / 90) and with rounds left;
+  - then the pistol is emptied and reloaded from empty (0 / 48 to 12 / 36), then with rounds left (to 13 / 32);
+  - no console errors;
+  - no frame over 8 ms and no new shaders from spawn to the end (43 programs at the start and at the end).
+- Not play-tested by hand.
+
+### 2026-12-09 · `feat/rifle-reload`
+**Status:** merged into `dev` (PR #46), after the required Test Run check passed.
+
+The owner shared a video of reload animations from another game and asked whether the weapon animation could look like that. They then asked:
+
+> yes install it, start with the rifle reload
+
+After watching a first version, which slapped the bolt catch from empty, the owner added:
+
+> Keep in mind that this is a tactical reload so there is a bullet in the chamber when this reload is done. If the gun is empty you still need to pull in order to chamber a round. I think i would focus more on the wrist action.
+
+*How the request was read:*
+- The owner wants the feel of that rifle reload in Dustline's own M4 and hands: its weight and the order of its moves. The other game's models and animation data weren't copied.
+- The video was downloaded only to study its AR-pattern rifle's reload, frame by frame at 10 frames a second. It was downloaded with `yt-dlp`, newly installed with Homebrew.
+- Its moves become the magazine change. From empty, the charging handle is then pulled to chamber a round. With rounds left, the reload ends once the magazine is seated.
+- **"Wrist action"** means the gun turns in the right hand at the wrist, as in the video, where the grip barely moves. It no longer turns about the sight line and floats through the air.
+
+**The video's magazine change (about 2.9 s):**
+- The left hand lets go, and the gun rolls muzzle up and left while the trigger finger presses the magazine release.
+- A flick of the wrist to the right throws the old magazine out to the left.
+- The gun stays turned, muzzle up and the magazine well towards the hand, while the hand fetches a new magazine and pushes it in from the side.
+
+**The rifle's new reload (`Weapon.ts`)**
+- **The magazine change follows the video,** in the same proportions of the reload. The reload times don't change: 2.6 s from empty and 1.9 s with rounds left.
+  - Before, the hand pulled the old magazine out by hand.
+  - Now the old magazine is flicked out.
+- **From empty, the charging handle:** once the magazine seats, the wrist rolls the gun the other way and brings it up and forward. The back of the receiver is in view. The hand reaches over, hooks the handle, pulls it back and lets go, and the bolt slams home.
+  - The pull is the same as before, at the same times (0.78–0.86), so it still matches the sounds.
+  - The gun is held farther forward than before, so the forearm covers less of the view.
+- **With rounds left:** the same magazine change. Then the hand goes back to the handguard and the gun comes down.
+- **Turned at the wrist** (`pivot`): the reload's turns happen about the right hand's wrist. The gun's keys hold the wrist's own small moves, and the rotation does the rest.
+  - The cant is a roll of the wrist, and so are the flick and the turn for the charging handle.
+- **The gun moves by keyframes** (`gunKeys`) instead of blending two fixed poses. Each gun's tactical reload is worked out from them, like the hand's path.
+  - The cant's pose was solved from the muzzle and top directions measured off the video frame. Euler angles chosen by hand pitched the gun about its own length once it was turned.
+- **The gun has weight** (`Heft`): a damped spring (3.2 Hz, damping 0.55) carries the gun after its keys. It is stepped finely, so it moves the same at any frame rate.
+  - Each turn overshoots and settles, including the return at the end.
+  - The magazine seating and the bolt slamming home kick it.
+  - Switching guns mid-reload lets the gun swing back instead of jumping.
+- **The left hand flows through its keys,** on a curve whose speed carries on through each key; a repeated key is still a stop. Before, it eased to a stop at every key.
+- **The old magazine flies free.** It is followed in the space the gun is held in, so the gun turning on doesn't carry it along, and it tumbles as it falls away.
+- **The vest pouch is placed by where it shows on screen** (`fromViewPoint`), below the view whatever way the gun is turned.
+
+**The open hand (`handPoses.ts`)**
+- A new pose, `rifleOpen`: the gripping left hand with its fingers nearly straight and a little spread and the thumb out, at the same wrist. The reload swaps to it as the hand lets go of the handguard and after it lets go of the charging handle.
+- It is built in the background with the other hands, about 0.25 s more work there. Only one of the two shapes shows at a time, so the triangles drawn don't change.
+
+**The sounds (`Audio.ts`)**
+- **The rifle from empty:**
+  - the release pressed as the magazine is flicked out (0.17);
+  - the pouch (0.27);
+  - the magazine seated (0.645);
+  - the charging handle drawn back (0.8) and the bolt slamming home (0.88), as before.
+- **The rifle with rounds left:** the release at 0.18 and the pouch at 0.3; the magazine in at 0.68 and the tap at 0.76, as before.
+- **The pistol:** unchanged.
+
+**The pistol** keeps its moves. Its two poses became gun keys with exactly the same timing, and it has no heft and no wrist pivot. Its reload from empty renders pixel for pixel the same as on `dev` at 8 moments. Its reload with rounds left differs only in its first 0.15 s: the opening turn is now stretched with its hand and ends about 30 ms later.
+
+*Checked against the video:* a render rig (headless Chrome on the real GPU, Apple M4 Pro) drew the first-person view at any moment of a reload. The video and the game were compared side by side at 12 matching fractions of the reload, and the whole reload at 15 frames a second, from empty and with rounds left.
+
+Files: `src/game/Weapon.ts`, `src/game/handPoses.ts`, `src/game/Audio.ts`, `dustline.md` (§6 file map, §7 items 26 and 27, this entry).
+
+*Verification:*
+- `npm test`: 231 tests pass. `npx tsc --noEmit` and `npm run build` pass.
+- In the built game against the real server with 1 easy bot:
+  - an empty magazine is reloaded, then one with rounds left, then the pistol;
+  - the ammo goes 0 / 120 to 30 / 90;
+  - no console errors;
+  - no frame over 8 ms and no new shaders from spawn to the end (43 programs at the start and at the end).
+- Not play-tested by hand.
+
+### 2026-12-09 · `feat/realistic-hands-feet`
+**Status:** merged into `dev` (PR #45), after the required Test Run check passed.
+
+The owner asked:
+
+> [Player Model] - Model the hands and the feet to look more realistic. The fingers especially seem weird and look like sausages and i would like for them to look more real. ame as in Call of Duty 4 for example.
+
+**The problem:** every finger was a straight capsule of one thickness, set at fixed angles, so fingers looked like sausages and didn't follow what they held. The soldiers' hands and boots were simple blocks. This change models new hands and boots from scratch. They are original models, made in code; no assets were copied.
+
+**1. A modeller for smooth organic shapes (`sdfMesh.ts`)**
+- Shapes are described by signed distances: round cones, ellipsoids, rounded boxes and spheres, joined with smooth blends and cuts.
+- `meshSdf` turns a shape into triangles (surface nets on a grid that skips empty blocks). It then moves each vertex onto the true surface, uses the surface's own normals, and fixes triangles folded in tight creases.
+- `SdfScene` holds one base shape and groups blended into it (the palm and the fingers). It can be evaluated with only the shapes near a point, which keeps the glove's raised layers fast to build.
+- Bug found and fixed while building it: the first round cone formula had a sign error at its far end, which showed as dark dashed seams across every finger joint. It now follows Inigo Quilez's published formula, and a test checks the surface is continuous.
+
+**2. Anatomical hands (`hand.ts`)**
+- A hand skeleton with adult proportions: metacarpals and three bones per finger, a thumb with its own base. Each finger tapers bone by bone, has knuckle swellings and a pad under each bone, and the palm has its heel, the pad under the knuckles and the web of the thumb. A flat open glove is tested to be a man's hand size: 10–16 cm across with the thumb out and 22–28 cm long, wrist included.
+- **Poses are fitted to what the hand holds**, not typed in:
+  - `curlFinger` and `curlThumb` search each finger's three bends for the ones that wrap a shape most snugly without passing into it. The search keeps the joints in their natural ranges and keeps the tip joint bent with the middle one, as real fingers are.
+  - A pose can also name an aim point for a fingertip (the index on the trigger, the thumb over the grip).
+  - Fingers spread less as they close.
+  - `seat` slides the whole hand until the palm rests on the grip.
+- **The glove** has three parts, each with its own material:
+  - the glove itself;
+  - a padded knuckle guard and finger pads (`gloveGuard`, a dark polymer);
+  - seams and a cuff (`gloveTrim`, fabric).
+  The guard and trim are raised layers over the glove, meshed separately, with the hidden undersides left out.
+
+**3. The poses (`handPoses.ts`, `gunShapes.ts`)**
+- First person:
+  - rifle: right hand on the pistol grip, left hand under the handguard;
+  - pistol: right hand on the grip, left hand wrapped around the right;
+  - grenade: right hand closed around it and opening on release, left hand hooking the ring.
+- Third person: the soldiers' right hand on the M4's grip and left hand under its handguard.
+- `gunShapes.ts` holds the rifle's grip, the handguard and the pistol's frame and panels. The gun models (`Weapon.ts`) and the hand fitting both use it, so the fingers wrap the grip that is actually drawn.
+
+**4. Built in the background (`handWorker.ts`, `main.tsx`)**
+- Building all nine hands and the boot takes about 2.7 s of work.
+- `prewarmHands()` starts a Web Worker for it as soon as the game loads, while the menu is up. The geometry comes back as transferred arrays, so nothing is copied.
+- With that done, the first-person view builds in about 120 ms when a match starts.
+- If a match starts before the worker finishes, or module workers aren't available, the hands are built when first needed instead (a one-time stall of about 2.4 s).
+
+**5. In the game (`Weapon.ts`, `grenadeView.ts`, `viewParts.ts`, `Soldier.ts`)**
+- `viewParts.ts`: `gloveHand` adds a posed hand to a view and returns where its forearm starts. The old `finger()` is gone.
+- `Weapon.ts` and `grenadeView.ts`: the hands and forearms come from the posed hands. The reload, charging-handle and slide-rack movements now take their directions from the left hand's skeleton.
+- `Soldier.ts`:
+  - each soldier holds the M4 with the third-person hands, built more coarsely, and the sleeve now ends at the glove's cuff;
+  - the boots are the new model.
+
+**6. Boots (`boot.ts`)**
+- A desert combat boot:
+  - the upper: shaft, heel counter, instep, toe box with a stitched toe-cap groove, padded collar and tongue;
+  - laces in six rows with eyelets, set square to the boot's slope;
+  - a separate darker sole with a heel block, an arch and lugs.
+- About 6,600 triangles per boot, in three materials (boot, sole and laces). The boot and the sole cast shadows.
+
+*Measured (triangles):*
+
+| | each first-person hand | each soldier hand | each boot |
+|---|---|---|---|
+| Glove | 25,000–27,000 | 5,900–6,000 | upper 3,364 |
+| Guard and pads | 4,000–4,400 | (none) | sole 2,140 |
+| Seams and cuff | 8,900–11,500 | (none) | laces 1,072 |
+
+So each soldier gains roughly 25,000 triangles (two hands and two boots), and the first-person view draws about 80,000 for two hands. Neither was measured on a real GPU.
+
+**7. Tests**
+- New `tests/sdf-mesh.test.ts`: meshes are closed and face outward, sit on the true surface, and have the right volume; blends; the round cone is continuous (the bug above).
+- New `tests/hands.test.ts`:
+  - a flat open hand is hand-sized;
+  - the fitted fingers touch the rifle grip without passing through it;
+  - the posed hands build without broken numbers;
+  - the boot is foot-sized and under its triangle budget.
+
+Files:
+- New: `src/game/sdfMesh.ts`, `src/game/hand.ts`, `src/game/handPoses.ts`, `src/game/handWorker.ts`, `src/game/gunShapes.ts`, `src/game/boot.ts`, `tests/sdf-mesh.test.ts`, `tests/hands.test.ts`.
+- Changed: `src/game/Weapon.ts`, `src/game/grenadeView.ts`, `src/game/viewParts.ts`, `src/game/Soldier.ts`, `src/main.tsx`, `README.md` (tests, file list), `dustline.md` (§6 file map, §7 item 26, this entry).
+
+*Verification:*
+- `npm test` (231 tests, 9 of them new) and `npm run build` (type check and build; the worker is bundled at 134 KB) pass.
+- Close-up renders checked in headless Chrome:
+  - each first-person hand, with the rifle, the pistol and the grenade;
+  - the soldiers' hands on the M4;
+  - the boots.
+- Not play-tested by hand.
+
+### 2026-12-09 · `fix/warmup-gaps`
+**Status:** merged into `dev` (PR #44), after the required Test Run check passed.
+
+After the frag grenade was merged (PR #42), testing it in a match found two shader stalls left over from `fix/performance-findings` (PR #30). They weren't caused by the grenade; PR #30's tests never fired your own gun. The owner asked:
+
+> yes fix them, create the PR and merge it
+
+**1. Your first shot no longer stalls (`Weapon.ts`, `Engine.ts`)**
+- **The problem:** the first shot of a match took 9.7–14 ms, with 4 flame shaders compiled in that frame.
+- **Why:**
+  - three.js shaders depend on which lights are showing. The load-time compile of the first-person view ran while the view was hidden (it shows once you spawn). The gun's flash light is part of the gun, so it didn't count, and the flame shaders were compiled for no point light. The first shot compiled them again.
+  - Even a compiled shader isn't ready: three.js finishes setting it up (it checks the link and reads its settings) the first time it draws with it. That alone was about 9 ms on the first shot.
+- **The fix:** `Weapon.warmUp` draws every first-person part once while the match loads, clipped to nothing (a zero-size scissor, so the screen doesn't change).
+  - It does so in both lightings the view is seen in: a gun out, with its flash light showing, and a grenade out, with the guns and that light hidden.
+  - This replaces `renderer.compile` for that view. It costs about 90 ms once, at load, here.
+
+**2. The first shot near a soldier no longer stalls (`muzzleFlash.ts`)**
+- **The problem:** a shot near a soldier could take 4–6 ms once, while a shadow shader for untextured objects compiled. It happened in 3 of about 10 test runs.
+- **Why:**
+  - three.js gives its shared shadow material each caster's texture, but only switches shader when the kind of mesh changes (instanced or not). So which of its shaders it compiles is down to drawing order.
+  - The level's boxes are all textured, and the warm-up runs before any soldier is there. The untextured shader, which a soldier's plain parts need, waited for a shot near one. The sun's shadow had the same gap.
+- **The fix:** the flash light's warm-up adds two invisible stand-ins, a millimetre across, one textured and one not.
+  - Each makes the shadow material pick its shader again just before it's drawn (`onBeforeShadow` sets `needsUpdate`), so both shaders compile while the match loads, for the flash light and the sun.
+  - They draw nothing on screen (no colour, no depth) and show only during a warm-up.
+
+*Measured:* headless Chrome on the real GPU (Apple M4 Pro), the built game against the real server with 1 easy bot. The script: the first shot, a reload, grenade out, a far throw and its blast, a lob, a quick throw with none left, then more shots.
+
+| | `dev` (`ca7569d`) | this branch |
+|---|---|---|
+| First shot | 9.7–14 ms, 4 shaders compiled (3 of 3 runs) | no frame over 8 ms (5 of 5 runs) |
+| Shader compiles from spawn to the end of the script | 4 at the first shot, plus 1 shadow shader in 3 of about 10 runs | 0 (5 of 5 runs) |
+| Shadow shaders ready at the start (flash light and sun: textured, untextured, instanced) | untextured ones only by chance | 6 of 6 (5 of 5 runs) |
+
+Files: `src/game/Weapon.ts`, `src/game/Engine.ts`, `src/game/muzzleFlash.ts`, `dustline.md` (§6 file map, §7 items 18 and 25, this entry).
+
+*Verification:*
+- Rebased onto `dev` after the test suite merged (PR #43). `npm test` (222 tests), `npx tsc --noEmit` and `npm run build` pass on Node 24.23.0.
+- The script above, 5 runs, the last on the rebased branch. No console errors, and the HUD goes FRAG ×2 → in hand "2 LEFT" → FRAG ×0.
+- The screenshots look normal: the clipped draws change nothing on screen.
+- Not play-tested by hand, and not measured on a weaker GPU or on Windows, where shaders compile more slowly.
+### 2026-12-09 · `chore/test-suite`
+**Status:** merged into `dev` (PR #43), through the new required check. The ruleset `require-test-run` was switched on before the merge.
+
+The owner first asked whether to add test cases or to focus on code reviews, and to hear the answer before anything was done. The answer was both: unit tests for the logic where a bug hurts most and a review can miss it, and code reviews for the rest. Then the owner asked:
+
+> Please go with a github action workflow also, and also please add a the test check for every PR. Make the PR mergable only after all of the test cases pass. Name the mdcl-action 'Test Run'.
+
+*How the request was read:*
+- **"mdcl-action"** means the GitHub Actions workflow and the check it reports. The workflow and its one job are both named **Test Run**, so every pull request shows a check called Test Run.
+- **"Mergeable only after all of the test cases pass"** means a required status check: a repository ruleset on `dev` and `main` that requires Test Run. A pull request only gets Test Run if its own files or its base contain the workflow. So the ruleset could be switched on only once this PR's first Test Run had passed, while no other pull request was open. It was switched on before this PR merged (with the owner's go-ahead), so this PR's own merge was the first to go through it.
+
+**The required check (GitHub ruleset `require-test-run`, id 29085177)**
+- Applies to `dev` and `main`, alongside the existing `protect-main`.
+- Requires the Test Run check, accepted only from GitHub Actions (app 15368), so no other app can report a check with the same name.
+- Requires the branch to be up to date with its base before merging, so what merges is exactly what was tested.
+- No one can bypass it, the owner included.
+
+**Tests (`tests/`, new): 222 tests in 8 files, Vitest 5.1.2, about 1 s, no browser**
+- **Shared code** (`math`, `constants`, `physics`, `grenade`). The grenade flight must give exactly the same result from the same start, because the server and every client replay it. A grenade comes to rest on the ground or a crate top. The four throws stop where expected. Steel bounces higher than concrete, a crate, sand and sandbags, in that order. No speed or angle passes a wall or sinks into the ground. A soldier behind a wall is out of a blast's reach, and waist-high sandbags hide the legs and chest (and the head too, crouching). Players step up 0.4 m but not 0.6 m. A long frame doesn't let them through a thin wall. Crouching ducks a head-high shot, and a leaning head is hit where it is drawn. The blast's falloff, the impact per cause, both reloads, and the id checks against names like `constructor`.
+- **Settings** (`controls`, `settings`). An old save's Switch weapon moves from Q to X, except when X is taken. A new action is left unbound when its default key is taken. One key is never bound to two actions, whatever was saved. Broken and inherited keys are rejected. The FOV, crosshair, hitmarker and graphics parsers, and `parseSkill`.
+- **The server's match rules** (`server-game`). These drive the real `Game` through fake sockets on the real map, at spots checked first (open ground, and behind the tall concrete wall in the north-west quarter):
+  - lobby size, and humans taking bots' places;
+  - name clean-up, and the first human setting the rules;
+  - checks on input, shots and throws (a broken or old-spawn message changes nothing);
+  - body, head and pistol damage, a wall stopping a bullet, and spawn protection;
+  - the fire-rate budget (3 shots at once, then one per 0.1 s);
+  - a shot claimed from beyond a wall starts at the shooter's eyes;
+  - 2 grenades, one per 0.8 s;
+  - a blast where a client replaying the throw puts it, hurting by distance and not through cover;
+  - your own grenade killing you with no kill and no win, and no damage after the match has ended;
+  - respawns, the kill limit, the timer, a draw, and the next match;
+  - a minute of play against Easy, Medium and Hard bots.
+- **Sounds** (`audio-synth`). Every one of the 143 synthesized buffers is real numbers, within ±1 (the loudest peaks at 0.97), not silent, and the same on every run.
+
+**CI (`.github/workflows/test.yml`, new)**
+- **Test Run** runs on every pull request (into any branch), on every push to `dev` and `main`, and by hand. Its steps:
+  1. `npm ci`;
+  2. `npm run build`, the type check (tests included) and the production build;
+  3. `npm test`.
+- Ubuntu with Node 22, npm cache, read-only permissions, and no saved git credentials. It times out after 15 minutes.
+- A new push to a pull request cancels its run still in progress. Runs on `dev` and `main` always finish.
+
+**Other files**
+- `package.json`: a `test` script (`vitest run`) and `vitest` ^5.1.2 as a dev dependency. `package-lock.json` is updated by the install (0 vulnerabilities).
+- `vitest.config.ts` (new): tests run in Node, without the React plugin or the dev server.
+- `tsconfig.json`: now covers `tests/` and `vitest.config.ts`, so `npm run build` type-checks the tests too.
+- `README.md`: a Tests section, and the new folders in the project layout.
+- `dustline.md`: §1 rule 8 (the Test Run check), §3 (Vitest, CI, `npm test`), §6, and §7 item 24.
+
+*Verification:*
+- `npm test`: 222/222 passing, 5 runs in a row.
+- **The tests catch real breakage.** Five rules were broken on purpose, one at a time, and each made its tests fail. They were then restored. The five: a self-kill counting as a kill; the server trusting a shot's claimed origin; the Q → X move removed; blasts ignoring cover; step-up allowed up to 1 m.
+- `npm run build` passes, with the tests type-checked.
+- **The workflow's steps in a clean copy of the repo** (`npm ci`, `npm run build`, `npm test`) all pass. The lockfile includes the Linux builds of Vite's native parts (rolldown, lightningcss) that the Ubuntu runner installs.
+- `actionlint`: clean. The actions are on their current major versions (checkout v7.0.1, setup-node v7.2.0).
+- **On GitHub:** Test Run's first run, on this PR, passed in 21 s (install, build, 222/222 tests). GitHub lists the rule for `dev` after the ruleset was created. The docs commit ran Test Run again before the merge.
+
+### 2026-12-09 · `feat/frag-grenade-sounds`
+**Status:** merged into `dev` (PR #42), after merging `dev` into the branch to bring in PRs #30 to #41 (conflicts in nine files: see "Brought up to date with `dev`" below).
+
+The owner asked:
+
+> [Weapons] 1. Add a fragmentation grenade that has two throw styles. Left click throws it far away and right click throws it close. the format i would like s like in stalker 2. The fuse of the grenade should be 3 seconds. 2. Model the fragmentation grenade to look like the rifle and pistol (when it comes to the polygons used) and please animate the pin removal.
+>
+> [Sounds] 1. The sounds are ok but i would like for them to be a bit more realistic. Can you please do a full overhaul of the sounds. Please keep in mind that you have do also the grenade sounds also.
+
+*How the request was read:*
+- **"Like in STALKER 2"**: the grenade is its own item in hand, and a key throws one straight from your gun.
+  - **3** takes a grenade in hand.
+  - **Left click** (fire) throws it **far**, overhand. **Right click** (aim) **lobs it close**, underhand.
+  - **Pressing pulls the pin, holding keeps it ready, letting go throws.** A tap throws as soon as the pin is out.
+  - **G** is the quick throw: from any gun, the grenade comes up fast, is thrown far on release, and the gun comes back.
+- **The 3 s fuse starts when the grenade leaves the hand**, when the lever flies off, as on a real M67. Holding it ready doesn't burn the fuse, because the hand holds the lever down. (A real M67's fuse is 4–5 s; the asked-for 3 s is used.)
+- **"Model it like the rifle and pistol"** means the same way of building: real sizes, turned (lathe) parts, rounded shapes, procedural surface maps, and about the same level of detail.
+- **"A full overhaul of the sounds"** means every sound is remade, more are added (the grenade's, and ones the game never had), and the way sounds are placed and mixed in the world is redone.
+
+**The grenade in play (`shared/constants.ts`, `shared/grenade.ts` new, `server/game.ts`, `shared/protocol.ts`, `src/game/Engine.ts`, `src/game/controls.ts`)**
+- **M67 Frag**, 2 per life, refilled at every spawn. The numbers are in §5.
+- **Two throws:**
+  - **far**: 19 m/s, about 17 m aiming level and 38 m aiming 30° up;
+  - **near**: 7 m/s, aimed higher, about 6 m aiming level and 3.5 m aiming 30° down.
+  - Both keep the thrower's own velocity (capped at sprint and jump speed).
+- **Timing:** the pin takes 0.5 s and the throw 0.45 s (the grenade leaves the hand 42% of the way through). The next grenade comes up 0.35 s after a throw. The quick throw's grenade is up in 0.25 s.
+- **What you can't do with it:**
+  - switch away while the pin is out;
+  - fire, aim down sights or reload while the grenade is in hand.
+  - Taking it out cancels a reload and ends aiming, like a weapon switch. **X** or **1**/**2** put it away while the pin is still in.
+- **Flight:** the server owns the throw and the blast, and every client flies the grenade itself (§4, Networking).
+  - The flight uses fixed steps with real gravity, a little drag, and a bounce, slide and roll for each kind of surface. A grenade dies quickly in sand, clatters off containers and rolls along concrete.
+  - The thrower sees their grenade at once. Their client runs the same steps from its own numbers, then lines up with the server's start when it arrives.
+- **The blast:**
+  - Damage is 180 × (1 − distance / 9 m)^1.4, times the share of the soldier's legs, chest and head in line of sight of it. Cover protects you, and crouching behind sandbags hides more of you.
+  - It kills out to about 3 m and wounds out to 8 m.
+  - Your own grenade can hurt and kill you. That counts as a death with no kill.
+  - A grenade thrown just before dying still goes off.
+  - Throwing ends spawn protection, like firing.
+- **Hit reactions:** a grenade's `hit` has cause `frag`, which shoves bodies harder than a bullet (impact up to 2.8). Its `kill` is marked `grenade`, and the kill feed shows a grenade icon.
+- **HUD (`Hud.tsx`, `hud.ts`, `styles.css`):**
+  - Under the ammo count: **FRAG ×n**, greyed out at 0.
+  - With the grenade in hand, the panel shows its name, **n LEFT**, and the hint **LEFT CLICK THROW · RIGHT CLICK LOB**, built from your bindings.
+- **Controls:** two new actions, **Grenade (3)** and **Quick throw grenade (G)**. Both can be remapped and are listed on the pause screen.
+
+**The model and the pin pull (`grenadeModel.ts`, `grenadeView.ts`, `viewParts.ts` new; `Weapon.ts`, `gunParts.ts`)**
+- **The M67 at its real size** (64 mm across, about 90 mm tall):
+  - the body is turned olive drab steel with a weld seam and the yellow band of high explosive;
+  - the M213 fuze is zinc, with its threads, hex, body and lugs;
+  - the safety lever is one swept, curved strip;
+  - the pin has its pull ring.
+  - A new painted steel surface map gives the paint its fine texture.
+- **In your hands**, posed from keyframes with the elbow placed by hand, like the reloads:
+  - the right hand holds the grenade with the lever under the palm;
+  - **the pin pull:** the grenade turns 60° to show the ring. The left hand reaches over, hooks the ring with a finger, and draws the pin out along its axis, about 36 mm. The hand then carries the ring away and drops out of view.
+  - **Far:** the hand winds up behind the shoulder and throws overhand.
+  - **Near:** it is held low and swung underhand.
+  - The fingers open as the grenade leaves the hand.
+  - It moves with your walk, sway, landings and sprint like the guns, and is shaded when you stand in shadow.
+- **Building blocks shared with the guns**, such as the materials, the gloved hands and the forearms, moved from `Weapon.ts` into `viewParts.ts`, so the grenade's hands match the guns'.
+- **The lever flies off** when the grenade leaves the hand: it tumbles as debris, lands with a clink and lies for 30 s. Thrown grenades tumble through the air (`grenades.ts`).
+
+**The blast (`Effects.ts`, `textures.ts`)**
+- A white-hot flash, with a light that lights up the surroundings for 0.28 s.
+- A short fireball and fragments flying out.
+- A ring of dust along the ground, in the colour of what it lay on.
+- A cloud of smoke that rises and thins over a few seconds, and grit thrown up.
+- A **scorch mark** (2.6 m, up to 8 at once) on the ground or box top it lay on, fading after 45 s.
+- Within 30 m the camera shakes (your aim doesn't), and close by the view is jolted up a little.
+
+**The sound overhaul (`audioSynth.ts`, `audioWorker.ts` new; `Audio.ts` rewritten)**
+- **How sounds are made:**
+  - **Before:** each sound was built from Web Audio oscillators and filtered noise at the moment it played.
+  - **Now:** every sound is synthesized sample by sample, layered the way a sound designer layers recordings, with ringing metal and wood made of their own decaying frequencies.
+  - Each sound has 1–5 variants, never the same one twice in a row, with a slight change of pitch.
+  - The 143 sounds, about 100 s of audio, are made once, at the first click, in a Web Worker, in about 0.25 s. The game doesn't stall, and if a worker isn't available they are made on the main thread.
+- **What you hear, all remade:**
+  - **Gunshots:** the muzzle blast's pressure wave, the crack, the bark of the gas and the low boom. Your own gun adds its bolt or slide cycling.
+    - The rifle and the pistol each have their own sound.
+    - Far shots crossfade to a distant version.
+  - **Bullets:**
+    - a supersonic crack when one passes close (it replaces the old whiz);
+    - ricochets;
+    - impacts on masonry, stone, metal, wood and sand.
+  - **Hits and deaths:**
+    - a thud when a bullet hits a soldier, and a sharper one for a headshot, heard from where they land (new);
+    - your own hurt sound;
+    - a body falling, for your death and others'.
+  - **Movement:**
+    - footsteps (heel and toe) on each surface: sand, metal, wood, stone and masonry (new: the ground always sounded like sand);
+    - gear rattle when sprinting;
+    - jump landings;
+    - **other players' footsteps** (new), walking, sprinting or crouched, timed by how far they move.
+  - **Handling:**
+    - each step of a reload is its own sound, timed to the animation: magazine release, the pouch, the new magazine seating, a tap, the charging handle back, the bolt or slide slamming home;
+    - dry fire and weapon switch;
+    - casings that ring on hard ground and patter in sand;
+    - the dropped magazine.
+  - **Hit marker, headshot and kill ticks.**
+  - **The grenade:**
+    - the pin pulled (timed to the left hand);
+    - the throw's swish, far or near;
+    - the lever springing off with the fuse's pop;
+    - bounces on each surface;
+    - the lever landing;
+    - the blast, close (the crack, the pressure thump, debris raining down) and far (a deep rumble).
+- **Where sounds come from (`Audio.ts`):**
+  - Every sound in the world is placed: panned round your head with HRTF and quieter with distance (6 dB per doubling).
+  - It gets duller with distance as the air soaks up the highs, and arrives late by the speed of sound (up to 0.45 s). A far shot's crack comes after its bullet.
+  - It is **muffled and quieter behind cover** (line of sight from your ears).
+  - A generated stereo outdoor **reverb** echoes off the level, wetter far away and behind cover.
+- **The mix:**
+  - A limiter keeps the loudest moments from clipping.
+  - A seamless **desert wind** loop plays under everything.
+  - A blast within 14 m **deafens** you: the world is muffled and your ears ring, for longer and deeper the closer you were (up to 5 s).
+  - Dying muffles the world until you respawn.
+
+**Brought up to date with `dev`** (PRs #30 to #41 were merged while this was being made):
+- **Keys:** Switch weapon moved to X in `feat/lean-wall-pullback` (Q/E lean). The grenade keeps 3 and G, which clash with nothing. An old save without them gets 3 and G unless they are taken.
+- **Lean:**
+  - a throw leaves from your eyes as they are when leaning, along your view, like a shot (client and server);
+  - the grenade in your hand cants with the lean like the guns;
+  - the blast's camera shake adds to the lean's tilt.
+- **Wall pull-back:** it applies to the guns only. The grenade is held close, and a throw from right against a wall starts in front of it (`throwOrigin`). With the grenade out you still can't fire or aim, and with a raised gun you still can't either.
+- **Shader warm-up** (`fix/performance-findings`): the grenade's new materials are in the scene when the match loads, so the load-time compile covers them and the first throw doesn't stall. That means:
+  - a hidden world grenade (`grenades.ts`);
+  - the first scorch mark slot, made with its texture (`Effects.scorchSlot`);
+  - the blast's smoke particles and light (always in the scene);
+  - the lever (a debris pool);
+  - the grenade in your hands (in the first-person scene).
+- **Bullet impact sounds** keep `fix/performance-findings`' falloff in the new placement code: full loudness within 3 m, then 6 dB quieter per doubling, heard to 60 m. Their muffling with distance is now the air absorption every placed sound gets (`impactLoudness` and `impactCutoff` went with the old `Audio.ts`).
+- **The match rules** (`feat/match-settings`): your own grenade kill doesn't count towards the lobby's kill limit.
+
+**Fixed along the way (found by the end-to-end test):** a tap on G, or on fire while the grenade was still coming up, left it in your hand unthrown. Letting go before the grenade was up cancelled the pin pull. A press now commits to the throw.
+
+**Follow-up: the blast's smoke turned down.** After trying it, the owner asked:
+
+> [Smoke Update] - Smoke is a bit too pronunced, dial it back a bit - make the smoke 25% greyer
+
+- **"The smoke"** is taken to mean the blast's dust and smoke. Gun smoke is separate and unchanged.
+- **About a third less** (`Effects.explosion`):
+  - the ring of dust along the ground has 26 puffs, down from 30, at opacity 0.6, down from 0.75;
+  - the cloud has 30 puffs, down from 38, at opacity 0.65, down from 0.8;
+  - the cloud's puffs are a little smaller (0.65–1.1 m, from 0.7–1.2 m) and gone sooner (2.7–4.9 s, from 3–5.5 s).
+- **25% greyer:** every puff's colour moves 25% of the way to the grey of the same brightness (`SMOKE_GREY`, `towardsGrey`). Sand-coloured dust is a quarter less tan. The puffs that were already grey barely change.
+
+Files: `shared/grenade.ts` (new), `src/game/grenadeModel.ts` (new), `src/game/grenadeView.ts` (new), `src/game/grenades.ts` (new), `src/game/viewParts.ts` (new), `src/game/audioSynth.ts` (new), `src/game/audioWorker.ts` (new), `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Audio.ts`, `src/game/Effects.ts`, `src/game/debris.ts`, `src/game/gunParts.ts`, `src/game/textures.ts`, `src/game/controls.ts`, `src/game/hud.ts`, `src/components/Hud.tsx`, `src/styles.css`, `README.md`, `dustline.md` (§2, §4, §5, §6, §7 items 8, 14 and 23, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4. The worker is built as its own file.
+- **The sounds in Node:** all 143 are made in about 0.2 s. All of them are finite and within range.
+- **The sounds in headless Chrome:** the real `GameAudio` was run with an analyser on its output, through 47 cases. All of them sound, with no errors.
+  - **Distance:** a remote rifle shot peaks at 0.36 at 10 m, 0.059 at 60 m and 0.023 at 150 m. At 60 m behind a wall it peaks at 0.025.
+  - **Deafening:** a blast 4 m away muffles the world at once and rings. Dying muffles it, and respawning brings it back to full (20 kHz).
+  - **The worker:** the first click now takes 2 ms on the main thread (388 ms when the sounds were made there). The sounds are ready 0.25 s later, and frames kept coming meanwhile (the longest gap was 18 ms).
+- **Renders** of the model from several sides, and of every stage in your hands: drawn, hook, pin out, ready far and near, mid-throw, released.
+- **End-to-end in headless Chrome** against the built game and the real server, with a second test client on the socket: 25 checks, all passing.
+  - **Spawn:** the HUD shows FRAG ×2. Pressing 3 shows M67 Frag, 2 LEFT and the hint.
+  - **Far throw:** with the pin out, 1 doesn't switch. Letting go of fire sends a far grenade at 19.00 m/s. The next grenade comes up (1 LEFT).
+  - **Fuse and flight:** it goes off 3.0 s after leaving the hand, exactly where the shared steps say: the server's spot and an offline run of `stepGrenade` agree to the millimetre, bounces included. The thrower took no damage.
+  - **Lob:** right click sends a near grenade at 7.00 m/s. The gun comes back with FRAG ×0, greyed out.
+  - **Grenade kill:** the blast hits the test client standing a metre away with cause `frag` (152 damage) and kills them, marked as a grenade kill. The kill feed shows the grenade icon. Pressing 3 with none left does nothing.
+  - **The other way:** the test client's grenade kills the player, a grenade kill, and the player respawns with 2 grenades.
+  - **Quick throw:** G throws far and the rifle comes back with one grenade fewer. A tap on G throws once the pin is out.
+  - No errors on the page.
+- **Frame-by-frame in the real game**, in slow motion (the page's clock slowed): the left hand hooking the ring and drawing the pin, the overhand throw and release, and a blast 7 m away from flash to fading smoke (the wall in between kept the player at full health).
+- **The smoke follow-up:** the same blast was rendered before and after with the real `World` and `Effects`, with seeded randomness so both runs start alike. The column is thinner and fainter throughout, and gone by 4.5 s (before, it still hung there).
+- **Not play-tested by hand, and the sounds were not listened to** (§7 item 23).
+
+### 2026-12-08 · `feat/lean-wall-pullback`
+**Status:** committed, pushed, PR #41 into `dev`, after merging `dev` into the branch for PR #40 (`feat/hitmarker-options`; only this record conflicted: both added an open item 21 and a change log entry).
+
+The owner asked for two weapon mechanics, and for the recommended choice wherever something was open:
+
+> [New Weapon Mechanics]
+> - Add the option lean left and right. Default button for this should be 'Q' for left and 'E' for right
+> - Add the the classic anti-clipping mechanic in shooters—when your character gets too close to a wall or obstacle, the game raises or pulls back the weapon so the barrel doesn't poke awkwardly through the geometry.
+
+Choices made (the recommended ones, stated before starting):
+- Lean is hold-only, on Q and E. Both keys can be remapped. Switch weapon moves from Q to X.
+- The view moves about 35 cm, from the hips, with a slight tilt. Leaning works standing or crouched, walking and while aiming. Sprinting ends it.
+- A lean stops short of walls. Other players see it, and the server's hitbox moves with it.
+- The gun pulls back gradually as you near a wall. Fully raised, it can't fire or aim. Other soldiers raise their rifles too.
+
+**Leaning**
+- **Keys** (`src/game/controls.ts`):
+  - New actions Lean left (Q) and Lean right (E), listed after Crouch and remappable like the rest.
+  - Switch weapon's default moves from Q to X.
+  - Settings saved before this change still have Switch weapon on Q. `parseBindings` moves it to X when the save has no lean keys and nothing in it uses X.
+  - Otherwise Switch weapon keeps Q, and Lean left starts with no key (the existing rule for a default key that is already taken).
+- **Shared geometry** (`shared/constants.ts`). The body tips from the hips: 0.9 m up standing, 0.4 m crouched (`leanPivot`). `lean` runs from −1 (fully left) to 1 (fully right).
+  - A point moves sideways in proportion to its height above the hips (`leanShift`): the eyes 0.35 m at a full lean (`LEAN_OFFSET`), the head 0.34 m, mid-torso 0.13 m, the legs not at all.
+  - It also dips on that arc (`leanDrop`): the eyes 7 cm at a full lean (`LEAN_DROP`), less at a partial lean.
+- **Your view** (`src/game/Engine.ts`, `updateLean`):
+  - The eyes ease out, 95% of the way in 0.15 s (`LEAN_TIME`), and the view tilts up to 0.14 rad, about 8° (`LEAN_ROLL`).
+  - With both keys held, the one pressed last wins.
+  - Sprinting, the pause screen and dying end a lean. It works crouched, walking and while aiming down sights.
+  - Bullets still leave from your eyes, so they now leave from the leaned eyes.
+- **Walls** (`leanLimit` in `shared/physics.ts`):
+  - Two rays go sideways from the unleaned body, one at the eyes and one 0.3 m lower. The lean stops 0.22 m short of anything they hit (`LEAN_WALL_GAP`), so it can't see or poke through a wall.
+  - Your client applies the limit every frame, including as you move or turn. The server applies the same limit to the lean it is sent, so a modified client can't put its head into a wall either.
+- **Network** (`shared/protocol.ts`):
+  - `input` carries `lean`. It is optional: a client that leaves it out never leans. The server clamps it to −1..1 and then to the wall limit.
+  - Each player in a `state` snapshot carries `lean` (0 while dead).
+- **Hitbox** (`rayPlayer`, now given the target's yaw and lean):
+  - The head sphere moves by `leanShift` and `leanDrop`.
+  - At |lean| ≥ 0.05 the body box splits at the hips. The legs stay put; the torso box (hips to 1.45 m, or 1.0 m crouched) moves by the mid-torso shift.
+  - The server and the client's hit prediction both use it.
+- **Other soldiers** (`src/game/Soldier.ts`):
+  - The hips shift 8 cm with the feet planted, and the torso tips 0.48 rad from them.
+  - The shoulders and head take most of that back, so they stay tilted as far as the leaning player's view.
+  - The drawn head lands on the server's head sphere: in a render it was within 1 cm sideways and 0.4 cm up or down.
+  - Your own body (seen when you look down, and its shadow) leans the same way.
+- **Bots** (`server/bot.ts`, `server/hardBot.ts`):
+  - They look for and aim at a leaning target's chest where it really is.
+  - When that chest is behind cover and the target leans (|lean| ≥ 0.3), they look for the head instead and shoot at it.
+  - Bots don't lean themselves.
+
+**Weapon pull-back near walls (anti-clipping)**
+- **Your gun** (`updateWallBlock` in `Engine.ts`, `WALL_POSE` in `src/game/Weapon.ts`):
+  - Two rays go along your aim against the level: one from your eyes, one from where the barrel sits at the hip. Players don't count, so point-blank fights still work.
+  - The rifle starts to come back when the wall is 1.0 m away and is fully raised at 0.45 m. The pistol: 0.62 m and 0.38 m.
+  - The amount eases in and out. Fully raised, the gun is 12 cm back and 6 cm down, the muzzle tipped up 0.7 rad and a little in, with a slight cant.
+  - At 0.75 raised or more (`WALL_BLOCKED`) you can't fire or aim down sights. Standing against a wall (0.4 m, your body's radius) raises either gun fully. Step back, or lean out past the wall's edge, to fire.
+  - The first-person gun is drawn in its own pass after the world, so it never actually showed through walls. This is about how it feels, and about not firing from inside a wall.
+- **Other soldiers:** a ray from their shoulders along their aim, from 0.95 m to fully raised at 0.4 m. Their arms and rifle tip up 0.85 rad and come back 8 cm. Your own body's shadow does the same.
+- **Lean cant:** the first-person gun also cants 0.06 rad with a lean, on top of the view's tilt.
+
+Files: `shared/constants.ts`, `shared/protocol.ts`, `shared/physics.ts`, `server/game.ts`, `server/bot.ts`, `server/hardBot.ts`, `src/game/controls.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Soldier.ts`, `README.md` (Controls table: Q/E lean, X switch, the note about old saves; Gameplay: leaning and the pull-back), `dustline.md` (§4 protocol and bots, §5, §6, §7 item 22, this entry). Also marks `fix/bugs-holes-ammo-aim` (PR #38) as merged and records the `dev` → `main` release (PR #39).
+
+**Overlap with the other session:** `feat/hitmarker-options` (PR #40, merged into `dev` first) also changes `src/game/Engine.ts`: an `EngineOptions` field, its import and one line in `onHit`. Those are different lines from this change's, and git merged `Engine.ts` on its own.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Logic, on the real shared code** (a tsx script outside the project): 27 of 27 checks passed.
+  - The geometry: the eyes move 0.35 m and dip 7 cm at a full lean (a quarter of the dip at half); the legs don't move.
+  - The hitbox: a shot at the leaned head is a headshot, and the old head position is empty. The legs stay put while the upper torso moves out. A 90° yaw leans the right way.
+  - The wall limit: full in the open and with a wall 0.7 m away, 0.514 pressed against a wall (the head stops 0.22 m short; the same against 5 of the map's tall boxes), and free on the other side.
+  - Old saves: Q moves to X; it stays on Q if X is taken, with Lean left unbound; a custom Switch weapon key is kept; an E already in use leaves Lean right unbound. Defaults are Q/E lean and X switch.
+- **Bots, on the real server code**, against a player behind the tall concrete wall at (−14, −5), facing past its end. 5 runs of 12 s per level:
+
+  | Bot | Standing straight | Leaning out (lean −1) |
+  |---|---|---|
+  | Easy | seen in 3 of 5 runs (only after moving round) | seen in 5 of 5, from the first tick |
+  | Medium | seen in 3 of 5 (only after moving round) | seen in 5 of 5; 46 hits, 10 to the head |
+  | Hard | seen in 3 of 5 (only after moving round) | seen in 5 of 5; 57 hits, 43 to the head |
+
+  Only a sliver of the head shows past the wall, so a bot that strafes loses sight and then finds the head again; that is fair, since the player sees just as little of the bot. The server turned a lean of 1 into a wall into 0.514, and ignored a lean of `"x"`, −7 (clamped to −1) or a missing lean (0).
+- **The real game in headless Chrome**, with a test player on the same server reading what it gets:
+  - *Options → Controls* on an old save shows Lean left Q, Lean right E and Switch weapon X.
+  - *Server lean:* Q held gave −0.95, E held 0.86 to 0.95, and both went back to 0 on release. Q then E gave E; letting go of E with Q still held went back to Q. Sprinting took the lean back towards 0, and it returned once the sprint ended. Crouched with E: 0.94.
+  - *Keys:* X switched to the pistol; Q no longer switches.
+  - *Screenshots:* the view moves and tilts. The other player leans both ways, standing and crouched.
+  - *At a perimeter wall:* holding the trigger for 0.7 s fired **0 shots**, and aiming down sights didn't zoom.
+  - *Stepping back:* 0.26 m back fired 3 shots (partly raised); 0.8 m back fired normally.
+  - *Other soldiers:* the other player's rifle came up at the same wall and went down 1.3 m back.
+  - No console errors.
+- **Renders** (a preview page outside the project with the game's own modules): soldiers leaning −1, 0 and +1, standing and crouched, with the server's head spheres drawn over them. The gun fully and half raised, rifle and pistol (the raised pose was toned down after the first look, from 0.75 to 0.7 rad up and less turned in).
+- **Not checked:**
+  - Not play-tested by hand on a real screen.
+  - Headless Chrome draws only a few frames a second there, so leans eased slowly and the timings above weren't measured. The 0.15 s ease is from the code.
+  - Other players see your lean through the 30 Hz snapshots, smoothed like the rest of your pose.
+
+### 2026-12-08 · `feat/hitmarker-options`
+**Status:** merged into `dev` (PR #40, merge commit `3fbce1a`).
+
+The owner asked (and asked for the recommended choice wherever something was open):
+
+> [Hitmark] Under Options -> Crosshair we can add another Option for the Hitmarker. I would llike to have the option to Enablle/Disable, have or not sound for it, make it red or not when a critical shot is hit.
+
+*Before:* every hit flashed an X over the crosshair, white on the body and red on a headshot, with a tick (higher, in two notes, on a headshot). A kill showed a bigger red X and played a separate chime with the "ELIMINATED" popup. None of it could be changed.
+
+**Options → Crosshair, a Hitmarker section (`MainMenu.tsx`, `styles.css`)**
+- Under the crosshair preview, three Off / On switches. All are on by default, so nothing changes unless the player turns one off:
+  - **Show hitmarker:** the X on hits and kills.
+  - **Hitmarker sound:** the tick on hits. It is separate from Show, so the sound can stay with the X hidden. The kill chime isn't part of it: it belongs to the kill popup.
+  - **Red on headshots:** off, a headshot's X is white like a body hit's. A kill's X stays bigger and red, because it marks the kill, not the headshot. This switch is greyed out (and can't be clicked) while the X is hidden; its value is kept.
+- The switch rows are the Graphics page's. That page's switch list is now one generic `Switches` component used by both pages, with an optional list of greyed-out rows.
+
+**Settings and game (`src/game/hitmarker.ts` new, `App.tsx`, `GameView.tsx`, `Hud.tsx`, `Engine.ts`)**
+- Saved straight away as `hitmarker: { show, sound, headRed }`. `parseHitmarker` gives an old save without it (or a hand-edited value that isn't true or false) the defaults, all on.
+- The setting reaches the match with the other options (`EngineOptions.hitmarker`), so like them it applies from the next match. The engine plays the tick only with the sound on. The HUD draws the X only with Show on, and gives a headshot its red only with Red on headshots on.
+
+Files: `src/game/hitmarker.ts` (new), `src/components/MainMenu.tsx`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/App.tsx`, `src/game/Engine.ts`, `src/styles.css`, `README.md` (Options, file list), `dustline.md` (§6 file map, §7 item 21, this entry). Also marks `fix/bugs-holes-ammo-aim` (PR #38) as merged.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Menu** (a preview page outside the project built from the real `MainMenu`, in headless Chrome): Options → Crosshair shows the Hitmarker section with the three switches, all on. Clicking Off on Show hitmarker turns it off, and Red on headshots greys out while keeping On.
+- **HUD** (the real `Hud` with a sample HUD state, one panel per case):
+  - body hit, defaults: white X;
+  - headshot, defaults: red X;
+  - headshot with Red on headshots off: white X;
+  - kill with Red on headshots off: bigger red X;
+  - headshot with Show hitmarker off: no X.
+- **Sound** (the real `Engine.onHit` and `onKill` on a bare Engine object in Node):
+  - with the sound on, a body hit, a headshot and a kill play the tick, the headshot tick and the kill chime;
+  - with it off, only the kill chime plays;
+  - the hit is still recorded for the HUD either way.
+- **Not checked:** not play-tested by hand, and not seen in a live match.
+
+### 2026-12-08 · `dev` → `main` (release)
+**Status:** merged into `main` (PR #39, merge commit `00c2e9c`).
+
+The owner asked to make sure every PR was merged into `dev`, and then to merge `dev` into `main`. Every open PR (up to #38) was already in `dev`. `main` now has the same files as `dev` at `616702e`, and the two trees are identical (`c2fe2ea`). This entry was added with the next change, as the release itself changed no files.
+
 ### 2026-12-08 · `fix/bugs-holes-ammo-aim`
-**Status:** committed, pushed, PR open into `dev`, after merging `dev` into the branch for PRs #36 and #37 (`feat/menu-click-sound`, `feat/crosshair-color`; only this change log conflicted).
+**Status:** merged into `dev` (PR #38, merge commit `616702e`), after merging `dev` into the branch for PRs #36 and #37 (`feat/menu-click-sound`, `feat/crosshair-color`; only this change log conflicted).
 
 The owner reported three bugs (and asked for the recommended choice wherever something was open):
 
@@ -674,6 +1674,7 @@ Files: `src/game/Soldier.ts`, `src/game/parts.ts`, `src/game/Engine.ts`, `src/ga
   - The flash light's shadow still draws when soldiers fire nearby.
   - No errors in the console.
 - **Not play-tested by hand**, and not measured on a weaker GPU or on Windows. The impact sound was checked by its levels, not by ear.
+
 ### 2026-12-08 · `feat/crosshair-size-body`
 **Status:** merged into `dev` (PR #29).
 

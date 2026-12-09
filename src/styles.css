@@ -874,6 +874,16 @@ kbd {
   background: var(--sand);
 }
 
+/* A switch that doesn't apply right now (e.g. Red on headshots while the hitmarker is hidden) */
+.switch-row.disabled .switch-label,
+.switch-row.disabled .seg {
+  opacity: 0.4;
+}
+
+.switch-row .seg-btn:disabled {
+  cursor: default;
+}
+
 .menu-panel .note.warn {
   color: #f0c27a;
 }
@@ -1468,6 +1478,33 @@ kbd {
 
 .ammo .count.low {
   color: var(--red);
+}
+
+.nades {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  font-weight: 800;
+  color: var(--sand);
+}
+
+.nades.none {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.nade-icon {
+  width: 11px;
+  height: 14px;
+  vertical-align: -2px;
+}
+
+.kf-gun .nade-icon {
+  color: var(--sand);
 }
 
 .reload {

@@ -2,6 +2,7 @@ import type { MouseEvent } from 'react';
 import { ACTIONS, actionName, keyLabel, type Bindings, type Toggles } from '../game/controls';
 import { crosshairParts, crosshairStyle, type CrosshairType } from '../game/crosshair';
 import type { GraphicsSettings } from '../game/graphics';
+import type { HitmarkerSettings } from '../game/hitmarker';
 import type { HudState } from '../game/hud';
 import { hex } from './util';
 import { Scoreboard } from './Scoreboard';
@@ -17,6 +18,8 @@ interface Props {
   toggles: Toggles;
   /** Which frame counters to show. */
   graphics: Pick<GraphicsSettings, 'showFps' | 'showFrameTime'>;
+  /** Whether to draw the hitmarker, and whether a headshot's is red (src/game/hitmarker.ts). */
+  hitmarker: Pick<HitmarkerSettings, 'show' | 'headRed'>;
   /** Crosshair type, color ("#rrggbb") and size, a percentage of the full size (src/game/crosshair.ts). */
   crosshairType: CrosshairType;
   crosshairColor: string;
@@ -24,12 +27,12 @@ interface Props {
   onLeave: () => void;
 }
 
-export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshairColor, crosshairSize, onLeave }: Props) {
+export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType, crosshairColor, crosshairSize, onLeave }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
   const lowHp = hud.alive && hud.hp < 40 ? ((40 - hud.hp) / 40) * 0.55 : 0;
-  const lowAmmo = hud.ammo <= Math.ceil(hud.magSize / 4);
+  const lowAmmo = !hud.grenadeOut && hud.ammo <= Math.ceil(hud.magSize / 4);
   const leave = (e: MouseEvent) => {
     e.stopPropagation();
     onLeave();
@@ -63,7 +66,8 @@ export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshair
           <div key={k.key} className={`kf ${k.mine ? 'mine' : ''}`}>
             <span style={{ color: hex(k.killerColor) }}>{k.killer}</span>
             <span className="kf-gun">
-              ━╾{k.head && <em> ✜</em>}
+              {k.grenade ? <GrenadeIcon /> : '━╾'}
+              {k.head && <em> ✜</em>}
             </span>
             <span style={{ color: hex(k.victimColor) }}>{k.victim}</span>
           </div>
@@ -74,8 +78,11 @@ export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshair
       {hud.alive && !hud.ads && (
         <Crosshair type={crosshairType} color={crosshairColor} size={crosshairSize} spreadGap={hud.crosshairGap} />
       )}
-      {hud.hitMarker && (
-        <div key={hud.hitMarker.key} className={`hitmarker ${hud.hitMarker.head ? 'head' : ''} ${hud.hitMarker.kill ? 'kill' : ''}`}>
+      {hitmarker.show && hud.hitMarker && (
+        <div
+          key={hud.hitMarker.key}
+          className={`hitmarker ${hud.hitMarker.head && hitmarker.headRed ? 'head' : ''} ${hud.hitMarker.kill ? 'kill' : ''}`}
+        >
           <i /><i /><i /><i />
         </div>
       )}
@@ -106,11 +113,28 @@ export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshair
           </div>
           <div className="ammo">
             <div className="gun-name">{hud.weaponName}</div>
-            <div className={`count ${lowAmmo ? 'low' : ''}`}>
-              {hud.ammo}
-              <small> / {hud.reserve}</small>
-            </div>
-            {hud.reloading ? (
+            {hud.grenadeOut ? (
+              <div className="count">
+                {hud.grenades}
+                <small> LEFT</small>
+              </div>
+            ) : (
+              <div className={`count ${lowAmmo ? 'low' : ''}`}>
+                {hud.ammo}
+                <small> / {hud.reserve}</small>
+              </div>
+            )}
+            {!hud.grenadeOut && (
+              <div className={`nades ${hud.grenades === 0 ? 'none' : ''}`}>
+                <GrenadeIcon />
+                <span>FRAG ×{hud.grenades}</span>
+              </div>
+            )}
+            {hud.grenadeOut ? (
+              <div className="hint">
+                {[bindings.fire && `${keyLabel(bindings.fire).toUpperCase()} THROW`, bindings.aim && `${keyLabel(bindings.aim).toUpperCase()} LOB`].filter(Boolean).join(' · ')}
+              </div>
+            ) : hud.reloading ? (
               <div className="reload">
                 <div style={{ width: `${hud.reloadProgress * 100}%` }} />
                 <span>RELOADING</span>
@@ -175,6 +199,18 @@ export function Hud({ hud, bindings, toggles, graphics, crosshairType, crosshair
         </div>
       )}
     </div>
+  );
+}
+
+/** A small frag grenade: the body, the fuze and the lever down its side. */
+function GrenadeIcon() {
+  return (
+    <svg className="nade-icon" viewBox="0 0 14 18" aria-hidden="true">
+      <circle cx="7" cy="11.5" r="5.5" fill="currentColor" />
+      <rect x="5" y="3.5" width="4" height="3.5" rx="0.6" fill="currentColor" />
+      <path d="M8.5 3.6 L11.6 3.2 L12.4 9.5" stroke="currentColor" strokeWidth="1.3" fill="none" strokeLinecap="round" />
+      <circle cx="3.6" cy="4.6" r="1.6" stroke="currentColor" strokeWidth="0.9" fill="none" />
+    </svg>
   );
 }
 

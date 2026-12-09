@@ -1,12 +1,14 @@
-// Things that fall out of guns: spent casings and dropped magazines. They fly, spin, bounce off
-// the level and come to rest on the ground, where they stay for a while before sinking away.
+// Things that fall out of guns and grenades: spent casings, dropped magazines and the safety
+// levers that fly off thrown grenades. They fly, spin, bounce off the level and come to rest on the
+// ground, where they stay for a while before sinking away.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MAP_BOXES } from '../../shared/map';
 import { raycastWorld } from '../../shared/physics';
 import type { Vec3 } from '../../shared/math';
+import { grenadeMats, spoonGeometry } from './grenadeModel';
 
-export type DebrisKind = 'rifle' | 'pistol' | 'rifleMag' | 'pistolMag';
+export type DebrisKind = 'rifle' | 'pistol' | 'rifleMag' | 'pistolMag' | 'spoon';
 
 const GRAVITY = 9.8;
 const RESTITUTION = 0.35; // how much of the speed into a surface comes back out
@@ -24,6 +26,7 @@ const KINDS: Record<DebrisKind, KindInfo> = {
   pistol: { cap: 60, life: 20, rest: 0.0049, shadows: false },
   rifleMag: { cap: 8, life: 30, rest: 0.014, shadows: true },
   pistolMag: { cap: 8, life: 30, rest: 0.013, shadows: true },
+  spoon: { cap: 6, life: 30, rest: 0.006, shadows: true },
 };
 
 interface Piece {
@@ -57,9 +60,12 @@ function geometry(kind: DebrisKind): THREE.BufferGeometry {
       a.dispose(); b.dispose(); c.dispose();
       return g;
     }
+    case 'spoon':
+      return spoonGeometry();
     case 'pistolMag': {
-      const a = new THREE.BoxGeometry(0.024, 0.1, 0.034);
-      const b = new THREE.BoxGeometry(0.03, 0.012, 0.044).translate(0, -0.054, 0.002);
+      // as the pistol's (Weapon.ts): the body, and the base plate level across the raked grip's foot
+      const a = new THREE.BoxGeometry(0.024, 0.092, 0.034);
+      const b = new THREE.BoxGeometry(0.0285, 0.0034, 0.051).rotateX(0.28).translate(0, -0.0486, -0.0005);
       const g = mergeGeometries([a, b]);
       a.dispose(); b.dispose();
       return g;
@@ -104,6 +110,7 @@ export class Debris {
       pistol: new Pool('pistol', brass),
       rifleMag: new Pool('rifleMag', mag),
       pistolMag: new Pool('pistolMag', mag),
+      spoon: new Pool('spoon', grenadeMats().paint),
     };
     for (const p of Object.values(this.pools)) scene.add(p.mesh);
   }

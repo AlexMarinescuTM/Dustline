@@ -1,0 +1,527 @@
+// The server's match rules, driven through Game's public interface with fake sockets: joining,
+// input checks, shooting, grenades, kills and the match flow. Runs on the real map (MAP_BOXES), at
+// spots west of the tall concrete wall at x = -14 in the north-west quarter:
+//
+//   OPEN_5 (-15.5, 0)     5 m north of DROP, in the open
+//   OPEN_3 (-15.5, -2)    3 m north of DROP, in the open
+//   DROP   (-15.5, -5)    where grenades are dropped    |wall|   COVER (-12.5, -5), 3 m east, behind the wall
+//
+// The first tests check those spots still are what this file expects, so a map change fails clearly.
+import type { WebSocket } from 'ws';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  EYE_HEIGHT,
+  GRENADE,
+  INTERMISSION,
+  MAX_HP,
+  NO_BOTS_LOBBY,
+  PISTOL,
+  RESPAWN_TIME,
+  RIFLE,
+  blastDamage,
+  chestHeight,
+  type BotSkill,
+  type MatchRules,
+} from '../shared/constants';
+import { GRENADE_STEP, blastReach, stepGrenade, type GrenadeState } from '../shared/grenade';
+import { ARENA, MAP_BOXES } from '../shared/map';
+import { normalize, type Vec3 } from '../shared/math';
+import { bodyPoint, lineOfSight } from '../shared/physics';
+import type { ClientMsg, ServerMsg } from '../shared/protocol';
+import { Bot } from '../server/bot';
+import { Game, type Player } from '../server/game';
+
+const DROP: Vec3 = [-15.5, 0, -5];
+const COVER: Vec3 = [-12.5, 0, -5];
+const OPEN_3: Vec3 = [-15.5, 0, -2];
+const OPEN_5: Vec3 = [-15.5, 0, 0];
+const FAR_AWAY: Vec3 = [20, 0, 5];
+const TICK = 1 / 30;
+
+type Msg<T extends ServerMsg['t']> = Extract<ServerMsg, { t: T }>;
+
+/** A stand-in for a player's WebSocket that keeps every message the server sends it. */
+class FakeSocket {
+  readyState = 1;
+  sent: ServerMsg[] = [];
+  send(data: string) {
+    this.sent.push(JSON.parse(data));
+  }
+  of<T extends ServerMsg['t']>(t: T): Msg<T>[] {
+    return this.sent.filter((m): m is Msg<T> => m.t === t);
+  }
+}
+
+let game: Game;
+const sockets = new Map<Player, FakeSocket>();
+
+function join(name = 'Tester', rules: MatchRules | null = null, bots: BotSkill[] | null = null) {
+  const ws = new FakeSocket();
+  const p = game.addHuman(ws as unknown as WebSocket, name, bots, rules);
+  if (p) sockets.set(p, ws);
+  return p;
+}
+const socketOf = (p: Player) => sockets.get(p)!;
+
+/** Runs the server for `seconds` at its tick rate. */
+function run(seconds: number) {
+  for (let t = 0; t < seconds - 1e-9; t += TICK) game.tick(TICK);
+}
+
+/** Puts a (spawned) player at `feet`, facing `yaw`, without spawn protection. */
+function place(p: Player, feet: Vec3, yaw = 0) {
+  p.body.pos = [...feet];
+  p.body.vel = [0, 0, 0];
+  p.yaw = yaw;
+  p.lean = 0;
+  p.crouching = false;
+  p.shieldUntil = 0;
+}
+
+const eye = (p: Player): Vec3 => [p.pos[0], p.pos[1] + EYE_HEIGHT, p.pos[2]];
+const aim = (from: Vec3, to: Vec3) => normalize([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+const up = (feet: Vec3, h: number): Vec3 => [feet[0], feet[1] + h, feet[2]];
+
+function shoot(p: Player, at: Vec3, weapon: 'rifle' | 'pistol' = 'rifle') {
+  game.handleMessage(p, { t: 'shoot', weapon, origin: eye(p), dir: aim(eye(p), at), seq: p.spawnSeq });
+}
+/** Throws a grenade straight down from the eyes: it lands at the thrower's feet. */
+function drop(p: Player) {
+  game.handleMessage(p, { t: 'throw', style: 'near', origin: eye(p), dir: [0, -1, 0], carry: [0, 0, 0], seq: p.spawnSeq });
+}
+const send = (p: Player, msg: unknown) => game.handleMessage(p, msg as ClientMsg);
+
+beforeEach(() => {
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  game = new Game([]);
+  sockets.clear();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('the spots this file uses', () => {
+  it('DROP sees OPEN_3 and OPEN_5, and the wall hides COVER from it', () => {
+    const blast: Vec3 = [DROP[0], GRENADE.radius, DROP[2]];
+    expect(blastReach(blast, OPEN_3, false, MAP_BOXES).exposure).toBe(1);
+    expect(blastReach(blast, OPEN_5, false, MAP_BOXES).exposure).toBe(1);
+    expect(blastReach(blast, COVER, false, MAP_BOXES).exposure).toBe(0);
+    expect(lineOfSight(up(OPEN_5, EYE_HEIGHT), up(DROP, 1.2), MAP_BOXES)).toBe(true);
+    expect(lineOfSight(up(DROP, EYE_HEIGHT), up(COVER, 1.2), MAP_BOXES)).toBe(false);
+  });
+});
+
+describe('joining', () => {
+  it(`a lobby without bots holds ${NO_BOTS_LOBBY} humans`, () => {
+    for (let i = 0; i < NO_BOTS_LOBBY; i++) expect(join(`P${i}`)).not.toBeNull();
+    expect(join('One too many')).toBeNull();
+  });
+
+  it('each human who joins takes a bot’s place', () => {
+    const bots = () => [...game.players.values()].filter((p) => p.bot).length;
+    join('Host', null, ['easy', 'medium', 'hard']);
+    expect(game.capacity).toBe(4);
+    expect(bots()).toBe(3);
+    join('Second');
+    expect(bots()).toBe(2);
+  });
+
+  it.each([
+    ['', 'Soldier'],
+    ['   ', 'Soldier'],
+    ['<>{}', 'Soldier'],
+    ['Bob<script>', 'Bobscript'],
+    ["O'Neil-Smith Jr.", "O'Neil-Smith Jr."],
+    ['A very long name indeed', 'A very long name'],
+  ])('cleans up the name %j to %j', (raw, name) => {
+    expect(join(raw)!.name).toBe(name);
+  });
+
+  it('gives every player their own color', () => {
+    const colors = Array.from({ length: NO_BOTS_LOBBY }, (_, i) => join(`P${i}`)!.color);
+    expect(new Set(colors).size).toBe(NO_BOTS_LOBBY);
+  });
+
+  it('the first human sets the match rules; later ones cannot change them', () => {
+    join('Host', { minutes: 2, killLimit: 7 });
+    expect(game.killLimit).toBe(7);
+    join('Guest', { minutes: 30, killLimit: 50 });
+    expect(game.killLimit).toBe(7);
+  });
+
+  it('a new player spawns on the next tick, spawn-protected', () => {
+    const p = join()!;
+    expect(p.alive).toBe(false);
+    game.tick(TICK);
+    expect(p.alive).toBe(true);
+    expect(p.hp).toBe(MAX_HP);
+    expect(p.grenades).toBe(GRENADE.count);
+    expect(socketOf(p).of('spawn')).toEqual([expect.objectContaining({ seq: p.spawnSeq })]);
+    const me = socketOf(p).of('state').at(-1)!.players.find((s) => s.id === p.id)!;
+    expect(me.shielded).toBe(true);
+  });
+});
+
+describe('player input', () => {
+  let p: Player;
+  beforeEach(() => {
+    p = join()!;
+    game.tick(TICK);
+  });
+  const input = (extra: Record<string, unknown>) =>
+    send(p, { t: 'input', pos: [0, 0, 0], yaw: 0, pitch: 0, crouch: false, seq: p.spawnSeq, ...extra });
+
+  it('keeps the position inside the arena and the pitch within ±1.5 rad', () => {
+    input({ pos: [100, -5, -100], pitch: 3, crouch: true });
+    expect(p.pos).toEqual([ARENA, 0, -ARENA]);
+    expect(p.pitch).toBe(1.5);
+    expect(p.crouching).toBe(true);
+  });
+
+  it('counts only a real true as crouching', () => {
+    input({ crouch: 'yes' });
+    expect(p.crouching).toBe(false);
+  });
+
+  it.each([
+    ['an old spawn’s input', { seq: -1 }],
+    ['a broken position', { pos: [NaN, 0, 0] }],
+    ['a position that is not three numbers', { pos: [1, 2] }],
+    ['a broken yaw', { yaw: Infinity }],
+    ['a broken pitch', { pitch: 'up' }],
+  ])('ignores %s', (_, extra) => {
+    place(p, DROP);
+    input({ pos: [1, 0, 1], ...extra });
+    expect(p.pos).toEqual(DROP);
+  });
+
+  it('keeps a lean within -1..1', () => {
+    input({ pos: OPEN_5, lean: 5 });
+    expect(p.lean).toBe(1);
+    input({ pos: OPEN_5, lean: -5 });
+    expect(p.lean).toBe(-1);
+    input({ pos: OPEN_5, lean: NaN });
+    expect(p.lean).toBe(0);
+  });
+
+  it('does not let a lean reach through the wall beside the player', () => {
+    // Facing -Z, right is +X: the wall's west face is 0.35 m to the right
+    input({ pos: [-14.6, 0, -5], lean: 1 });
+    expect(p.lean).toBeGreaterThan(0);
+    expect(p.lean).toBeLessThan(0.5);
+    input({ pos: [-14.6, 0, -5], lean: -1 });
+    expect(p.lean).toBe(-1); // nothing to the left
+  });
+});
+
+describe('shooting', () => {
+  let shooter: Player;
+  let target: Player;
+  beforeEach(() => {
+    shooter = join('Shooter')!;
+    target = join('Target')!;
+    game.tick(TICK);
+    place(shooter, OPEN_5);
+    place(target, DROP);
+  });
+  const hits = () => socketOf(shooter).of('hit');
+
+  it('a body shot does the rifle’s damage, a headshot twice that', () => {
+    shoot(shooter, up(DROP, 1.2));
+    expect(target.hp).toBe(MAX_HP - RIFLE.damage);
+    expect(hits().at(-1)).toMatchObject({ victim: target.id, damage: RIFLE.damage, head: false, cause: RIFLE.caliber });
+    shoot(shooter, up(DROP, 1.6));
+    expect(target.hp).toBe(MAX_HP - RIFLE.damage - RIFLE.damage * RIFLE.headshotMultiplier);
+    expect(hits().at(-1)).toMatchObject({ head: true });
+  });
+
+  it('the pistol does its own damage with its own round', () => {
+    shoot(shooter, up(DROP, 1.2), 'pistol');
+    expect(target.hp).toBe(MAX_HP - PISTOL.damage);
+    expect(hits().at(-1)).toMatchObject({ cause: PISTOL.caliber });
+  });
+
+  it('a wall stops the bullet', () => {
+    place(shooter, DROP, -Math.PI / 2);
+    place(target, COVER);
+    shoot(shooter, up(COVER, 1.2));
+    expect(target.hp).toBe(MAX_HP);
+    expect(socketOf(shooter).of('shot').at(-1)).toMatchObject({ hitPlayer: false });
+  });
+
+  it('a spawn-protected player stops the bullet but takes no damage', () => {
+    target.shieldUntil = game.time + 1;
+    shoot(shooter, up(DROP, 1.2));
+    expect(target.hp).toBe(MAX_HP);
+    expect(socketOf(shooter).of('shot').at(-1)).toMatchObject({ hitPlayer: false });
+  });
+
+  it('shooting ends the shooter’s own spawn protection', () => {
+    shooter.shieldUntil = game.time + 1;
+    shoot(shooter, [0, 50, 0]);
+    expect(shooter.shieldUntil).toBe(0);
+  });
+
+  it('a shot claimed from far from the shooter starts at their eyes instead (no shooting past a wall)', () => {
+    place(shooter, DROP, -Math.PI / 2);
+    place(target, COVER);
+    // A muzzle claimed on the far side of the wall, with a clear shot at the target's head from there
+    const claimed: Vec3 = [-13.4, EYE_HEIGHT, -5];
+    game.handleMessage(shooter, { t: 'shoot', weapon: 'rifle', origin: claimed, dir: [1, 0, 0], seq: shooter.spawnSeq });
+    expect(socketOf(shooter).of('shot').at(-1)!.origin).toEqual(eye(shooter));
+    expect(target.hp).toBe(MAX_HP);
+  });
+
+  it('drops shots fired faster than the weapon can fire', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1_000_000);
+    const shots = () => socketOf(shooter).of('shot').length;
+    for (let i = 0; i < 6; i++) shoot(shooter, [0, 50, 0]); // all at the same instant
+    expect(shots()).toBe(3); // the burst allowance, then nothing
+    clock.mockReturnValue(1_000_000 + RIFLE.fireInterval * 1000);
+    shoot(shooter, [0, 50, 0]);
+    shoot(shooter, [0, 50, 0]);
+    expect(shots()).toBe(4); // one more shot's worth of time
+  });
+
+  it.each([
+    ['an unknown weapon', { weapon: 'railgun' }],
+    ['an inherited name as the weapon', { weapon: 'constructor' }],
+    ['a broken origin', { origin: [NaN, 1, 1] }],
+    ['a zero direction', { dir: [0, 0, 0] }],
+    ['a direction that is not three numbers', { dir: 'forward' }],
+    ['an old spawn’s shot', { seq: -1 }],
+  ])('ignores %s', (_, extra) => {
+    send(shooter, { t: 'shoot', weapon: 'rifle', origin: eye(shooter), dir: aim(eye(shooter), up(DROP, 1.2)), seq: shooter.spawnSeq, ...extra });
+    expect(socketOf(shooter).of('shot')).toHaveLength(0);
+    expect(target.hp).toBe(MAX_HP);
+  });
+
+  it('ignores a dead player’s shots', () => {
+    shooter.alive = false;
+    shoot(shooter, up(DROP, 1.2));
+    expect(target.hp).toBe(MAX_HP);
+  });
+
+  it('ignores an unknown message', () => {
+    expect(() => send(shooter, { t: 'teleport', pos: [0, 0, 0] })).not.toThrow();
+  });
+});
+
+describe('kills and the match', () => {
+  let shooter: Player;
+  let target: Player;
+  beforeEach(() => {
+    shooter = join('Shooter', { minutes: 5, killLimit: 5 })!;
+    target = join('Target')!;
+    game.tick(TICK);
+    place(shooter, OPEN_5);
+    place(target, DROP);
+  });
+
+  it('a kill counts for the killer and against the victim, who respawns after RESPAWN_TIME', () => {
+    target.hp = RIFLE.damage;
+    target.grenades = 0;
+    shoot(shooter, up(DROP, 1.2));
+    expect(target.alive).toBe(false);
+    expect(target.deaths).toBe(1);
+    expect(shooter.kills).toBe(1);
+    expect(socketOf(shooter).of('kill').at(-1)).toMatchObject({ killer: shooter.id, victim: target.id, head: false });
+    run(RESPAWN_TIME - 0.5);
+    expect(target.alive).toBe(false);
+    run(1);
+    expect(target.alive).toBe(true);
+    expect(target.hp).toBe(MAX_HP);
+    expect(target.grenades).toBe(GRENADE.count);
+  });
+
+  it('reaching the kill limit ends the match with a winner; the next starts after the intermission', () => {
+    shooter.kills = 4;
+    target.hp = 1;
+    shoot(shooter, up(DROP, 1.2));
+    expect(game.phase).toBe('ended');
+    expect(socketOf(target).of('matchEnd').at(-1)).toMatchObject({ winner: shooter.id, restartIn: INTERMISSION });
+
+    // Nobody can shoot during the intermission
+    target.alive = true;
+    target.hp = MAX_HP;
+    shoot(shooter, up(DROP, 1.2));
+    expect(target.hp).toBe(MAX_HP);
+
+    run(INTERMISSION + 0.1);
+    expect(game.phase).toBe('playing');
+    expect(socketOf(target).of('matchStart')).toHaveLength(1);
+    expect(shooter.kills).toBe(0);
+    expect(target.deaths).toBe(0);
+  });
+
+  it('the match ends when its time runs out; with no kills it is a draw', () => {
+    run(5 * 60 - 1);
+    expect(game.phase).toBe('playing');
+    run(1.1);
+    expect(game.phase).toBe('ended');
+    expect(socketOf(shooter).of('matchEnd').at(-1)).toMatchObject({ winner: null });
+  });
+});
+
+describe('grenades', () => {
+  let thrower: Player;
+  beforeEach(() => {
+    thrower = join('Thrower', { minutes: 5, killLimit: 5 })!;
+    game.tick(TICK);
+    place(thrower, DROP);
+  });
+  const thrown = () => socketOf(thrower).of('grenade');
+
+  it('a player can throw only the grenades they carry, one every 0.8 s at most', () => {
+    drop(thrower);
+    drop(thrower); // too soon
+    expect(thrown()).toHaveLength(1);
+    place(thrower, FAR_AWAY); // out of the blast
+    run(1);
+    drop(thrower);
+    expect(thrown()).toHaveLength(2);
+    run(1);
+    drop(thrower); // none left
+    expect(thrown()).toHaveLength(2);
+    expect(thrower.grenades).toBe(0);
+  });
+
+  it.each([
+    ['an unknown style', { style: 'sideways' }],
+    ['a missing carry', { carry: undefined }],
+    ['a broken carry', { carry: [0, NaN, 0] }],
+    ['a zero direction', { dir: [0, 0, 0] }],
+    ['an old spawn’s throw', { seq: -1 }],
+  ])('ignores %s', (_, extra) => {
+    send(thrower, { t: 'throw', style: 'far', origin: eye(thrower), dir: [0, 0, -1], carry: [0, 0, 0], seq: thrower.spawnSeq, ...extra });
+    expect(thrown()).toHaveLength(0);
+    expect(thrower.grenades).toBe(GRENADE.count);
+  });
+
+  it('goes off after its fuse where a client replaying the throw puts it', () => {
+    game.handleMessage(thrower, { t: 'throw', style: 'far', origin: eye(thrower), dir: [0, 0, 1], carry: [0, 0, 0], seq: thrower.spawnSeq });
+    const start = thrown()[0];
+    run(GRENADE.fuse - 0.1);
+    expect(socketOf(thrower).of('explode')).toHaveLength(0);
+    run(0.2);
+    const blast = socketOf(thrower).of('explode');
+    expect(blast).toEqual([expect.objectContaining({ id: start.id })]);
+
+    // What every client does with the 'grenade' message: the same steps from the same start
+    const g: GrenadeState = { pos: [...start.pos], vel: [...start.vel], resting: false };
+    for (let i = 0; i < Math.round(start.fuse / GRENADE_STEP); i++) stepGrenade(g, MAP_BOXES);
+    expect(blast[0].pos).toEqual(g.pos.map((v) => Math.round(v * 1000) / 1000));
+  });
+
+  it('hurts those in the open by distance, spares those behind cover, and credits the thrower', () => {
+    const near = join('Near')!;
+    const mid = join('Mid')!;
+    const hidden = join('Hidden')!;
+    game.tick(TICK);
+    place(thrower, DROP);
+    place(near, OPEN_3);
+    place(mid, OPEN_5);
+    place(hidden, COVER);
+    drop(thrower);
+    place(thrower, FAR_AWAY);
+    run(GRENADE.fuse + 0.1);
+
+    const at = socketOf(thrower).of('explode')[0].pos;
+    const expected = (feet: Vec3) => {
+      const r = blastReach(at, feet, false, MAP_BOXES);
+      return blastDamage(r.distance, r.exposure);
+    };
+    expect(expected(OPEN_3)).toBeGreaterThanOrEqual(MAX_HP);
+    expect(near.alive).toBe(false);
+    expect(mid.hp).toBe(MAX_HP - expected(OPEN_5));
+    expect(mid.hp).toBeLessThan(MAX_HP);
+    expect(hidden.hp).toBe(MAX_HP);
+    expect(thrower.hp).toBe(MAX_HP);
+    expect(thrower.kills).toBe(1);
+    expect(socketOf(thrower).of('kill')).toEqual([expect.objectContaining({ killer: thrower.id, victim: near.id, grenade: true })]);
+    expect(socketOf(thrower).of('hit').every((h) => h.cause === 'frag')).toBe(true);
+  });
+
+  it('a player’s own grenade can kill them, with no kill to their name and no win', () => {
+    thrower.kills = 4; // one short of the kill limit
+    drop(thrower);
+    run(GRENADE.fuse + 0.1);
+    expect(thrower.alive).toBe(false);
+    expect(thrower.deaths).toBe(1);
+    expect(thrower.kills).toBe(4);
+    expect(game.phase).toBe('playing');
+    expect(socketOf(thrower).of('kill')).toEqual([expect.objectContaining({ killer: thrower.id, victim: thrower.id, grenade: true })]);
+  });
+
+  it('spawn protection shields from a blast too', () => {
+    const fresh = join('Fresh')!;
+    game.tick(TICK);
+    place(fresh, OPEN_3);
+    fresh.shieldUntil = game.time + 10;
+    drop(thrower);
+    place(thrower, FAR_AWAY);
+    run(GRENADE.fuse + 0.1);
+    expect(fresh.hp).toBe(MAX_HP);
+  });
+
+  it('throwing ends the thrower’s spawn protection', () => {
+    thrower.shieldUntil = game.time + 1;
+    drop(thrower);
+    expect(thrower.shieldUntil).toBe(0);
+  });
+
+  it('a grenade that goes off after the match has ended hurts no one', () => {
+    const victim = join('Victim')!;
+    game.tick(TICK);
+    place(thrower, OPEN_5);
+    place(victim, DROP);
+    drop(thrower); // at OPEN_5, where the thrower stays
+    thrower.kills = 4;
+    victim.hp = 1;
+    shoot(thrower, up(DROP, 1.2)); // the winning kill
+    expect(game.phase).toBe('ended');
+    run(GRENADE.fuse + 0.1);
+    expect(socketOf(thrower).of('explode')).toHaveLength(1);
+    expect(thrower.hp).toBe(MAX_HP);
+  });
+});
+
+describe('bot aim', () => {
+  it('aims mid-chest (5 cm over the chest point) at a soldier in plain sight, standing or crouched', () => {
+    const human = join('Tester', null, ['easy'])!;
+    run(1); // the bot spawns
+    const bot = [...game.players.values()].find((p) => p.bot)!;
+    const aims: Vec3[] = [];
+    type Aiming = { aimAndShoot: (me: Player, g: Game, eye: Vec3, aim: Vec3) => void };
+    vi.spyOn(Bot.prototype as unknown as Aiming, 'aimAndShoot').mockImplementation((_me, _g, _eye, at) => {
+      aims.push(at);
+    });
+    for (const crouching of [false, true]) {
+      place(bot, DROP);
+      place(human, OPEN_3); // 3 m away: seen whichever way the bot faces
+      human.crouching = crouching;
+      aims.length = 0;
+      (bot.bot as unknown as { nextThink: number }).nextThink = 0; // looks round now
+      bot.bot!.update(bot, game, TICK);
+      const chest = bodyPoint(human.pos, chestHeight(crouching), crouching, human.yaw, human.lean);
+      expect(aims, `crouching: ${crouching}`).toEqual([[chest[0], chest[1] + 0.05, chest[2]]]);
+    }
+  });
+});
+
+describe('a lobby with bots', () => {
+  it('runs a minute of match with every difficulty without errors, keeping everyone in the arena', () => {
+    const host = join('Host', null, ['easy', 'medium', 'hard'])!;
+    run(60);
+    expect(game.players.size).toBe(4);
+    for (const p of game.players.values()) {
+      expect(p.pos.every(Number.isFinite)).toBe(true);
+      expect(Math.abs(p.pos[0])).toBeLessThanOrEqual(ARENA);
+      expect(Math.abs(p.pos[2])).toBeLessThanOrEqual(ARENA);
+      expect(p.hp).toBeLessThanOrEqual(MAX_HP);
+    }
+    const last = socketOf(host).of('state').at(-1)!;
+    expect(last.players).toHaveLength(4);
+    expect(last.timeLeft).toBeGreaterThan(0);
+  });
+});
