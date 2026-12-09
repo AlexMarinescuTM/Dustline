@@ -149,6 +149,22 @@ const POSES = {
     p.wrist = [p.wrist[0] + LEFT_HOOK_AT[0] - hook[0], p.wrist[1] + LEFT_HOOK_AT[1] - hook[1], p.wrist[2] + LEFT_HOOK_AT[2] - hook[2]];
     return p;
   },
+  /**
+   * ...the same left hand open, reaching out towards the target for a long throw: the fingers
+   * nearly straight and together, the thumb out a little. Its wrist is where the hooked hand's is,
+   * so the view can swap one for the other.
+   */
+  grenadeReach: (): HandPose => ({
+    ...pose('grenadeLeft'),
+    fingers: [
+      { mcp: 0.15, pip: 0.2, dip: 0.1, spread: 0.04 },
+      { mcp: 0.15, pip: 0.22, dip: 0.1 },
+      { mcp: 0.2, pip: 0.28, dip: 0.14, spread: -0.03 },
+      { mcp: 0.28, pip: 0.36, dip: 0.2, spread: -0.07 },
+    ],
+    thumb: { abduct: 0.4, flex: 0.15, mcp: 0.15, ip: 0.1 },
+    cup: 0.15,
+  }),
   /** A soldier's right hand round his rifle's grip (Soldier.ts, shoulder space). */
   soldierRight: () => {
     const { at, tilt, half } = SOLDIER_GRIP;
