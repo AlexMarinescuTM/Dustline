@@ -49,6 +49,7 @@ export interface ExtrudeOpts {
   bevel?: number; // rounded edge size (the outline keeps its size)
   segments?: number; // bevel segments
   holes?: P2[][]; // through-holes, in the outline's coordinates
+  crease?: number; // edges sharper than this (radians) stay crisp; 40° unless given
 }
 
 /** The outline extruded `depth` along z, centred on z = 0, with bevelled edges. */
@@ -67,7 +68,7 @@ function extrude(pts: P2[], depth: number, o: ExtrudeOpts) {
     curveSegments: 1,
   });
   geo.translate(0, 0, -d / 2);
-  const out = toCreasedNormals(geo, CREASE);
+  const out = toCreasedNormals(geo, o.crease ?? CREASE);
   geo.dispose();
   return out;
 }

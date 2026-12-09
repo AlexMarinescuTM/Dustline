@@ -251,10 +251,10 @@ src/
     Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean, the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
-    Weapon.ts         first-person rifle, pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol drops it); the rifle opens the left hand as it lets go; the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty (the pistol's slide on a timed cycle of its full travel, its barrel tipping to unlock, its hammer rocked back, and its slide stop rising as it locks back); casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
+    Weapon.ts         first-person rifle, pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol drops it); the rifle opens the left hand as it lets go; the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty (the pistol's slide on a timed cycle of its full travel, its barrel tipping to unlock, its hammer rocked back, and its slide stop rising as it locks back; the barrel's hood shows in its cut-through ejection port, and the guide rod in front of it when it is back; a magazine dropped from empty has no round on top); casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light; warmUp draws its shadow once, dark, with two invisible stand-ins, one textured and one not, so all its shadow shaders and the sun's compile ahead of the first shot)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
-    viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim), shape shortcuts, gloveHand (adds a posed hand) and forearms
+    viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim, brass and copper for the pistol's rounds), shape shortcuts, gloveHand (adds a posed hand) and forearms
     sdfMesh.ts        the shape modeller for organic models: signed-distance shapes (round cones, ellipsoids, rounded boxes) with smooth blends, SdfScene (a base and blended groups), meshSdf (surface nets, vertices moved onto the true surface, folded creases fixed)
     hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger, curlThumb, seat), the knuckle guard and seams as raised layers; buildHand
     handPoses.ts      every hand pose (first person: rifle, pistol and grenade hands, and the rifle's open left hand; the soldiers' two hands on the M4), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up
@@ -264,7 +264,7 @@ src/
     grenadeModel.ts   the M67 grenade model (body, band, fuze, safety lever, pin and ring) at real size; the lever's swept shape (also used for the flying lever)
     grenadeView.ts    the grenade in your hands: keyframed poses for the draw, the pin pull (the left hand hooks the ring and draws it), holding ready, and the overhand (far) and underhand (near) throws, with the hand opening on release
     grenades.ts       grenades in the world: flown with the shared steps from the server's message (your own shown at once from your numbers, then lined up with the server's), tumbling as they fly; reports bounces for their sound; a hidden one in the scene so the load-time compile covers its shaders
-    gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness, including a painted steel one for the grenade)
+    gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs and a choice of which edges stay crisp, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness, including a painted steel one for the grenade)
     debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level
     Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); grenade blasts (flash and its light, fireball, fragments, dust ring, smoke, grit, a scorch mark that fades after 45 s); owns the debris
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
@@ -311,13 +311,70 @@ src/
 | 26 | Leftovers from `feat/realistic-hands-feet`: the hand poses are fixed shapes, so fingers don't move during reloads, on the trigger as you fire, or as the left hand reaches for the pistol's slide (item 15; since `feat/rifle-reload` the rifle's left hand swaps to an open shape as it lets go, item 27); if a match starts before the background build finishes (about 2.7 s of work from the moment the game loads), or module workers aren't available, the hands are built at once instead, a one-time stall of about 2.4 s; each soldier gains roughly 25,000 triangles (two hands and two boots) and the first-person view draws about 80,000 for its two hands, not measured on a real GPU; the boot's heel is still a little rounded; the closed grenade hand hides much of the grenade; looking down shows your chest rig rather than your boots (as before, item 17). Not play-tested by hand. | Open |
 | 27 | Leftovers from `feat/rifle-reload`: the pistol's reload was redone too (item 28); the right hand doesn't move, so its trigger finger doesn't press the magazine release while the gun cants (the cant alone shows it); the left hand swaps between its gripping and open shapes from one frame to the next; the left forearm still comes close to the camera while the hand works the charging handle (it sits about 30 cm from the eye); other players still show no reload (item 10); the reload times are unchanged (2.6 s from empty, 1.9 s with rounds left; the video's takes about 2.9 s). Not play-tested by hand. | Open |
 | 28 | Leftovers from `feat/pistol-reload`: the pistol's left hand keeps one gripping shape throughout (no open hand, unlike the rifle); the right forearm takes a fixed share of the gun's turn rather than an elbow and shoulder working it out, so at the most turned moments the wrist bends further than a real one would; the left hand over the slide is large in the view as it racks; the reload times are unchanged (the video's from empty takes about 2.3 s, the game's 1.8 s); other players still show no reload (item 10). Not play-tested by hand. | Open |
-| 29 | Leftovers from `feat/pistol-model`: the pistol's colours are unchanged (a grey steel slide on a dark frame; the reference is blued black all over). The stippling and checkering are flat dark parts, with no relief. The ejection port is a dark inset, not a cut, so the barrel's hood doesn't show through it when the slide is back, and the barrel's tilt shows only at its muzzle. The threaded muzzle's 1.6 cm is between the two references (about 2 cm and 1.2 cm). The rack pose (from empty) is as before and still holds the gun close. The third-person soldiers still carry only the rifle. Not play-tested by hand. | Open |
+| 29 | Leftovers from `feat/pistol-model` and `feat/pistol-detail`: the pistol's colours are unchanged (a grey steel slide on a dark frame; the reference is blued black all over, and the rifle is tan and black). The grip's stippling is a surface map, not relief (the back strap's checkering is modelled). The slide's markings aren't modelled. The world's dropped pistol magazine has no rounds. The threaded muzzle's 1.6 cm is between the two references (about 2 cm and 1.2 cm). The rack pose (from empty) is as before and still holds the gun close. The third-person soldiers still carry only the rifle. Not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-09 · `feat/pistol-detail`
+**Status:** committed, pushed, PR open into `dev`.
+
+After the pistol was rebuilt to the UDP Compact's proportions (`feat/pistol-model`), the owner wrote:
+
+> the pistol looks good, but i need more detail added to it. I would like for it to match the rifle.
+
+*How the request was read:* the rifle is built from many small parts: a rail, pins through the receiver, turned parts, slots cut through, a bolt seen in its port, and five materials. The pistol had far fewer. The aim is the same level of detail, following the reference renders. Its shape and colours stay as they were, since the owner said it looks good. A tan frame like the rifle's furniture would be a one-line change if wanted.
+
+**The slide (`Weapon.ts`)**
+- **Ejection port:** cut through on the right and across the top to the middle, no longer a dark inset. The barrel's hood shows in it, flush under the slide's top, and it is dark inside. When the slide locks back, the hood's tilt shows through the port.
+- **Its body** is now three lengths: in front of the port, the port's own, and behind it, with thin pieces rounding the nose and the back face.
+- **Back face:** the hammer's channel and the firing pin.
+- **Front:** a dark ring round the barrel, and the guide rod's hole.
+- **Smaller parts:** the front post sits on a dovetail base, and the extractor has its pin.
+
+**The barrel:** the threaded tip is a turned part with a chamfered crown and a real bore, dark deep inside.
+
+**The frame**
+- **Guide rod** under the barrel, fixed to the frame. It shows in front of the slide when the slide is back.
+- **Four pins** through the frame: the trigger's, one behind it, the hammer's and the slide stop's.
+- **Paddle magazine release** at the back of the trigger guard, on both sides.
+- **Ridges** on the slide stop's and the control lever's thumb pieces.
+- **A red dot** by the control lever: ready to fire.
+- **Back strap checkering:** 13 rows of five small pyramids, square to the strap, from under the swell to near the foot.
+
+**The hammer:** a pivot boss, and grooves across the back of its spur.
+
+**The magazine**
+- **Feed lips**, and a top round: a brass case with a copper bullet, pointing forward.
+- **Witness holes** down its back.
+- **Drops:** a magazine dropped in a reload from empty has no round on top; one dropped with rounds left keeps it.
+- **On the ground:** the world's dropped pistol magazine (`debris.ts`) now has the new magazine's shape.
+
+**A shading fix found on the way (`gunParts.ts`)**
+- **The problem:** the slide's chamfers meet its sides at 39°. The default crease of 40° smoothed that edge, and did so unevenly from one end of each length to the other. With the slide in one piece this barely showed. Split at the port, each length shaded differently and the port's showed as a lighter band.
+- **The fix:** extrusions can now be given their own crease. The slide's is 31.5°, so its chamfer edges are crisp, as on the reference.
+
+**Materials (`viewParts.ts`, `Weapon.ts`):** brass and copper for the round, made like the steel (same surface maps), so they share its shader. The red dot shares the sight dots' shader.
+
+*Checked:*
+- Renders of both sides, the front and the back, close up.
+- The slide locked back: the hood and guide rod show.
+- The reload from empty and with rounds left, at the drop and with the new magazine in the hand.
+- The hip view in the built game.
+
+Files: `src/game/Weapon.ts`, `src/game/gunParts.ts`, `src/game/viewParts.ts`, `src/game/debris.ts`, `dustline.md` (§6 file map, §7 item 29, this entry).
+
+*Verification:*
+- `npm test`: 231 tests pass. `npx tsc --noEmit` and `npm run build` pass.
+- In the built game against the real server with 1 easy bot:
+  - the rifle is reloaded from empty (0 / 120 to 30 / 90) and with rounds left (to 31 / 85);
+  - the pistol is emptied and reloaded from empty (0 / 48 to 12 / 36), then with rounds left (to 13 / 32);
+  - no console errors;
+  - no slow frames and no new shaders from spawn to the end (43 programs at the start and at the end).
+- Not play-tested by hand.
 
 ### 2026-12-09 · `feat/pistol-model`
 **Status:** merged into `dev` (PR #48), after the required Test Run check passed.
