@@ -317,7 +317,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-09 · `feat/realistic-hands-feet`
-**Status:** staged on `feat/realistic-hands-feet` (from `dev` at `10031c6`), not committed.
+**Status:** merged into `dev` (PR #45), after the required Test Run check passed.
 
 The owner asked:
 
