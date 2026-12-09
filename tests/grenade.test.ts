@@ -39,6 +39,19 @@ describe('stepGrenade', () => {
     expect(a).toEqual(b);
   });
 
+  it('lands where it always has: fixed throws on the real map come to rest on the same spot, to the last bit', () => {
+    // Clients replay grenades from the server's start, so a change to the step that moves where one
+    // lands (even by a rounding) would split them from the server. Pinned when the step was last
+    // rewritten (scalars in place of throwaway arrays), against the version before it.
+    const rest = (vel: Vec3) => {
+      const g = grenade([0, 1.6, 0], vel);
+      const { bounces, seconds } = fly(g, MAP_BOXES);
+      return { pos: g.pos, steps: Math.round(seconds / GRENADE_STEP), bounces: bounces.length };
+    };
+    expect(rest([0, 6.5, -14])).toEqual({ pos: [0, 0.03212304439931276, -16.483297050267083], steps: 222, bounces: 3 });
+    expect(rest([8, 4, -6])).toEqual({ pos: [5.708229540241828, 0.03212316431929212, 1.5325846331119581], steps: 151, bounces: 4 }); // off a box
+  });
+
   it('comes to rest on the ground, lying on it', () => {
     const g = thrown('far', 0);
     const { seconds } = fly(g, []);

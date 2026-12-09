@@ -917,6 +917,10 @@ const smooth = (x: number) => {
 };
 const bump = (x: number, at: number, width: number) => Math.max(0, 1 - Math.abs(x - at) / width);
 
+const HEAVE_REST = 1e-6; // Heave: this close to its keys (m, rad) counts as there
+const HEAVE_REST_V2 = 1e-10; // and this slow (its speed squared)
+const near = (a: THREE.Vector3, b: THREE.Vector3) => Math.abs(a.x - b.x) < HEAVE_REST && Math.abs(a.y - b.y) < HEAVE_REST && Math.abs(a.z - b.z) < HEAVE_REST;
+
 /** A gun's reload offset and turn carried on a damped spring (Heft), stepped finely enough to be the same at any frame rate. */
 class Heave {
   readonly pos = new THREE.Vector3();
@@ -937,17 +941,30 @@ class Heave {
       this.vp.add(this.d.set(...h.p));
       this.vr.add(this.d.set(...h.r));
     }
+    // At rest on its keys and nothing kicking it: the steps would change nothing
+    if (!hits.length && this.pos.equals(toPos) && this.rot.equals(toRot) && this.vp.lengthSq() === 0 && this.vr.lengthSq() === 0) return;
     const w = 2 * Math.PI * heft.freq;
     const n = Math.min(64, Math.max(1, Math.ceil(dt * 480)));
     const h = dt / n;
     for (let i = 0; i < n; i++) {
-      for (const [x, v, to] of [[this.pos, this.vp, toPos], [this.rot, this.vr, toRot]] as const) {
-        // v += (w^2 (to - x) - 2 zeta w v) h, then x += v h
-        this.d.subVectors(to, x).multiplyScalar(w * w).addScaledVector(v, -2 * heft.damping * w);
-        v.addScaledVector(this.d, h);
-        x.addScaledVector(v, h);
-      }
+      this.spring(this.pos, this.vp, toPos, w, heft.damping, h);
+      this.spring(this.rot, this.vr, toRot, w, heft.damping, h);
     }
+    // Settled to within a thousandth of a millimetre (and a millionth of a radian): put it on its
+    // keys, so the frames after can skip the steps
+    if (near(this.pos, toPos) && near(this.rot, toRot) && this.vp.lengthSq() < HEAVE_REST_V2 && this.vr.lengthSq() < HEAVE_REST_V2) {
+      this.pos.copy(toPos);
+      this.rot.copy(toRot);
+      this.vp.set(0, 0, 0);
+      this.vr.set(0, 0, 0);
+    }
+  }
+
+  /** One step of h seconds: v += (w^2 (to - x) - 2 zeta w v) h, then x += v h. */
+  private spring(x: THREE.Vector3, v: THREE.Vector3, to: THREE.Vector3, w: number, damping: number, h: number) {
+    this.d.subVectors(to, x).multiplyScalar(w * w).addScaledVector(v, -2 * damping * w);
+    v.addScaledVector(this.d, h);
+    x.addScaledVector(v, h);
   }
 }
 
@@ -1007,6 +1024,7 @@ export class Weapon {
   private v = new THREE.Vector3();
   private v2 = new THREE.Vector3();
   private q = new THREE.Quaternion();
+  private q2 = new THREE.Quaternion();
   private shotT = Infinity; // seconds since the last shot
   private qArm = new THREE.Quaternion();
   private m = new THREE.Matrix4();
@@ -1330,10 +1348,12 @@ export class Weapon {
    * reload moves and turns the gun this frame.
    */
   private throwMag(gun: GunModel, plan: ReloadPlan, dropped: boolean, dt: number, reload: { pos: THREE.Vector3; rot: THREE.Vector3 }) {
+    const throwing = dropped && !!plan.thrown;
+    if (!throwing && this.flying?.gun !== gun) return; // nothing in the air (most frames)
     gun.body.updateMatrix();
     // The gun's body in the held space: the reload's offset and turn, then the body in its gun
-    const held = this.m3.compose(reload.pos, this.q.setFromEuler(new THREE.Euler(reload.rot.x, reload.rot.y, reload.rot.z)), this.one).multiply(gun.body.matrix);
-    if (dropped && plan.thrown) {
+    const held = this.m3.compose(reload.pos, this.q.setFromEuler(this.e.set(reload.rot.x, reload.rot.y, reload.rot.z)), this.one).multiply(gun.body.matrix);
+    if (throwing && plan.thrown) {
       const m = this.m.multiplyMatrices(held, gun.magRest);
       const pos = new THREE.Vector3(), quat = new THREE.Quaternion();
       m.decompose(pos, quat, this.v);
@@ -1349,7 +1369,7 @@ export class Weapon {
     const s = fly.s;
     const at = this.v.copy(fly.pos).addScaledVector(fly.vel, s);
     at.y -= 6 * s * s; // falls (in view space: a short moment)
-    const turn = this.q.copy(fly.quat).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-5 * s, 0, 3 * s)));
+    const turn = this.q.copy(fly.quat).multiply(this.q2.setFromEuler(this.e.set(-5 * s, 0, 3 * s)));
     this.m2.compose(at, turn, this.one);
     this.m.copy(held).invert().multiply(this.m2).decompose(gun.dropMag.position, gun.dropMag.quaternion, gun.dropMag.scale);
     gun.dropMag.visible = true;

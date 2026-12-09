@@ -58,6 +58,26 @@ describe('reflections', () => {
     expect(reflections(ears, ears, many)).toHaveLength(1);
   });
 
+  it('keeps the strongest echoes in sight: a strong face hidden behind a box makes room for a weaker one', () => {
+    const ears: Vec3 = [0, 1.6, 0];
+    const blocker: Box = { min: [2, 0, -1], max: [2.5, 3, 1], kind: 'concrete' };
+    // Strongest first: the blocker's own face (2 m off), the container behind it (hidden), the far sandbags
+    const boxes = [wall(5, 'container'), blocker, wall(-9.5, 'sandbag')];
+    const list = reflections(ears, ears, boxes, 2);
+    expect(list.map((r) => r.at[0])).toEqual([expect.closeTo(2, 6), expect.closeTo(-9, 6)]);
+  });
+
+  it('asked for fewer, gives the first of the full list, in order', () => {
+    // Visibility is checked strongest first and stops at `max`: the same as checking all and keeping the best
+    const spots: Vec3[] = [[0, 1.6, -10], [-20, 1.6, -15], [12, 1.6, 25], [27, 1.6, 27], [-25, 1.2, 5], [8, 1.6, -22]];
+    for (const a of spots) {
+      for (const b of spots) {
+        const all = reflections(a, b, MAP_BOXES, 1000, 1000);
+        for (const max of [1, 2, 3, 6]) expect(reflections(a, b, MAP_BOXES, max, 1000)).toEqual(all.slice(0, max));
+      }
+    }
+  });
+
   it('on the real map, finds echoes in sensible numbers and every echo is in the arena', () => {
     const spots: Vec3[] = [[0, 1.6, -10], [-20, 1.6, -15], [12, 1.6, 25], [27, 1.6, 27]];
     for (const a of spots) {

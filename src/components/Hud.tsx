@@ -202,7 +202,6 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
   );
 }
 
-/** FPS and frame time in the top-left corner (Options → Graphics). Dashes until the first half second is measured. */
 /** A small frag grenade: the body, the fuze and the lever down its side. */
 function GrenadeIcon() {
   return (
@@ -215,6 +214,7 @@ function GrenadeIcon() {
   );
 }
 
+/** FPS and frame time in the top-left corner (Options → Graphics). Dashes until the first half second is measured. */
 function FrameCounters({ hud, graphics }: Pick<Props, 'hud' | 'graphics'>) {
   const f = hud.frames;
   return (

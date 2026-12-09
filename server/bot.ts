@@ -300,10 +300,10 @@ export class Bot {
 
   /**
    * The part of `o` in sight from `eye`: the chest; or, when `o` leans out from cover with the
-   * chest still behind it, the head. null if neither can be seen.
+   * chest still behind it, the head. null if neither can be seen. Returns `chest` itself when the
+   * chest is in sight, so a caller that passes its own can tell the two apart.
    */
-  protected sightOf(eye: Vec3, o: Player): Vec3 | null {
-    const chest = this.chestOf(o);
+  protected sightOf(eye: Vec3, o: Player, chest: Vec3 = this.chestOf(o)): Vec3 | null {
     if (lineOfSight(eye, chest, MAP_BOXES)) return chest;
     if (Math.abs(o.lean) < 0.3) return null;
     const head = bodyPoint(o.pos, o.crouching ? CROUCH_HEAD_CENTER_Y : HEAD_CENTER_Y, o.crouching, o.yaw, o.lean);
@@ -452,7 +452,7 @@ export class Bot {
       const inFov = Math.abs(angleDiff(me.yaw, yawTo)) < HALF_FOV;
       const alerted = this.lastAttacker === o.id && now - this.lastHurtAt < 2.5;
       if (!inFov && !alerted && d > 5) continue;
-      if (!this.sightOf(eye, o)) continue;
+      if (!this.sightOf(eye, o, chest)) continue;
       // Prefer the current target, then whoever is closest
       const score = d - (o.id === this.targetId ? 8 : 0) - (alerted ? 6 : 0);
       if (score < bestScore) {
@@ -482,8 +482,8 @@ export class Bot {
   private fight(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
     // Mid-chest, lower when the target crouches (standing: 1.25 as before); the head when only
     // that shows, leaning out from cover
-    const seen = this.sightOf(eye, target);
     const chest = this.chestOf(target);
+    const seen = this.sightOf(eye, target, chest);
     const aim: Vec3 = seen && seen !== chest ? seen : [chest[0], chest[1] + 0.05, chest[2]];
     this.aimAndShoot(me, game, eye, aim, dt, now);
     // Crouched in cover or kneeling: hold the spot instead of strafing
