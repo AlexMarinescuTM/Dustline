@@ -63,8 +63,9 @@ function geometry(kind: DebrisKind): THREE.BufferGeometry {
     case 'spoon':
       return spoonGeometry();
     case 'pistolMag': {
-      const a = new THREE.BoxGeometry(0.024, 0.1, 0.034);
-      const b = new THREE.BoxGeometry(0.03, 0.012, 0.044).translate(0, -0.054, 0.002);
+      // as the pistol's (Weapon.ts): the body, and the base plate level across the raked grip's foot
+      const a = new THREE.BoxGeometry(0.024, 0.092, 0.034);
+      const b = new THREE.BoxGeometry(0.0285, 0.0034, 0.051).rotateX(0.28).translate(0, -0.0486, -0.0005);
       const g = mergeGeometries([a, b]);
       a.dispose(); b.dispose();
       return g;
