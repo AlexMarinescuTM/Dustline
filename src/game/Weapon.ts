@@ -10,6 +10,10 @@ const SIGHT_H = 0.05; // how far the rifle's rail sits below the sight line
 /** Aim-down-sights progress (0-1) past which the sights count as up: the red dot appears and the HUD crosshair hides. */
 export const SIGHTS_UP = 0.6;
 const SPRINT_ROT = new THREE.Euler(-0.25, 0.75, 0.35);
+/** Fully raised against a wall: moved back, down and right (m), muzzle up and in, a little canted (rad). */
+const WALL_POSE: Pose = { p: [0.02, -0.06, 0.12], r: [0.7, 0.1, 0.18] };
+/** How far the gun cants (rad) at a full lean, on top of the view's own tilt. */
+const LEAN_CANT = 0.06;
 const KEY_INTENSITY = 2.2; // the sun's light on the gun and hands, in full sun
 const KEY_DISTANCE = 2.5; // how far back towards the sun the key light sits from the gun
 const SKY_INTENSITY = 0.9; // sky and sand light on the gun (hemisphere)
@@ -30,6 +34,8 @@ export interface WeaponFrame {
   draw: number; // 0..1 while raising a weapon after a switch, 1 when it is ready
   lookDX: number; // mouse movement this frame (for sway)
   lookDY: number;
+  wall: number; // 0..1: how far a wall in front pushes the gun back and up (1: fully raised)
+  lean: number; // -1 (left) .. 1 (right): the gun cants a little with a lean
 }
 
 /** A pose of the gun or of the left hand: position and rotation (Euler XYZ). */
@@ -1070,16 +1076,19 @@ export class Weapon {
     // After a switch the gun comes up from below the screen, fast at first then settling
     const lower = Math.pow(1 - Math.min(1, Math.max(0, f.draw)), 3);
 
+    // Against a wall the gun comes back towards the chest with the muzzle up and in, so the barrel
+    // never pokes into it (eased in and out: smoothstep on the engine's 0..1)
+    const w = f.wall * f.wall * (3 - 2 * f.wall);
     const pos = new THREE.Vector3().lerpVectors(gun.hip, gun.ads, f.ads).add(reload.pos);
-    pos.x += bx + this.sway.x + this.sprintT * -0.05;
-    pos.y += by + this.sway.y - this.landDip * 0.03 - this.sprintT * 0.04 - lower * 0.25;
-    pos.z += this.kick * (0.045 - f.ads * 0.02);
+    pos.x += bx + this.sway.x + this.sprintT * -0.05 + WALL_POSE.p[0] * w;
+    pos.y += by + this.sway.y - this.landDip * 0.03 - this.sprintT * 0.04 - lower * 0.25 + WALL_POSE.p[1] * w;
+    pos.z += this.kick * (0.045 - f.ads * 0.02) + WALL_POSE.p[2] * w;
     this.root.position.copy(pos);
 
     this.root.rotation.set(
-      this.kick * gun.kick * 0.07 * (1 - f.ads * 0.6) + reload.rot.x + SPRINT_ROT.x * this.sprintT - lower * 0.6,
-      this.kick * this.kickSide * 0.015 + reload.rot.y + SPRINT_ROT.y * this.sprintT + this.sway.x * 1.5,
-      reload.rot.z + SPRINT_ROT.z * this.sprintT,
+      this.kick * gun.kick * 0.07 * (1 - f.ads * 0.6) + reload.rot.x + SPRINT_ROT.x * this.sprintT - lower * 0.6 + WALL_POSE.r[0] * w,
+      this.kick * this.kickSide * 0.015 + reload.rot.y + SPRINT_ROT.y * this.sprintT + this.sway.x * 1.5 + WALL_POSE.r[1] * w,
+      reload.rot.z + SPRINT_ROT.z * this.sprintT + WALL_POSE.r[2] * w - f.lean * LEAN_CANT,
     );
   }
 

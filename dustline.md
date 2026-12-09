@@ -103,10 +103,10 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name, bots?, rules?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
+| Client → Server | `join {name, bots?, rules?}` · `input {pos, yaw, pitch, crouch, lean?, seq}` · `shoot {weapon, origin, dir, seq}` |
 | Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
-Each player in a `state` snapshot carries `crouching` (false while dead), so other clients can show the pose and predict hits on the smaller hitbox.
+Each player in a `state` snapshot carries `crouching` (false while dead) and `lean` (−1 left .. 1 right, 0 while dead), so other clients can show the pose and predict hits on the moved hitbox. The server clamps a client's `lean` to −1..1 and to the walls beside it (`leanLimit`); a client that sends no `lean` never leans.
 
 ### Match flow (`server/game.ts`)
 
@@ -118,6 +118,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 ### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
 
 - Bots run on the server. They roam, react to being shot by heading toward the shooter, and fight anything in view, bots included (free-for-all), checking line of sight against the map boxes.
+- A soldier leaning out from cover is seen where their chest really is; when only the head shows past the cover (|lean| ≥ 0.3), bots see and shoot at the head (`sightOf` in `server/bot.ts`). Bots don't lean themselves.
 - Navigation uses a 1 m grid over the arena with A* path finding. The grid is built at startup from map boxes lower than 1 m, so map edits need no extra work.
 - Each bot has its own difficulty (`SKILLS` in `server/bot.ts`):
 
@@ -170,7 +171,9 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² |
 | Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m |
 | Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
-| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
+| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · Q/E lean left/right · left click fire · right click aim · R reload · 1 rifle · 2 pistol · X switch (Q until `feat/lean-wall-pullback`; an old save's Q moves to X if X is free) · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
+| Lean | hold Q/E (hold only) · the body tips from the hips (0.9 m, 0.4 m crouched): eyes 0.35 m sideways and 7 cm down at a full lean, head 0.34 m, mid-torso 0.13 m, legs stay · eases in 0.15 s · view tilts 0.14 rad · the last key pressed wins · sprinting, pausing and dying end it · stops 0.22 m short of a wall (`leanLimit`, checked by the server too) · the head sphere and the torso box move with it (`leanShift`, `leanDrop`) |
+| Wall pull-back | rays from the eyes (and the barrel at the hip) along the aim, against the level only · rifle from 1.0 m to fully raised at 0.45 m, pistol 0.62 → 0.38 m · raised 0.75 or more: no firing or aiming down sights · other soldiers' rifles come up from 0.95 m to 0.4 m from their shoulders |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
 | Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills (a Play Offline host can pick 5–100) · 5 min (1–30) · intermission 10 s |
 | M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
@@ -178,7 +181,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
 | Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): M4 5.56×45 mm NATO impact 1 · M9 9×19 mm Parabellum impact 0.7 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
-| Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 120, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
+| Weapons | spawn with the rifle · switching (1, 2 or X) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 120, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
 | Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
 **Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
@@ -193,9 +196,9 @@ vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001
 tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server
 public/favicon.svg
 shared/
-  constants.ts        every gameplay number, including the calibers (impact per round)
+  constants.ts        every gameplay number, including the calibers (impact per round) and the lean geometry (leanShift, leanDrop, leanPivot, rightOf)
   map.ts              level boxes, quadrant rotation, spawn points
-  physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player; line of sight
+  physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player (with a lean); line of sight; leanLimit (how far a lean can go beside a wall); bodyPoint (a point on a leaning body)
   math.ts             Vec3, angles, yaw/pitch → direction, spread cone
   protocol.ts         ClientMsg and ServerMsg types
 server/
@@ -211,20 +214,20 @@ src/
   App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type, color and size, hitmarker options, and graphics) saved to localStorage ("dustline-settings") on every change
   components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, the hitmarker switches, and the graphics switches (both through one Off / On switch list, `Switches`) / Exit), GameView, Hud (including the crosshair, also used by the Options preview, the hitmarker as its settings ask, and the FPS and frame time counters), Scoreboard, util
   game/
-    controls.ts       actions, default bindings, parseBindings (validates saved keys), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
+    controls.ts       actions (lean left and right on Q/E), default bindings, parseBindings (validates saved keys; moves an old save's Switch weapon from Q to X), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; color: CROSSHAIR_COLORS (6 presets), any "#rrggbb" as a custom color, parseCrosshairColor, crosshairColorName; size (33–100% of the full size) with limits and parseCrosshairSize (the parsers validate saved values); crosshairStyle (line length, gap and circle radius, dot size, and the fill and outline colors as CSS variables)
     hitmarker.ts      hitmarker settings (Options → Crosshair): show the X, the tick sound, red on headshots; DEFAULT_HITMARKER (all on) and parseHitmarker (validates saved values)
     graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
-    Engine.ts         renderer (compiles every shader while the match loads, and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
+    Engine.ts         renderer (compiles every shader while the match loads, and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, lean (updateLean), the gun's pull-back near walls (updateWallBlock), shooting, recoil, network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes (merged into one mesh per material: the level never moves), lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
-    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
+    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean, the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
-    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim); from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point
+    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim); from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light; warmUp draws its shadow once, dark, so its shaders compile ahead of the first shot)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness)
@@ -265,6 +268,7 @@ src/
 | 19 | Leftovers from `feat/crosshair-types`: the crosshair's colour couldn't be changed (resolved in `feat/crosshair-color`: 6 presets and any custom color); the Dot type doesn't show the gun's spread (the lines and the circle do); the circle grows with spread exactly like the lines' gap, so with a lot of spread (sprinting, in the air) it gets large (up to 160 px across at full size); the type, like the size and the color, can be changed only from the main menu, not from the pause screen. Not play-tested by hand. | Open |
 | 20 | Leftovers from `feat/match-settings`, `feat/menu-polish` and `feat/menu-click-sound`: a server that friends join with Play Online always uses 5 minutes and 20 kills unless its first player came through Play Offline (there is no environment variable for the rules); the rules are set when a lobby is created and can't be changed mid-match or from the pause screen; the pause screen's Leave match button doesn't click; the menu's motion and click were only seen and measured in headless Chrome, not on a real screen or by ear. | Open |
 | 21 | Leftovers from `feat/hitmarker-options`: the hitmarker options can be changed only from the main menu, not from the pause screen, and apply from the next match (like the other options); Options doesn't play the tick or show the X when you change them; "Red on headshots" off doesn't change a kill's X (bigger and red), which marks the kill; the kill chime has no switch of its own. Not play-tested by hand. | Open |
+| 22 | Leftovers from `feat/lean-wall-pullback`. **Lean:** hold only (a Hold/Toggle choice could follow, as for crouch); bots don't lean or peek (item 14); a lean doesn't change your speed or spread; the torso hitbox moves as one box, a rough fit for the tipped torso (the head sphere matches the drawn head closely); other players see your lean through the 30 Hz snapshots, smoothed. **Pull-back:** the crosshair stays up while the gun is raised, and nothing but the pose says why you can't fire; a partly raised gun still fires from your eyes, where the crosshair is; cover lower than your eyes (sandbags, crates) raises the gun only when you aim down at it; other soldiers' raised rifles are worked out on each screen from the snapshots, not sent, so they can differ a little between screens. Not play-tested by hand. | Open |
 
 ---
 
@@ -272,8 +276,102 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-08 · `feat/lean-wall-pullback`
+**Status:** committed, pushed, PR #41 into `dev`, after merging `dev` into the branch for PR #40 (`feat/hitmarker-options`; only this record conflicted: both added an open item 21 and a change log entry).
+
+The owner asked for two weapon mechanics, and for the recommended choice wherever something was open:
+
+> [New Weapon Mechanics]
+> - Add the option lean left and right. Default button for this should be 'Q' for left and 'E' for right
+> - Add the the classic anti-clipping mechanic in shooters—when your character gets too close to a wall or obstacle, the game raises or pulls back the weapon so the barrel doesn't poke awkwardly through the geometry.
+
+Choices made (the recommended ones, stated before starting):
+- Lean is hold-only, on Q and E. Both keys can be remapped. Switch weapon moves from Q to X.
+- The view moves about 35 cm, from the hips, with a slight tilt. Leaning works standing or crouched, walking and while aiming. Sprinting ends it.
+- A lean stops short of walls. Other players see it, and the server's hitbox moves with it.
+- The gun pulls back gradually as you near a wall. Fully raised, it can't fire or aim. Other soldiers raise their rifles too.
+
+**Leaning**
+- **Keys** (`src/game/controls.ts`):
+  - New actions Lean left (Q) and Lean right (E), listed after Crouch and remappable like the rest.
+  - Switch weapon's default moves from Q to X.
+  - Settings saved before this change still have Switch weapon on Q. `parseBindings` moves it to X when the save has no lean keys and nothing in it uses X.
+  - Otherwise Switch weapon keeps Q, and Lean left starts with no key (the existing rule for a default key that is already taken).
+- **Shared geometry** (`shared/constants.ts`). The body tips from the hips: 0.9 m up standing, 0.4 m crouched (`leanPivot`). `lean` runs from −1 (fully left) to 1 (fully right).
+  - A point moves sideways in proportion to its height above the hips (`leanShift`): the eyes 0.35 m at a full lean (`LEAN_OFFSET`), the head 0.34 m, mid-torso 0.13 m, the legs not at all.
+  - It also dips on that arc (`leanDrop`): the eyes 7 cm at a full lean (`LEAN_DROP`), less at a partial lean.
+- **Your view** (`src/game/Engine.ts`, `updateLean`):
+  - The eyes ease out, 95% of the way in 0.15 s (`LEAN_TIME`), and the view tilts up to 0.14 rad, about 8° (`LEAN_ROLL`).
+  - With both keys held, the one pressed last wins.
+  - Sprinting, the pause screen and dying end a lean. It works crouched, walking and while aiming down sights.
+  - Bullets still leave from your eyes, so they now leave from the leaned eyes.
+- **Walls** (`leanLimit` in `shared/physics.ts`):
+  - Two rays go sideways from the unleaned body, one at the eyes and one 0.3 m lower. The lean stops 0.22 m short of anything they hit (`LEAN_WALL_GAP`), so it can't see or poke through a wall.
+  - Your client applies the limit every frame, including as you move or turn. The server applies the same limit to the lean it is sent, so a modified client can't put its head into a wall either.
+- **Network** (`shared/protocol.ts`):
+  - `input` carries `lean`. It is optional: a client that leaves it out never leans. The server clamps it to −1..1 and then to the wall limit.
+  - Each player in a `state` snapshot carries `lean` (0 while dead).
+- **Hitbox** (`rayPlayer`, now given the target's yaw and lean):
+  - The head sphere moves by `leanShift` and `leanDrop`.
+  - At |lean| ≥ 0.05 the body box splits at the hips. The legs stay put; the torso box (hips to 1.45 m, or 1.0 m crouched) moves by the mid-torso shift.
+  - The server and the client's hit prediction both use it.
+- **Other soldiers** (`src/game/Soldier.ts`):
+  - The hips shift 8 cm with the feet planted, and the torso tips 0.48 rad from them.
+  - The shoulders and head take most of that back, so they stay tilted as far as the leaning player's view.
+  - The drawn head lands on the server's head sphere: in a render it was within 1 cm sideways and 0.4 cm up or down.
+  - Your own body (seen when you look down, and its shadow) leans the same way.
+- **Bots** (`server/bot.ts`, `server/hardBot.ts`):
+  - They look for and aim at a leaning target's chest where it really is.
+  - When that chest is behind cover and the target leans (|lean| ≥ 0.3), they look for the head instead and shoot at it.
+  - Bots don't lean themselves.
+
+**Weapon pull-back near walls (anti-clipping)**
+- **Your gun** (`updateWallBlock` in `Engine.ts`, `WALL_POSE` in `src/game/Weapon.ts`):
+  - Two rays go along your aim against the level: one from your eyes, one from where the barrel sits at the hip. Players don't count, so point-blank fights still work.
+  - The rifle starts to come back when the wall is 1.0 m away and is fully raised at 0.45 m. The pistol: 0.62 m and 0.38 m.
+  - The amount eases in and out. Fully raised, the gun is 12 cm back and 6 cm down, the muzzle tipped up 0.7 rad and a little in, with a slight cant.
+  - At 0.75 raised or more (`WALL_BLOCKED`) you can't fire or aim down sights. Standing against a wall (0.4 m, your body's radius) raises either gun fully. Step back, or lean out past the wall's edge, to fire.
+  - The first-person gun is drawn in its own pass after the world, so it never actually showed through walls. This is about how it feels, and about not firing from inside a wall.
+- **Other soldiers:** a ray from their shoulders along their aim, from 0.95 m to fully raised at 0.4 m. Their arms and rifle tip up 0.85 rad and come back 8 cm. Your own body's shadow does the same.
+- **Lean cant:** the first-person gun also cants 0.06 rad with a lean, on top of the view's tilt.
+
+Files: `shared/constants.ts`, `shared/protocol.ts`, `shared/physics.ts`, `server/game.ts`, `server/bot.ts`, `server/hardBot.ts`, `src/game/controls.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Soldier.ts`, `README.md` (Controls table: Q/E lean, X switch, the note about old saves; Gameplay: leaning and the pull-back), `dustline.md` (§4 protocol and bots, §5, §6, §7 item 22, this entry). Also marks `fix/bugs-holes-ammo-aim` (PR #38) as merged and records the `dev` → `main` release (PR #39).
+
+**Overlap with the other session:** `feat/hitmarker-options` (PR #40, merged into `dev` first) also changes `src/game/Engine.ts`: an `EngineOptions` field, its import and one line in `onHit`. Those are different lines from this change's, and git merged `Engine.ts` on its own.
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.2.
+- **Logic, on the real shared code** (a tsx script outside the project): 27 of 27 checks passed.
+  - The geometry: the eyes move 0.35 m and dip 7 cm at a full lean (a quarter of the dip at half); the legs don't move.
+  - The hitbox: a shot at the leaned head is a headshot, and the old head position is empty. The legs stay put while the upper torso moves out. A 90° yaw leans the right way.
+  - The wall limit: full in the open and with a wall 0.7 m away, 0.514 pressed against a wall (the head stops 0.22 m short; the same against 5 of the map's tall boxes), and free on the other side.
+  - Old saves: Q moves to X; it stays on Q if X is taken, with Lean left unbound; a custom Switch weapon key is kept; an E already in use leaves Lean right unbound. Defaults are Q/E lean and X switch.
+- **Bots, on the real server code**, against a player behind the tall concrete wall at (−14, −5), facing past its end. 5 runs of 12 s per level:
+
+  | Bot | Standing straight | Leaning out (lean −1) |
+  |---|---|---|
+  | Easy | seen in 3 of 5 runs (only after moving round) | seen in 5 of 5, from the first tick |
+  | Medium | seen in 3 of 5 (only after moving round) | seen in 5 of 5; 46 hits, 10 to the head |
+  | Hard | seen in 3 of 5 (only after moving round) | seen in 5 of 5; 57 hits, 43 to the head |
+
+  Only a sliver of the head shows past the wall, so a bot that strafes loses sight and then finds the head again; that is fair, since the player sees just as little of the bot. The server turned a lean of 1 into a wall into 0.514, and ignored a lean of `"x"`, −7 (clamped to −1) or a missing lean (0).
+- **The real game in headless Chrome**, with a test player on the same server reading what it gets:
+  - *Options → Controls* on an old save shows Lean left Q, Lean right E and Switch weapon X.
+  - *Server lean:* Q held gave −0.95, E held 0.86 to 0.95, and both went back to 0 on release. Q then E gave E; letting go of E with Q still held went back to Q. Sprinting took the lean back towards 0, and it returned once the sprint ended. Crouched with E: 0.94.
+  - *Keys:* X switched to the pistol; Q no longer switches.
+  - *Screenshots:* the view moves and tilts. The other player leans both ways, standing and crouched.
+  - *At a perimeter wall:* holding the trigger for 0.7 s fired **0 shots**, and aiming down sights didn't zoom.
+  - *Stepping back:* 0.26 m back fired 3 shots (partly raised); 0.8 m back fired normally.
+  - *Other soldiers:* the other player's rifle came up at the same wall and went down 1.3 m back.
+  - No console errors.
+- **Renders** (a preview page outside the project with the game's own modules): soldiers leaning −1, 0 and +1, standing and crouched, with the server's head spheres drawn over them. The gun fully and half raised, rifle and pistol (the raised pose was toned down after the first look, from 0.75 to 0.7 rad up and less turned in).
+- **Not checked:**
+  - Not play-tested by hand on a real screen.
+  - Headless Chrome draws only a few frames a second there, so leans eased slowly and the timings above weren't measured. The 0.15 s ease is from the code.
+  - Other players see your lean through the 30 Hz snapshots, smoothed like the rest of your pose.
+
 ### 2026-12-08 · `feat/hitmarker-options`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #40, merge commit `3fbce1a`).
 
 The owner asked (and asked for the recommended choice wherever something was open):
 
@@ -308,6 +406,11 @@ Files: `src/game/hitmarker.ts` (new), `src/components/MainMenu.tsx`, `src/compon
   - with it off, only the kill chime plays;
   - the hit is still recorded for the HUD either way.
 - **Not checked:** not play-tested by hand, and not seen in a live match.
+
+### 2026-12-08 · `dev` → `main` (release)
+**Status:** merged into `main` (PR #39, merge commit `00c2e9c`).
+
+The owner asked to make sure every PR was merged into `dev`, and then to merge `dev` into `main`. Every open PR (up to #38) was already in `dev`. `main` now has the same files as `dev` at `616702e`, and the two trees are identical (`c2fe2ea`). This entry was added with the next change, as the release itself changed no files.
 
 ### 2026-12-08 · `fix/bugs-holes-ammo-aim`
 **Status:** merged into `dev` (PR #38, merge commit `616702e`), after merging `dev` into the branch for PRs #36 and #37 (`feat/menu-click-sound`, `feat/crosshair-color`; only this change log conflicted).

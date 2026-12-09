@@ -20,9 +20,9 @@
 // - Learns through the shared BotBrain (server/brain.ts): the map, each human's habits, and
 //   which fighting style wins.
 // It is still free-for-all: Hard bots hunt and fight each other too.
-import { CROUCH_HEAD_CENTER_Y, EYE_HEIGHT, HEAD_CENTER_Y, RIFLE, chestHeight, eyeHeight } from '../shared/constants';
+import { CROUCH_HEAD_CENTER_Y, EYE_HEIGHT, HEAD_CENTER_Y, RIFLE, chestHeight } from '../shared/constants';
 import { angleDiff, dist3, yawTowards, type Vec3 } from '../shared/math';
-import { lineOfSight } from '../shared/physics';
+import { bodyPoint, lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
 import { Bot, COMBAT_MEMORY, COVER_Y_CROUCHED, HALF_FOV, rand } from './bot';
 import type { BotBrain, Style } from './brain';
@@ -188,15 +188,15 @@ export class HardBot extends Bot {
     this.threatEyes = [];
     for (const o of game.players.values()) {
       if (o === me || !o.alive) continue;
-      const chest: Vec3 = [o.pos[0], o.pos[1] + chestHeight(o.crouching), o.pos[2]];
+      const chest = this.chestOf(o);
       const d = dist3(eye, chest);
       if (d > this.s.view) continue;
       const yawTo = yawTowards(chest[0] - eye[0], chest[2] - eye[2]);
       const alerted = this.lastAttacker === o.id && now - this.lastHurtAt < 2.5;
       if (Math.abs(angleDiff(me.yaw, yawTo)) >= HALF_FOV && !alerted && d > 5) continue;
-      if (!lineOfSight(eye, chest, MAP_BOXES)) continue;
+      if (!this.sightOf(eye, o)) continue;
       this.note(o.id, o.pos, now);
-      this.threatEyes.push([o.pos[0], o.pos[1] + eyeHeight(o.crouching), o.pos[2]]);
+      this.threatEyes.push(this.eyeOf(o));
       // Busy: firing at someone else, looking away from us
       const busy = this.recentShooters.has(o.id) && Math.abs(angleDiff(o.yaw, yawTowards(me.pos[0] - o.pos[0], me.pos[2] - o.pos[2]))) > 0.6;
       const score =
@@ -241,7 +241,11 @@ export class HardBot extends Bot {
   // ---- Fighting ---------------------------------------------------------------------
   private engage(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
     const v = this.contacts.get(target.id)?.vel ?? [0, 0, 0];
-    const aim: Vec3 = [target.pos[0] + v[0] * LEAD, target.pos[1] + this.aimY(target), target.pos[2] + v[2] * LEAD];
+    // The style's aim height, out to the side with a lean; the head if only that shows past cover
+    let at = bodyPoint(target.pos, this.aimY(target), target.crouching, target.yaw, target.lean);
+    const seen = this.sightOf(eye, target);
+    if (seen && !lineOfSight(eye, at, MAP_BOXES)) at = seen;
+    const aim: Vec3 = [at[0] + v[0] * LEAD, at[1], at[2] + v[2] * LEAD];
 
     // Losing? Break line of sight, then wait for the chaser around the corner
     if (this.mode !== 'retreat' && now >= this.nextCoverCheck && now >= this.noRetreatUntil && this.shouldRetreat(me, target)) {

@@ -64,6 +64,34 @@ export const eyeHeight = (crouching: boolean) => (crouching ? CROUCH_EYE_HEIGHT 
 /** Where bots aim (and check line of sight to): mid-chest, lower when the target crouches. */
 export const chestHeight = (crouching: boolean) => (crouching ? 0.8 : 1.2);
 
+// Leaning (hold Q / E): the body tips sideways from the hips, so the higher a point on the body,
+// the further it moves; the eyes move LEAN_OFFSET at a full lean. `lean` runs from -1 (fully
+// left) to 1 (fully right). The client, the server's hitboxes, the bots and the drawn soldiers all
+// use leanShift, so the head you see leaning out is the head the server hits.
+export const LEAN_OFFSET = 0.35; // metres the eyes move sideways at a full lean
+export const LEAN_DROP = 0.07; // metres the eyes dip at a full lean, as the body tips over
+export const LEAN_ROLL = 0.14; // radians the view tilts at a full lean (about 8 degrees)
+export const LEAN_TIME = 0.15; // seconds to lean out (most of the way) or back
+export const LEAN_WALL_GAP = 0.22; // the eyes stop this far short of a wall, so a lean can't see through it
+const LEAN_PIVOT = 0.9; // the hips, standing; crouching lowers them as far as the eyes
+/** Hip height: the pivot the body leans about. */
+export const leanPivot = (crouching: boolean) => LEAN_PIVOT - (EYE_HEIGHT - eyeHeight(crouching));
+/** How far up from the hips a point `height` above the feet is, as a share of the eyes' height (0 below them). */
+function leanReach(height: number, crouching: boolean): number {
+  const pivot = leanPivot(crouching);
+  return Math.max(0, (height - pivot) / (eyeHeight(crouching) - pivot));
+}
+/** How far sideways (metres, + is right) a point `height` above the feet moves at `lean`. */
+export function leanShift(lean: number, height: number, crouching: boolean): number {
+  return lean * LEAN_OFFSET * leanReach(height, crouching);
+}
+/** How far down (metres) that point dips: the tipping body swings it on an arc. */
+export function leanDrop(lean: number, height: number, crouching: boolean): number {
+  return lean * lean * LEAN_DROP * leanReach(height, crouching);
+}
+/** The body's right (x, z) for a view yaw (forward is (-sin yaw, -cos yaw)). */
+export const rightOf = (yaw: number): [number, number] => [Math.cos(yaw), -Math.sin(yaw)];
+
 // Match rules
 export const MAX_HP = 100;
 export const RESPAWN_TIME = 5; // seconds (the body lies there until then)

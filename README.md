@@ -79,13 +79,16 @@ Default keys:
 | Left Shift  | Sprint           |
 | Space       | Jump             |
 | C           | Crouch           |
+| Q / E       | Lean left / right |
 | R           | Reload           |
 | 1 / 2       | Rifle / Pistol   |
-| Q           | Switch weapon    |
+| X           | Switch weapon    |
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
 
 You can remap every control except Esc in **Options → Controls**. Click an action, then press a key or a mouse button (Esc cancels). Each action has one key. If you pick a key that another action already uses, the two actions swap keys. Sprint, crouch and aim down sights can each be set to **Hold** (the default: only while the key is down) or **Toggle** (press once to start, press again to stop). A toggled sprint also ends when you stop, aim, fire or crouch, and the next sprint needs a new press. **Revert to default** puts every key back and sets all three to Hold. Your choices are saved with the other settings, and the pause screen in a match lists them.
+
+Switch weapon used to be on Q. If you saved your keys before leaning was added, Switch weapon moves to X so that Q leans left, unless you already use X for something else. In that case Switch weapon stays on Q and Lean left has no key until you pick one.
 
 ## Gameplay
 
@@ -94,8 +97,10 @@ You can remap every control except Esc in **Options → Controls**. Click an act
   - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 30 damage per body hit, 60 per headshot.
 - Reload before you run dry. With rounds left, a reload is quicker (rifle 1.9 s, pistol 1.3 s) and you keep the round in the chamber, so you end up with 30 + 1 or 12 + 1. From empty it is slower (rifle 2.6 s, pistol 1.8 s), because you have to chamber a round: you pull the rifle's charging handle, or rack the pistol's slide, and let it slam home. Bots play by the same rules.
 - A hit shoves the body: soldiers flinch, twist and stagger where the bullet strikes, and a headshot snaps the head back. The rifle's 5.56 mm round hits harder than the pistol's 9 mm. Damage is still set per gun for now.
-- Switching weapons takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it, and switching while aiming down sights stops aiming: the new gun comes up at the hip, and you press aim again to use its sights.
+- Switching weapons (1, 2 or X) takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it, and switching while aiming down sights stops aiming: the new gun comes up at the hip, and you press aim again to use its sights.
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
+- Hold Q or E to lean left or right around a corner. Your view moves about 35 cm to that side, from the hips, and tilts slightly. Leaning works standing or crouched, walking and while aiming down sights. If you hold both keys, the one you pressed last wins. Sprinting ends a lean. You can't lean through a wall: next to one, you lean only as far as the gap allows. Other players see you lean, and your head and upper body really move, so they can hit what they see (and bots can spot a head leaning out from cover).
+- Walk up close to a wall or other cover and your gun pulls back and tilts up, so the barrel never pokes into it. The closer you are, the further it comes back. Once it is fully raised (almost touching) you can't fire or aim down sights until you step back, or lean out past the wall's edge. Other soldiers raise their rifles the same way.
 - Press C to crouch: hold it, or set crouch to Toggle and tap it. Your view drops by half a metre, you move at about half walking speed, you can't sprint, and your shots spread 20% less. Your hitbox shrinks too, so behind sandbags only your head shows. Other players see you crouch.
 - Each kill gives you a spare magazine for each gun, but never more spare rounds than you spawn with: 120 for the rifle, 48 for the pistol.
 - You respawn 5 s after dying (meanwhile your body lies where it fell, as a ragdoll), at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
