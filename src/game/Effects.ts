@@ -15,6 +15,7 @@ const SPLAT_REACH_BODY = 2;
 const SPLAT_REACH_HEAD = 3;
 /** How fast the spray reaches a wall behind (m/s), so its splatter shows when the blood gets there. */
 const SPRAY_SPEED = 6;
+const DECAL_MAX = 120; // bullet holes kept, oldest reused first
 /** Blood splatters on walls and floors: how many at once, how long they stay, how long they fade (s). */
 const SPLAT_MAX = 64;
 const SPLAT_LIFE = 30;
@@ -99,6 +100,22 @@ interface Tracer {
   traveled: number;
 }
 
+/**
+ * Draw order of the see-through effects (renderOrder), lowest first. A blast's scorch mark is first
+ * (SCORCH_ORDER), under everything else on a surface. Blood on surfaces (splatters, pools and
+ * drips) keeps the default 0. Bullet holes come next, so a hole in the blood shows.
+ * Things in the air (particles: smoke, dust, sparks, blood drops and mist; and tracers) come last,
+ * so smoke in front of a hole or a splatter shades it. Without this, three.js sorts see-through
+ * objects by how far away the centre of their bounding sphere is, and works that sphere out the
+ * first time each one is drawn. At the start of a match the particle systems and the bullet holes
+ * are still empty, so their centres stay at the world origin for good: that sort always tied and
+ * the holes (made later) were drawn over the smoke, and a splatter nearer the camera than the map's
+ * centre was drawn over the holes in it.
+ */
+const SCORCH_ORDER = -1;
+const HOLE_ORDER = 1;
+const AIR_ORDER = 2;
+
 /** GPU particles with per-particle colour, alpha and size. */
 class Particles {
   readonly points: THREE.Points;
@@ -171,6 +188,7 @@ class Particles {
     });
     this.points = new THREE.Points(g, this.material);
     this.points.frustumCulled = false;
+    this.points.renderOrder = AIR_ORDER;
   }
 
   emit(p: THREE.Vector3, v: THREE.Vector3, color: THREE.Color, life: number, size: number, grow: number, gravity: number, opacity = 1) {
@@ -250,16 +268,20 @@ export class Effects {
   private axisY = new THREE.Vector3();
   private time = 0;
   private vel = new THREE.Vector3();
-  private decals: THREE.Mesh[] = [];
-  private decalGeo = new THREE.PlaneGeometry(0.11, 0.11);
-  private decalMat = new THREE.MeshBasicMaterial({
-    map: bulletHoleTexture(),
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-  });
+  /** Bullet holes: all of them in one draw call (instances), filled in order and then reused. */
+  private decals = new THREE.InstancedMesh(
+    new THREE.PlaneGeometry(0.11, 0.11),
+    new THREE.MeshBasicMaterial({
+      map: bulletHoleTexture(),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+    }),
+    DECAL_MAX,
+  );
   private decalIndex = 0;
+  private place = new THREE.Object3D(); // works out each hole's matrix
   /** Spent casings and dropped magazines. */
   readonly debris: Debris;
   private tmp = new THREE.Vector3();
@@ -269,6 +291,22 @@ export class Effects {
     // The blast light is always there (dark until a grenade goes off), so the first blast doesn't
     // make every material rebuild its shader for one more light
     scene.add(this.sparks.points, this.dust.points, this.smoke.points, this.gore.points, this.goreMist.points, this.blastLight);
+    this.decals.count = 0;
+    this.decals.renderOrder = HOLE_ORDER;
+    this.decals.frustumCulled = false; // holes are spread over the whole level; the bounds would go stale
+    this.decals.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(this.decals);
+    // Hidden samples of what is otherwise made at the first shot or the first blood, so that
+    // compiling the scene while the match loads (Engine) covers their shaders too
+    const tracer = new THREE.Mesh(this.tracerGeo, this.tracerMat);
+    tracer.frustumCulled = false;
+    tracer.renderOrder = AIR_ORDER;
+    tracer.visible = false;
+    this.tracerPool.push(tracer);
+    const blood = new THREE.Mesh(this.splatGeo, this.bloodMaterial(this.splatTextures[0]));
+    blood.visible = false;
+    scene.add(tracer, blood);
+    this.scorchSlot(0); // the first blast's scorch mark (hidden until then)
     this.debris = new Debris(scene);
   }
 
@@ -291,6 +329,7 @@ export class Effects {
       else {
         mesh = new THREE.Mesh(this.tracerGeo, this.tracerMat);
         mesh.frustumCulled = false;
+        mesh.renderOrder = AIR_ORDER;
         this.scene.add(mesh);
       }
     }
@@ -319,17 +358,16 @@ export class Effects {
       const shade = 0.6 + Math.random() * 0.3;
       this.dust.emit(p, v, this.tmpColor.setRGB(r * shade, g * shade, b * shade), 0.4 + Math.random() * 0.3, 0.025 + Math.random() * 0.02, 0, 9.8);
     }
-    // decal
-    let d = this.decals[this.decalIndex];
-    if (!d) {
-      d = new THREE.Mesh(this.decalGeo, this.decalMat);
-      this.decals[this.decalIndex] = d;
-      this.scene.add(d);
-    }
-    this.decalIndex = (this.decalIndex + 1) % 120;
+    // The hole, facing out of the surface at a random turn
+    const d = this.place;
     d.position.copy(p).addScaledVector(n, 0.004);
     d.lookAt(this.tmp.copy(d.position).add(n));
     d.rotateZ(Math.random() * Math.PI * 2);
+    d.updateMatrix();
+    this.decals.setMatrixAt(this.decalIndex, d.matrix);
+    this.decals.instanceMatrix.needsUpdate = true;
+    this.decals.count = Math.max(this.decals.count, this.decalIndex + 1);
+    this.decalIndex = (this.decalIndex + 1) % DECAL_MAX;
   }
 
   /**
@@ -366,7 +404,7 @@ export class Effects {
       this.sparks.emit(p, v, c.setRGB(1, 0.78, 0.42), 0.08 + Math.random() * 0.14, 0.022, 0, 9.8);
     }
     // The shock wave's ring of dust along the ground
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 26; i++) {
       const a = (i / 26) * Math.PI * 2 + Math.random() * 0.2;
       const speed = 5 + Math.random() * 5;
       const v = this.tmp.set(Math.cos(a) * speed, 0.6 + Math.random() * 1.2, Math.sin(a) * speed);
@@ -396,16 +434,23 @@ export class Effects {
     if (down) this.scorch([at[0], at[1] - down.t, at[2]], under);
   }
 
-  /** A scorch mark on the floor or box top at `at` (kept within the top of `box`, if on one). */
-  private scorch(at: Vec3, box: Box | null) {
-    let s = this.scorches[this.scorchIndex];
+  /** Scorch mark slot `i`, made (hidden) the first time it is needed. */
+  private scorchSlot(i: number) {
+    let s = this.scorches[i];
     if (!s) {
-      const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+      const mat = new THREE.MeshBasicMaterial({ map: this.scorchTextures[0], transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
       s = { mesh: new THREE.Mesh(this.scorchGeo, mat), mat, born: 0 };
-      s.mesh.renderOrder = -1; // under blood and bullet holes
-      this.scorches[this.scorchIndex] = s;
+      s.mesh.renderOrder = SCORCH_ORDER;
+      s.mesh.visible = false;
+      this.scorches[i] = s;
       this.scene.add(s.mesh);
     }
+    return s;
+  }
+
+  /** A scorch mark on the floor or box top at `at` (kept within the top of `box`, if on one). */
+  private scorch(at: Vec3, box: Box | null) {
+    const s = this.scorchSlot(this.scorchIndex);
     this.scorchIndex = (this.scorchIndex + 1) % SCORCH_MAX;
     s.mat.map = this.scorchTextures[Math.floor(Math.random() * this.scorchTextures.length)];
     s.mat.opacity = 1;
@@ -574,16 +619,7 @@ export class Effects {
 
     let s = this.splats[this.splatIndex];
     if (!s) {
-      const mat = new THREE.MeshStandardMaterial({
-        map: this.splatTextures[0],
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        metalness: 0,
-        roughness: WET_ROUGHNESS,
-        envMapIntensity: BLOOD_ENV,
-      });
+      const mat = this.bloodMaterial(this.splatTextures[0]);
       const mesh = new THREE.Mesh(this.splatGeo, mat);
       this.scene.add(mesh);
       s = { mesh, mat, born: 0, width: 1, length: 1, pool: false, drips: [], dripCount: 0, dripMat: null };
@@ -605,6 +641,20 @@ export class Effects {
     this.fadeSplat(s, 0);
   }
 
+  /** Wet blood on a surface: splatters, pools and drips (each has its own, as they dry on their own). */
+  private bloodMaterial(map: THREE.Texture) {
+    return new THREE.MeshStandardMaterial({
+      map,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      metalness: 0,
+      roughness: WET_ROUGHNESS,
+      envMapIntensity: BLOOD_ENV,
+    });
+  }
+
   /** Drips running down from a splatter on a wall: none on floors or the tops of boxes. */
   private addDrips(s: Splat, at: THREE.Vector3, n: THREE.Vector3, box: Box | null) {
     s.dripCount = 0;
@@ -613,18 +663,7 @@ export class Effects {
     const bottom = (box ? box.min[1] : 0) + 0.03; // they stop at the foot of the wall
     const across = this.axisX.set(0, 1, 0).cross(n).normalize(); // horizontal, along the wall
     const count = Math.min(DRIPS_MAX, Math.floor(Math.random() * (s.width > 0.6 ? 4 : 3)));
-    if (count > 0 && !s.dripMat) {
-      s.dripMat = new THREE.MeshStandardMaterial({
-        map: this.dripTexture,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        metalness: 0,
-        roughness: WET_ROUGHNESS,
-        envMapIntensity: BLOOD_ENV,
-      });
-    }
+    if (count > 0 && !s.dripMat) s.dripMat = this.bloodMaterial(this.dripTexture);
     for (let i = 0; i < count; i++) {
       // From the thick part of the splatter, down the wall, stopping short of its foot
       const start = this.tmp

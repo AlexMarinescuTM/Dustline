@@ -8,9 +8,15 @@ import {
   GRAVITY,
   HEAD_CENTER_Y,
   HEAD_RADIUS,
+  LEAN_WALL_GAP,
   PLAYER_HEIGHT,
   PLAYER_RADIUS,
   STEP_HEIGHT,
+  eyeHeight,
+  leanDrop,
+  leanPivot,
+  leanShift,
+  rightOf,
 } from './constants';
 
 export interface Body {
@@ -168,21 +174,76 @@ export function raycastWorld(o: Vec3, d: Vec3, maxT: number, boxes: Box[]): RayH
   return best;
 }
 
-/** Ray vs a soldier's hitboxes (lower when crouching). Returns the distance and whether it was a headshot. */
-export function rayPlayer(o: Vec3, d: Vec3, feet: Vec3, maxT: number, crouching = false): { t: number; head: boolean } | null {
+/**
+ * Ray vs a soldier's hitboxes (lower when crouching). Returns the distance and whether it was a
+ * headshot. A leaning soldier (`lean`, with the view `yaw` that says which way is right) has the
+ * head and the upper body moved sideways by leanShift (the head dipping by leanDrop); the legs
+ * stay where they are.
+ */
+export function rayPlayer(
+  o: Vec3,
+  d: Vec3,
+  feet: Vec3,
+  maxT: number,
+  crouching = false,
+  yaw = 0,
+  lean = 0,
+): { t: number; head: boolean } | null {
   const headY = crouching ? CROUCH_HEAD_CENTER_Y : HEAD_CENTER_Y;
   const bodyH = crouching ? CROUCH_BODY_HEIGHT : BODY_HEIGHT;
-  const headT = raySphere(o, d, [feet[0], feet[1] + headY, feet[2]], HEAD_RADIUS, maxT);
-  const body = rayBox(
-    o,
-    d,
-    [feet[0] - BODY_HALF_WIDTH, feet[1], feet[2] - BODY_HALF_WIDTH],
-    [feet[0] + BODY_HALF_WIDTH, feet[1] + bodyH, feet[2] + BODY_HALF_WIDTH],
-    maxT,
-  );
+  const [rx, rz] = rightOf(yaw);
+  const hs = leanShift(lean, headY, crouching);
+  const hy = headY - leanDrop(lean, headY, crouching);
+  const headT = raySphere(o, d, [feet[0] + rx * hs, feet[1] + hy, feet[2] + rz * hs], HEAD_RADIUS, maxT);
+  const box = (y0: number, y1: number, s: number) =>
+    rayBox(
+      o,
+      d,
+      [feet[0] + rx * s - BODY_HALF_WIDTH, feet[1] + y0, feet[2] + rz * s - BODY_HALF_WIDTH],
+      [feet[0] + rx * s + BODY_HALF_WIDTH, feet[1] + y1, feet[2] + rz * s + BODY_HALF_WIDTH],
+      maxT,
+    );
+  let body: RayHit | null;
+  if (Math.abs(lean) < 0.05) body = box(0, bodyH, 0);
+  else {
+    // Leaning: the legs up to the hips stay put, the torso above them moves out with the lean
+    const pivot = leanPivot(crouching);
+    const legs = box(0, pivot, 0);
+    const torso = box(pivot, bodyH, leanShift(lean, (pivot + bodyH) / 2, crouching));
+    body = legs && (!torso || legs.t <= torso.t) ? legs : torso;
+  }
   if (headT !== null && (!body || headT <= body.t)) return { t: headT, head: true };
   if (body) return { t: body.t, head: false };
   return null;
+}
+
+/**
+ * How far (0..1) a soldier standing at `feet` can lean to `side` (-1 left, 1 right) with the view
+ * `yaw` before the head comes within LEAN_WALL_GAP of the level: 1 in the open, less beside a
+ * wall, 0 pressed against one. Rays go sideways from the unleaned eyes and from lower on the
+ * upper body, so a lean can't look or poke through a wall.
+ */
+export function leanLimit(feet: Vec3, crouching: boolean, yaw: number, side: number, boxes: Box[]): number {
+  const [rx, rz] = rightOf(yaw);
+  const d: Vec3 = [rx * Math.sign(side), 0, rz * Math.sign(side)];
+  let limit = 1;
+  for (const drop of [0, 0.3]) {
+    const h = eyeHeight(crouching) - drop;
+    const reach = leanShift(1, h, crouching);
+    const hit = raycastWorld([feet[0], feet[1] + h, feet[2]], d, reach + LEAN_WALL_GAP, boxes);
+    if (hit) limit = Math.min(limit, Math.max(0, (hit.t - LEAN_WALL_GAP) / reach));
+  }
+  return limit;
+}
+
+/**
+ * The point `height` above a soldier's feet, moved (sideways, and down a little) by their lean: their eyes at
+ * eyeHeight, their chest at chestHeight, and so on.
+ */
+export function bodyPoint(feet: Vec3, height: number, crouching: boolean, yaw: number, lean: number): Vec3 {
+  const [rx, rz] = rightOf(yaw);
+  const s = leanShift(lean, height, crouching);
+  return [feet[0] + rx * s, feet[1] + height - leanDrop(lean, height, crouching), feet[2] + rz * s];
 }
 
 /** True if nothing in the level blocks the straight line from a to b. */

@@ -2,11 +2,19 @@ import { useCallback, useState } from 'react';
 import { GameView } from './components/GameView';
 import { MainMenu, type PlayMode, type Settings } from './components/MainMenu';
 import { DEFAULT_BINDINGS, DEFAULT_TOGGLES, parseBindings, parseToggles } from './game/controls';
-import { CROSSHAIR_DEFAULT, parseCrosshairSize } from './game/crosshair';
+import {
+  CROSSHAIR_COLOR_DEFAULT,
+  CROSSHAIR_DEFAULT,
+  CROSSHAIR_TYPE_DEFAULT,
+  parseCrosshairColor,
+  parseCrosshairSize,
+  parseCrosshairType,
+} from './game/crosshair';
 import { FOV_DEFAULT, parseFov } from './game/fov';
 import { DEFAULT_GRAPHICS, parseGraphics } from './game/graphics';
+import { DEFAULT_HITMARKER, parseHitmarker } from './game/hitmarker';
 import { Network, type Welcome } from './game/Network';
-import { DEFAULT_BOTS, parseBotList, type BotSkill } from '../shared/constants';
+import { DEFAULT_BOTS, DEFAULT_RULES, parseBotList, parseMatchRules, type BotSkill } from '../shared/constants';
 
 const STORAGE_KEY = 'dustline-settings';
 const DEFAULTS: Settings = {
@@ -14,9 +22,13 @@ const DEFAULTS: Settings = {
   sensitivity: 1,
   volume: 0.7,
   fov: FOV_DEFAULT,
+  crosshairType: CROSSHAIR_TYPE_DEFAULT,
+  crosshairColor: CROSSHAIR_COLOR_DEFAULT,
   crosshairSize: CROSSHAIR_DEFAULT,
+  hitmarker: { ...DEFAULT_HITMARKER },
   server: '',
   bots: Array<BotSkill>(DEFAULT_BOTS).fill('medium'),
+  match: { ...DEFAULT_RULES },
   bindings: { ...DEFAULT_BINDINGS },
   toggles: { ...DEFAULT_TOGGLES },
   graphics: { ...DEFAULT_GRAPHICS },
@@ -25,16 +37,20 @@ const DEFAULTS: Settings = {
 function loadSettings(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    // Older saves have no bot list, key bindings, toggles, FOV, crosshair size or graphics, and a
-    // hand-edited one may be invalid
+    // Older saves have no bot list, match rules, key bindings, toggles, FOV, crosshair type, color or
+    // size, hitmarker options, or graphics, and a hand-edited one may be invalid
     return {
       ...DEFAULTS,
       ...saved,
       bots: parseBotList(saved?.bots) ?? DEFAULTS.bots,
+      match: parseMatchRules(saved?.match) ?? { ...DEFAULT_RULES },
       bindings: parseBindings(saved?.bindings),
       toggles: parseToggles(saved?.toggles),
       fov: parseFov(saved?.fov),
+      crosshairType: parseCrosshairType(saved?.crosshairType),
+      crosshairColor: parseCrosshairColor(saved?.crosshairColor),
       crosshairSize: parseCrosshairSize(saved?.crosshairSize),
+      hitmarker: parseHitmarker(saved?.hitmarker),
       graphics: parseGraphics(saved?.graphics),
     };
   } catch {
@@ -69,9 +85,9 @@ export default function App() {
     setConnecting(true);
     try {
       // Offline always uses the page's own host; the saved address is only for Play Online.
-      // Bot choices go with Play Offline only; an online server keeps its own bot setup.
+      // Bot and match choices go with Play Offline only; an online server keeps its own setup.
       const { net, welcome } =
-        m === 'online' ? await Network.connect(s.name, s.server) : await Network.connect(s.name, '', s.bots);
+        m === 'online' ? await Network.connect(s.name, s.server) : await Network.connect(s.name, '', s.bots, s.match);
       setScreen({ kind: 'game', net, welcome });
     } catch (e) {
       setScreen({ kind: 'menu', error: e instanceof Error ? e.message : String(e) });
@@ -100,7 +116,10 @@ export default function App() {
           bindings: settings.bindings,
           toggles: settings.toggles,
           graphics: settings.graphics,
+          hitmarker: settings.hitmarker,
         }}
+        crosshairType={settings.crosshairType}
+        crosshairColor={settings.crosshairColor}
         crosshairSize={settings.crosshairSize}
         onExit={exit}
       />

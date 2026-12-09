@@ -9,6 +9,10 @@ import {
   GRENADE,
   INPUT_RATE,
   JUMP_SPEED,
+  LEAN_DROP,
+  LEAN_OFFSET,
+  LEAN_ROLL,
+  LEAN_TIME,
   MAX_HP,
   PISTOL,
   RESPAWN_TIME,
@@ -19,13 +23,14 @@ import {
   WEAPONS,
   impactOf,
   reloadPlan,
+  rightOf,
   type ThrowStyle,
   type WeaponId,
 } from '../../shared/constants';
 import { keepCarry, throwOrigin, throwVelocity } from '../../shared/grenade';
 import { MAP_BOXES, type BoxKind } from '../../shared/map';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, lerp, yawTowards, type Vec3 } from '../../shared/math';
-import { lineOfSight, raycastWorld, rayPlayer, stepBody, type Body } from '../../shared/physics';
+import { leanLimit, lineOfSight, raycastWorld, rayPlayer, stepBody, type Body } from '../../shared/physics';
 import type { Phase, PlayerSnapshot, ServerMsg, Standing } from '../../shared/protocol';
 import { GameAudio } from './Audio';
 import { isToggleAction, mouseCode, type Action, type Bindings, type ToggleAction, type Toggles } from './controls';
@@ -36,6 +41,7 @@ import { parseFov, verticalFov, zoomedFov } from './fov';
 import { FrameLoop, FrameStats, type GraphicsSettings } from './graphics';
 import { Grenades } from './grenades';
 import { PIN_PULL_FROM, type GrenadeStage } from './grenadeView';
+import type { HitmarkerSettings } from './hitmarker';
 import type { Network } from './Network';
 import { SHADOW_MAP_TYPE } from './softShadows';
 import { Soldier } from './Soldier';
@@ -75,6 +81,18 @@ const BOUNCE_SURFACE: Record<BoxKind | 'ground', Surface> = {
   wall: 'masonry',
 };
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
+/**
+ * The gun pulls back from a wall or obstacle in front of you (updateWallBlock): it starts to come
+ * back and up when the wall is `reach` metres from your eyes along your aim, and is fully raised
+ * at `raised`. About as far as each muzzle is from your eyes; standing against a wall (0.4 m, your
+ * body's radius) has either gun raised.
+ */
+const WALL_REACH: Record<WeaponId, { reach: number; raised: number }> = {
+  rifle: { reach: 1.0, raised: 0.45 },
+  pistol: { reach: 0.62, raised: 0.38 },
+};
+/** Raised this far (0..1) or more, the gun can't fire or aim down sights. */
+const WALL_BLOCKED = 0.75;
 
 interface GunAmmo {
   ammo: number; // rounds in the magazine
@@ -95,6 +113,8 @@ export interface EngineOptions {
   toggles: Toggles;
   /** VSync and the FPS / frame time counters (src/game/graphics.ts). */
   graphics: GraphicsSettings;
+  /** Hitmarker options (src/game/hitmarker.ts): the engine plays the tick, the HUD draws the X. */
+  hitmarker: HitmarkerSettings;
 }
 
 export class Engine {
@@ -159,9 +179,16 @@ export class Engine {
   private sprinting = false;
   private crouching = false; // crouched right now (what the server uses for the hitbox)
   private crouchT = 0; // 0 standing .. 1 crouched, smoothed for the camera
+  /** -1 (fully left) .. 1 (fully right): how far you lean now, eased (the server's hitbox uses it too) */
+  private lean = 0;
+  private leanLast = 0; // the lean key pressed last (-1 left, 1 right): it wins while both are held
+  /** 0 .. 1: how far a wall or obstacle in front has pushed the gun back and up (1: fully raised) */
+  private wallBlock = 0;
   private actionFor = new Map<string, Action>(); // key or mouse button -> action
   private held = new Set<Action>();
   private toggled = new Set<ToggleAction>(); // sprint / crouch / aim switched on, for those set to toggle
+  /** Set by a weapon switch: aiming waits for a new press of the aim key, so the new gun comes up at the hip. */
+  private aimNeedsPress = false;
   private locked = false;
   private showScores = false;
   private lookDX = 0;
@@ -240,6 +267,14 @@ export class Engine {
     this.grenades = new Grenades(this.scene);
     this.grenades.onBounce = (b) => this.audio.grenadeBounce(b.pos, b.speed, BOUNCE_SURFACE[b.kind]);
     this.resize();
+    // Compile every shader now, while the match loads. three.js compiles a material the first time
+    // it is drawn, so a wall first coming into view, the first shot, the first blood or switching
+    // to the pistol each stalled a frame mid-match (up to ~20 ms here, longer where shaders compile
+    // slowly, as on Windows). This covers hidden objects too; soldiers are done as they join.
+    // Shadow shaders aren't covered: a first, dark flash over the whole map does those.
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.compile(this.weapon.scene, this.weapon.camera);
+    this.muzzleLight.warmUp(this.camera.position, 400);
 
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
@@ -253,7 +288,7 @@ export class Engine {
 
     net.setHandler((m) => this.onMessage(m));
     this.lastFrame = performance.now() / 1000;
-    this.loop = new FrameLoop(this.frame, opts.graphics.vsync);
+    this.loop = new FrameLoop(this.frame, opts.graphics.vsync, this.renderer.getContext() as WebGL2RenderingContext);
   }
 
   /** Called from a click: grabs the mouse and unlocks audio. */
@@ -347,8 +382,17 @@ export class Engine {
     }
     if (isToggleAction(action) && this.opts.toggles[action] && !this.toggled.delete(action)) this.toggled.add(action);
     switch (action) {
+      case 'aim':
+        this.aimNeedsPress = false; // a new press aims again, even during the switch (it waits it out)
+        break;
       case 'fire':
         this.triggerFresh = true; // a new press is a new trigger pull, even if we missed the last release
+        break;
+      case 'leanLeft':
+        this.leanLast = -1;
+        break;
+      case 'leanRight':
+        this.leanLast = 1;
         break;
       case 'reload':
         this.startReload();
@@ -396,7 +440,7 @@ export class Engine {
   }
   /** Aiming down sights is wanted (it still waits out sprinting, reloads and weapon switches). */
   private get adsHeld() {
-    return this.isOn('aim');
+    return !this.aimNeedsPress && this.isOn('aim');
   }
   /** Sprint, crouch or aim is on: its key is held, or it was toggled on. */
   private isOn(a: ToggleAction) {
@@ -405,6 +449,21 @@ export class Engine {
   /** Eye height above the feet, lowered smoothly while crouching. */
   private get eye() {
     return lerp(EYE_HEIGHT, CROUCH_EYE_HEIGHT, this.crouchT);
+  }
+  /** The view's yaw, recoil included: what the server is sent, and what a lean goes sideways from. */
+  private get viewYaw() {
+    return this.yaw + this.recoilYaw;
+  }
+  /** Where your eyes are (without the view bob): out to the side, and a little lower, when leaning. */
+  private eyePos(): Vec3 {
+    const p = this.body.pos;
+    const [rx, rz] = rightOf(this.viewYaw);
+    const side = this.lean * LEAN_OFFSET;
+    return [p[0] + rx * side, p[1] + this.eye - LEAN_DROP * this.lean * this.lean, p[2] + rz * side];
+  }
+  /** The gun is raised against a wall: it can't fire or aim. */
+  private get wallBlocked() {
+    return this.wallBlock >= WALL_BLOCKED;
   }
 
   private onLockChange = () => {
@@ -450,10 +509,12 @@ export class Engine {
     this.frameStats.frame(now);
 
     this.updateMovement(dt);
+    this.updateLean(dt);
     // Camera before gun: shots read the camera to place the muzzle, so it must already
     // be at this frame's position (otherwise tracers start where the gun was last frame)
     this.updateCamera(dt);
     this.updateListener();
+    this.updateWallBlock(dt);
     this.updateGun(dt);
     this.updateGrenade();
     for (const s of this.soldiers.values()) s.update(dt);
@@ -475,6 +536,8 @@ export class Engine {
       lookDX: this.lookDX,
       lookDY: this.lookDY,
       grenade: this.nadeOut ? { stage: this.nadeStage, t: this.nadeProgress, style: this.nadeStyle } : null,
+      wall: this.wallBlock,
+      lean: this.lean,
     });
     this.lookDX = this.lookDY = 0;
     const dropped = this.weapon.takeMagDrop();
@@ -489,9 +552,10 @@ export class Engine {
       this.net.send({
         t: 'input',
         pos: [b.pos[0], b.pos[1], b.pos[2]],
-        yaw: this.yaw + this.recoilYaw,
+        yaw: this.viewYaw,
         pitch: this.pitch + this.recoilPitch,
         crouch: this.crouching,
+        lean: Math.round(this.lean * 1000) / 1000,
         seq: this.spawnSeq,
       });
     }
@@ -535,7 +599,55 @@ export class Engine {
     // The rig, not the body, is moved back, so looking down doesn't read as walking backwards
     const back = OWN_BODY_BACK + OWN_BODY_TIP * Math.sin(Math.max(0, -pitch));
     this.ownRig.position.set(Math.sin(yaw) * back, 0, Math.cos(yaw) * back);
-    this.ownBody.follow(dt, this.alive, this.body.pos, yaw, pitch, this.crouching);
+    this.ownBody.follow(dt, this.alive, this.body.pos, yaw, pitch, this.crouching, this.lean);
+  }
+
+  /**
+   * Leaning: while a lean key is held (the last one pressed, if both are), the view eases out to
+   * that side from the hips, LEAN_OFFSET at most, tilting a little (updateCamera). It goes no
+   * further than a wall beside you allows (leanLimit, as the server checks too), so a lean can't
+   * see through one. Sprinting, pausing and dying end it.
+   */
+  private updateLean(dt: number) {
+    const left = this.held.has('leanLeft');
+    const right = this.held.has('leanRight');
+    let want = left && right ? this.leanLast : left ? -1 : right ? 1 : 0;
+    if (!this.alive || this.phase !== 'playing' || !this.locked || this.sprinting) want = 0;
+    if (!this.alive) this.lean = 0; // the death cam drops from where the body stands
+    const yaw = this.viewYaw;
+    if (want !== 0) want *= leanLimit(this.body.pos, this.crouching, yaw, want, MAP_BOXES);
+    this.lean += (want - this.lean) * (1 - Math.exp((-dt * 3) / LEAN_TIME));
+    if (Math.abs(this.lean) < 1e-3 && want === 0) this.lean = 0;
+    // Turning or moving towards a wall while leaning: the lean gives way at once
+    if (this.lean !== 0) {
+      const limit = leanLimit(this.body.pos, this.crouching, yaw, this.lean, MAP_BOXES);
+      this.lean = Math.sign(this.lean) * Math.min(Math.abs(this.lean), limit);
+    }
+  }
+
+  /**
+   * Anti-clipping: how far a wall or obstacle in front of you pushes the gun back and up. Rays go
+   * from your eyes along your aim, and from where the barrel is at the hip, against the level
+   * (not other players: point-blank fights still work). The closer the wall, the further the gun
+   * comes back (Weapon.update); fully raised (WALL_BLOCKED), it can't fire or aim until you step
+   * back, or lean out past the wall's edge.
+   */
+  private updateWallBlock(dt: number) {
+    let target = 0;
+    if (this.alive) {
+      const { reach, raised } = WALL_REACH[this.weaponId];
+      const dir = dirFromYawPitch(this.viewYaw, this.pitch + this.recoilPitch);
+      const eye = this.eyePos();
+      // The barrel at the hip is low and to the right of the eyes; aimed, it is in front of them
+      const hip = 1 - this.adsT;
+      const [rx, rz] = rightOf(this.viewYaw);
+      const barrel: Vec3 = [eye[0] + rx * 0.16 * hip, eye[1] - 0.14 * hip, eye[2] + rz * 0.16 * hip];
+      let near = reach;
+      for (const o of [eye, barrel]) near = Math.min(near, raycastWorld(o, dir, reach, MAP_BOXES)?.t ?? reach);
+      target = clamp((reach - near) / (reach - raised), 0, 1);
+    }
+    this.wallBlock += (target - this.wallBlock) * (1 - Math.exp(-dt * 12));
+    if (!this.alive || (target === 0 && this.wallBlock < 1e-3)) this.wallBlock = target;
   }
 
   private updateMovement(dt: number) {
@@ -619,6 +731,10 @@ export class Engine {
     }
     this.switchedAt = this.now;
     this.drawTime = WEAPON_SWITCH_TIME;
+    // The aim ends with the gun that was aimed: the new gun comes up at the hip. A held aim key
+    // needs a new press, and a toggled aim is switched off.
+    this.toggled.delete('aim');
+    this.aimNeedsPress = true;
     this.weapon.setGun(id);
     this.audio.weaponSwitch();
     this.emitHud();
@@ -638,6 +754,9 @@ export class Engine {
     this.nadeKey = null;
     this.switchedAt = this.now;
     this.drawTime = quick ? QUICK_DRAW : WEAPON_SWITCH_TIME;
+    // As with a weapon switch, the aim ends: the gun that comes back after comes up at the hip
+    this.toggled.delete('aim');
+    this.aimNeedsPress = true;
     this.audio.weaponSwitch(true);
     this.emitHud();
   }
@@ -731,13 +850,12 @@ export class Engine {
     this.camera.updateMatrixWorld();
     const hand = this.weapon.getGrenadeWorld(this.camera);
     const origin: Vec3 = [hand.x, hand.y, hand.z];
-    const dir = dirFromYawPitch(this.yaw + this.recoilYaw, this.pitch + this.recoilPitch);
+    const dir = dirFromYawPitch(this.viewYaw, this.pitch + this.recoilPitch);
     const carry = keepCarry(this.body.vel);
     const style = this.nadeStyle;
     this.net.send({ t: 'throw', style, origin, dir, carry, seq: this.spawnSeq });
     this.nades--;
-    const p = this.body.pos;
-    const eye: Vec3 = [p[0], p[1] + this.eye, p[2]];
+    const eye = this.eyePos();
     const fromHand = Math.hypot(origin[0] - eye[0], origin[1] - eye[1], origin[2] - eye[2]) < 1;
     const start = throwOrigin(eye, fromHand ? origin : eye, MAP_BOXES).map(round3) as Vec3;
     const vel = throwVelocity(style, dir, carry).map(round3) as Vec3;
@@ -764,7 +882,7 @@ export class Engine {
       gun.reserve -= take;
       this.reloading = false;
     }
-    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading && !this.switching && !this.nadeOut;
+    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading && !this.switching && !this.nadeOut && !this.wallBlocked;
     // Semi-automatic weapons need a fresh click for every shot
     if (this.fireHeld && canShoot && now >= this.nextFireAt && (w.auto || this.triggerFresh)) {
       if (gun.ammo > 0) {
@@ -783,7 +901,7 @@ export class Engine {
       this.recoilYaw *= d;
     }
     this.bloom *= Math.exp(-dt * 4);
-    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting && !this.switching && !this.nadeOut ? 1 : 0;
+    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting && !this.switching && !this.nadeOut && !this.wallBlocked ? 1 : 0;
     this.adsT += (adsTarget - this.adsT) * (1 - Math.exp(-dt * 14));
   }
 
@@ -858,10 +976,9 @@ export class Engine {
     this.lastShotAt = now;
     this.gun.ammo--;
 
-    const aim = dirFromYawPitch(this.yaw + this.recoilYaw, this.pitch + this.recoilPitch);
+    const aim = dirFromYawPitch(this.viewYaw, this.pitch + this.recoilPitch);
     const dir = applySpread(aim, this.currentSpread());
-    const p = this.body.pos;
-    const origin: Vec3 = [p[0], p[1] + this.eye, p[2]];
+    const origin = this.eyePos(); // the bullet leaves from your eyes, out to the side when leaning
     this.net.send({ t: 'shoot', weapon: this.weaponId, origin, dir, seq: this.spawnSeq });
 
     // Predict the impact locally so shooting feels instant (the server decides real hits)
@@ -872,7 +989,8 @@ export class Engine {
     let hitHead = false;
     for (const [id, s] of this.soldiers) {
       if (!s.alive) continue;
-      const h = rayPlayer(origin, dir, s.position, t, !!this.players.get(id)?.crouching);
+      const snap = this.players.get(id);
+      const h = rayPlayer(origin, dir, s.position, t, !!snap?.crouching, snap?.yaw ?? 0, snap?.lean ?? 0);
       if (h) {
         t = h.t;
         hitSoldier = true;
@@ -919,8 +1037,10 @@ export class Engine {
       const t = this.now;
       const sx = (Math.sin(t * 61) * 0.6 + Math.sin(t * 37 + 1) * 0.4) * this.shake;
       const sy = (Math.sin(t * 53 + 2) * 0.6 + Math.sin(t * 29 + 3) * 0.4) * this.shake;
-      this.camera.position.set(p[0] + sx * 0.03, p[1] + this.eye + bob + sy * 0.03, p[2]);
-      this.camera.rotation.set(this.pitch + this.recoilPitch + sy * 0.025, this.yaw + this.recoilYaw + sx * 0.025, sx * 0.02);
+      // Leaning moves the eyes out to the side and tilts the view a little that way
+      const eye = this.eyePos();
+      this.camera.position.set(eye[0] + sx * 0.03, eye[1] + bob + sy * 0.03, eye[2]);
+      this.camera.rotation.set(this.pitch + this.recoilPitch + sy * 0.025, this.viewYaw + sx * 0.025, -this.lean * LEAN_ROLL + sx * 0.02);
     } else {
       // Death cam: drop to the ground and turn towards the killer
       const k = Math.min(1, (this.now - this.deathAt) / 0.8);
@@ -956,7 +1076,9 @@ export class Engine {
         this.switchedAt = -99;
         this.crouching = false;
         this.crouchT = 0;
+        this.lean = this.wallBlock = 0;
         this.toggled.clear(); // respawn standing, at walking pace, not aiming
+        this.aimNeedsPress = false;
         this.reloading = false;
         this.audio.cancelReload();
         this.audio.respawned();
@@ -1058,6 +1180,7 @@ export class Engine {
         if (!this.ownBody) {
           this.ownBody = new Soldier(p.name, p.color, true);
           this.ownRig.add(this.ownBody.root);
+          this.renderer.compile(this.ownBody.root, this.camera, this.scene); // made after the scene was compiled
         }
         this.hp = p.hp;
         this.shielded = p.shielded;
@@ -1066,12 +1189,15 @@ export class Engine {
       }
       this.remoteFootsteps(p);
       let s = this.soldiers.get(p.id);
+      const fresh = !s;
       if (!s) {
         s = new Soldier(p.name, p.color);
         this.soldiers.set(p.id, s);
         this.scene.add(s.root);
+        this.renderer.compile(s.root, this.camera, this.scene); // its shaders now (see the constructor)
       }
       s.setState(p);
+      if (fresh) this.muzzleLight.warmUp(s.root.position); // and its shadow's, once it's in place
     }
     for (const [id, s] of this.soldiers) {
       if (seen.has(id)) continue;
@@ -1123,7 +1249,7 @@ export class Engine {
     if (m.attacker === this.myId && m.victim !== this.myId) {
       this.hitMarker = { key: ++this.uid, head: m.head, kill: false };
       this.hitMarkerUntil = this.now + 0.3;
-      this.audio.hitmarker(m.head);
+      if (this.opts.hitmarker.sound) this.audio.hitmarker(m.head);
     }
     const impact = impactOf(m.cause, m.damage);
     if (m.victim === this.myId) {
@@ -1165,11 +1291,12 @@ export class Engine {
       // made React keep adding copies of the hit marker (it flashed again and again)
       this.killPopup = { key: ++this.uid, name: v?.name ?? '', head: m.head };
       this.killPopupUntil = this.now + 1.8;
-      // Scavenge ammo: one magazine for each gun, up to 3 magazines over the starting reserve
+      // Scavenge ammo: one magazine for each gun, but never more spare rounds than you spawn with
+      // (rifle 120, pistol 48)
       for (const id of Object.keys(this.guns) as WeaponId[]) {
         const g = this.guns[id];
         const w = WEAPONS[id];
-        g.reserve = Math.min(g.reserve + w.magSize, w.reserveAmmo + 3 * w.magSize);
+        g.reserve = Math.min(g.reserve + w.magSize, w.reserveAmmo);
       }
       this.audio.killConfirm();
     }

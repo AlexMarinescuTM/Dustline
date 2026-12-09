@@ -1,6 +1,6 @@
 # DUSTLINE – Free For All
 
-A simple browser military FPS. There is one mode: **free-for-all against 1–8 bots**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. You choose how many bots there are and how hard each one is. Friends who join take a bot's place, so you can play alone or with friends.
+A simple browser military FPS. There is one mode: **free-for-all against 1–8 bots**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. You choose how many bots there are, how hard each one is, the time limit (1–30 minutes) and the kill limit (5–100). Friends who join take a bot's place, so you can play alone or with friends.
 
 Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image or sound files: the textures are drawn on canvases and the sounds are synthesized in code and played with the Web Audio API.
 
@@ -49,7 +49,7 @@ On the menu, **Play Online** lets a client join a game server at a different add
 | `BOT_SKILL` | `medium` | Bot difficulty: `easy`, `medium` or `hard` (`normal` also works and means `medium`) |
 | `BOT_BRAIN` | `data/bot-brain.json` | Where Hard bots keep what they have learned. Another file path, or `off` to learn only until the server stops. |
 
-`BOTS` and `BOT_SKILL` are the defaults for a lobby whose first player doesn't choose bots, for example a player who joins with **Play Online**. A player who starts a match with **Play Offline** picks their own bots instead.
+`BOTS` and `BOT_SKILL` are the defaults for a lobby whose first player doesn't choose bots, for example a player who joins with **Play Online**. A player who starts a match with **Play Offline** picks their own bots, time limit and kill limit instead (a lobby without a choice gets 5 minutes and 20 kills).
 
 Hard bots save what they learn at the end of every match and when the server is stopped. To make them start over, stop the server and delete `data/bot-brain.json`. The file stays on the computer that runs the server and isn't part of the repository.
 
@@ -59,9 +59,9 @@ Examples: `BOTS=6 BOT_SKILL=hard npm start` (macOS/Linux) or `set BOTS=6&& set B
 
 | Entry        | What it does |
 |--------------|--------------|
-| Play Offline | Joins the game server on this computer or your local network. Choose 1–8 bots and each bot's difficulty. |
+| Play Offline | Joins the game server on this computer or your local network. Choose the time limit (1–30 minutes), the kill limit (5–100), 1–8 bots and each bot's difficulty. |
 | Play Online  | Joins a game server at an address you type in |
-| Options      | Controls (remap any key or mouse button), Mouse Sensitivity, Field of View (60°–120°, default 90°), Crosshair (size from 33%, a third, to 100%, the default, with a preview), Graphics (VSync, and an FPS counter and a frame time counter in the top-left corner during a match) and Volume. Changes are saved automatically. |
+| Options      | Controls (remap any key or mouse button), Mouse Sensitivity, Field of View (60°–120°, default 90°), Crosshair (type: Cross, the default, Cross + Dot, T, Circle, Circle + Dot or Dot; color: White, the default, Green, Yellow, Cyan, Red, Pink or any custom color; size from 33%, a third, to 100%, the default; with a preview; and the hitmarker: show it or not, its sound on or off, and red or white on headshots), Graphics (VSync, and an FPS counter and a frame time counter in the top-left corner during a match) and Volume. Changes are saved automatically. |
 | Exit         | Closes the tab if the browser allows it; otherwise asks you to close it |
 
 Use the mouse, or the Up and Down arrows and Enter.
@@ -79,17 +79,20 @@ Default keys:
 | Left Shift  | Sprint           |
 | Space       | Jump             |
 | C           | Crouch           |
+| Q / E       | Lean left / right |
 | R           | Reload           |
 | 1 / 2       | Rifle / Pistol   |
 | 3           | Grenade          |
 | G           | Quick throw grenade |
-| Q           | Switch weapon    |
+| X           | Switch weapon    |
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
 
 With the grenade in hand (3), **left click throws it far** (overhand) and **right click lobs it close** (underhand): press to pull the pin, hold to keep it ready, let go to throw. **G** throws one far straight from your gun and brings the gun back.
 
 You can remap every control except Esc in **Options → Controls**. Click an action, then press a key or a mouse button (Esc cancels). Each action has one key. If you pick a key that another action already uses, the two actions swap keys. Sprint, crouch and aim down sights can each be set to **Hold** (the default: only while the key is down) or **Toggle** (press once to start, press again to stop). A toggled sprint also ends when you stop, aim, fire or crouch, and the next sprint needs a new press. **Revert to default** puts every key back and sets all three to Hold. Your choices are saved with the other settings, and the pause screen in a match lists them.
+
+Switch weapon used to be on Q. If you saved your keys before leaning was added, Switch weapon moves to X so that Q leans left, unless you already use X for something else. In that case Switch weapon stays on Q and Lean left has no key until you pick one.
 
 ## Gameplay
 
@@ -99,10 +102,12 @@ You can remap every control except Esc in **Options → Controls**. Click an act
 - Two **M67 frag grenades** per life, refilled when you respawn. Throw far with left click or lob close with right click; holding the pin out doesn't start the fuse, which burns for **3 s** once the grenade leaves your hand. It bounces off whatever it hits (a little in sand, a lot off steel), and its blast kills out to about 3 m and wounds out to 8 m. Cover blocks it, and your own grenade can hurt you. You can't switch away while the pin is out.
 - Reload before you run dry. With rounds left, a reload is quicker (rifle 1.9 s, pistol 1.3 s) and you keep the round in the chamber, so you end up with 30 + 1 or 12 + 1. From empty it is slower (rifle 2.6 s, pistol 1.8 s), because you have to chamber a round: you pull the rifle's charging handle, or rack the pistol's slide, and let it slam home. Bots play by the same rules.
 - A hit shoves the body: soldiers flinch, twist and stagger where the bullet strikes, and a headshot snaps the head back. The rifle's 5.56 mm round hits harder than the pistol's 9 mm. Damage is still set per gun for now.
-- Switching weapons takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it.
+- Switching weapons (1, 2 or X) takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it, and switching while aiming down sights stops aiming: the new gun comes up at the hip, and you press aim again to use its sights. Taking out a grenade does the same.
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
+- Hold Q or E to lean left or right around a corner. Your view moves about 35 cm to that side, from the hips, and tilts slightly. Leaning works standing or crouched, walking and while aiming down sights. If you hold both keys, the one you pressed last wins. Sprinting ends a lean. You can't lean through a wall: next to one, you lean only as far as the gap allows. Other players see you lean, and your head and upper body really move, so they can hit what they see (and bots can spot a head leaning out from cover).
+- Walk up close to a wall or other cover and your gun pulls back and tilts up, so the barrel never pokes into it. The closer you are, the further it comes back. Once it is fully raised (almost touching) you can't fire or aim down sights until you step back, or lean out past the wall's edge. Other soldiers raise their rifles the same way.
 - Press C to crouch: hold it, or set crouch to Toggle and tap it. Your view drops by half a metre, you move at about half walking speed, you can't sprint, and your shots spread 20% less. Your hitbox shrinks too, so behind sandbags only your head shows. Other players see you crouch.
-- Each kill gives you a spare magazine for each gun.
+- Each kill gives you a spare magazine for each gun, but never more spare rounds than you spawn with: 120 for the rifle, 48 for the pistol.
 - You respawn 5 s after dying (meanwhile your body lies where it fell, as a ragdoll), at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
 - Bots fight everyone, each other included. They sprint when they have far to go (and don't shoot while sprinting, like you). They duck behind low cover such as sandbags to reload, and Medium and Hard bots also shoot over it crouched and may kneel in a long fight in the open. Difficulty is set per bot:
   - **Easy** isn't meant to be a challenge: poor aim, slow reactions, and it doesn't dodge or chase you.
@@ -130,12 +135,13 @@ server/
   nav.ts           grid path finding (A*), cover and free spots for bots
 src/
   App.tsx          menu <-> game screens, saved settings
-  components/      MainMenu, GameView, Hud, Scoreboard (.tsx)
+  components/      MainMenu (with MenuDust, its drifting dust), GameView, Hud, Scoreboard (.tsx)
   game/
     Engine.ts      renderer, input, movement, shooting, net handling
     controls.ts    actions, default keys, remapping, hold/toggle (sprint, crouch, aim), key names
     graphics.ts    graphics settings, the frame loop (VSync on or off) and the FPS / frame time measurements
-    crosshair.ts   crosshair size setting
+    crosshair.ts   crosshair type, color and size settings
+    hitmarker.ts   hitmarker settings (show, sound, red on headshots)
     World.ts       builds the level, lights, sky
     softShadows.ts soft sun shadows: sharp where things touch the ground, softer further out
     sunlight.ts    shade on your own gun and hands when you stand in a shadow
@@ -156,6 +162,7 @@ src/
     Audio.ts       places each sound in the world (direction, distance, delay, cover, echo) and mixes them
     audioSynth.ts  every sound, synthesized sample by sample
     audioWorker.ts makes the sounds in the background at the first click
+    menuSound.ts   the main menu's click sound
     textures.ts    procedural textures (surfaces, blood, camouflage)
 ```
 

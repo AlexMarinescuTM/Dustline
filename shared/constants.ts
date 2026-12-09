@@ -64,12 +64,69 @@ export const eyeHeight = (crouching: boolean) => (crouching ? CROUCH_EYE_HEIGHT 
 /** Where bots aim (and check line of sight to): mid-chest, lower when the target crouches. */
 export const chestHeight = (crouching: boolean) => (crouching ? 0.8 : 1.2);
 
+// Leaning (hold Q / E): the body tips sideways from the hips, so the higher a point on the body,
+// the further it moves; the eyes move LEAN_OFFSET at a full lean. `lean` runs from -1 (fully
+// left) to 1 (fully right). The client, the server's hitboxes, the bots and the drawn soldiers all
+// use leanShift, so the head you see leaning out is the head the server hits.
+export const LEAN_OFFSET = 0.35; // metres the eyes move sideways at a full lean
+export const LEAN_DROP = 0.07; // metres the eyes dip at a full lean, as the body tips over
+export const LEAN_ROLL = 0.14; // radians the view tilts at a full lean (about 8 degrees)
+export const LEAN_TIME = 0.15; // seconds to lean out (most of the way) or back
+export const LEAN_WALL_GAP = 0.22; // the eyes stop this far short of a wall, so a lean can't see through it
+const LEAN_PIVOT = 0.9; // the hips, standing; crouching lowers them as far as the eyes
+/** Hip height: the pivot the body leans about. */
+export const leanPivot = (crouching: boolean) => LEAN_PIVOT - (EYE_HEIGHT - eyeHeight(crouching));
+/** How far up from the hips a point `height` above the feet is, as a share of the eyes' height (0 below them). */
+function leanReach(height: number, crouching: boolean): number {
+  const pivot = leanPivot(crouching);
+  return Math.max(0, (height - pivot) / (eyeHeight(crouching) - pivot));
+}
+/** How far sideways (metres, + is right) a point `height` above the feet moves at `lean`. */
+export function leanShift(lean: number, height: number, crouching: boolean): number {
+  return lean * LEAN_OFFSET * leanReach(height, crouching);
+}
+/** How far down (metres) that point dips: the tipping body swings it on an arc. */
+export function leanDrop(lean: number, height: number, crouching: boolean): number {
+  return lean * lean * LEAN_DROP * leanReach(height, crouching);
+}
+/** The body's right (x, z) for a view yaw (forward is (-sin yaw, -cos yaw)). */
+export const rightOf = (yaw: number): [number, number] => [Math.cos(yaw), -Math.sin(yaw)];
+
 // Match rules
 export const MAX_HP = 100;
 export const RESPAWN_TIME = 5; // seconds (the body lies there until then)
 export const SPAWN_PROTECTION = 1.5; // seconds of invulnerability after spawning
-export const KILL_LIMIT = 20;
-export const MATCH_TIME = 5 * 60; // seconds
+export const KILL_LIMIT = 20; // the default; a Play Offline host can pick MIN_KILL_LIMIT..MAX_KILL_LIMIT
+export const MATCH_TIME = 5 * 60; // seconds; the default, a host can pick MIN_MATCH_MINUTES..MAX_MATCH_MINUTES
+export const MIN_KILL_LIMIT = 5;
+export const MAX_KILL_LIMIT = 100;
+export const MIN_MATCH_MINUTES = 1;
+export const MAX_MATCH_MINUTES = 30;
+
+/** How a match ends: after `minutes`, or when someone reaches `killLimit` kills. */
+export interface MatchRules {
+  minutes: number;
+  killLimit: number;
+}
+export const DEFAULT_RULES: Readonly<MatchRules> = { minutes: MATCH_TIME / 60, killLimit: KILL_LIMIT };
+
+/** A whole number in lo..hi, or `fallback` when `v` isn't a number. */
+function wholeIn(v: unknown, lo: number, hi: number, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : fallback;
+}
+
+/**
+ * Valid match rules from network input or saved settings: each value is rounded and kept within
+ * its limits, and a missing or broken one takes its default. Null when `v` isn't an object at all.
+ */
+export function parseMatchRules(v: unknown): MatchRules | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const r = v as Partial<Record<keyof MatchRules, unknown>>;
+  return {
+    minutes: wholeIn(r.minutes, MIN_MATCH_MINUTES, MAX_MATCH_MINUTES, DEFAULT_RULES.minutes),
+    killLimit: wholeIn(r.killLimit, MIN_KILL_LIMIT, MAX_KILL_LIMIT, DEFAULT_RULES.killLimit),
+  };
+}
 export const INTERMISSION = 10; // seconds between matches
 
 // Ammunition. How hard a hit shoves a body comes from the round (its caliber), not from the gun
@@ -119,6 +176,7 @@ export interface WeaponStats {
   readonly headshotMultiplier: number;
   readonly fireInterval: number; // seconds between shots
   readonly magSize: number;
+  /** Spare rounds you spawn with, and the most you can carry: a kill's spare magazine never takes you past it. */
   readonly reserveAmmo: number;
   /** Tactical reload (rounds left): the round in the chamber stays, so the gun ends up with magSize + 1. */
   readonly reloadTime: number;

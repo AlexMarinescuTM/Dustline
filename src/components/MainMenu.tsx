@@ -1,13 +1,26 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react';
 import {
   BOT_NAMES,
   BOT_SKILLS,
-  KILL_LIMIT,
-  MATCH_TIME,
   MAX_BOTS,
+  MAX_KILL_LIMIT,
+  MAX_MATCH_MINUTES,
   MAX_PLAYERS,
   MIN_BOTS,
+  MIN_KILL_LIMIT,
+  MIN_MATCH_MINUTES,
+  parseMatchRules,
   type BotSkill,
+  type MatchRules,
 } from '../../shared/constants';
 import {
   ACTIONS,
@@ -26,10 +39,22 @@ import {
   type Bindings,
   type Toggles,
 } from '../game/controls';
-import { CROSSHAIR_MAX, CROSSHAIR_MIN, parseCrosshairSize } from '../game/crosshair';
+import {
+  CROSSHAIR_COLORS,
+  CROSSHAIR_MAX,
+  CROSSHAIR_MIN,
+  CROSSHAIR_TYPES,
+  crosshairColorName,
+  parseCrosshairColor,
+  parseCrosshairSize,
+  type CrosshairType,
+} from '../game/crosshair';
 import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
 import type { GraphicsSettings } from '../game/graphics';
+import type { HitmarkerSettings } from '../game/hitmarker';
+import { playMenuSound, sleepMenuSound } from '../game/menuSound';
 import { Crosshair } from './Hud';
+import { MenuDust } from './MenuDust';
 
 export interface Settings {
   name: string;
@@ -37,11 +62,17 @@ export interface Settings {
   volume: number;
   /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
   fov: number;
-  /** Crosshair size, a percentage of the full size (src/game/crosshair.ts). */
+  /** Crosshair type, color ("#rrggbb") and size, a percentage of the full size (src/game/crosshair.ts). */
+  crosshairType: CrosshairType;
+  crosshairColor: string;
   crosshairSize: number;
+  /** Hitmarker on or off, its sound, and red on headshots (src/game/hitmarker.ts). */
+  hitmarker: HitmarkerSettings;
   server: string;
   /** Difficulty per bot; the length is the bot count. Sent with Play Offline. */
   bots: BotSkill[];
+  /** Time limit and kill limit. Sent with Play Offline. */
+  match: MatchRules;
   /** Key or mouse button for each action. */
   bindings: Bindings;
   /** Sprint, crouch and aim: toggle (true) or hold (false). */
@@ -70,21 +101,16 @@ const OPTIONS: { view: OptionView; label: string }[] = [
   { view: 'volume', label: 'Volume' },
 ];
 
-const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string; help: string }[] = [
-  {
-    key: 'vsync',
-    label: 'VSync',
-    help:
-      'On: one frame per screen refresh (60 a second on a 60 Hz screen). Off: no limit, so what you see is a little ' +
-      'more up to date, but the game uses more power and can make a laptop warm and loud. The picture never tears ' +
-      'either way.',
-  },
-  { key: 'showFps', label: 'Show FPS counter', help: 'Frames per second, in the top-left corner during a match.' },
-  {
-    key: 'showFrameTime',
-    label: 'Show frame time',
-    help: 'The average time per frame in milliseconds, and the slowest frame in each half second. A max far above the average means a stutter.',
-  },
+const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string }[] = [
+  { key: 'vsync', label: 'VSync' },
+  { key: 'showFps', label: 'Show FPS counter' },
+  { key: 'showFrameTime', label: 'Show frame time' },
+];
+
+const HITMARKER_SWITCHES: { key: keyof HitmarkerSettings; label: string }[] = [
+  { key: 'show', label: 'Show hitmarker' },
+  { key: 'sound', label: 'Hitmarker sound' },
+  { key: 'headRed', label: 'Red on headshots' },
 ];
 
 interface Props {
@@ -137,6 +163,53 @@ function SkillPicker({ value, label, onChange }: { value: BotSkill | null; label
   );
 }
 
+const minutes = (n: number) => `${n} ${n === 1 ? 'minute' : 'minutes'}`;
+
+/** Time limit (MIN_MATCH_MINUTES..MAX_MATCH_MINUTES) and kill limit (MIN_KILL_LIMIT..MAX_KILL_LIMIT). */
+function MatchSetup({ rules, onChange }: { rules: MatchRules; onChange: (rules: MatchRules) => void }) {
+  const set = (patch: Partial<MatchRules>) => onChange(parseMatchRules({ ...rules, ...patch }) ?? rules);
+  return (
+    <div className="match-rules">
+      <label>
+        <span>
+          Time limit <em>{rules.minutes} min</em>
+        </span>
+        <input
+          type="range"
+          min={MIN_MATCH_MINUTES}
+          max={MAX_MATCH_MINUTES}
+          step={1}
+          value={rules.minutes}
+          aria-valuetext={minutes(rules.minutes)}
+          onChange={(e) => set({ minutes: Number(e.target.value) })}
+        />
+        <small className="range-ends" aria-hidden="true">
+          <span>{MIN_MATCH_MINUTES} min</span>
+          <span>{MAX_MATCH_MINUTES} min</span>
+        </small>
+      </label>
+      <label>
+        <span>
+          Kill limit <em>{rules.killLimit} kills</em>
+        </span>
+        <input
+          type="range"
+          min={MIN_KILL_LIMIT}
+          max={MAX_KILL_LIMIT}
+          step={1}
+          value={rules.killLimit}
+          aria-valuetext={`${rules.killLimit} kills`}
+          onChange={(e) => set({ killLimit: Number(e.target.value) })}
+        />
+        <small className="range-ends" aria-hidden="true">
+          <span>{MIN_KILL_LIMIT}</span>
+          <span>{MAX_KILL_LIMIT}</span>
+        </small>
+      </label>
+    </div>
+  );
+}
+
 function BotSetup({ bots, onChange }: { bots: BotSkill[]; onChange: (bots: BotSkill[]) => void }) {
   const all = bots.every((b) => b === bots[0]) ? bots[0] : null;
   const setCount = (n: number) => {
@@ -178,7 +251,8 @@ function BotSetup({ bots, onChange }: { bots: BotSkill[]; onChange: (bots: BotSk
         ))}
       </div>
       <p className="note">
-        Friends who join take a bot's place. Your bot choices apply when you start a match on an empty server.
+        Friends who join take a bot's place. Your bot choices, time limit and kill limit apply when you start a match
+        on an empty server.
       </p>
     </div>
   );
@@ -236,31 +310,109 @@ function captureInput(onInput: (code: string | null) => void): () => void {
   };
 }
 
-/** An Off / On switch for each graphics option. */
-function GraphicsEditor({ graphics, onChange }: { graphics: GraphicsSettings; onChange: (g: GraphicsSettings) => void }) {
+/**
+ * An Off / On switch for each of a group of options (Graphics, Hitmarker). `disabled`: rows that
+ * don't apply right now, greyed out (their value is kept).
+ */
+function Switches<T extends { [K in keyof T]: boolean }>({
+  rows,
+  values,
+  disabled = [],
+  onChange,
+}: {
+  rows: { key: keyof T & string; label: string }[];
+  values: T;
+  disabled?: (keyof T)[];
+  onChange: (v: T) => void;
+}) {
   return (
     <div className="switches">
-      {GRAPHICS_SWITCHES.map(({ key, label, help }) => (
-        <div className="switch-row" key={key}>
-          <div className="switch-text">
-            <span>{label}</span>
-            <p className="note">{help}</p>
+      {rows.map(({ key, label }) => {
+        const off = disabled.includes(key);
+        return (
+          <div className={`switch-row${off ? ' disabled' : ''}`} key={key}>
+            <span className="switch-label">{label}</span>
+            <div className="seg" role="group" aria-label={label}>
+              {[false, true].map((on) => (
+                <button
+                  key={String(on)}
+                  type="button"
+                  disabled={off}
+                  aria-pressed={values[key] === on}
+                  className={`seg-btn${values[key] === on ? ' on' : ''}`}
+                  onClick={() => onChange({ ...values, [key]: on })}
+                >
+                  {on ? 'On' : 'Off'}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="seg" role="group" aria-label={label}>
-            {[false, true].map((on) => (
-              <button
-                key={String(on)}
-                type="button"
-                aria-pressed={graphics[key] === on}
-                className={`seg-btn${graphics[key] === on ? ' on' : ''}`}
-                onClick={() => onChange({ ...graphics, [key]: on })}
-              >
-                {on ? 'On' : 'Off'}
-              </button>
-            ))}
-          </div>
-        </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** One button per crosshair type, each showing that crosshair in the chosen color (at a fixed size, so they compare). */
+function CrosshairTypePicker({
+  value,
+  color,
+  onChange,
+}: {
+  value: CrosshairType;
+  color: string;
+  onChange: (t: CrosshairType) => void;
+}) {
+  return (
+    <div className="xhair-types" role="radiogroup" aria-label="Crosshair type">
+      {CROSSHAIR_TYPES.map(({ id, label }) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={value === id}
+          aria-label={label}
+          title={label}
+          className={`xhair-type${value === id ? ' on' : ''}`}
+          onClick={() => onChange(id)}
+        >
+          <Crosshair type={id} color={color} size={CROSSHAIR_MAX} spreadGap={6} />
+        </button>
       ))}
+    </div>
+  );
+}
+
+/** A swatch per color preset, and a last one that opens the system's color picker for any other color. */
+function CrosshairColorPicker({ value, onChange }: { value: string; onChange: (color: string) => void }) {
+  const custom = !CROSSHAIR_COLORS.some((c) => c.hex === value);
+  return (
+    <div className="xhair-colors" role="radiogroup" aria-label="Crosshair color">
+      {CROSSHAIR_COLORS.map(({ hex, label }) => (
+        <button
+          key={hex}
+          type="button"
+          role="radio"
+          aria-checked={value === hex}
+          aria-label={label}
+          title={label}
+          className={`xhair-swatch${value === hex ? ' on' : ''}`}
+          style={{ '--swatch': hex } as CSSProperties}
+          onClick={() => onChange(hex)}
+        />
+      ))}
+      <div
+        className={`xhair-swatch custom${custom ? ' on' : ''}`}
+        title="Custom color"
+        style={{ '--swatch': value } as CSSProperties}
+      >
+        <input
+          type="color"
+          aria-label="Custom crosshair color"
+          value={value}
+          onChange={(e) => onChange(parseCrosshairColor(e.target.value))}
+        />
+      </div>
     </div>
   );
 }
@@ -307,10 +459,6 @@ function ControlsEditor({
 
   return (
     <>
-      <p className="lead">
-        Click an action, then press a key or mouse button for it. Sprint, crouch and aim can be held, or toggled: press once
-        to start and again to stop. Changes are saved automatically.
-      </p>
       <div className="bindings" style={{ gridTemplateRows: `repeat(${Math.ceil((ACTIONS.length + 2) / 2)}, auto)` }}>
         <div className="binding fixed">
           <span>Look around</span>
@@ -401,6 +549,33 @@ function ControlsEditor({
 export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy }: Props) {
   const [view, setView] = useState<View>(mode);
   const set = (patch: Partial<Settings>) => onChange({ ...settings, ...patch });
+  const root = useRef<HTMLDivElement>(null);
+  const volume = useRef(settings.volume);
+  volume.current = settings.volume;
+
+  // A slider clicks when it is let go, and the custom crosshair color when its picker closes with a
+  // choice: the native change event. (React's onChange fires on every step.) The Volume slider
+  // clicks at its new volume, as a preview.
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const onSliderSet = (e: Event) => {
+      const input = e.target as HTMLInputElement;
+      if (input.type !== 'range' && input.type !== 'color') return;
+      playMenuSound(input.dataset.volume !== undefined ? Number(input.value) : volume.current);
+    };
+    el.addEventListener('change', onSliderSet);
+    return () => {
+      el.removeEventListener('change', onSliderSet);
+      sleepMenuSound();
+    };
+  }, []);
+
+  /** Every button in the menu clicks; Deploy and Connect (the submit buttons) clack. */
+  const clickSound = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const button = (e.target as HTMLElement).closest('button');
+    if (button && !button.disabled) playMenuSound(volume.current, button.type === 'submit' ? 'confirm' : 'click');
+  };
   const optionsOpen = OPTIONS.some((o) => o.view === view);
   const errorBox = view === mode && error ? <div className="error">{error}</div> : null;
 
@@ -427,6 +602,7 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             Play on the game server running on this computer or your local network. No internet needed.
           </p>
           <Callsign value={settings.name} onChange={(name) => set({ name })} />
+          <MatchSetup rules={settings.match} onChange={(match) => set({ match })} />
           <BotSetup bots={settings.bots} onChange={(bots) => set({ bots })} />
           {errorBox}
           <button className="btn" type="submit" disabled={connecting}>
@@ -526,6 +702,26 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <div className="panel menu-panel">
           <div className="eyebrow">OPTIONS</div>
           <h2>Crosshair</h2>
+          <div className="xhair-field">
+            <span className="field-label">
+              Type <em>{CROSSHAIR_TYPES.find((t) => t.id === settings.crosshairType)?.label}</em>
+            </span>
+            <CrosshairTypePicker
+              value={settings.crosshairType}
+              color={settings.crosshairColor}
+              onChange={(crosshairType) => set({ crosshairType })}
+            />
+          </div>
+          <div className="xhair-field">
+            <span className="field-label">
+              Color{' '}
+              <em>
+                {crosshairColorName(settings.crosshairColor)}
+                {crosshairColorName(settings.crosshairColor) === 'Custom' && ` ${settings.crosshairColor.toUpperCase()}`}
+              </em>
+            </span>
+            <CrosshairColorPicker value={settings.crosshairColor} onChange={(crosshairColor) => set({ crosshairColor })} />
+          </div>
           <label>
             Size <em>{settings.crosshairSize}%</em>
             <input
@@ -539,12 +735,22 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
           </label>
           {/* The gap of a rifle held still, on a 1080p screen at the default field of view */}
           <div className="crosshair-preview" aria-hidden="true">
-            <Crosshair size={settings.crosshairSize} spreadGap={13} />
+            <Crosshair
+              type={settings.crosshairType}
+              color={settings.crosshairColor}
+              size={settings.crosshairSize}
+              spreadGap={13}
+            />
           </div>
-          <p className="lead">
-            {CROSSHAIR_MAX}% is the full size, {CROSSHAIR_MIN}% a third of it. The gap still opens up as you move
-            and shoot. Changes are saved automatically.
-          </p>
+          <div className="xhair-field">
+            <span className="field-label">Hitmarker</span>
+            <Switches
+              rows={HITMARKER_SWITCHES}
+              values={settings.hitmarker}
+              disabled={settings.hitmarker.show ? [] : ['headRed']}
+              onChange={(hitmarker) => set({ hitmarker })}
+            />
+          </div>
         </div>
       );
       break;
@@ -553,8 +759,7 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <div className="panel menu-panel">
           <div className="eyebrow">OPTIONS</div>
           <h2>Graphics</h2>
-          <p className="lead">Changes are saved automatically and apply from the next match.</p>
-          <GraphicsEditor graphics={settings.graphics} onChange={(graphics) => set({ graphics })} />
+          <Switches rows={GRAPHICS_SWITCHES} values={settings.graphics} onChange={(graphics) => set({ graphics })} />
         </div>
       );
       break;
@@ -571,6 +776,7 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
               max={1}
               step={0.05}
               value={settings.volume}
+              data-volume=""
               onChange={(e) => set({ volume: Number(e.target.value) })}
             />
           </label>
@@ -591,15 +797,18 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
   }
 
   return (
-    <div className="menu">
-      <div className="menu-bg" />
+    <div className="menu" ref={root} onClick={clickSound}>
+      <div className="menu-bg">
+        <MenuDust />
+      </div>
       <div className="menu-inner">
         <header>
           <div className="logo">
             <span>DUST</span>LINE
           </div>
           <div className="subtitle">
-            FREE FOR ALL · UP TO {MAX_PLAYERS} PLAYERS · FIRST TO {KILL_LIMIT} KILLS OR {MATCH_TIME / 60} MINUTES
+            FREE FOR ALL · UP TO {MAX_PLAYERS} PLAYERS · FIRST TO {settings.match.killLimit} KILLS OR{' '}
+            {minutes(settings.match.minutes).toUpperCase()}
           </div>
         </header>
 
@@ -628,7 +837,6 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             <button type="button" className={itemClass('exit', ' exit')} onClick={exit}>
               Exit
             </button>
-            <div className="menu-hint">↑ ↓ move · Enter select</div>
           </nav>
 
           {/* key: remount on every switch, so the panel animates in and the callsign gets focus */}

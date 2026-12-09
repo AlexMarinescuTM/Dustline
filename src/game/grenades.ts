@@ -37,6 +37,11 @@ export class Grenades {
     m.spoon.visible = false;
     m.pin.visible = false;
     this.template = m.group;
+    // A hidden one in the scene, so compiling the scene while the match loads (Engine) covers its
+    // shaders and the first throw doesn't stall
+    const sample = this.template.clone();
+    sample.visible = false;
+    scene.add(sample);
   }
 
   private mesh() {

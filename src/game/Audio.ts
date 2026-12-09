@@ -321,9 +321,9 @@ export class GameAudio {
   impact(surface: Surface, at: Vec3) {
     if (!this.live) return;
     const b = this.bank!;
-    this.at(this.pick(b.impact[surface]), at, { gain: 0.75, ref: 2, range: 70 });
+    this.at(this.pick(b.impact[surface]), at, { gain: 0.55, ref: 3, range: 60 }); // full within 3 m, then -6 dB per doubling (as PR #30 tuned it)
     const ricochet = surface === 'metal' ? 0.3 : surface === 'stone' ? 0.15 : surface === 'masonry' ? 0.08 : 0;
-    if (Math.random() < ricochet) this.at(this.pick(b.ricochet), at, { gain: 0.45, ref: 2, range: 60, delay: 0.008 });
+    if (Math.random() < ricochet) this.at(this.pick(b.ricochet), at, { gain: 0.33, ref: 3, range: 60, delay: 0.008 });
   }
 
   /** A bullet striking another soldier at `at`. */

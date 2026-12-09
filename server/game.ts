@@ -3,10 +3,9 @@
 import type { WebSocket } from 'ws';
 import {
   BOT_NAMES,
+  DEFAULT_RULES,
   GRENADE,
   INTERMISSION,
-  KILL_LIMIT,
-  MATCH_TIME,
   MAX_HP,
   NO_BOTS_LOBBY,
   PLAYER_COLORS,
@@ -21,12 +20,13 @@ import {
   isWeaponId,
   type BotSkill,
   type HitCause,
+  type MatchRules,
   type WeaponId,
 } from '../shared/constants';
 import { GRENADE_STEP, blastReach, keepCarry, stepGrenade, throwOrigin, throwVelocity, type GrenadeState } from '../shared/grenade';
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
 import { clamp, dist2D, dist3, isVec3, normalize, type Vec3 } from '../shared/math';
-import { raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
+import { bodyPoint, leanLimit, raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
 import type { ClientMsg, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
 import { Bot } from './bot';
 import { BotBrain } from './brain';
@@ -66,6 +66,8 @@ export class Player {
   respawnAt = 0;
   shieldUntil = 0;
   crouching = false;
+  /** -1 .. 1: leaning left .. right (players only; bots stand straight) */
+  lean = 0;
   shotBudget = SHOT_BURST * RIFLE.fireInterval; // seconds
   shotBudgetAt = 0;
   spawnSeq = 0;
@@ -88,7 +90,9 @@ export class Game {
   players = new Map<string, Player>();
   phase: Phase = 'playing';
   time = 0;
-  private matchEndsAt = MATCH_TIME;
+  /** Match length and kill limit for the current lobby, set by its first human. */
+  private rules: MatchRules = { ...DEFAULT_RULES };
+  private matchEndsAt = DEFAULT_RULES.minutes * 60;
   private restartAt = 0;
   /** Difficulty per bot slot for the current lobby. Empty means no bots. */
   private botSkills: BotSkill[] = [];
@@ -116,6 +120,11 @@ export class Game {
     return this.botSkills.length > 0 ? this.botSkills.length + 1 : NO_BOTS_LOBBY;
   }
 
+  /** Kills that win the current lobby's matches. */
+  get killLimit() {
+    return this.rules.killLimit;
+  }
+
   private humans() {
     return [...this.players.values()].filter((p) => !p.bot);
   }
@@ -124,13 +133,18 @@ export class Game {
   }
 
   // ---- Joining / leaving --------------------------------------------------
-  /** `bots` is the joining player's bot list. It only applies when they are the first human (the host). */
-  addHuman(ws: WebSocket, rawName: string, bots: BotSkill[] | null = null): Player | null {
+  /**
+   * `bots` and `rules` are the joining player's bot list and match rules (length, kill limit). They
+   * only apply when they are the first human (the host); otherwise the lobby keeps its own.
+   */
+  addHuman(ws: WebSocket, rawName: string, bots: BotSkill[] | null = null, rules: MatchRules | null = null): Player | null {
     const humans = this.humans();
     if (humans.length === 0) {
       // Empty server: this player sets up the lobby. (The last human leaving removed every bot.)
       this.botSkills = bots ?? [...this.defaultBots];
-      console.log(`[game] new lobby: ${this.botSkills.length ? `${this.botSkills.length} bots (${this.botSkills.join(', ')})` : 'no bots'}`);
+      this.rules = { ...(rules ?? DEFAULT_RULES) };
+      const botText = this.botSkills.length ? `${this.botSkills.length} bots (${this.botSkills.join(', ')})` : 'no bots';
+      console.log(`[game] new lobby: ${botText}; first to ${this.rules.killLimit} kills or ${this.rules.minutes} min`);
     }
     if (humans.length >= this.capacity) return null;
     if (humans.length === 0) this.resetMatch(false);
@@ -194,6 +208,9 @@ export class Game {
     p.yaw = msg.yaw;
     p.pitch = clamp(msg.pitch, -1.5, 1.5);
     p.crouching = msg.crouch === true;
+    // The lean, no further than the walls beside the player allow (see leanLimit)
+    const lean = typeof msg.lean === 'number' && Number.isFinite(msg.lean) ? clamp(msg.lean, -1, 1) : 0;
+    p.lean = lean === 0 ? 0 : Math.sign(lean) * Math.min(Math.abs(lean), leanLimit(p.pos, p.crouching, p.yaw, lean, MAP_BOXES));
   }
 
   private handleShoot(p: Player, msg: Extract<ClientMsg, { t: 'shoot' }>) {
@@ -206,7 +223,7 @@ export class Game {
     p.shotBudgetAt = now;
     if (p.shotBudget < interval - 1e-9) return; // firing faster than the weapon can
     p.shotBudget -= interval;
-    const eye: Vec3 = [p.pos[0], p.pos[1] + eyeHeight(p.crouching), p.pos[2]];
+    const eye = this.eyeOf(p);
     const origin: Vec3 = dist3(o, eye) < 1.5 ? o : eye;
     this.fire(p, origin, normalize(d), msg.weapon);
   }
@@ -227,7 +244,7 @@ export class Game {
     p.grenades--;
     p.lastThrowAt = this.time;
     p.shieldUntil = 0; // throwing ends spawn protection, like shooting
-    const eye: Vec3 = [p.pos[0], p.pos[1] + eyeHeight(p.crouching), p.pos[2]];
+    const eye = this.eyeOf(p);
     const start = throwOrigin(eye, dist3(hand, eye) < 1 ? hand : eye, MAP_BOXES);
     // Rounded before it is used here and sent, so every client starts from exactly the same numbers
     const pos = start.map(round) as Vec3;
@@ -276,6 +293,11 @@ export class Game {
   }
 
   // ---- Combat ---------------------------------------------------------------
+  /** Where a player's eyes are: lower when crouched, out to the side when leaning. */
+  private eyeOf(p: Player): Vec3 {
+    return bodyPoint(p.pos, eyeHeight(p.crouching), p.crouching, p.yaw, p.lean);
+  }
+
   fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle') {
     const w = WEAPONS[weapon];
     shooter.shieldUntil = 0; // shooting ends spawn protection
@@ -286,7 +308,7 @@ export class Game {
     let head = false;
     for (const o of this.players.values()) {
       if (o === shooter || !o.alive) continue;
-      const hit = rayPlayer(origin, dir, o.pos, maxT, o.crouching);
+      const hit = rayPlayer(origin, dir, o.pos, maxT, o.crouching, o.yaw, o.lean);
       if (hit && hit.t < maxT) {
         maxT = hit.t;
         victim = o;
@@ -319,7 +341,7 @@ export class Game {
     const self = victim === attacker;
     const dealt = Math.min(amount, victim.hp); // the health actually taken: no credit for overkill
     victim.hp -= dealt;
-    const from: Vec3 = source ?? [attacker.pos[0], attacker.pos[1] + eyeHeight(attacker.crouching), attacker.pos[2]];
+    const from = source ?? this.eyeOf(attacker);
     this.broadcast({ t: 'hit', attacker: attacker.id, victim: victim.id, damage: amount, head, from, at: [round(at[0]), round(at[1]), round(at[2])], cause });
     if (!self) {
       victim.bot?.onHurt(attacker, this.time, dealt);
@@ -334,7 +356,7 @@ export class Game {
       victim.bot?.onDeath(attacker, this.time);
       this.brain.onKill(attacker, victim);
       this.broadcast({ t: 'kill', killer: attacker.id, victim: victim.id, head, ...(cause === 'frag' ? { grenade: true } : {}) });
-      if (!self && attacker.kills >= KILL_LIMIT) this.endMatch();
+      if (!self && attacker.kills >= this.rules.killLimit) this.endMatch();
     }
   }
 
@@ -353,6 +375,7 @@ export class Game {
     p.hp = MAX_HP;
     p.alive = true;
     p.crouching = false;
+    p.lean = 0;
     p.shieldUntil = this.time + SPAWN_PROTECTION;
     p.grenades = GRENADE.count;
     p.lastThrowAt = -99;
@@ -392,7 +415,7 @@ export class Game {
 
   private resetMatch(announce = true) {
     this.phase = 'playing';
-    this.matchEndsAt = this.time + MATCH_TIME;
+    this.matchEndsAt = this.time + this.rules.minutes * 60;
     this.liveGrenades = []; // a new match starts clean (clients drop theirs on matchStart)
     for (const p of this.players.values()) {
       p.kills = 0;
@@ -444,6 +467,7 @@ export class Game {
       skill: p.bot?.skill,
       shielded: this.time < p.shieldUntil,
       crouching: p.alive && p.crouching,
+      lean: p.alive ? round(p.lean) : 0,
     }));
     const timeLeft = this.phase === 'playing' ? this.matchEndsAt - this.time : this.restartAt - this.time;
     this.broadcast({ t: 'state', players, timeLeft: Math.max(0, timeLeft), phase: this.phase });
