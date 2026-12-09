@@ -1,0 +1,187 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CROUCH_HEAD_CENTER_Y,
+  HEAD_CENTER_Y,
+  PLAYER_HEIGHT,
+  PLAYER_RADIUS,
+  STEP_HEIGHT,
+  WALK_SPEED,
+  SPRINT_SPEED,
+  EYE_HEIGHT,
+  JUMP_SPEED,
+} from '../shared/constants';
+import type { Box, BoxKind } from '../shared/map';
+import type { Vec3 } from '../shared/math';
+import { bodyPoint, leanLimit, lineOfSight, rayBox, raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
+
+const box = (min: Vec3, max: Vec3, kind: BoxKind = 'crate'): Box => ({ min, max, kind });
+const body = (pos: Vec3, vel: Vec3 = [0, 0, 0], onGround = true): Body => ({ pos, vel, onGround });
+
+/** Runs stepBody at 60 Hz for `seconds`, holding the horizontal velocity (as walking does). */
+function walk(b: Body, seconds: number, boxes: Box[]) {
+  const vx = b.vel[0], vz = b.vel[2];
+  for (let t = 0; t < seconds; t += 1 / 60) {
+    b.vel[0] = vx;
+    b.vel[2] = vz;
+    stepBody(b, 1 / 60, boxes);
+  }
+}
+
+describe('stepBody', () => {
+  it('falls under gravity and lands on the ground', () => {
+    const b = body([0, 5, 0], [0, 0, 0], false);
+    walk(b, 2, []);
+    expect(b.pos[1]).toBe(0);
+    expect(b.vel[1]).toBe(0);
+    expect(b.onGround).toBe(true);
+  });
+
+  it('lands on top of a box', () => {
+    const crate = box([-1, 0, -1], [1, 1.1, 1]);
+    const b = body([0, 4, 0], [0, 0, 0], false);
+    walk(b, 2, [crate]);
+    expect(b.pos[1]).toBeCloseTo(1.1, 9);
+    expect(b.onGround).toBe(true);
+  });
+
+  it('stops at a wall instead of walking into it', () => {
+    const wall = box([2, 0, -5], [2.5, 3, 5], 'concrete');
+    const b = body([0, 0, 0], [WALK_SPEED, 0, 0]);
+    walk(b, 2, [wall]);
+    expect(b.pos[0]).toBeLessThanOrEqual(2 - PLAYER_RADIUS);
+    expect(b.pos[0]).toBeGreaterThan(2 - PLAYER_RADIUS - 0.01);
+  });
+
+  it('slides along a wall when walking into it at an angle', () => {
+    const wall = box([2, 0, -50], [2.5, 3, 50], 'concrete');
+    const b = body([0, 0, 0], [WALK_SPEED, 0, WALK_SPEED]);
+    walk(b, 1, [wall]);
+    expect(b.pos[0]).toBeLessThanOrEqual(2 - PLAYER_RADIUS);
+    expect(b.pos[2]).toBeCloseTo(WALK_SPEED, 0); // the along-the-wall part is kept
+  });
+
+  it(`steps up a ledge no higher than STEP_HEIGHT (${STEP_HEIGHT} m)`, () => {
+    const ledge = box([1, 0, -5], [6, 0.4, 5]);
+    const b = body([0, 0, 0], [WALK_SPEED, 0, 0]);
+    walk(b, 1, [ledge]);
+    expect(b.pos[0]).toBeGreaterThan(2);
+    expect(b.pos[1]).toBeCloseTo(0.4, 9);
+  });
+
+  it('is stopped by a ledge higher than STEP_HEIGHT', () => {
+    const ledge = box([1, 0, -5], [6, 0.6, 5]);
+    const b = body([0, 0, 0], [WALK_SPEED, 0, 0]);
+    walk(b, 1, [ledge]);
+    expect(b.pos[0]).toBeLessThanOrEqual(1 - PLAYER_RADIUS);
+    expect(b.pos[1]).toBe(0);
+  });
+
+  it('bumps its head on a ceiling instead of jumping through it', () => {
+    const ceiling = box([-2, 2.2, -2], [2, 2.5, 2], 'concrete');
+    const b = body([0, 0, 0], [0, JUMP_SPEED, 0]);
+    let highest = 0;
+    for (let t = 0; t < 1.5; t += 1 / 60) {
+      stepBody(b, 1 / 60, [ceiling]);
+      highest = Math.max(highest, b.pos[1]);
+    }
+    expect(highest + PLAYER_HEIGHT).toBeLessThanOrEqual(2.2);
+    expect(b.pos[1]).toBe(0); // and falls back down
+  });
+
+  it('does not tunnel through a thin wall on a long frame', () => {
+    const wall = box([2, 0, -5], [2.1, 3, 5], 'wall');
+    const b = body([0, 0, 0], [SPRINT_SPEED, 0, 0]);
+    stepBody(b, 1, [wall]); // one whole second in a single call
+    expect(b.pos[0]).toBeLessThan(2);
+  });
+});
+
+describe('rays', () => {
+  it('rayBox hits the near face, with its normal facing the ray', () => {
+    const hit = rayBox([0, 0.5, 0], [1, 0, 0], [3, 0, -1], [4, 1, 1], 100);
+    expect(hit?.t).toBeCloseTo(3, 12);
+    expect(hit?.normal).toEqual([-1, 0, 0]);
+  });
+  it('rayBox misses a box off to the side, behind, or out of range', () => {
+    expect(rayBox([0, 0.5, 0], [1, 0, 0], [3, 0, 2], [4, 1, 3], 100)).toBeNull();
+    expect(rayBox([0, 0.5, 0], [-1, 0, 0], [3, 0, -1], [4, 1, 1], 100)).toBeNull();
+    expect(rayBox([0, 0.5, 0], [1, 0, 0], [3, 0, -1], [4, 1, 1], 2)).toBeNull();
+  });
+  it('raycastWorld hits the ground when nothing is in the way', () => {
+    const d: Vec3 = [0, -Math.SQRT1_2, -Math.SQRT1_2];
+    const hit = raycastWorld([0, 2, 0], d, 100, []);
+    expect(hit?.t).toBeCloseTo(2 * Math.SQRT2, 9);
+    expect(hit?.normal).toEqual([0, 1, 0]);
+  });
+  it('raycastWorld returns the nearest box', () => {
+    const near = box([0, 0, -3], [1, 2, -2.5]);
+    const far = box([0, 0, -8], [1, 2, -7]);
+    const hit = raycastWorld([0.5, 1, 0], [0, 0, -1], 100, [far, near]);
+    expect(hit?.t).toBeCloseTo(2.5, 12);
+  });
+  it('raycastWorld finds nothing aiming at the sky', () => {
+    expect(raycastWorld([0, 1, 0], [0, 1, 0], 100, [])).toBeNull();
+  });
+  it('lineOfSight is blocked by a box in between and clear otherwise', () => {
+    const wall = box([-1, 0, -3], [1, 3, -2.5], 'concrete');
+    expect(lineOfSight([0, 1, 0], [0, 1, -6], [wall])).toBe(false);
+    expect(lineOfSight([0, 1, 0], [0, 4, -6], [wall])).toBe(false); // still crosses the wall's top
+    expect(lineOfSight([0, 1, 0], [3, 1, -6], [wall])).toBe(true);
+    expect(lineOfSight([0, 1, 0], [0, 1, 0], [wall])).toBe(true);
+  });
+});
+
+describe('rayPlayer (hitboxes)', () => {
+  // The target stands at the origin facing -Z (yaw 0), so their right is +X; the shooter is 10 m in front.
+  const feet: Vec3 = [0, 0, 0];
+  const shot = (x: number, y: number) => rayPlayer([x, y, -10], [0, 0, 1], feet, 100, false, 0, 0);
+
+  it('aiming at the head is a headshot, at the chest a body hit', () => {
+    expect(shot(0, HEAD_CENTER_Y)).toMatchObject({ head: true });
+    expect(shot(0, 1.2)).toMatchObject({ head: false });
+  });
+  it('misses beside and above the soldier', () => {
+    expect(shot(1, 1.2)).toBeNull();
+    expect(shot(0, 2.2)).toBeNull();
+  });
+  it('a crouched soldier ducks under a shot at standing head height', () => {
+    expect(rayPlayer([0, HEAD_CENTER_Y, -10], [0, 0, 1], feet, 100, true)).toBeNull();
+    expect(rayPlayer([0, CROUCH_HEAD_CENTER_Y, -10], [0, 0, 1], feet, 100, true)).toMatchObject({ head: true });
+  });
+  it('a leaning soldier’s head moves out with the lean, and is hit where it is drawn', () => {
+    const lean = 1;
+    expect(rayPlayer([0, HEAD_CENTER_Y, -10], [0, 0, 1], feet, 100, false, 0, lean)).toBeNull();
+    const head = bodyPoint(feet, HEAD_CENTER_Y, false, 0, lean);
+    expect(head[0]).toBeGreaterThan(0.3); // out to the right
+    expect(rayPlayer([head[0], head[1], -10], [0, 0, 1], feet, 100, false, 0, lean)).toMatchObject({ head: true });
+  });
+  it('the legs stay put when leaning', () => {
+    expect(rayPlayer([0, 0.4, -10], [0, 0, 1], feet, 100, false, 0, 1)).toMatchObject({ head: false });
+  });
+  it('respects the shot’s range', () => {
+    expect(rayPlayer([0, 1.2, -10], [0, 0, 1], feet, 5)).toBeNull();
+  });
+});
+
+describe('leanLimit', () => {
+  // Facing -Z (yaw 0): right is +X.
+  const wall = box([0.5, 0, -3], [1, 3, 3], 'concrete');
+  it('allows a full lean in the open', () => {
+    expect(leanLimit([0, 0, 0], false, 0, 1, [])).toBe(1);
+  });
+  it('allows less beside a wall, and none pressed against it', () => {
+    const near = leanLimit([0, 0, 0], false, 0, 1, [wall]);
+    expect(near).toBeGreaterThan(0);
+    expect(near).toBeLessThan(1);
+    expect(leanLimit([0.5 - 0.2, 0, 0], false, 0, 1, [wall])).toBe(0);
+  });
+  it('the wall does not limit leaning the other way', () => {
+    expect(leanLimit([0, 0, 0], false, 0, -1, [wall])).toBe(1);
+  });
+});
+
+describe('bodyPoint', () => {
+  it('is straight above the feet with no lean', () => {
+    expect(bodyPoint([2, 1, 3], EYE_HEIGHT, false, 0.7, 0)).toEqual([2, 1 + EYE_HEIGHT, 3]);
+  });
+});

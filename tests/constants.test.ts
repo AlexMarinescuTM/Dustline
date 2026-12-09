@@ -1,0 +1,186 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CALIBERS,
+  DEFAULT_RULES,
+  EYE_HEIGHT,
+  GRENADE,
+  LEAN_DROP,
+  LEAN_OFFSET,
+  MAX_BOTS,
+  MAX_HP,
+  MAX_KILL_LIMIT,
+  MAX_MATCH_MINUTES,
+  MIN_KILL_LIMIT,
+  MIN_MATCH_MINUTES,
+  PISTOL,
+  PLAYER_COLORS,
+  PLAYER_COLOR_NAMES,
+  MAX_PLAYERS,
+  BOT_NAMES,
+  RIFLE,
+  WEAPONS,
+  blastDamage,
+  impactOf,
+  isThrowStyle,
+  isWeaponId,
+  leanDrop,
+  leanPivot,
+  leanShift,
+  parseBotList,
+  parseMatchRules,
+  reloadPlan,
+  type HitCause,
+} from '../shared/constants';
+
+describe('blastDamage', () => {
+  it('does full damage right beside the grenade', () => {
+    expect(blastDamage(0, 1)).toBe(GRENADE.maxDamage);
+  });
+  it('does none at or beyond the damage radius', () => {
+    expect(blastDamage(GRENADE.damageRadius, 1)).toBe(0);
+    expect(blastDamage(GRENADE.damageRadius + 5, 1)).toBe(0);
+  });
+  it('does none to a soldier fully behind cover', () => {
+    expect(blastDamage(1, 0)).toBe(0);
+  });
+  it('falls off with distance', () => {
+    let last = Infinity;
+    for (let d = 0; d < GRENADE.damageRadius; d += 0.25) {
+      const dmg = blastDamage(d, 1);
+      expect(dmg).toBeLessThanOrEqual(last);
+      last = dmg;
+    }
+  });
+  it('scales with how much of the body is in the open', () => {
+    expect(blastDamage(4, 1 / 3)).toBeLessThan(blastDamage(4, 2 / 3));
+    expect(blastDamage(4, 2 / 3)).toBeLessThan(blastDamage(4, 1));
+  });
+  it('kills out to about 3 m and wounds out to 8 m, as documented', () => {
+    expect(blastDamage(3, 1)).toBeGreaterThanOrEqual(MAX_HP);
+    expect(blastDamage(3.5, 1)).toBeLessThan(MAX_HP);
+    expect(blastDamage(8, 1)).toBeGreaterThan(0);
+  });
+});
+
+describe('impactOf', () => {
+  it('uses the caliber for a bullet', () => {
+    expect(impactOf('5.56x45')).toBe(CALIBERS['5.56x45'].impact);
+    expect(impactOf('9x19')).toBe(CALIBERS['9x19'].impact);
+  });
+  it('gives 1 for a cause this build does not know (an older or newer server)', () => {
+    expect(impactOf('7.62x39' as HitCause)).toBe(1);
+    expect(impactOf('constructor' as HitCause)).toBe(1);
+  });
+  it('shoves harder the more damage a blast did, within limits', () => {
+    const weak = impactOf('frag', 0);
+    const mid = impactOf('frag', GRENADE.maxDamage / 2);
+    const full = impactOf('frag', GRENADE.maxDamage);
+    expect(weak).toBeGreaterThan(0);
+    expect(mid).toBeGreaterThan(weak);
+    expect(full).toBeGreaterThan(mid);
+    expect(impactOf('frag', GRENADE.maxDamage * 10)).toBe(full);
+  });
+});
+
+describe('reloadPlan', () => {
+  it.each([['rifle', RIFLE], ['pistol', PISTOL]] as const)('%s: a tactical reload keeps the chambered round', (_, w) => {
+    expect(reloadPlan(w, 5)).toEqual({ tactical: true, time: w.reloadTime, capacity: w.magSize + 1 });
+  });
+  it.each([['rifle', RIFLE], ['pistol', PISTOL]] as const)('%s: a reload from empty is slower and holds a magazine', (_, w) => {
+    expect(reloadPlan(w, 0)).toEqual({ tactical: false, time: w.emptyReloadTime, capacity: w.magSize });
+    expect(w.emptyReloadTime).toBeGreaterThan(w.reloadTime);
+  });
+});
+
+describe('isWeaponId and isThrowStyle (network input checks)', () => {
+  it('accept the real ids', () => {
+    expect(isWeaponId('rifle')).toBe(true);
+    expect(isWeaponId('pistol')).toBe(true);
+    expect(isThrowStyle('far')).toBe(true);
+    expect(isThrowStyle('near')).toBe(true);
+  });
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty', '', 'Rifle', 1, null, undefined, {}])(
+    'reject %j',
+    (v) => {
+      expect(isWeaponId(v)).toBe(false);
+      expect(isThrowStyle(v)).toBe(false);
+    },
+  );
+});
+
+describe('parseMatchRules', () => {
+  it('is null for anything but an object', () => {
+    expect(parseMatchRules(null)).toBeNull();
+    expect(parseMatchRules('5')).toBeNull();
+    expect(parseMatchRules(5)).toBeNull();
+    expect(parseMatchRules(undefined)).toBeNull();
+  });
+  it('keeps valid rules', () => {
+    expect(parseMatchRules({ minutes: 10, killLimit: 30 })).toEqual({ minutes: 10, killLimit: 30 });
+  });
+  it('rounds to whole numbers and keeps them within their limits', () => {
+    expect(parseMatchRules({ minutes: 7.6, killLimit: 12.2 })).toEqual({ minutes: 8, killLimit: 12 });
+    expect(parseMatchRules({ minutes: 0, killLimit: 1 })).toEqual({ minutes: MIN_MATCH_MINUTES, killLimit: MIN_KILL_LIMIT });
+    expect(parseMatchRules({ minutes: 1e6, killLimit: 1e6 })).toEqual({ minutes: MAX_MATCH_MINUTES, killLimit: MAX_KILL_LIMIT });
+  });
+  it('gives a missing or broken value its default', () => {
+    expect(parseMatchRules({})).toEqual(DEFAULT_RULES);
+    expect(parseMatchRules({ minutes: NaN, killLimit: '20' })).toEqual(DEFAULT_RULES);
+    expect(parseMatchRules({ minutes: Infinity, killLimit: null })).toEqual(DEFAULT_RULES);
+  });
+});
+
+describe('parseBotList', () => {
+  it('keeps a valid list, as a copy', () => {
+    const list = ['easy', 'hard', 'medium'];
+    const out = parseBotList(list);
+    expect(out).toEqual(list);
+    expect(out).not.toBe(list);
+  });
+  it('rejects an empty list and one with too many bots', () => {
+    expect(parseBotList([])).toBeNull();
+    expect(parseBotList(Array(MAX_BOTS + 1).fill('easy'))).toBeNull();
+    expect(parseBotList(Array(MAX_BOTS).fill('easy'))).toHaveLength(MAX_BOTS);
+  });
+  it('rejects unknown difficulties and anything not a list', () => {
+    expect(parseBotList(['easy', 'nightmare'])).toBeNull();
+    expect(parseBotList(['easy', 1])).toBeNull();
+    expect(parseBotList('easy')).toBeNull();
+    expect(parseBotList({ 0: 'easy', length: 1 })).toBeNull();
+  });
+});
+
+describe('leaning', () => {
+  it('moves the eyes LEAN_OFFSET sideways and LEAN_DROP down at a full lean', () => {
+    expect(leanShift(1, EYE_HEIGHT, false)).toBeCloseTo(LEAN_OFFSET, 12);
+    expect(leanShift(-1, EYE_HEIGHT, false)).toBeCloseTo(-LEAN_OFFSET, 12);
+    expect(leanDrop(1, EYE_HEIGHT, false)).toBeCloseTo(LEAN_DROP, 12);
+    expect(leanDrop(-1, EYE_HEIGHT, false)).toBeCloseTo(LEAN_DROP, 12);
+  });
+  it('keeps everything below the hips where it is', () => {
+    for (const crouching of [false, true]) {
+      expect(leanShift(1, leanPivot(crouching), crouching)).toBe(0);
+      expect(leanShift(1, 0.3, crouching)).toBe(0);
+      expect(leanDrop(1, 0.3, crouching)).toBe(0);
+    }
+  });
+  it('moves a higher point further', () => {
+    expect(leanShift(1, 1.4, false)).toBeLessThan(leanShift(1, 1.6, false));
+  });
+});
+
+describe('tables stay consistent', () => {
+  it('has a color and a name for every player slot', () => {
+    expect(PLAYER_COLORS).toHaveLength(MAX_PLAYERS);
+    expect(PLAYER_COLOR_NAMES).toHaveLength(MAX_PLAYERS);
+    expect(new Set(PLAYER_COLORS).size).toBe(MAX_PLAYERS);
+    expect(BOT_NAMES.length).toBeGreaterThanOrEqual(MAX_BOTS);
+  });
+  it('every weapon fires a known caliber', () => {
+    for (const w of Object.values(WEAPONS)) expect(Object.hasOwn(CALIBERS, w.caliber)).toBe(true);
+  });
+  it('a grenade leaves the hand before the throwing motion ends', () => {
+    expect(GRENADE.releaseAt).toBeGreaterThan(0);
+    expect(GRENADE.releaseAt).toBeLessThan(1);
+  });
+});
