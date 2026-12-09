@@ -290,7 +290,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-09 · `feat/frag-grenade-sounds`
-**Status:** staged.
+**Status:** merged into `dev` (PR #42), after merging `dev` into the branch to bring in PRs #30 to #41 (conflicts in nine files: see "Brought up to date with `dev`" below).
 
 The owner asked:
 
