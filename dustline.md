@@ -333,7 +333,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-09 · `perf/review-fixes`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #51), after the required Test Run check passed.
 
 The owner asked for a code review focused on speed:
 
