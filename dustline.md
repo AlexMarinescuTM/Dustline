@@ -308,7 +308,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-09 · `fix/warmup-gaps`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #44), after the required Test Run check passed.
 
 After the frag grenade was merged (PR #42), testing it in a match found two shader stalls left over from `fix/performance-findings` (PR #30). They weren't caused by the grenade; PR #30's tests never fired your own gun. The owner asked:
 
