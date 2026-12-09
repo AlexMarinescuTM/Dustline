@@ -73,6 +73,22 @@ const POSES = {
     curlThumb(p, guard);
     return p;
   },
+  /**
+   * ...the same left hand open (letting go of the handguard and of the charging handle): the fingers
+   * nearly straight and a little spread, the thumb out. Its wrist is where the gripping hand's is,
+   * so a reload can swap one for the other.
+   */
+  rifleOpen: (): HandPose => ({
+    ...pose('rifleLeft'),
+    fingers: [
+      { mcp: 0.2, pip: 0.25, dip: 0.1, spread: 0.08 },
+      { mcp: 0.15, pip: 0.25, dip: 0.1 },
+      { mcp: 0.2, pip: 0.3, dip: 0.15, spread: -0.06 },
+      { mcp: 0.25, pip: 0.35, dip: 0.2, spread: -0.12 },
+    ],
+    thumb: { abduct: 0.5, flex: 0.1, mcp: 0.15, ip: 0.1 },
+    cup: 0.15,
+  }),
   /** The pistol: the right hand round the grip, the index finger on the trigger, the thumb forward along the frame's left side. */
   pistolRight: () => {
     const grip = pistolGrip();
