@@ -196,7 +196,7 @@ export const RIFLE = {
   name: 'M4 Carbine',
   caliber: '5.56x45',
   auto: true,
-  damage: 25,
+  damage: 30, // 4 body hits or 2 headshots kill (100 HP)
   headshotMultiplier: 2,
   fireInterval: 0.1, // 600 rpm
   magSize: 30,
@@ -219,7 +219,7 @@ export const PISTOL = {
   name: 'M9 Pistol',
   caliber: '9x19',
   auto: false,
-  damage: 30,
+  damage: 25,
   headshotMultiplier: 2,
   fireInterval: 0.2, // fastest possible clicking: 300 rpm
   magSize: 12,
