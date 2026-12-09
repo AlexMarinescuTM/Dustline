@@ -215,6 +215,8 @@ tests/                unit tests (Vitest, npm test)
   settings.test.ts    FOV, crosshair, hitmarker and graphics parsers; parseSkill
   server-game.test.ts the server's Game through fake sockets on the real map: joining, input checks, shooting (damage, walls, spawn protection, fire rate, malformed shots), grenades (limits, fuse, damage by distance and cover, self-kills), kills, the match flow, a minute of play against every bot difficulty
   audio-synth.test.ts every synthesized sound: real numbers, no clipping, not silent, the same every time
+  sdf-mesh.test.ts    the shape modeller (sdfMesh.ts): closed, outward-facing meshes on the true surface, volume, blends, the round cone
+  hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, posed hands build, the boot's size and triangle budget
 public/favicon.svg
 shared/
   constants.ts        every gameplay number, including the calibers (impact per round), the lean geometry (leanShift, leanDrop, leanPivot, rightOf) and the grenade (GRENADE, blastDamage)
@@ -232,7 +234,7 @@ server/
   nav.ts              nav grid and A* (MinHeap) with optional extra cost, cover search, free spots
 data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
 src/
-  main.tsx            React root (StrictMode left out on purpose: it would create two engines)
+  main.tsx            React root (StrictMode left out on purpose: it would create two engines); starts building the hands in the background (prewarmHands)
   App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type, color and size, hitmarker options, and graphics) saved to localStorage ("dustline-settings") on every change
   components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, the hitmarker switches, and the graphics switches (both through one Off / On switch list, `Switches`) / Exit), GameView, Hud (including the crosshair, also used by the Options preview, the hitmarker as its settings ask, and the FPS and frame time counters), Scoreboard, util
   game/
@@ -246,13 +248,19 @@ src/
     World.ts          level meshes (merged into one mesh per material: the level never moves), lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
-    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean, the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
+    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean, the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
     Weapon.ts         first-person rifle, pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim); from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light; warmUp draws its shadow once, dark, with two invisible stand-ins, one textured and one not, so all its shadow shaders and the sun's compile ahead of the first shot)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
-    viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials, shape shortcuts, gloved hands and forearms
+    viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim), shape shortcuts, gloveHand (adds a posed hand) and forearms
+    sdfMesh.ts        the shape modeller for organic models: signed-distance shapes (round cones, ellipsoids, rounded boxes) with smooth blends, SdfScene (a base and blended groups), meshSdf (surface nets, vertices moved onto the true surface, folded creases fixed)
+    hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger, curlThumb, seat), the knuckle guard and seams as raised layers; buildHand
+    handPoses.ts      every hand pose (first person: rifle, pistol and grenade hands; the soldiers' two hands on the M4), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up
+    handWorker.ts     the Web Worker that runs handPoses' buildAll
+    gunShapes.ts      the grip, handguard and pistol frame outlines shared by the gun models and the hand fitting
+    boot.ts           the soldiers' desert boot (upper, laces with eyelets, lugged sole), built with sdfMesh
     grenadeModel.ts   the M67 grenade model (body, band, fuze, safety lever, pin and ring) at real size; the lever's swept shape (also used for the flying lever)
     grenadeView.ts    the grenade in your hands: keyframed poses for the draw, the pin pull (the left hand hooks the ring and draws it), holding ready, and the overhand (far) and underhand (near) throws, with the hand opening on release
     grenades.ts       grenades in the world: flown with the shared steps from the server's message (your own shown at once from your numbers, then lined up with the server's), tumbling as they fly; reports bounces for their sound; a hidden one in the scene so the load-time compile covers its shaders
@@ -300,12 +308,99 @@ src/
 | 23 | Leftovers from `feat/frag-grenade-sounds`. **Grenades:** bots don't throw grenades and don't run from them; other players don't show the grenade in their hands or the throw (their grenade appears from their hand, and you hear its lever fly off); dying with the pin out loses that grenade instead of dropping it live; grenades bounce off the level only, so they pass through soldiers, ragdolls and debris, and a blast doesn't push ragdolls or debris; the lob aimed level lands about 6–7 m away, inside the 9 m damage radius, so with nothing in between it costs the thrower about 27 health (measured: aim it up for more distance); a blast in mid-air leaves no scorch mark, and scorch marks go on the ground or a box top, never on walls; there are no grenade pickups. the grenade in your hand cants with a lean but isn't pushed back by a wall in front (the guns are). **Sounds:** checked by measuring the output in headless Chrome (every sound plays, distance and cover make it quieter, a close blast muffles and rings), not by ear, so the HRTF panning and the reverb are untested by listening; other players' footsteps are timed by how far they move between snapshots, not by their legs' animation; the sounds take about 0.25 s to make after the first click, and anything in that moment is silent. Not play-tested by hand. | Open |
 | 24 | Leftovers from `chore/test-suite`. **The required check:** the ruleset `require-test-run` (id 29085177) requires Test Run, from GitHub Actions only, on `dev` and `main`. It also requires the branch to be up to date with its base, and it has no bypass, owner included. A direct push to `dev` or `main` goes through only with commits that already passed Test Run. A pull request opened before the workflow existed gets its first Test Run at its next push. **Not covered by the tests:** anything that needs a browser (rendering, Engine, input, Audio's mixing, the menus) and `server/index.ts`, which starts the server when it is imported (message parsing, HTTP). The browser checks from earlier changes were one-off scripts and are not in the repo. The bot lobby test plays with real randomness, so it checks rules that always hold (positions in the arena, no errors), not exact outcomes. **Found by the tests, not changed:** the comment on `GRENADE.throws` in `shared/constants.ts`, §5 and the `feat/frag-grenade-sounds` entry say a far throw aimed 30° up goes about 38 m. On open ground it lands at about 30 m and stops at about 33 m. The other three figures fit. | Open |
 | 25 | Leftovers from `fix/warmup-gaps`: the first-person warm-up draws every part once more while the match loads (about 90 ms here); in the main scene, shaders are compiled at load but set up at their first draw (blood, tracers, the thrown grenade), which didn't show as slow frames here; not measured on a weaker GPU or on Windows, where compiling is slower. Not play-tested by hand. | Open |
+| 26 | Leftovers from `feat/realistic-hands-feet`: the hand poses are fixed shapes, so fingers don't move during reloads, on the trigger as you fire, or as the left hand reaches for the charging handle and slide (item 15); if a match starts before the background build finishes (about 2.7 s of work from the moment the game loads), or module workers aren't available, the hands are built at once instead, a one-time stall of about 2.4 s; each soldier gains roughly 25,000 triangles (two hands and two boots) and the first-person view draws about 80,000 for its two hands, not measured on a real GPU; the boot's heel is still a little rounded; the closed grenade hand hides much of the grenade; looking down shows your chest rig rather than your boots (as before, item 17). Not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-09 · `feat/realistic-hands-feet`
+**Status:** merged into `dev` (PR #45), after the required Test Run check passed.
+
+The owner asked:
+
+> [Player Model] - Model the hands and the feet to look more realistic. The fingers especially seem weird and look like sausages and i would like for them to look more real. ame as in Call of Duty 4 for example.
+
+**The problem:** every finger was a straight capsule of one thickness, set at fixed angles, so fingers looked like sausages and didn't follow what they held. The soldiers' hands and boots were simple blocks. This change models new hands and boots from scratch. They are original models, made in code; no assets were copied.
+
+**1. A modeller for smooth organic shapes (`sdfMesh.ts`)**
+- Shapes are described by signed distances: round cones, ellipsoids, rounded boxes and spheres, joined with smooth blends and cuts.
+- `meshSdf` turns a shape into triangles (surface nets on a grid that skips empty blocks). It then moves each vertex onto the true surface, uses the surface's own normals, and fixes triangles folded in tight creases.
+- `SdfScene` holds one base shape and groups blended into it (the palm and the fingers). It can be evaluated with only the shapes near a point, which keeps the glove's raised layers fast to build.
+- Bug found and fixed while building it: the first round cone formula had a sign error at its far end, which showed as dark dashed seams across every finger joint. It now follows Inigo Quilez's published formula, and a test checks the surface is continuous.
+
+**2. Anatomical hands (`hand.ts`)**
+- A hand skeleton with adult proportions: metacarpals and three bones per finger, a thumb with its own base. Each finger tapers bone by bone, has knuckle swellings and a pad under each bone, and the palm has its heel, the pad under the knuckles and the web of the thumb. A flat open glove is tested to be a man's hand size: 10–16 cm across with the thumb out and 22–28 cm long, wrist included.
+- **Poses are fitted to what the hand holds**, not typed in:
+  - `curlFinger` and `curlThumb` search each finger's three bends for the ones that wrap a shape most snugly without passing into it. The search keeps the joints in their natural ranges and keeps the tip joint bent with the middle one, as real fingers are.
+  - A pose can also name an aim point for a fingertip (the index on the trigger, the thumb over the grip).
+  - Fingers spread less as they close.
+  - `seat` slides the whole hand until the palm rests on the grip.
+- **The glove** has three parts, each with its own material:
+  - the glove itself;
+  - a padded knuckle guard and finger pads (`gloveGuard`, a dark polymer);
+  - seams and a cuff (`gloveTrim`, fabric).
+  The guard and trim are raised layers over the glove, meshed separately, with the hidden undersides left out.
+
+**3. The poses (`handPoses.ts`, `gunShapes.ts`)**
+- First person:
+  - rifle: right hand on the pistol grip, left hand under the handguard;
+  - pistol: right hand on the grip, left hand wrapped around the right;
+  - grenade: right hand closed around it and opening on release, left hand hooking the ring.
+- Third person: the soldiers' right hand on the M4's grip and left hand under its handguard.
+- `gunShapes.ts` holds the rifle's grip, the handguard and the pistol's frame and panels. The gun models (`Weapon.ts`) and the hand fitting both use it, so the fingers wrap the grip that is actually drawn.
+
+**4. Built in the background (`handWorker.ts`, `main.tsx`)**
+- Building all nine hands and the boot takes about 2.7 s of work.
+- `prewarmHands()` starts a Web Worker for it as soon as the game loads, while the menu is up. The geometry comes back as transferred arrays, so nothing is copied.
+- With that done, the first-person view builds in about 120 ms when a match starts.
+- If a match starts before the worker finishes, or module workers aren't available, the hands are built when first needed instead (a one-time stall of about 2.4 s).
+
+**5. In the game (`Weapon.ts`, `grenadeView.ts`, `viewParts.ts`, `Soldier.ts`)**
+- `viewParts.ts`: `gloveHand` adds a posed hand to a view and returns where its forearm starts. The old `finger()` is gone.
+- `Weapon.ts` and `grenadeView.ts`: the hands and forearms come from the posed hands. The reload, charging-handle and slide-rack movements now take their directions from the left hand's skeleton.
+- `Soldier.ts`:
+  - each soldier holds the M4 with the third-person hands, built more coarsely, and the sleeve now ends at the glove's cuff;
+  - the boots are the new model.
+
+**6. Boots (`boot.ts`)**
+- A desert combat boot:
+  - the upper: shaft, heel counter, instep, toe box with a stitched toe-cap groove, padded collar and tongue;
+  - laces in six rows with eyelets, set square to the boot's slope;
+  - a separate darker sole with a heel block, an arch and lugs.
+- About 6,600 triangles per boot, in three materials (boot, sole and laces). The boot and the sole cast shadows.
+
+*Measured (triangles):*
+
+| | each first-person hand | each soldier hand | each boot |
+|---|---|---|---|
+| Glove | 25,000–27,000 | 5,900–6,000 | upper 3,364 |
+| Guard and pads | 4,000–4,400 | (none) | sole 2,140 |
+| Seams and cuff | 8,900–11,500 | (none) | laces 1,072 |
+
+So each soldier gains roughly 25,000 triangles (two hands and two boots), and the first-person view draws about 80,000 for two hands. Neither was measured on a real GPU.
+
+**7. Tests**
+- New `tests/sdf-mesh.test.ts`: meshes are closed and face outward, sit on the true surface, and have the right volume; blends; the round cone is continuous (the bug above).
+- New `tests/hands.test.ts`:
+  - a flat open hand is hand-sized;
+  - the fitted fingers touch the rifle grip without passing through it;
+  - the posed hands build without broken numbers;
+  - the boot is foot-sized and under its triangle budget.
+
+Files:
+- New: `src/game/sdfMesh.ts`, `src/game/hand.ts`, `src/game/handPoses.ts`, `src/game/handWorker.ts`, `src/game/gunShapes.ts`, `src/game/boot.ts`, `tests/sdf-mesh.test.ts`, `tests/hands.test.ts`.
+- Changed: `src/game/Weapon.ts`, `src/game/grenadeView.ts`, `src/game/viewParts.ts`, `src/game/Soldier.ts`, `src/main.tsx`, `README.md` (tests, file list), `dustline.md` (§6 file map, §7 item 26, this entry).
+
+*Verification:*
+- `npm test` (231 tests, 9 of them new) and `npm run build` (type check and build; the worker is bundled at 134 KB) pass.
+- Close-up renders checked in headless Chrome:
+  - each first-person hand, with the rifle, the pistol and the grenade;
+  - the soldiers' hands on the M4;
+  - the boots.
+- Not play-tested by hand.
 
 ### 2026-12-09 · `fix/warmup-gaps`
 **Status:** merged into `dev` (PR #44), after the required Test Run check passed.

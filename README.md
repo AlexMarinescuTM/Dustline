@@ -27,7 +27,8 @@ This runs the unit tests in `tests/` with Vitest. They take about a second and n
 - the shared movement, hitbox and grenade code;
 - the server's match rules (joining, shooting, grenades, kills, the match timer), played through fake connections on the real map;
 - the settings and key-binding checks;
-- the synthesized sounds.
+- the synthesized sounds;
+- the shape modeller, the gloved hands and the boot.
 
 `npx vitest` keeps them running and reruns them on every save.
 
@@ -166,6 +167,12 @@ src/
     ragdoll.ts     dead bodies: ragdoll physics against the level
     Weapon.ts      first-person rifle, pistol and grenade
     viewParts.ts   materials, hands and forearms shared by the first-person views
+    sdfMesh.ts     builds smooth organic models (hands, boots) from blended shapes
+    hand.ts        the gloved hand: its shape, and fingers posed round what they hold
+    handPoses.ts   every hand pose (rifle, pistol, grenade, soldiers), built in the background
+    handWorker.ts  builds the hands and boots in the background while the menu is up
+    gunShapes.ts   the grip and handguard shapes the guns and hands share
+    boot.ts        the soldiers' desert boots
     grenadeModel.ts the M67 grenade model
     grenadeView.ts the grenade in your hands: the pin pull and the far and near throws
     grenades.ts    grenades flying, bouncing and rolling in the world
@@ -180,7 +187,7 @@ src/
     audioWorker.ts makes the sounds in the background at the first click
     menuSound.ts   the main menu's click sound
     textures.ts    procedural textures (surfaces, blood, camouflage)
-tests/             unit tests (npm test): shared code, the server's match rules, settings, sounds
+tests/             unit tests (npm test): shared code, the server's match rules, settings, sounds, hands and boots
 .github/workflows/
   test.yml         Test Run: type check, build and tests on every pull request
 ```
