@@ -40,7 +40,7 @@ import { MuzzleLight } from './muzzleFlash';
 import { parseFov, verticalFov, zoomedFov } from './fov';
 import { FrameLoop, FrameStats, type GraphicsSettings } from './graphics';
 import { Grenades } from './grenades';
-import { PIN_PULL_FROM, type GrenadeStage } from './grenadeView';
+import { PIN_PULL_FROM, READY_TIME, type GrenadeStage } from './grenadeView';
 import type { HitmarkerSettings } from './hitmarker';
 import type { Network } from './Network';
 import { SHADOW_MAP_TYPE } from './softShadows';
@@ -784,10 +784,22 @@ export class Engine {
     this.nadeArmed = false;
   }
 
-  /** How far through its stage the grenade throw is (0-1; the pin and the throw are timed). */
+  /**
+   * How far through its stage the grenade throw is (0-1; the pin and the throw are timed, and held
+   * ready the hands settle into the throw's stance over READY_TIME, then stay there).
+   */
   private get nadeProgress() {
     const age = this.now - this.nadeStageAt;
-    return this.nadeStage === 'pin' ? age / GRENADE.pinTime : this.nadeStage === 'throw' ? age / GRENADE.throwTime : 0;
+    switch (this.nadeStage) {
+      case 'pin':
+        return age / GRENADE.pinTime;
+      case 'ready':
+        return Math.min(1, age / READY_TIME);
+      case 'throw':
+        return age / GRENADE.throwTime;
+      default:
+        return 0;
+    }
   }
 
   /**
