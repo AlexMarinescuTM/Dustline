@@ -8,6 +8,7 @@ export interface KillFeedItem {
   victim: string;
   victimColor: number;
   head: boolean;
+  grenade: boolean; // killed by a grenade
   mine: boolean;
   time: number;
 }
@@ -29,6 +30,8 @@ export interface HudState {
   reserve: number;
   reloading: boolean;
   reloadProgress: number;
+  grenades: number; // grenades left
+  grenadeOut: boolean; // a grenade is in hand instead of the gun
   crosshairGap: number;
   ads: boolean;
   timeLeft: number;

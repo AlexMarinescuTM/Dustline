@@ -1,9 +1,9 @@
-// Bullet tracers, impact particles, blood, and bullet-hole and blood decals.
+// Bullet tracers, impact particles, blood, grenade blasts, and bullet-hole, blood and scorch decals.
 import * as THREE from 'three';
 import { MAP_BOXES, type Box } from '../../shared/map';
 import type { Vec3 } from '../../shared/math';
 import { raycastWorld } from '../../shared/physics';
-import { bloodDripTexture, bloodSplatTexture, bulletHoleTexture } from './textures';
+import { bloodDripTexture, bloodSplatTexture, bulletHoleTexture, scorchTexture } from './textures';
 import { boxAt, type Surface } from './surfaces';
 import { Debris } from './debris';
 
@@ -41,7 +41,15 @@ const POOL_SPREAD = 1.2;
 /** Drips running down from a wall splatter: at most this many, slowing as they go (time constant, s). */
 const DRIPS_MAX = 3;
 const DRIP_SLOW = 1.3;
+// Grenade blasts
+const BLAST_LIGHT = 90; // the flash's peak brightness
+const BLAST_LIGHT_LIFE = 0.28; // seconds for the flash to die away
+const SCORCH_SIZE = 2.6; // how wide a blast's scorch mark is (m)
+const SCORCH_MAX = 8;
+const SCORCH_LIFE = 45;
+const SCORCH_FADE = 10;
 
+const UP = new THREE.Vector3(0, 1, 0);
 type Range = readonly [number, number];
 const rand = ([lo, hi]: Range) => lo + Math.random() * (hi - lo);
 
@@ -210,6 +218,13 @@ export class Effects {
   });
   private sparks = new Particles(400, true);
   private dust = new Particles(500, false);
+  private smoke = new Particles(300, false, 0, true); // a blast's cloud: soft, so the big puffs blend
+  private blastLight = new THREE.PointLight(0xffa860, 0, 30, 2);
+  private blastT = 0;
+  private scorches: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; born: number }[] = [];
+  private scorchIndex = 0;
+  private scorchGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  private scorchTextures = [1, 2, 3].map((seed) => scorchTexture(seed));
   /** Blood drops, and soft blood mist. Their own pools, so heavy gunfire can't cut a blood burst
    * short. They stay at least a few pixels wide, so hits still read at long range. */
   private gore = new Particles(600, false, 0.004);
@@ -243,13 +258,16 @@ export class Effects {
   private tmpColor = new THREE.Color();
 
   constructor(private scene: THREE.Scene) {
-    scene.add(this.sparks.points, this.dust.points, this.gore.points, this.goreMist.points);
+    // The blast light is always there (dark until a grenade goes off), so the first blast doesn't
+    // make every material rebuild its shader for one more light
+    scene.add(this.sparks.points, this.dust.points, this.smoke.points, this.gore.points, this.goreMist.points, this.blastLight);
     this.debris = new Debris(scene);
   }
 
   setPointScale(scale: number) {
     this.sparks.material.uniforms.uScale.value = scale;
     this.dust.material.uniforms.uScale.value = scale;
+    this.smoke.material.uniforms.uScale.value = scale;
     this.gore.material.uniforms.uScale.value = scale;
     this.goreMist.material.uniforms.uScale.value = scale;
   }
@@ -304,6 +322,95 @@ export class Effects {
     d.position.copy(p).addScaledVector(n, 0.004);
     d.lookAt(this.tmp.copy(d.position).add(n));
     d.rotateZ(Math.random() * Math.PI * 2);
+  }
+
+  /**
+   * A grenade going off at `at` (its centre). A white flash that lights everything round it, a
+   * short orange fireball, fragments streaking out low in every direction, a ring of dust kicked
+   * along the ground by the shock wave, grit thrown up that rains back down, and a dirty cloud of
+   * dust and smoke that boils up and hangs. It leaves a scorch on whatever it lay on.
+   */
+  explosion(at: Vec3) {
+    const p = new THREE.Vector3(...at);
+    const c = this.tmpColor;
+    // What it lay on: the dust and grit take its colour
+    const down = raycastWorld(at, [0, -1, 0], 0.5, MAP_BOXES);
+    const under = down ? boxAt([at[0], at[1] - down.t, at[2]], [0, 1, 0]) : null;
+    const surface: Surface = under ? (under.kind === 'container' ? 'metal' : under.kind === 'crate' ? 'wood' : under.kind === 'sandbag' ? 'sand' : under.kind === 'wall' ? 'masonry' : 'stone') : 'sand';
+    const [dr, dg, db] = IMPACT_LOOK[surface].color;
+    const sandy = surface === 'sand';
+
+    this.blastLight.position.copy(p).y += 0.6;
+    this.blastT = BLAST_LIGHT_LIFE;
+    // The flash: a white-hot core, gone in a blink
+    for (let i = 0; i < 10; i++) {
+      const v = this.randomSphere().multiplyScalar(2 + Math.random() * 4);
+      this.sparks.emit(p, v, c.setRGB(1, 0.88, 0.66), 0.06 + Math.random() * 0.05, 0.8 + Math.random() * 0.7, 1.5, 0);
+    }
+    // The fireball: orange, short-lived, swelling
+    for (let i = 0; i < 18; i++) {
+      const v = this.randomHemi(UP).multiplyScalar(2.5 + Math.random() * 5);
+      this.sparks.emit(p, v, c.setRGB(1, 0.5 + Math.random() * 0.2, 0.16), 0.12 + Math.random() * 0.12, 0.45 + Math.random() * 0.4, 2.2, -2);
+    }
+    // Fragments: hot specks flung out fast, mostly low and level
+    for (let i = 0; i < 48; i++) {
+      const v = this.tmp.set(Math.random() * 2 - 1, Math.random() * 0.7 - 0.08, Math.random() * 2 - 1).normalize().multiplyScalar(28 + Math.random() * 30);
+      this.sparks.emit(p, v, c.setRGB(1, 0.78, 0.42), 0.08 + Math.random() * 0.14, 0.022, 0, 9.8);
+    }
+    // The shock wave's ring of dust along the ground
+    for (let i = 0; i < 30; i++) {
+      const a = (i / 30) * Math.PI * 2 + Math.random() * 0.2;
+      const speed = 5 + Math.random() * 5;
+      const v = this.tmp.set(Math.cos(a) * speed, 0.6 + Math.random() * 1.2, Math.sin(a) * speed);
+      const shade = 0.8 + Math.random() * 0.25;
+      this.smoke.emit(p, v, c.setRGB(dr * shade, dg * shade, db * shade), 1.2 + Math.random() * 1, 0.35 + Math.random() * 0.25, 4, 0.6, 0.75);
+    }
+    // The cloud: dust and dirty grey smoke boiling up, then hanging
+    for (let i = 0; i < 38; i++) {
+      const v = this.randomHemi(UP).multiplyScalar(0.6 + Math.random() * 2.2);
+      v.y += 1 + Math.random() * 0.8;
+      const smoky = Math.random() < 0.45;
+      const shade = 0.75 + Math.random() * 0.3;
+      if (smoky) c.setRGB(0.3 * shade, 0.29 * shade, 0.28 * shade);
+      else c.setRGB(dr * shade * 0.9, dg * shade * 0.9, db * shade * 0.9);
+      const start = this.tmp.copy(p).add(this.randomSphere().multiplyScalar(0.35));
+      this.smoke.emit(start, v, c, 3 + Math.random() * 2.5, 0.7 + Math.random() * 0.5, 3, 0.4, 0.8);
+    }
+    // Grit and clods thrown up, raining back down
+    for (let i = 0; i < (sandy ? 40 : 22); i++) {
+      const v = this.randomHemi(UP).multiplyScalar(3 + Math.random() * 9);
+      const shade = 0.45 + Math.random() * 0.35;
+      this.dust.emit(p, v, c.setRGB(dr * shade, dg * shade, db * shade), 0.9 + Math.random() * 0.8, 0.03 + Math.random() * 0.045, 0, 9.8);
+    }
+    if (down) this.scorch([at[0], at[1] - down.t, at[2]], under);
+  }
+
+  /** A scorch mark on the floor or box top at `at` (kept within the top of `box`, if on one). */
+  private scorch(at: Vec3, box: Box | null) {
+    let s = this.scorches[this.scorchIndex];
+    if (!s) {
+      const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+      s = { mesh: new THREE.Mesh(this.scorchGeo, mat), mat, born: 0 };
+      s.mesh.renderOrder = -1; // under blood and bullet holes
+      this.scorches[this.scorchIndex] = s;
+      this.scene.add(s.mesh);
+    }
+    this.scorchIndex = (this.scorchIndex + 1) % SCORCH_MAX;
+    s.mat.map = this.scorchTextures[Math.floor(Math.random() * this.scorchTextures.length)];
+    s.mat.opacity = 1;
+    s.mat.needsUpdate = true;
+    const size = box ? Math.min(SCORCH_SIZE, box.max[0] - box.min[0], box.max[2] - box.min[2]) : SCORCH_SIZE;
+    s.mesh.scale.set(size, 1, size);
+    s.mesh.position.set(at[0], at[1] + 0.006, at[2]);
+    if (box) {
+      // Kept on the box top
+      s.mesh.position.x = Math.min(box.max[0] - size / 2, Math.max(box.min[0] + size / 2, at[0]));
+      s.mesh.position.z = Math.min(box.max[2] - size / 2, Math.max(box.min[2] + size / 2, at[2]));
+    }
+    s.mesh.rotation.y = Math.random() * Math.PI * 2;
+    if (box) s.mesh.rotation.y = Math.round(s.mesh.rotation.y / (Math.PI / 2)) * (Math.PI / 2); // square to the box
+    s.mesh.visible = true;
+    s.born = this.time;
   }
 
   /**
@@ -573,6 +680,10 @@ export class Effects {
     return half / SPLAT_RADIUS;
   }
 
+  private randomSphere() {
+    return new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize();
+  }
+
   private randomHemi(n: THREE.Vector3) {
     const v = new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize();
     if (v.dot(n) < 0) v.negate();
@@ -582,6 +693,15 @@ export class Effects {
   update(dt: number) {
     this.time += dt;
     this.debris.update(dt);
+    this.blastT = Math.max(0, this.blastT - dt);
+    const flash = this.blastT / BLAST_LIGHT_LIFE;
+    this.blastLight.intensity = BLAST_LIGHT * flash * flash * flash;
+    for (const s of this.scorches) {
+      if (!s.mesh.visible) continue;
+      const age = this.time - s.born;
+      if (age > SCORCH_LIFE + SCORCH_FADE) s.mesh.visible = false;
+      else s.mat.opacity = 1 - Math.max(0, age - SCORCH_LIFE) / SCORCH_FADE;
+    }
     if (this.pendingSplats.length) {
       for (const s of this.pendingSplats) if (s.due <= this.time) this.placeSplat(s.at, s.normal, s.size, s.dir);
       this.pendingSplats = this.pendingSplats.filter((s) => s.due > this.time);
@@ -613,6 +733,7 @@ export class Effects {
     }
     this.sparks.update(dt);
     this.dust.update(dt);
+    this.smoke.update(dt);
     this.gore.update(dt);
     this.goreMist.update(dt);
   }

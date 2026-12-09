@@ -29,7 +29,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends |
 | **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
 | **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
-| **Assets** | None. Textures are drawn on canvases and sounds are made with the Web Audio API. |
+| **Assets** | None. Textures are drawn on canvases, and sounds are synthesized in code (`audioSynth.ts`) and played with the Web Audio API. |
 
 ---
 
@@ -90,9 +90,11 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 - **The client owns its own movement.** It runs the shared physics locally and sends `input` (position, yaw, pitch, crouch) 30 times a second. The server uses the crouch flag for that player's hitbox and eye height.
 - **The server owns everything else**: HP, hit detection, kills, respawns, the match clock and the bots. It runs a fixed 30 Hz tick and broadcasts a `state` snapshot every tick.
 - **Shots:** the client sends `shoot` (weapon, origin, direction) and draws a predicted impact right away. The server raycasts the shot against the level boxes and the player hitboxes with that weapon's range and damage, then broadcasts `shot` (which names the weapon, so other clients play the right sound), `hit` and `kill`.
+- **Grenades:** the client sends `throw` (style, hand position, view direction, its own velocity) when the grenade leaves the hand. The server checks it, works out the start (from the hand, pulled back from a wall right in front) and the throw velocity, rounds both to 1 mm and 1 mm/s, and broadcasts `grenade`. The server and every client then fly it with the same fixed steps (`stepGrenade` in `shared/grenade.ts`, 1/120 s, plain arithmetic only), so they agree on every bounce and where it stops without sending positions. The thrower's own client shows it flying at once from the same numbers and lines up with the server's copy when it arrives. After the 3 s fuse the server broadcasts `explode`, then `hit` and `kill` for everyone it reaches.
 - **Server-side checks:**
   - **Message shape.** Anything that isn't a JSON object is ignored. `pos`, `origin` and `dir` must each be exactly 3 finite numbers (`isVec3` in `shared/math.ts`), and `dir` can't be zero. `weapon` must be a real weapon id (`isWeaponId` in `shared/constants.ts`, which uses `Object.hasOwn`). Message handling is wrapped in try/catch, and every socket has an `error` listener, so one bad client can't crash the server.
   - **Fire rate.** Each player has a budget of seconds that refills on the wall clock. Every shot costs its weapon's `fireInterval` (rifle 0.1 s, pistol 0.2 s), and the budget holds up to 3 shots of the weapon being fired to absorb network jitter. A full magazine of legitimate fire always gets through, while firing faster than the weapon's rate is capped on average, even when switching back and forth between weapons.
+  - **Throws.** `style` must be `far` or `near`, `origin`, `dir` and `carry` must be vectors and `dir` non-zero, the player must have a grenade left, and throws are at least 0.8 s apart. The hand must be within 1 m of the eye (otherwise the throw starts at the eye), and the carried velocity is capped at sprint speed across and jump speed up (`keepCarry`).
   - **Other checks.** The shot origin must be within 1.5 m of the eye (otherwise the eye position is used), positions are clamped to the arena, a `seq` check ignores messages from before a respawn, and player names are stripped of unusual characters and cut to 16 characters.
 - **HTTP server hardening.** Bad `%` encoding gets a 400. Requests must resolve inside `dist/` (checked with `path.relative`, not a string prefix). A file that disappears mid-request (for example during a rebuild) fails only that request. A port that's already in use prints a clear message and exits.
 - **Not cheat-proof.** This is deliberate: the game is meant for friends.
@@ -103,16 +105,16 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name, bots?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` |
-| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit` · `kill` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+| Client → Server | `join {name, bots?}` · `input {pos, yaw, pitch, crouch, seq}` · `shoot {weapon, origin, dir, seq}` · `throw {style, origin, dir, carry, seq}` |
+| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit {attacker, victim, damage, head, from, at, cause}` · `kill {killer, victim, head, grenade?}` · `grenade {id, owner, pos, vel, fuse, style}` · `explode {id, pos}` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
-Each player in a `state` snapshot carries `crouching` (false while dead), so other clients can show the pose and predict hits on the smaller hitbox.
+Each player in a `state` snapshot carries `crouching` (false while dead), so other clients can show the pose and predict hits on the smaller hitbox. A `hit`'s `cause` is the round (`'5.56x45'`, `'9x19'`) or `'frag'` for a grenade, and sets how hard the hit shoves the body (`impactOf`). For a grenade, `from` is where it went off.
 
 ### Match flow (`server/game.ts`)
 
 - The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`), and it resets the match. Anyone else's bot list is ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`).
 - **Lobby size = bot count + 1** (4 humans with `BOTS=off`). Each bot has a fixed slot (its name and difficulty). Each human who joins takes the place of the highest-numbered bot, and that bot comes back when they leave. A human who would go over the lobby size gets `full {max}`. When the last human leaves, every bot is removed, so the next host's list applies cleanly.
-- Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires. A protected player still stops bullets, but takes no damage and shows no blood.
+- Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires or throws a grenade. A protected player still stops bullets, but takes no damage (from grenades either) and shows no blood. Every spawn comes with 2 grenades.
 - The match ends at 20 kills or when time runs out. If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
 ### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
@@ -170,7 +172,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² |
 | Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m |
 | Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
-| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · Q switch · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
+| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · left click fire · right click aim · R reload · 1 rifle · 2 pistol · 3 grenade · G quick throw grenade · Q switch (from the grenade: back to your gun) · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
 | Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills · 5 min · intermission 10 s |
 | M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
@@ -179,6 +181,9 @@ Each player in a `state` snapshot carries `crouching` (false while dead), so oth
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
 | Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): M4 5.56×45 mm NATO impact 1 · M9 9×19 mm Parabellum impact 0.7 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
 | Weapons | spawn with the rifle · switching (1, 2 or Q) takes 0.35 s, with no firing, aiming or reloading meanwhile, and cancels a reload in progress · a kill adds one magazine to each gun's reserve, up to 3 magazines over the starting reserve · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
+| M67 Frag grenade (key 3, or G) | 2 per life, refilled at every spawn (kills don't give grenades) · **left click (fire) throws far** (overhand: 19 m/s, 0.14 rad, about 8°, above the aim; about 17 m aiming level, 38 m aiming 30° up) · **right click (aim) lobs close** (underhand: 7 m/s, 0.42 rad, about 24°, above the aim; about 6 m aiming level, 3.5 m aiming 30° down) · pressing pulls the pin (0.5 s), holding keeps it ready, letting go throws (0.45 s, the grenade leaves the hand 42% of the way through); a tap throws as soon as the pin is out · **fuse 3 s from the throw** (the lever flies off then; holding it ready doesn't burn the fuse) · it keeps the thrower's velocity (capped at sprint and jump speed) · after a throw the next grenade comes up in 0.35 s · **G** quick throw: up in 0.25 s, pin, thrown far on release, then back to the gun · no switching while the pin is out; no firing, aiming down sights or reloading with the grenade in hand · server: at least 0.8 s between throws |
+| Grenade flight (`shared/grenade.ts`) | fixed 1/120 s steps · real gravity 9.81 m/s² · drag 15% of the speed per second · 32 mm radius · per surface, the speed kept into / along it and the rolling friction: sand 0.22 / 0.55 / 6 m/s² · sandbags 0.12 / 0.4 / 7 · crates 0.3 / 0.72 / 2.5 · containers 0.42 / 0.78 / 1.6 · concrete, barriers and walls about 0.35 / 0.75 / 2 |
+| Grenade blast | damage = 180 × (1 − distance / 9 m)^1.4 × exposure: kills (100+) out to about 3 m, wounds out to 8 m, nothing past 9 m · exposure: the share of the legs, chest and head in line of sight of the blast (cover blocks it), and the distance is to the nearest part in the open · your own grenade hurts and can kill you (a death, no kill) · a protected player takes no damage · the hit shoves the body with impact 2.8 (2.8 rifle rounds) at full damage, scaled with the damage down to a quarter of that (`FRAG_IMPACT`, `impactOf`) · camera shake within 30 m · deafened and ringing ears within 14 m |
 | Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
 **Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
@@ -193,14 +198,15 @@ vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001
 tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server
 public/favicon.svg
 shared/
-  constants.ts        every gameplay number, including the calibers (impact per round)
+  constants.ts        every gameplay number, including the calibers (impact per round) and the grenade (GRENADE, blastDamage)
   map.ts              level boxes, quadrant rotation, spawn points
   physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player; line of sight
   math.ts             Vec3, angles, yaw/pitch → direction, spread cone
   protocol.ts         ClientMsg and ServerMsg types
+  grenade.ts          grenade flight in fixed steps (bounce, slide, roll per surface; the same on server and clients), throw velocity and start, keepCarry, blastReach (how much of a soldier a blast reaches past cover)
 server/
   index.ts            HTTP static server for dist/, WebSocket /ws, 30 Hz loop, heartbeat
-  game.ts             Player and Game classes: join/leave, bot top-up, combat, respawn, match flow
+  game.ts             Player and Game classes: join/leave, bot top-up, combat, grenades (throws, flight, blasts), respawn, match flow
   bot.ts              bot AI and skill presets (Easy and Medium use Bot as is)
   hardBot.ts          HardBot: the Hard bot's tactics (extends Bot)
   brain.ts            BotBrain: what Hard bots learn, shared; saved to and loaded from a JSON file
@@ -215,7 +221,7 @@ src/
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     crosshair.ts      crosshair size setting (33–100% of the full size): limits, parseCrosshairSize (validates saved values), crosshairStyle (line length and gap as CSS variables)
     graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off; waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
-    Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
+    Engine.ts         renderer, input (through the bindings), pointer lock, movement, crouch, shooting, recoil, grenades (draw, pin, throw, quick throw, blasts and camera shake), network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes, lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
@@ -223,15 +229,21 @@ src/
     Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump; hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
-    Weapon.ts         first-person rifle and pistol models with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim); from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point
+    Weapon.ts         first-person rifle, pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint and weapon-switch poses), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim); from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty; casing ejection point
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres)
-    gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness)
-    debris.ts         spent casings and dropped magazines: instanced, with bounce physics against the level
-    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); owns the debris
+    viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials, shape shortcuts, gloved hands and forearms
+    grenadeModel.ts   the M67 grenade model (body, band, fuze, safety lever, pin and ring) at real size; the lever's swept shape (also used for the flying lever)
+    grenadeView.ts    the grenade in your hands: keyframed poses for the draw, the pin pull (the left hand hooks the ring and draws it), holding ready, and the overhand (far) and underhand (near) throws, with the hand opening on release
+    grenades.ts       grenades in the world: flown with the shared steps from the server's message (your own shown at once from your numbers, then lined up with the server's), tumbling as they fly; reports bounces for their sound
+    gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness, including a painted steel one for the grenade)
+    debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level
+    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); grenade blasts (flash and its light, fireball, fragments, dust ring, smoke, grit, a scorch mark that fades after 45 s); owns the debris
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
-    Audio.ts          synthesized sound effects, including bullet impacts per material with ricochets, distance delay and muffling
-    textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip and the soldiers' desert camouflage)
+    Audio.ts          the sound mix: places each sound in the world (HRTF panning, distance loss, air absorption, the speed-of-sound delay, muffling behind cover, reverb) and plays it; wind; deafening and ringing ears after a close blast, muffled while dead
+    audioSynth.ts     every sound synthesized sample by sample (gunshots near and far, bullet cracks, ricochets, impacts and footsteps per material, body hits, reload parts, casings, grenade pin, lever, swish, bounces and blasts, wind, the reverb's echo), in several variants each
+    audioWorker.ts    runs audioSynth in a Web Worker at the first click, so the game doesn't stall while the sounds are made
+    textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip, the soldiers' desert camouflage and the blast scorch mark)
     hud.ts            HudState types
   styles.css
 ```
@@ -249,22 +261,164 @@ src/
 | 5 | The installed Node is 22.23.2. Security releases 22.23.4 and 22.23.5 are available. This is an update on the local machine, not a code change. | Open |
 | 6 | **Play Online** doesn't accept a full `http://` or `https://` URL, such as a tunnel link. `Network.connect` (`src/game/Network.ts`) turns `https://example.com` into `ws://https://example.com/ws` and fails with "Invalid server address". The README suggests tunnels, so this should map `http(s)://` to `ws(s)://`. | Open |
 | 7 | **Hard bots: adaptive AI (PR 2 of the bot work).** Done in `feat/hard-bot-ai`. The tactics clearly help. The learning works, but in simulation it shows **no measurable gain** over tactics alone (see that change log entry). It needs play-testing against real players, whose habits may be easier to exploit than the scripted test player's, and tuning after that. | Partly done |
-| 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), and the same goes for bots, which now use the pistol too (its shots sound like a pistol and throw pistol casings, from the rifle the model holds); the kill feed shows the same gun icon for both weapons; and there is no mouse-wheel switching. | Open |
+| 8 | Pistol leftovers, kept out on purpose to keep the first version simple (for the gunplay update): other players always see a rifle in your hands (the snapshot doesn't say which weapon you hold), and the same goes for bots, which now use the pistol too (its shots sound like a pistol and throw pistol casings, from the rifle the model holds); the kill feed shows the same gun icon for both weapons (grenade kills have their own icon since `feat/frag-grenade-sounds`); and there is no mouse-wheel switching. | Open |
 | 9 | Controls leftovers from `feat/controls`: each action has one binding, so the arrow keys and Right Shift no longer move or sprint by default (they can be bound instead); the mouse wheel can't be bound; key names follow the physical QWERTY position (on AZERTY, "W" is the key labelled Z); bindings can be changed only from the main menu, not from the pause screen; Ctrl+W and similar browser shortcuts can't be blocked (the editor warns when Ctrl or Cmd is bound). Bots never crouched: resolved in `feat/realism-pack` (they crouch behind low cover and kneel at long range, §4). | Open |
 | 10 | Other players don't show a reload animation and don't drop magazines, because the snapshot doesn't say when someone reloads. Their casings, flash and flash light do show. | Open |
 | 11 | Ragdoll leftovers from `feat/ragdolls`: each client simulates bodies on its own, so a body can lie a little differently on each screen; bodies don't collide with each other, with living players or with debris; you don't see your own dead body (your death camera still drops to the ground and turns to the killer, as before; since `feat/crosshair-size-body` you see your living body when you look down, item 17); the body vanishes at once on respawn instead of fading. A player who joins during the intermission is dead until the next match starts, and other players see them lying at their starting position meanwhile (the old death animation did the same). | Open |
 | 12 | Blood leftovers from `feat/blood-effects`: each client places its splatters with its own randomness, so they differ a little between screens; splatters were unlit like the bullet holes (resolved in `feat/realism-pack`: they are lit and dry); a splatter that lands where two boxes meet is shrunk to fit one box's face; a dead body leaves no pool of its own beyond the splatters of its hits; there are no wound marks on the soldier models. | Open |
 | 13 | Shadow leftovers from `feat/realistic-shadows`: only the level's boxes shade your own gun and hands, so another soldier standing between you and the sun (or a ragdoll, or a dropped magazine) doesn't darken them, and the muzzle flash light doesn't reach them either; the gun is shaded as a whole from 4 points, so a shadow's edge doesn't show as a line across the gun; you had no body, so you cast no shadow of your own (resolved in `feat/crosshair-size-body`: your body casts a full shadow, item 17); sun shadows cover the 80 m arena square only (as before); the softer shadows cost more on the GPU (33 shadow-map reads per pixel, against 5) and this was not measured on real hardware. | Open |
-| 14 | Leftovers from `feat/realism-pack`: bullets that hit a player make no impact sound (only the blood shows); bots don't crouch-walk, lean or peek around corners; the ground always sounds like sand; two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200; about 22,000 since `feat/heads-cocking-impact`, item 15), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
+| 14 | Leftovers from `feat/realism-pack`: bullets that hit a player made no impact sound (resolved in `feat/frag-grenade-sounds`: a body hit and a headshot each have their own sound, heard from where they land); bots don't crouch-walk, lean or peek around corners; the ground always sounded like sand (resolved in `feat/frag-grenade-sounds`: footsteps, landings, casings and grenade bounces follow the surface); two players can get the same skin tone (5 tones, picked from the name); soldiers now have about 13,000 triangles each (was 4,200; about 22,000 since `feat/heads-cocking-impact`, item 15), not measured on a real GPU; the impact sounds were checked by their levels, not by ear. Not play-tested by hand. | Open |
 | 15 | Leftovers from `feat/heads-cocking-impact`: damage is still set per gun, and the caliber sets only the impact (caliber-based damage is planned); each client works out hit reactions and death falls from the hit message with its own randomness, so they differ a little between screens; faces don't move (no blinking, no talking); a soldier's look (glasses, facial hair, headset, hair colour) comes from their name, so two players can look alike; the head is about 12,000 of a soldier's 22,000 triangles (13,000 before) and adds 6 meshes per soldier (46, was 40), not measured on a real GPU; the left hand has one rigid shape, so its fingers only roughly meet the charging handle and the slide; other players still don't show reloads (item 10). Not play-tested by hand. | Open |
 | 16 | Graphics leftovers from `feat/graphics-settings`: the graphics settings can be changed only from the main menu, not from the pause screen, and apply from the next match; VSync off has no frame rate limit to choose (such as 144 or 240); the frame time counter measures the time between frames, not how long the GPU takes. | Open |
 | 17 | Leftovers from `feat/crosshair-size-body`. **Your body:** the arms and rifle you see are the first-person ones, so your shadow holds the rifle the way other players see it: it shows no reload, and it shows a rifle even with the pistol out (item 8); the body turns with your view at once, so its feet don't stay planted when you turn on the spot; it doesn't flinch when you are hit (your view does, as before); to show your legs rather than the top of your chest rig, it stands up to 0.34 m behind the camera as you look down (as if your head tipped forward), so with your back to a wall its back (out of sight) is partly inside the wall; it costs one more soldier per frame (about 22,000 triangles, drawn into the sun's shadow map too), not measured on a real GPU. **Crosshair:** the size can be changed only from the main menu, not from the pause screen; the lines stay 2 px thick at every size; the hit markers keep their size. Not play-tested by hand. | Open |
+| 18 | Leftovers from `feat/frag-grenade-sounds`. **Grenades:** bots don't throw grenades and don't run from them; other players don't show the grenade in their hands or the throw (their grenade appears from their hand, and you hear its lever fly off); dying with the pin out loses that grenade instead of dropping it live; grenades bounce off the level only, so they pass through soldiers, ragdolls and debris, and a blast doesn't push ragdolls or debris; the lob aimed level lands about 6–7 m away, inside the 9 m damage radius, so with nothing in between it costs the thrower about 27 health (measured: aim it up for more distance); a blast in mid-air leaves no scorch mark, and scorch marks go on the ground or a box top, never on walls; there are no grenade pickups. **Sounds:** checked by measuring the output in headless Chrome (every sound plays, distance and cover make it quieter, a close blast muffles and rings), not by ear, so the HRTF panning and the reverb are untested by listening; other players' footsteps are timed by how far they move between snapshots, not by their legs' animation; the sounds take about 0.25 s to make after the first click, and anything in that moment is silent. Not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-09 · `feat/frag-grenade-sounds`
+**Status:** staged.
+
+The owner asked:
+
+> [Weapons] 1. Add a fragmentation grenade that has two throw styles. Left click throws it far away and right click throws it close. the format i would like s like in stalker 2. The fuse of the grenade should be 3 seconds. 2. Model the fragmentation grenade to look like the rifle and pistol (when it comes to the polygons used) and please animate the pin removal.
+>
+> [Sounds] 1. The sounds are ok but i would like for them to be a bit more realistic. Can you please do a full overhaul of the sounds. Please keep in mind that you have do also the grenade sounds also.
+
+*How the request was read:*
+- **"Like in STALKER 2"**: the grenade is its own item in hand, and a key throws one straight from your gun.
+  - **3** takes a grenade in hand.
+  - **Left click** (fire) throws it **far**, overhand. **Right click** (aim) **lobs it close**, underhand.
+  - **Pressing pulls the pin, holding keeps it ready, letting go throws.** A tap throws as soon as the pin is out.
+  - **G** is the quick throw: from any gun, the grenade comes up fast, is thrown far on release, and the gun comes back.
+- **The 3 s fuse starts when the grenade leaves the hand**, when the lever flies off, as on a real M67. Holding it ready doesn't burn the fuse, because the hand holds the lever down. (A real M67's fuse is 4–5 s; the asked-for 3 s is used.)
+- **"Model it like the rifle and pistol"** means the same way of building: real sizes, turned (lathe) parts, rounded shapes, procedural surface maps, and about the same level of detail.
+- **"A full overhaul of the sounds"** means every sound is remade, more are added (the grenade's, and ones the game never had), and the way sounds are placed and mixed in the world is redone.
+
+**The grenade in play (`shared/constants.ts`, `shared/grenade.ts` new, `server/game.ts`, `shared/protocol.ts`, `src/game/Engine.ts`, `src/game/controls.ts`)**
+- **M67 Frag**, 2 per life, refilled at every spawn. The numbers are in §5.
+- **Two throws:**
+  - **far**: 19 m/s, about 17 m aiming level and 38 m aiming 30° up;
+  - **near**: 7 m/s, aimed higher, about 6 m aiming level and 3.5 m aiming 30° down.
+  - Both keep the thrower's own velocity (capped at sprint and jump speed).
+- **Timing:** the pin takes 0.5 s and the throw 0.45 s (the grenade leaves the hand 42% of the way through). The next grenade comes up 0.35 s after a throw. The quick throw's grenade is up in 0.25 s.
+- **What you can't do with it:**
+  - switch away while the pin is out;
+  - fire, aim down sights or reload while the grenade is in hand.
+  - Taking it out cancels a reload. **Q** or **1**/**2** put it away while the pin is still in.
+- **Flight:** the server owns the throw and the blast, and every client flies the grenade itself (§4, Networking).
+  - The flight uses fixed steps with real gravity, a little drag, and a bounce, slide and roll for each kind of surface. A grenade dies quickly in sand, clatters off containers and rolls along concrete.
+  - The thrower sees their grenade at once. Their client runs the same steps from its own numbers, then lines up with the server's start when it arrives.
+- **The blast:**
+  - Damage is 180 × (1 − distance / 9 m)^1.4, times the share of the soldier's legs, chest and head in line of sight of it. Cover protects you, and crouching behind sandbags hides more of you.
+  - It kills out to about 3 m and wounds out to 8 m.
+  - Your own grenade can hurt and kill you. That counts as a death with no kill.
+  - A grenade thrown just before dying still goes off.
+  - Throwing ends spawn protection, like firing.
+- **Hit reactions:** a grenade's `hit` has cause `frag`, which shoves bodies harder than a bullet (impact up to 2.8). Its `kill` is marked `grenade`, and the kill feed shows a grenade icon.
+- **HUD (`Hud.tsx`, `hud.ts`, `styles.css`):**
+  - Under the ammo count: **FRAG ×n**, greyed out at 0.
+  - With the grenade in hand, the panel shows its name, **n LEFT**, and the hint **LEFT CLICK THROW · RIGHT CLICK LOB**, built from your bindings.
+- **Controls:** two new actions, **Grenade (3)** and **Quick throw grenade (G)**. Both can be remapped and are listed on the pause screen.
+
+**The model and the pin pull (`grenadeModel.ts`, `grenadeView.ts`, `viewParts.ts` new; `Weapon.ts`, `gunParts.ts`)**
+- **The M67 at its real size** (64 mm across, about 90 mm tall):
+  - the body is turned olive drab steel with a weld seam and the yellow band of high explosive;
+  - the M213 fuze is zinc, with its threads, hex, body and lugs;
+  - the safety lever is one swept, curved strip;
+  - the pin has its pull ring.
+  - A new painted steel surface map gives the paint its fine texture.
+- **In your hands**, posed from keyframes with the elbow placed by hand, like the reloads:
+  - the right hand holds the grenade with the lever under the palm;
+  - **the pin pull:** the grenade turns 60° to show the ring. The left hand reaches over, hooks the ring with a finger, and draws the pin out along its axis, about 36 mm. The hand then carries the ring away and drops out of view.
+  - **Far:** the hand winds up behind the shoulder and throws overhand.
+  - **Near:** it is held low and swung underhand.
+  - The fingers open as the grenade leaves the hand.
+  - It moves with your walk, sway, landings and sprint like the guns, and is shaded when you stand in shadow.
+- **Building blocks shared with the guns**, such as the materials, the gloved hands and the forearms, moved from `Weapon.ts` into `viewParts.ts`, so the grenade's hands match the guns'.
+- **The lever flies off** when the grenade leaves the hand: it tumbles as debris, lands with a clink and lies for 30 s. Thrown grenades tumble through the air (`grenades.ts`).
+
+**The blast (`Effects.ts`, `textures.ts`)**
+- A white-hot flash, with a light that lights up the surroundings for 0.28 s.
+- A short fireball and fragments flying out.
+- A ring of dust along the ground, in the colour of what it lay on.
+- A cloud of smoke that rises and thins over a few seconds, and grit thrown up.
+- A **scorch mark** (2.6 m, up to 8 at once) on the ground or box top it lay on, fading after 45 s.
+- Within 30 m the camera shakes (your aim doesn't), and close by the view is jolted up a little.
+
+**The sound overhaul (`audioSynth.ts`, `audioWorker.ts` new; `Audio.ts` rewritten)**
+- **How sounds are made:**
+  - **Before:** each sound was built from Web Audio oscillators and filtered noise at the moment it played.
+  - **Now:** every sound is synthesized sample by sample, layered the way a sound designer layers recordings, with ringing metal and wood made of their own decaying frequencies.
+  - Each sound has 1–5 variants, never the same one twice in a row, with a slight change of pitch.
+  - The 143 sounds, about 100 s of audio, are made once, at the first click, in a Web Worker, in about 0.25 s. The game doesn't stall, and if a worker isn't available they are made on the main thread.
+- **What you hear, all remade:**
+  - **Gunshots:** the muzzle blast's pressure wave, the crack, the bark of the gas and the low boom. Your own gun adds its bolt or slide cycling.
+    - The rifle and the pistol each have their own sound.
+    - Far shots crossfade to a distant version.
+  - **Bullets:**
+    - a supersonic crack when one passes close (it replaces the old whiz);
+    - ricochets;
+    - impacts on masonry, stone, metal, wood and sand.
+  - **Hits and deaths:**
+    - a thud when a bullet hits a soldier, and a sharper one for a headshot, heard from where they land (new);
+    - your own hurt sound;
+    - a body falling, for your death and others'.
+  - **Movement:**
+    - footsteps (heel and toe) on each surface: sand, metal, wood, stone and masonry (new: the ground always sounded like sand);
+    - gear rattle when sprinting;
+    - jump landings;
+    - **other players' footsteps** (new), walking, sprinting or crouched, timed by how far they move.
+  - **Handling:**
+    - each step of a reload is its own sound, timed to the animation: magazine release, the pouch, the new magazine seating, a tap, the charging handle back, the bolt or slide slamming home;
+    - dry fire and weapon switch;
+    - casings that ring on hard ground and patter in sand;
+    - the dropped magazine.
+  - **Hit marker, headshot and kill ticks.**
+  - **The grenade:**
+    - the pin pulled (timed to the left hand);
+    - the throw's swish, far or near;
+    - the lever springing off with the fuse's pop;
+    - bounces on each surface;
+    - the lever landing;
+    - the blast, close (the crack, the pressure thump, debris raining down) and far (a deep rumble).
+- **Where sounds come from (`Audio.ts`):**
+  - Every sound in the world is placed: panned round your head with HRTF and quieter with distance (6 dB per doubling).
+  - It gets duller with distance as the air soaks up the highs, and arrives late by the speed of sound (up to 0.45 s). A far shot's crack comes after its bullet.
+  - It is **muffled and quieter behind cover** (line of sight from your ears).
+  - A generated stereo outdoor **reverb** echoes off the level, wetter far away and behind cover.
+- **The mix:**
+  - A limiter keeps the loudest moments from clipping.
+  - A seamless **desert wind** loop plays under everything.
+  - A blast within 14 m **deafens** you: the world is muffled and your ears ring, for longer and deeper the closer you were (up to 5 s).
+  - Dying muffles the world until you respawn.
+
+**Fixed along the way (found by the end-to-end test):** a tap on G, or on fire while the grenade was still coming up, left it in your hand unthrown. Letting go before the grenade was up cancelled the pin pull. A press now commits to the throw.
+
+Files: `shared/grenade.ts` (new), `src/game/grenadeModel.ts` (new), `src/game/grenadeView.ts` (new), `src/game/grenades.ts` (new), `src/game/viewParts.ts` (new), `src/game/audioSynth.ts` (new), `src/game/audioWorker.ts` (new), `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Audio.ts`, `src/game/Effects.ts`, `src/game/debris.ts`, `src/game/gunParts.ts`, `src/game/textures.ts`, `src/game/controls.ts`, `src/game/hud.ts`, `src/components/Hud.tsx`, `src/styles.css`, `README.md`, `dustline.md` (§2, §4, §5, §6, §7 items 8, 14 and 18, this entry).
+
+*Verification:*
+- `npm run build` (type-check and production build) passes on Node 22.23.4. The worker is built as its own file.
+- **The sounds in Node:** all 143 are made in about 0.2 s. All of them are finite and within range.
+- **The sounds in headless Chrome:** the real `GameAudio` was run with an analyser on its output, through 47 cases. All of them sound, with no errors.
+  - **Distance:** a remote rifle shot peaks at 0.36 at 10 m, 0.059 at 60 m and 0.023 at 150 m. At 60 m behind a wall it peaks at 0.025.
+  - **Deafening:** a blast 4 m away muffles the world at once and rings. Dying muffles it, and respawning brings it back to full (20 kHz).
+  - **The worker:** the first click now takes 2 ms on the main thread (388 ms when the sounds were made there). The sounds are ready 0.25 s later, and frames kept coming meanwhile (the longest gap was 18 ms).
+- **Renders** of the model from several sides, and of every stage in your hands: drawn, hook, pin out, ready far and near, mid-throw, released.
+- **End-to-end in headless Chrome** against the built game and the real server, with a second test client on the socket: 25 checks, all passing.
+  - **Spawn:** the HUD shows FRAG ×2. Pressing 3 shows M67 Frag, 2 LEFT and the hint.
+  - **Far throw:** with the pin out, 1 doesn't switch. Letting go of fire sends a far grenade at 19.00 m/s. The next grenade comes up (1 LEFT).
+  - **Fuse and flight:** it goes off 3.0 s after leaving the hand, exactly where the shared steps say: the server's spot and an offline run of `stepGrenade` agree to the millimetre, bounces included. The thrower took no damage.
+  - **Lob:** right click sends a near grenade at 7.00 m/s. The gun comes back with FRAG ×0, greyed out.
+  - **Grenade kill:** the blast hits the test client standing a metre away with cause `frag` (152 damage) and kills them, marked as a grenade kill. The kill feed shows the grenade icon. Pressing 3 with none left does nothing.
+  - **The other way:** the test client's grenade kills the player, a grenade kill, and the player respawns with 2 grenades.
+  - **Quick throw:** G throws far and the rifle comes back with one grenade fewer. A tap on G throws once the pin is out.
+  - No errors on the page.
+- **Frame-by-frame in the real game**, in slow motion (the page's clock slowed): the left hand hooking the ring and drawing the pin, the overhand throw and release, and a blast 7 m away from flash to fading smoke (the wall in between kept the player at full health).
+- **Not play-tested by hand, and the sounds were not listened to** (§7 item 18).
 
 ### 2026-12-08 · `feat/crosshair-size-body`
 **Status:** merged into `dev` (PR #29).

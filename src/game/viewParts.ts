@@ -1,0 +1,98 @@
+// Building blocks for the first-person views (the guns in Weapon.ts, the grenade in grenadeView.ts):
+// their materials, shape shortcuts, and gloved hands and forearms.
+import * as THREE from 'three';
+import { PartBuilder, type V3 } from './parts';
+import { projectUVs } from './gunParts';
+
+export interface Materials {
+  metal: THREE.Material; // black anodised metal (receivers, rails, pistol slide)
+  steel: THREE.Material; // barrel, flash hider, small parts
+  polymer: THREE.Material; // tan furniture (handguard, stock)
+  dark: THREE.Material; // black polymer and rubber, slots and openings
+  grip: THREE.Material; // the rifle's stippled tan grip
+  gripDark: THREE.Material; // the pistol's stippled grip panels
+  glove: THREE.Material;
+  sleeve: THREE.Material;
+}
+
+export const ORIGIN: V3 = [0, 0, 0]; // for parts already shaped in the gun's space
+export const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+/** Cylinders along each axis. */
+export const cylZ = (r: number, len: number, seg = 16) => new THREE.CylinderGeometry(r, r, len, seg).rotateX(Math.PI / 2);
+export const cylX = (r: number, len: number, seg = 12) => new THREE.CylinderGeometry(r, r, len, seg).rotateZ(Math.PI / 2);
+export const cylY = (r: number, len: number, seg = 12) => new THREE.CylinderGeometry(r, r, len, seg);
+
+/**
+ * Merges a builder's parts into `parent` (one mesh per material), casting and receiving shadows,
+ * with box-projected UVs where the material has surface maps.
+ */
+export function bake(b: PartBuilder, parent: THREE.Object3D) {
+  const before = parent.children.length;
+  b.build(parent, true);
+  for (const m of parent.children.slice(before)) {
+    const mesh = m as THREE.Mesh;
+    if ((mesh.material as THREE.MeshStandardMaterial).normalMap) projectUVs(mesh.geometry);
+  }
+}
+
+/** A finger bent at the middle knuckle: two short capsules through three points. */
+export function finger(b: PartBuilder, m: THREE.Material, pts: V3[], r: number) {
+  for (let i = 0; i < pts.length - 1; i++) b.limb(pts[i], pts[i + 1], r, m, 0, 1, 8);
+  b.add(new THREE.SphereGeometry(r, 8, 6), m, pts[pts.length - 1]);
+}
+
+/** Glove cuff and sleeve from the wrist to the elbow (off screen). */
+export function forearm(b: PartBuilder, mats: Materials, wrist: V3, elbow: V3) {
+  b.limb(wrist, elbow, 0.03, mats.glove, 0, 0.14, 14); // glove cuff
+  b.limb(wrist, elbow, 0.042, mats.sleeve, 0.1, 1, 14);
+  b.limb(wrist, elbow, 0.045, mats.sleeve, 0.1, 0.17, 14); // rolled sleeve edge
+}
+
+/**
+ * A forearm that follows a moving hand: glove cuff, rolled sleeve edge and a sleeve stretched to
+ * the elbow, laid along +Y from the wrist.
+ */
+export interface Arm {
+  group: THREE.Group;
+  sleeve: THREE.Mesh;
+}
+export const CUFF = 0.06; // where the sleeve starts, from the wrist
+export function armMesh(mats: Materials): Arm {
+  const group = new THREE.Group();
+  const b = new PartBuilder();
+  b.limb([0, 0, 0], [0, CUFF + 0.02, 0], 0.03, mats.glove, 0, 1, 14);
+  b.add(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 14), mats.sleeve, [0, CUFF + 0.017, 0]);
+  bake(b, group);
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1, 14).translate(0, 0.5, 0), mats.sleeve);
+  projectUVs(sleeve.geometry);
+  sleeve.castShadow = sleeve.receiveShadow = true;
+  sleeve.position.y = CUFF;
+  group.add(sleeve);
+  return { group, sleeve };
+}
+
+/**
+ * A rotation (Euler XYZ) that turns a hand from its rest pose so its palm faces `palmTo` and its
+ * forearm runs towards `wristTo` (both in the gun's space). `palm` and `wrist` are those
+ * directions at rest. This keeps the wrist from bending unnaturally.
+ */
+export function aimHand(palm: V3, wrist: V3, palmTo: V3, wristTo: V3): V3 {
+  const frame = (n: V3, w: V3) => {
+    const e1 = new THREE.Vector3(...n).normalize();
+    const w2 = new THREE.Vector3(...w);
+    const e2 = w2.addScaledVector(e1, -w2.dot(e1)).normalize();
+    return new THREE.Matrix4().makeBasis(e1, e2, new THREE.Vector3().crossVectors(e1, e2));
+  };
+  const rot = frame(palmTo, wristTo).multiply(frame(palm, wrist).transpose());
+  const e = new THREE.Euler().setFromRotationMatrix(rot);
+  return [e.x, e.y, e.z];
+}
+
+/** Builds a hand into its own group with its origin at `origin` (gun space). */
+export function handGroup(b: PartBuilder, origin: V3) {
+  const hand = new THREE.Group();
+  bake(b, hand);
+  for (const m of hand.children) (m as THREE.Mesh).geometry.translate(-origin[0], -origin[1], -origin[2]);
+  hand.position.set(...origin);
+  return hand;
+}

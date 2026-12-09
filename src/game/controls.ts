@@ -14,6 +14,8 @@ export type Action =
   | 'reload'
   | 'rifle'
   | 'pistol'
+  | 'grenade'
+  | 'throwGrenade'
   | 'switchWeapon'
   | 'scoreboard';
 
@@ -31,6 +33,8 @@ export const ACTIONS: { id: Action; label: string }[] = [
   { id: 'reload', label: 'Reload' },
   { id: 'rifle', label: 'Rifle' },
   { id: 'pistol', label: 'Pistol' },
+  { id: 'grenade', label: 'Grenade' },
+  { id: 'throwGrenade', label: 'Quick throw grenade' },
   { id: 'switchWeapon', label: 'Switch weapon' },
   { id: 'scoreboard', label: 'Scoreboard' },
 ];
@@ -51,6 +55,8 @@ export const DEFAULT_BINDINGS: Readonly<Bindings> = {
   reload: 'KeyR',
   rifle: 'Digit1',
   pistol: 'Digit2',
+  grenade: 'Digit3',
+  throwGrenade: 'KeyG',
   switchWeapon: 'KeyQ',
   scoreboard: 'Tab',
 };

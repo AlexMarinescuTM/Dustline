@@ -1108,6 +1108,33 @@ kbd {
   color: var(--red);
 }
 
+.nades {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  font-weight: 800;
+  color: var(--sand);
+}
+
+.nades.none {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.nade-icon {
+  width: 11px;
+  height: 14px;
+  vertical-align: -2px;
+}
+
+.kf-gun .nade-icon {
+  color: var(--sand);
+}
+
 .reload {
   position: relative;
   margin-top: 6px;
