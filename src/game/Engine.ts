@@ -31,6 +31,7 @@ import type { DebrisKind } from './debris';
 import { MuzzleLight } from './muzzleFlash';
 import { parseFov, verticalFov, zoomedFov } from './fov';
 import { FrameLoop, FrameStats, type GraphicsSettings } from './graphics';
+import type { HitmarkerSettings } from './hitmarker';
 import type { Network } from './Network';
 import { SHADOW_MAP_TYPE } from './softShadows';
 import { Soldier } from './Soldier';
@@ -77,6 +78,8 @@ export interface EngineOptions {
   toggles: Toggles;
   /** VSync and the FPS / frame time counters (src/game/graphics.ts). */
   graphics: GraphicsSettings;
+  /** Hitmarker options (src/game/hitmarker.ts): the engine plays the tick, the HUD draws the X. */
+  hitmarker: HitmarkerSettings;
 }
 
 export class Engine {
@@ -881,7 +884,7 @@ export class Engine {
     if (m.attacker === this.myId && m.victim !== this.myId) {
       this.hitMarker = { key: ++this.uid, head: m.head, kill: false };
       this.hitMarkerUntil = this.now + 0.3;
-      this.audio.hitmarker(m.head);
+      if (this.opts.hitmarker.sound) this.audio.hitmarker(m.head);
     }
     const impact = impactOf(m.caliber);
     if (m.victim === this.myId) {
