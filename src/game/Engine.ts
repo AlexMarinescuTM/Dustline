@@ -50,6 +50,7 @@ import { reflections } from './reflections';
 import { surfaceAt, type Surface } from './surfaces';
 import { SIGHTS_UP, Weapon } from './Weapon';
 import { buildWorld, SUN_DIR } from './World';
+import { FilmOverlay, useGrade } from './grade';
 import type { DamageIndicator, HudState, KillFeedItem } from './hud';
 
 // The first-person gun is drawn with its own camera, always at these (vertical) FOVs, so it
@@ -225,6 +226,7 @@ export class Engine {
   private loop: FrameLoop;
   private frameStats = new FrameStats();
   private disposed = false;
+  private film = new FilmOverlay();
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
   private seg = new THREE.Line3();
@@ -241,7 +243,7 @@ export class Engine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = SHADOW_MAP_TYPE; // contact-hardening soft shadows (softShadows.ts)
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    useGrade(this.renderer); // filmic tone mapping with a dusty colour grade (grade.ts)
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.autoClear = false;
     this.renderer.domElement.className = 'game-canvas';
@@ -324,6 +326,7 @@ export class Engine {
     this.net.setHandler(null);
     if (document.pointerLockElement) document.exitPointerLock();
     this.audio.close();
+    this.film.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
@@ -579,6 +582,7 @@ export class Engine {
       this.renderer.clearDepth();
       this.renderer.render(this.weapon.scene, this.weapon.camera);
     }
+    this.film.render(this.renderer, this.renderer.domElement.width, this.renderer.domElement.height); // grain and vignette over it all
   };
 
   /**

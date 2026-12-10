@@ -254,7 +254,10 @@ src/
     graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
     Engine.ts         renderer (compiles every shader while the match loads, the first-person view by drawing it once (Weapon.warmUp), and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, lean (updateLean), the gun's pull-back near walls (updateWallBlock), shooting, recoil, grenades (draw, pin, throw, quick throw, blasts and camera shake), network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
-    World.ts          level meshes (merged into one mesh per material: the level never moves), lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
+    World.ts          level meshes (merged into one mesh per material: the level never moves; worn textures with relief, weathered in the shader by weathering.ts), lights (sun with contact-hardening soft shadows, sky environment map), a hazy, dusty sky and fog, ground contact shadows, distant hills; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
+    grade.ts          the picture's look: a dusty colour grade folded into the tone mapping (useGrade, CustomToneMapping) and a film grain and vignette over the finished frame (FilmOverlay)
+    weathering.ts     weather: grime, run-off streaks, dust on top faces and at the foot, and the contact shade, worked out in a material's shader from the world position (instanced meshes too); normalFromTexture: a normal map from a drawn texture
+    clutter.ts        set dressing, none of it solid: stones, broken concrete, dry grass and litter on the ground (clutterLayout, a fixed seed; instanced), barbed wire on the perimeter walls, power poles and wires outside, broken concrete ruins (addRuins)
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
     Soldier.ts        models for the other players (a bulky build in worn desert camo ripstop, a plate carrier with MOLLE webbing, pouches, a radio and a drag handle, a pack, a war belt, a drop-leg holster, knee and elbow pads; cloth from clothTextures.ts, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, and the player's own rifle (rifleModel.ts, one shared shape per material, the soldier's own materials so a hit's flash tints it)): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean, the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
@@ -285,7 +288,7 @@ src/
     reflections.ts    the echoes of a sound off the level's upright faces (image-source method): where each is heard from, its path, and how much and how brightly each kind of box sends it back; ranked first, then checked for visibility strongest first until enough are found
     soundFiles.ts     written by tools/sounds/build.ts: which sounds have recordings and how many, their gain trims, and where a magazine's seating click or a bolt's or slide's slam falls in them
     menuSound.ts      the main menu's synthesized click (buttons, sliders) and the heavier clack for Deploy and Connect; suspended during a match
-    textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip, the soldiers' desert camouflage with grime, fading and dust, and the blast scorch mark)
+    textures.ts       canvas-drawn textures (the level's worn, rusty, cracked and stained surfaces, the ruins' windows, dry grass, 4 blood splatter shapes, a blood drip, the soldiers' desert camouflage with grime, fading and dust, and the blast scorch mark)
     hud.ts            HudState types
   styles.css
 ```
@@ -333,12 +336,63 @@ src/
 | 35 | Leftovers from `feat/rifle-proportions`: the receivers' lengths and the grip are unchanged (they are close to real, a few centimetres long); the red dot is smaller, so the window through it is the same size only because the rifle is held nearer when aiming; the hip pose was moved straight towards the eye, not re-posed (you still see mostly the top of the gun at the hip); not play-tested by hand. (The other soldiers' rifle, a separate and blockier model, was replaced by the player's own in `feat/soldiers-same-rifle`.) | Open |
 | 36 | Leftovers from `feat/soldiers-same-rifle`: each soldier's rifle is now about 19,000 triangles (the old one was about 1,300), some 18,000 more for each of up to 8 bots, and its big parts are drawn into the sun's shadow map. The geometry is shared, but the triangles are still drawn for every soldier; there is no simpler model for far away. The left arm reaches further, to the player's handguard (92% of its length, the elbow at about 135°). Checked in renders only, not play-tested by hand; the frame rate in a full match was not measured. | Open |
 | 37 | Leftovers from `feat/bulkier-soldiers`: the camouflage is projected onto each part from the side it faces most, so where a round limb turns from facing front to facing sideways the pattern mirrors itself (it did before too); the dust and grime are spread evenly over the cloth, not gathered where they would be (knees, cuffs, seat); the holster is empty, its shape a box (the soldiers still carry only the rifle, item 29); the ragdoll's collision sizes are unchanged, so a body lies a few millimetres into the ground or a wall; each soldier is about 2,000 triangles and 4 meshes more. Checked in renders only, not play-tested by hand. | Open |
+| 38 | Leftovers from `feat/gritty-environment`: the clutter isn't solid, so you can walk through a stone or a tuft, and bullets don't hit it (it is all under 0.35 m, so it can't hide anyone); the film grain and vignette are always on (there is no option to turn them off yet); the weathering's dust and streaks follow simple rules (dust on anything facing up, streaks on any wall), not where the boxes' tops and edges really are; the concrete's pockmarks and tie holes repeat with its 3 m texture; bullet holes and blood don't get the weathering; the menu and other screens drawn outside three.js keep their colours; the barbed wire and power lines are 1-pixel lines, so they shimmer a little far away; about 26,000 more triangles and 9 more draw calls for the level, and a few more noise lookups per pixel, not measured on a real GPU. Not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-10 · `feat/gritty-environment`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked: "Update the environment graphics, make it a bit more gritty. You can check Stalker 2 for some inspiration." Stalker 2 was taken as a mood only: hazy light, muted colour, worn and rusted surfaces, junk, wires and ruins. Nothing was copied from it.
+
+**1. Light and colour (`grade.ts`, new; `World.ts`, `Engine.ts`)**
+- **Colour grade:** folded into the tone mapping (three.js's `CustomToneMapping`), so it costs nothing extra. It keeps the same filmic curve (ACES), then: about a fifth less colour, an olive-brown cast in the shadows and midtones, a gentle S-curve and a slightly faded black. Every scene gets it, the first-person gun and hands included.
+- **Film grain and vignette:** one quad blended over the finished frame (no extra render target). The grain is fine and changes every frame. The corners darken a little.
+- **Dusty air:** the sky is hazier: a paler, browner horizon and a greyer blue overhead. The fog starts at 28 m (was 45), so the far side of the arena is a little hazy. The sun is a little weaker and warmer (3.15, was 3.4).
+- The sky light is a little stronger (0.6, was 0.5), so faces in shade, and players in them, stay as easy to see as before.
+
+**2. Worn surfaces (`textures.ts`, `weathering.ts`, new)**
+- **Containers:** faded, greyer paint; patches peeled down to primer and rust; rust streaks from the seams; dents; mud splashed up the bottom. They are rougher and less metallic.
+- **Concrete:** chips and spalls, cracks, air holes, water stains, soot and old bullet pockmarks.
+- **Block walls:** dirty mortar, broken corners, cracks and run-off.
+- **Crates:** sun-greyed wood with knots, rust stains under the nails, and a stencil that is wearing off.
+- **Sandbags:** darker hessian with its weave, and a few torn bags spilling sand.
+- **Barriers:** a faded, scraped hazard band, chips and cracks.
+- **Sand:** packed and loose patches, old oil and burn stains, cracked crust and gravel.
+- **Relief:** every level texture now also gives a normal map, taken from its own drawing (`normalFromTexture`), so joints, corrugation, planks and cracks catch the light.
+- **Weathering in the shader (`weather`):** worked out from the world position, so it never repeats with the texture.
+  - Broad grime patches.
+  - Dark run-off streaks down the walls.
+  - Sand on every face that looks up, and blown against the foot of the walls.
+  - The ground gets the grime patches only, which also hides the sand texture's repeats.
+  - It replaces `addBaseShading`; its contact shade at the foot is kept.
+
+**3. Junk and set dressing (`clutter.ts`, new)**
+None of it is solid: hits, movement and sight lines still come from the map's boxes only.
+- **On the ground** (instanced, one draw call each):
+  - About 900 stones.
+  - About 520 pieces of broken concrete heaped at the foot of the walls, the concrete and the barriers.
+  - About 380 tufts of dry grass in clumps, kept off the spawn points.
+  - 70 scraps of paper and cardboard.
+  - All of it is under 0.35 m tall, and none of it is inside a box. It is laid out from a fixed seed, so everyone sees the same.
+- **On the perimeter walls:** a coil of barbed wire along the top, on posts.
+- **Outside:**
+  - Two lines of wooden power poles with sagging wires, some poles leaning.
+  - The 14 plain boxes around the arena are now broken concrete buildings: blown-out windows, jagged tops of wall pieces at different heights, and a heap of rubble at the foot.
+
+*Checked:*
+- Renders before and after with the game's own world code (`buildWorld`): at a spawn with the gun, a wide view, a container, the compound, the perimeter wall and a crate close-up.
+- A real offline match in headless Chrome (built game, `npm start`) loads and draws with no errors.
+- About 26,000 more triangles and 9 more draw calls for the level (not per soldier). The weathering adds a few noise lookups per pixel. Not measured on a real GPU.
+- New tests: `tests/environment.test.ts` (8): the clutter's layout, the grade, and the weathering's shader patch.
+- `npx tsc --noEmit`, `npm test` (278) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/grade.ts` (new), `src/game/weathering.ts` (new), `src/game/clutter.ts` (new), `src/game/World.ts`, `src/game/Engine.ts`, `src/game/textures.ts`, `tests/environment.test.ts` (new), `dustline.md` (§6 file map, §7 item 38, this entry).
 
 ### 2026-12-10 · `feat/pistol-further-out`
 **Status:** merged into `dev` (PR #67), after the required Test Run check passed.

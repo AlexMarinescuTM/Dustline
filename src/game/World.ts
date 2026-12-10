@@ -12,16 +12,19 @@ import {
   sandbagTexture,
 } from './textures';
 import { penumbraScale } from './softShadows';
+import { normalFromTexture, WEATHER, weather } from './weathering';
+import { addClutter, addRuins } from './clutter';
 
-export const SKY_HORIZON = 0xd9cbb0;
-const SKY_TOP = 0x5b8fc7;
+// A hazy, dust-laden sky: a pale brownish horizon and a washed-out, greyish blue overhead
+export const SKY_HORIZON = 0xc9b998;
+const SKY_TOP = 0x7393b0;
 export const SUN_DIR = new THREE.Vector3(0.55, 0.75, 0.35).normalize();
 /**
  * Objects on this layer cast the sun's shadow but aren't drawn: the camera only sees layer 0, while
  * the sun's shadow camera sees both. The player's own head, arms and rifle are on it (Soldier).
  */
 export const SHADOW_ONLY_LAYER = 1;
-const GROUND_BOUNCE = 0x8f7a58; // the colour of sunlight bounced off the sand
+const GROUND_BOUNCE = 0x85704f; // the colour of sunlight bounced off the sand
 const AO_EXTENT = 34; // metres either side of the centre covered by the ground contact shadows
 const AO_REACH = 2.5; // how far from a box its contact shadow can reach
 
@@ -128,34 +131,18 @@ function groundOcclusion(): THREE.Texture {
 }
 
 /**
- * Darkens the bottom of walls, crates and containers where they meet the ground (less sky
- * reaches there), so they sit on the sand instead of floating on it.
- */
-function addBaseShading(m: THREE.MeshStandardMaterial) {
-  m.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vWorldY;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldY = (modelMatrix * vec4(transformed, 1.0)).y;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vWorldY;')
-      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= mix(0.62, 1.0, smoothstep(0.0, 0.9, vWorldY));');
-  };
-  m.customProgramCacheKey = () => 'base-shading';
-}
-
-/**
  * `renderer` is needed to prepare the sky lighting (environment map). Returns the sky (it follows
  * the camera), the sun, and the environment map.
  */
 export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   scene.background = new THREE.Color(SKY_HORIZON);
-  scene.fog = new THREE.Fog(SKY_HORIZON, 45, 230);
+  scene.fog = new THREE.Fog(SKY_HORIZON, 28, 210); // dust in the air: the far side of the arena is a little hazy
 
   // --- Lights ---
   // Sky light comes from the environment map below; the hemisphere light only adds a little
   // warm bounce from the sand and a cool tint from the sky.
   scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x9a8058, 0.3));
-  const sun = new THREE.DirectionalLight(0xffeccc, 3.4);
+  const sun = new THREE.DirectionalLight(0xffe2bd, 3.15); // through the dust: a little weaker and warmer
   sun.position.copy(SUN_DIR).multiplyScalar(80);
   sun.castShadow = true;
   // Sharper shadows on GPUs that allow a 4096 map
@@ -180,7 +167,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   const environment = pmrem.fromScene(envScene, 0.02).texture;
   pmrem.dispose();
   scene.environment = environment;
-  scene.environmentIntensity = 0.5;
+  scene.environmentIntensity = 0.6; // a little more than before: the grade darkens the shade, and players in it must stay easy to see
 
   // --- Sky dome ---
   const sky = new THREE.Mesh(new THREE.SphereGeometry(450, 32, 16), skyMaterial(false));
@@ -196,25 +183,31 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   ao.offset.set(-(250 - AO_EXTENT) / (2 * AO_EXTENT), -(250 - AO_EXTENT) / (2 * AO_EXTENT));
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(500, 500),
-    new THREE.MeshStandardMaterial({ map: sand, roughness: 1, aoMap: ao, aoMapIntensity: 1 }),
+    // Weathered: broad darker patches that don't repeat with the sand texture
+    weather(new THREE.MeshStandardMaterial({ map: sand, normalMap: normalFromTexture(sand, 1.6), roughness: 1, aoMap: ao, aoMapIntensity: 1 }), WEATHER.ground, 'ground'),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
 
   // --- Level boxes ---
+  // Each drawn texture also gives its relief (normalFromTexture), and every material is weathered
+  // (weathering.ts): grime, run-off streaks, dust on top and at the foot, and the contact shade
+  const surface = (map: THREE.Texture, bump: number, kind: keyof typeof WEATHER, o: THREE.MeshStandardMaterialParameters) =>
+    weather(new THREE.MeshStandardMaterial({ map, normalMap: normalFromTexture(map, bump), ...o }), WEATHER[kind], kind);
   const mats = {
-    wall: new THREE.MeshStandardMaterial({ map: blockWallTexture(), roughness: 0.95 }),
-    concrete: new THREE.MeshStandardMaterial({ map: concreteTexture(), roughness: 0.92 }),
-    crate: new THREE.MeshStandardMaterial({ map: crateTexture(), roughness: 0.85 }),
-    sandbag: new THREE.MeshStandardMaterial({ map: sandbagTexture(), roughness: 1 }),
-    barrier: new THREE.MeshStandardMaterial({ map: barrierTexture(), roughness: 0.9 }),
+    wall: surface(blockWallTexture(), 3, 'wall', { roughness: 0.95 }),
+    concrete: surface(concreteTexture(), 2.5, 'concrete', { roughness: 0.93 }),
+    crate: surface(crateTexture(), 3, 'crate', { roughness: 0.9 }),
+    sandbag: surface(sandbagTexture(), 3, 'sandbag', { roughness: 1 }),
+    barrier: surface(barrierTexture(), 2, 'barrier', { roughness: 0.92 }),
   };
   const containerMats = new Map<number, THREE.MeshStandardMaterial>();
   const containerMat = (color: number) => {
     let m = containerMats.get(color);
     if (!m) {
-      m = new THREE.MeshStandardMaterial({ map: containerTexture(color), roughness: 0.6, metalness: 0.35 });
+      // Rusty, faded steel: rougher and less metallic than new paint
+      m = surface(containerTexture(color), 4, 'container', { roughness: 0.72, metalness: 0.25 });
       containerMats.set(color, m);
     }
     return m;
@@ -246,9 +239,8 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   boxes.build(scene, true);
   scene.add(merged(doorBars, new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.5, metalness: 0.6 })));
 
-  for (const m of [...Object.values(mats), ...containerMats.values()]) addBaseShading(m);
-
   addScenery(scene);
+  addClutter(scene);
   return { sky, sun, environment };
 }
 
@@ -297,9 +289,9 @@ function containerDoorBars(b: Box): THREE.BufferGeometry[] {
   return bars;
 }
 
-/** Distant hills and ruined buildings outside the arena, for atmosphere (one mesh each). */
+/** Distant hills and ruined buildings outside the arena, for atmosphere. */
 function addScenery(scene: THREE.Scene) {
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 1, flatShading: true });
+  const hillMat = new THREE.MeshStandardMaterial({ color: 0xa48c64, roughness: 1, flatShading: true });
   let seed = 42;
   const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const hills: THREE.BufferGeometry[] = [];
@@ -313,13 +305,5 @@ function addScenery(scene: THREE.Scene) {
     hills.push(hill);
   }
   scene.add(merged(hills, hillMat));
-  const ruinMat = new THREE.MeshStandardMaterial({ map: concreteTexture(), roughness: 0.95 });
-  const ruins: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 14; i++) {
-    const a = r() * Math.PI * 2;
-    const dist = 48 + r() * 40;
-    const w = 6 + r() * 10, h = 5 + r() * 12, d = 6 + r() * 10;
-    ruins.push(tiledBox(w, h, d, 3).rotateY(r() * Math.PI).translate(Math.cos(a) * dist, h / 2, Math.sin(a) * dist));
-  }
-  scene.add(merged(ruins, ruinMat));
+  addRuins(scene, tiledBox); // broken buildings (clutter.ts)
 }
