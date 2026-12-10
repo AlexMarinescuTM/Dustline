@@ -341,7 +341,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/pistol-further-out`
-**Status:** committed.
+**Status:** merged into `dev` (PR #67), after the required Test Run check passed.
 
 After `feat/pistol-further` the owner looked at both guns side by side at true scale (pistol 200 × 145 × 32 mm, about a Glock 17's size) and chose: "Too big on screen, but the model is fine: push it further out again".
 
