@@ -136,6 +136,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 | hard | 0.028 | 0.3–0.6 | 5.5 | 60 | 0.25–0.6 | 0.30 | yes / yes | yes / yes |
 
 - **Movement:** bots walk at 4.6 m/s (`BOT_SPEED`) and sprint at about 7.1 m/s (`BOT_SPRINT_SPEED`: as much faster as a player's sprint, 5.5 → 8.5). Easy moves at 80% of both. Like a player, a sprinting bot faces where it runs and doesn't shoot. Easy and Medium sprint along a path of 15 m or more when wandering, or 6 m or more when chasing where an enemy was last seen or heard. Hard bots: see their tactics below.
+- **Moving like a person** (`Bot.step` and `turnTowards` in `server/bot.ts`). The AI decides a wanted velocity each tick; the body then follows it at 12/s (`BOT_ACCEL`, a player's is 14/s), so a bot speeds up and slows down over about a quarter of a second instead of in one tick. Turning speeds up and brakes at 45 rad/s² (`BOT_TURN_ACCEL`) up to the skill's turn rate, and brakes in time to stop on the aim, never past it. A dead bot stops at once and starts from standing after respawning.
 - **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries both guns, with endless reserve ammo and the players' reload rules (`reloadPlan`, tactical vs empty).
   - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the rifle runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the rifle (2.6 s). Shot while reloading the rifle (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
   - *In the clear* (neither of those): back to the rifle, and only now is the rifle reloaded. When it is also quiet (Hard: nothing seen or heard for 2 s, or holding in cover after a retreat), they top up the pistol below half a magazine once the rifle is loaded.
@@ -237,7 +238,7 @@ shared/
 server/
   index.ts            HTTP static server for dist/, WebSocket /ws, 30 Hz loop, heartbeat
   game.ts             Player and Game classes: join/leave, bot top-up, combat, grenades (throws, flight, blasts), respawn, match flow
-  bot.ts              bot AI and skill presets (Easy and Medium use Bot as is)
+  bot.ts              bot AI and skill presets (Easy and Medium use Bot as is); step() eases speed and turning like a person's
   hardBot.ts          HardBot: the Hard bot's tactics (extends Bot)
   brain.ts            BotBrain: what Hard bots learn, shared; saved to and loaded from a JSON file
   nav.ts              nav grid and A* (MinHeap) with optional extra cost, cover search, free spots
@@ -337,12 +338,47 @@ src/
 | 36 | Leftovers from `feat/soldiers-same-rifle`: each soldier's rifle is now about 19,000 triangles (the old one was about 1,300), some 18,000 more for each of up to 8 bots, and its big parts are drawn into the sun's shadow map. The geometry is shared, but the triangles are still drawn for every soldier; there is no simpler model for far away. The left arm reaches further, to the player's handguard (92% of its length, the elbow at about 135°). Checked in renders only, not play-tested by hand; the frame rate in a full match was not measured. | Open |
 | 37 | Leftovers from `feat/bulkier-soldiers`: the camouflage is projected onto each part from the side it faces most, so where a round limb turns from facing front to facing sideways the pattern mirrors itself (it did before too); the dust and grime are spread evenly over the cloth, not gathered where they would be (knees, cuffs, seat); the holster is empty, its shape a box (the soldiers still carry only the rifle, item 29); the ragdoll's collision sizes are unchanged, so a body lies a few millimetres into the ground or a wall; each soldier is about 2,000 triangles and 4 meshes more. Checked in renders only, not play-tested by hand. | Open |
 | 38 | Leftovers from `feat/gritty-environment`: the clutter isn't solid, so you can walk through a stone or a tuft, and bullets don't hit it (it is all under 0.35 m, so it can't hide anyone); the film grain and vignette are always on (there is no option to turn them off yet); the weathering's dust and streaks follow simple rules (dust on anything facing up, streaks on any wall), not where the boxes' tops and edges really are; the concrete's pockmarks and tie holes repeat with its 3 m texture; bullet holes and blood don't get the weathering; the menu and other screens drawn outside three.js keep their colours; the barbed wire and power lines are 1-pixel lines, so they shimmer a little far away; about 26,000 more triangles and 9 more draw calls for the level, and a few more noise lookups per pixel, not measured on a real GPU. Not play-tested by hand. | Open |
+| 39 | Leftovers from `feat/bot-motion`: a bot that sprints one way and then the other still reverses in about a tenth of a second (about 2 sharp turns per bot-minute, against 20 before), and bumping a wall still stops it at once; aiming at a target that moves sideways fast now trails it a little more while the turn builds up; the easing is the server's, so what other players see still depends on the network smoothing (`feat/net-interpolation`). Measured in simulation only, not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-10 · `feat/bot-motion`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked for smoother animations, with research first and options to choose from. They chose all four: A (smooth network playback), B (human-like bot motion), C (footwork and transitions) and D (first-person polish). This is B, the first of four branches.
+
+**Why:** bots set their velocity straight from the AI each tick, so they went from standing to full speed (and back) in one tick, and snapped their aim round at a constant rate that stopped dead on the target. Players and the soldiers' legs follow that, so bots looked robotic however smooth the drawing was.
+
+**What changed (`server/bot.ts`, `server/game.ts`)**
+- **Speed:** `Bot.step()` (called by the game instead of `update()`) lets the AI decide as before, then the body follows the wanted velocity at 12/s, about a quarter of a second to full speed or to a stop. A player's is 14/s.
+- **Turning:** `turnTowards` now speeds a turn up and brakes it at 45 rad/s², up to the skill's turn rate (2.4, 3.78 or 5.5 rad/s, unchanged). It brakes in time to stop on the aim, never past it, and carries no leftover spin once there.
+- Dead bots stop at once and start from standing after respawning. Hard bots get the same (they inherit `step` and `turnTowards`).
+- Whether a bot counts as moving for its spread uses the faster of its wanted and actual speed, so easing doesn't make it more accurate.
+
+**Measured** (4 simulated 3-minute matches, 6 bots each, before → after):
+
+| | before | after |
+|---|---|---|
+| Instant starts per bot-minute (0 → over 2.5 m/s in one tick) | 25.7 | 0 |
+| Instant stops per bot-minute | 28.2 | 0 |
+| Sharp turns per bot-minute (over 45° in one tick) | 20 | 2.2 |
+| Share of turning spent at exactly the top rate | 40% | 24% |
+| Hit rate | 19.5% | 20.1% |
+| Kills per match | 76.8 | 76.5 |
+| Time to turn 90° (easy / medium / hard) | 633 / 400 / 300 ms | 667 / 433 / 367 ms |
+
+So bots move and aim more like people at about the same strength: a 90° flick takes 33–67 ms longer, and the hit rate and kills did not change beyond noise.
+
+*Checked:*
+- New tests: `tests/bot-motion.test.ts` (6): speeding up and slowing down, stopping on death and starting from standing, easing in and out of a turn without passing the aim (each skill), and no instant starts or stops in a 40-second match.
+- `npx tsc --noEmit`, `npm test` (284) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `server/bot.ts`, `server/game.ts`, `tests/bot-motion.test.ts` (new), `dustline.md` (§4 bots, §6 file map, §7 item 39, this entry).
 
 ### 2026-12-10 · `feat/gritty-environment`
 **Status:** merged into `dev` (PR #68), after the required Test Run check passed.
