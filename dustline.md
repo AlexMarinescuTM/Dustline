@@ -354,7 +354,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/soldier-footwork`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #71), after the required Test Run check passed.
 
 Option C of the owner's four animation choices (see `feat/bot-motion`): footwork and transitions.
 
