@@ -343,9 +343,9 @@ function buildRifle(mats: Materials): GunModel {
 
   // Upper receiver: flat-top with a full-length Picatinny rail. On the right: the ejection port
   // with the bolt carrier showing, the brass deflector and the forward assist.
-  b.add(side([[0.15, -0.07], [0.15, -0.021, 0.004], [-0.15, -0.021], [-0.15, -0.07]], 0.052, { bevel: 0.0025 }), metal, ORIGIN);
+  b.add(side([[0.15, -0.07], [0.15, -0.021, 0.004], [-0.15, -0.021], [-0.15, -0.07]], 0.034, { bevel: 0.0025 }), metal, ORIGIN);
   picatinny(b, metal, -0.0168, -0.41, 0.15, 0.022, 0.01, 0.0048, 0.011);
-  b.add(rbox(0.001, 0.022, 0.064, 0.0004), dark, [0.0263, -0.048, -0.01]); // ejection port
+  b.add(rbox(0.001, 0.022, 0.064, 0.0004), dark, [0.0173, -0.048, -0.01]); // ejection port
   // The bolt carrier in the port: locked back when the magazine runs dry, picked up by the
   // charging handle on a reload, back and forth with every shot
   const boltPart = new THREE.Group();
@@ -353,31 +353,31 @@ function buildRifle(mats: Materials): GunModel {
   bb.add(box(0.0012, 0.013, BOLT_LEN), steel, [0, 0, BOLT_LEN / 2]);
   bb.add(box(0.0014, 0.0022, BOLT_LEN), dark, [0.0001, 0.0028, BOLT_LEN / 2]); // the cam pin's track
   bake(bb, boltPart);
-  boltPart.position.set(0.0268, -0.047, 0);
+  boltPart.position.set(0.0178, -0.047, 0);
   body.add(boltPart);
-  b.add(rbox(0.01, 0.022, 0.02, 0.003), metal, [0.0285, -0.04, 0.045]); // brass deflector
-  b.add(rbox(0.012, 0.016, 0.034, 0.004), metal, [0.026, -0.036, 0.076]); // forward assist housing
-  b.add(lathe([[0.093, 0], [0.093, 0.0062], [0.097, 0.0066], [0.099, 0.0055], [0.099, 0]], 16), steel, [0.027, -0.036, 0]);
+  b.add(rbox(0.01, 0.022, 0.02, 0.003), metal, [0.0195, -0.04, 0.045]); // brass deflector
+  b.add(rbox(0.012, 0.016, 0.034, 0.004), metal, [0.018, -0.036, 0.076]); // forward assist housing
+  b.add(lathe([[0.093, 0], [0.093, 0.0062], [0.097, 0.0066], [0.099, 0.0055], [0.099, 0]], 16), steel, [0.019, -0.036, 0]);
   // Charging handle (moves when the bolt is pulled back)
   const puller = new THREE.Group();
   const cb = new PartBuilder();
   cb.add(rbox(0.02, 0.009, 0.04, 0.0015), metal, [0, -0.0235, 0.165]);
-  cb.add(side([[0.172, -0.0285, 0.002], [0.172, -0.019, 0.002], [0.19, -0.019, 0.004], [0.19, -0.0285, 0.003]], 0.05, { bevel: 0.0015 }), metal, ORIGIN);
-  cb.add(rbox(0.006, 0.006, 0.014, 0.0015), metal, [-0.026, -0.0225, 0.181]); // latch
+  cb.add(side([[0.172, -0.0285, 0.002], [0.172, -0.019, 0.002], [0.19, -0.019, 0.004], [0.19, -0.0285, 0.003]], 0.04, { bevel: 0.0015 }), metal, ORIGIN);
+  cb.add(rbox(0.006, 0.006, 0.014, 0.0015), metal, [-0.021, -0.0225, 0.181]); // latch
   bake(cb, puller);
   body.add(puller);
   // Lower receiver: the body, the flared magazine well, the trigger guard (cut through), pins
   b.add(
-    side([[-0.096, -0.0675], [0.132, -0.0675], [0.132, -0.084, 0.004], [0.118, -0.1, 0.006], [0.07, -0.112], [-0.096, -0.112, 0.003]], 0.05, { bevel: 0.002 }),
+    side([[-0.096, -0.0675], [0.132, -0.0675], [0.132, -0.084, 0.004], [0.118, -0.1, 0.006], [0.07, -0.112], [-0.096, -0.112, 0.003]], 0.032, { bevel: 0.002 }),
     metal,
     ORIGIN,
   );
   b.add(
-    side([[-0.108, -0.078], [-0.022, -0.078], [-0.021, -0.141, 0.003], [-0.112, -0.141, 0.003], [-0.115, -0.133, 0.002], [-0.108, -0.125, 0.004]], 0.056, { bevel: 0.0025 }),
+    side([[-0.108, -0.078], [-0.022, -0.078], [-0.021, -0.141, 0.003], [-0.112, -0.141, 0.003], [-0.115, -0.133, 0.002], [-0.108, -0.125, 0.004]], 0.036, { bevel: 0.0025 }),
     metal,
     ORIGIN,
   );
-  b.add(rbox(0.03, 0.001, 0.07, 0.0003), dark, [0, -0.1412, -0.065]); // the well's opening
+  b.add(rbox(0.028, 0.001, 0.07, 0.0003), dark, [0, -0.1412, -0.065]); // the well's opening
   b.add(
     side([[-0.022, -0.108], [0.074, -0.108], [0.074, -0.124, 0.004], [0.066, -0.1375, 0.005], [-0.022, -0.1375, 0.003]], 0.012, {
       bevel: 0.0015,
@@ -387,13 +387,13 @@ function buildRifle(mats: Materials): GunModel {
     ORIGIN,
   );
   b.add(side([[0.028, -0.108], [0.037, -0.108], [0.0365, -0.119, 0.005], [0.03, -0.1285, 0.003], [0.0265, -0.128], [0.0305, -0.119, 0.005]], 0.005, { bevel: 0.0008 }), steel, ORIGIN); // trigger
-  for (const [z, y] of [[-0.088, -0.074], [0.122, -0.074], [0.033, -0.104], [0.063, -0.098]]) b.add(cylX(0.0028, 0.0515), steel, [0, y, z]); // pins
-  b.add(cylX(0.0055, 0.054), steel, [0, -0.085, 0.08]); // selector
-  b.add(rbox(0.003, 0.0055, 0.026, 0.0012), steel, [-0.0275, -0.081, 0.071], [-0.35, 0, 0]);
-  b.add(rbox(0.003, 0.005, 0.014, 0.001), steel, [0.0275, -0.083, 0.086], [-0.35, 0, 0]);
-  b.add(cylX(0.005, 0.006), steel, [0.0275, -0.099, -0.02]); // magazine release
+  for (const [z, y] of [[-0.088, -0.074], [0.122, -0.074], [0.033, -0.104], [0.063, -0.098]]) b.add(cylX(0.0028, 0.0335), steel, [0, y, z]); // pins
+  b.add(cylX(0.0055, 0.036), steel, [0, -0.085, 0.08]); // selector
+  b.add(rbox(0.003, 0.0055, 0.026, 0.0012), steel, [-0.0185, -0.081, 0.071], [-0.35, 0, 0]);
+  b.add(rbox(0.003, 0.005, 0.014, 0.001), steel, [0.0185, -0.083, 0.086], [-0.35, 0, 0]);
+  b.add(cylX(0.005, 0.006), steel, [0.0185, -0.099, -0.02]); // magazine release
   // Bolt catch (holds the bolt back when the magazine runs dry)
-  b.add(side([[-0.044, -0.072, 0.002], [-0.029, -0.072, 0.002], [-0.026, -0.092, 0.003], [-0.04, -0.094, 0.003]], 0.004, { bevel: 0.001 }), metal, [-0.0265, 0, 0]);
+  b.add(side([[-0.044, -0.072, 0.002], [-0.029, -0.072, 0.002], [-0.026, -0.092, 0.003], [-0.04, -0.094, 0.003]], 0.004, { bevel: 0.001 }), metal, [-0.0175, 0, 0]);
   // Pistol grip: finger ridge at the front, a backstrap that fills the hand, stippled
   b.add(
     side(RIFLE_GRIP, RIFLE_GRIP_W, { bevel: 0.006, segments: 4 }),
@@ -401,47 +401,50 @@ function buildRifle(mats: Materials): GunModel {
     ORIGIN,
   );
   // Collapsible stock on a buffer tube: castle nut and end plate, a sling slot through the stock,
-  // a rubber butt pad and the adjustment lever underneath
-  b.add(lathe([[0.128, 0], [0.128, 0.0172], [0.395, 0.0172], [0.395, 0]], 24), metal, [0, -0.06, 0]);
-  b.add(lathe([[0.134, 0], [0.134, 0.0205], [0.1365, 0.0215], [0.1455, 0.0215], [0.148, 0.0195], [0.148, 0]], 24), metal, [0, -0.06, 0]);
-  b.add(rbox(0.046, 0.034, 0.004, 0.0012), metal, [0, -0.072, 0.131]);
+  // a rubber butt pad and the adjustment lever underneath. The stock is two clicks out, so the gun is
+  // about as long as a real M4 (0.76 m closed, 0.84 m open)
+  const ST = -0.055; // how much shorter than fully out
+  const back = ([z, y, ...r]: P2): P2 => [z + ST, y, ...r] as P2;
+  b.add(lathe([[0.128, 0], [0.128, 0.0155], [0.395 + ST, 0.0155], [0.395 + ST, 0]], 24), metal, [0, -0.06, 0]);
+  b.add(lathe([[0.134, 0], [0.134, 0.0185], [0.1365, 0.0195], [0.1455, 0.0195], [0.148, 0.0178], [0.148, 0]], 24), metal, [0, -0.06, 0]);
+  b.add(rbox(0.034, 0.034, 0.004, 0.0012), metal, [0, -0.072, 0.131]);
   b.add(
     side(
-      [[0.222, -0.036, 0.004], [0.3, -0.031], [0.392, -0.027, 0.006], [0.398, -0.03], [0.398, -0.142], [0.37, -0.142, 0.008], [0.3, -0.1, 0.01], [0.245, -0.086, 0.008], [0.222, -0.08, 0.004]],
+      ([[0.222, -0.036, 0.004], [0.3, -0.031], [0.392, -0.027, 0.006], [0.398, -0.03], [0.398, -0.142], [0.37, -0.142, 0.008], [0.3, -0.1, 0.01], [0.245, -0.086, 0.008], [0.222, -0.08, 0.004]] as P2[]).map(back),
       0.046,
-      { bevel: 0.004, holes: [[[0.35, -0.112, 0.0039], [0.38, -0.112, 0.0039], [0.38, -0.104, 0.0039], [0.35, -0.104, 0.0039]]] },
+      { bevel: 0.004, holes: [[[0.35 + ST, -0.112, 0.0039], [0.38 + ST, -0.112, 0.0039], [0.38 + ST, -0.104, 0.0039], [0.35 + ST, -0.104, 0.0039]]] },
     ),
     polymer,
     ORIGIN,
   );
-  b.add(side([[0.396, -0.025, 0.002], [0.414, -0.024, 0.006], [0.418, -0.08], [0.416, -0.143, 0.006], [0.396, -0.146, 0.002]], 0.05, { bevel: 0.003 }), dark, ORIGIN);
-  b.add(rbox(0.012, 0.007, 0.03, 0.002), dark, [0, -0.088, 0.25]);
+  b.add(side(([[0.396, -0.025, 0.002], [0.414, -0.024, 0.006], [0.418, -0.08], [0.416, -0.143, 0.006], [0.396, -0.146, 0.002]] as P2[]).map(back), 0.05, { bevel: 0.003 }), dark, ORIGIN);
+  b.add(rbox(0.012, 0.007, 0.03, 0.002), dark, [0, -0.088, 0.25 + ST]);
   // Free-floating handguard: an eight-sided tube with M-LOK slots cut through it (the barrel
   // shows through them), on a barrel nut
   const { y: HG_Y, apothem: HG_A } = HANDGUARD, HG_T = 0.0025;
   const faceW = 2 * HG_A * Math.tan(Math.PI / 8) + 0.0004;
   const mlok: [number, number][] = [];
-  for (let z = -0.43; z < -0.19; z += 0.05) mlok.push([z, z + 0.032]);
+  for (let z = -0.4; z < -0.19; z += 0.05) mlok.push([z, z + 0.032]);
   for (let k = 0; k < 8; k++) {
     const a = (k * Math.PI) / 4; // 0: the top face, then round to the left
     const slots = k === 0 || k === 1 || k === 7 ? [] : mlok;
     b.add(slottedPanel(faceW, HANDGUARD.z0, HANDGUARD.z1, HG_T, slots, 0.0072), polymer, [-Math.sin(a) * HG_A, HG_Y + Math.cos(a) * HG_A, 0], [0, 0, a]);
   }
-  b.add(lathe([[-0.162, 0], [-0.162, 0.033], [-0.16, 0.035], [-0.15, 0.035], [-0.148, 0.033], [-0.148, 0]], 24), metal, [0, HG_Y, 0]); // barrel nut
+  b.add(lathe([[-0.162, 0], [-0.162, 0.0265], [-0.16, 0.0285], [-0.15, 0.0285], [-0.148, 0.0265], [-0.148, 0]], 24), metal, [0, HG_Y, 0]); // barrel nut
   // Folded front sight on the rail
   b.add(rbox(0.024, 0.006, 0.03, 0.0015), metal, [0, -0.0138, -0.39]);
   b.add(rbox(0.016, 0.004, 0.028, 0.0015), metal, [0, -0.0095, -0.392]);
-  // Barrel (through the handguard), gas tube and low-profile gas block, three-prong flash hider
-  b.add(lathe([[-0.648, 0], [-0.648, 0.0098], [-0.48, 0.0098], [-0.48, 0.0108], [-0.44, 0.0108], [-0.3, 0.0116], [-0.16, 0.0122], [-0.16, 0]], 20), steel, [0, HG_Y, 0]);
-  b.add(cylZ(0.0028, 0.31, 10), steel, [0, HG_Y + 0.0165, -0.315]);
-  b.add(rbox(0.024, 0.028, 0.022, 0.003), metal, [0, HG_Y + 0.004, -0.469]);
-  b.add(cylY(0.0028, 0.002, 10), dark, [0, HG_Y - 0.0101, -0.469]); // set screw
-  b.add(lathe([[-0.664, 0], [-0.664, 0.0142], [-0.662, 0.0152], [-0.652, 0.0152], [-0.65, 0.0135], [-0.646, 0.0135], [-0.646, 0]], 20), steel, [0, HG_Y, 0]);
+  // A 14.5" barrel (through the handguard, as an M4's), gas tube and low-profile gas block, three-prong flash hider
+  b.add(lathe([[-0.488, 0], [-0.488, 0.0098], [-0.445, 0.0098], [-0.445, 0.0108], [-0.41, 0.0108], [-0.3, 0.0116], [-0.16, 0.0122], [-0.16, 0]], 20), steel, [0, HG_Y, 0]);
+  b.add(cylZ(0.0028, 0.27, 10), steel, [0, HG_Y + 0.0165, -0.295]);
+  b.add(rbox(0.024, 0.028, 0.022, 0.003), metal, [0, HG_Y + 0.004, -0.432]);
+  b.add(cylY(0.0028, 0.002, 10), dark, [0, HG_Y - 0.0101, -0.432]); // set screw
+  b.add(lathe([[-0.504, 0], [-0.504, 0.0142], [-0.502, 0.0152], [-0.492, 0.0152], [-0.49, 0.0135], [-0.486, 0.0135], [-0.486, 0]], 20), steel, [0, HG_Y, 0]);
   for (let i = 0; i < 3; i++) {
     const a = Math.PI / 2 + (i * 2 * Math.PI) / 3;
-    b.add(rbox(0.0055, 0.0075, 0.036, 0.0015), steel, [Math.cos(a) * 0.0105, HG_Y + Math.sin(a) * 0.0105, -0.682], [0, 0, a]);
+    b.add(rbox(0.0055, 0.0075, 0.036, 0.0015), steel, [Math.cos(a) * 0.0105, HG_Y + Math.sin(a) * 0.0105, -0.522], [0, 0, a]);
   }
-  b.add(new THREE.CircleGeometry(0.0062, 16).rotateY(Math.PI), dark, [0, HG_Y, -0.6645]); // bore
+  b.add(new THREE.CircleGeometry(0.0062, 16).rotateY(Math.PI), dark, [0, HG_Y, -0.5045]); // bore
 
   // Right hand round the grip, the index finger on the trigger and the thumb round the far side
   forearm(b, mats, gloveHand(b, mats, posedHand('rifleRight')), [0.16, -0.42, 0.45]);
@@ -482,51 +485,52 @@ function buildRifle(mats: Materials): GunModel {
   body.add(mag, dropMag);
 
   const eject = new THREE.Object3D();
-  eject.position.set(0.03, -0.048, -0.01);
+  eject.position.set(0.02, -0.048, -0.01);
   eject.rotation.x = -Math.PI / 2; // the case's bullet end faces forward
   body.add(eject);
 
   // Red-dot sight: a tube centred on the sight line (y = 0), with a flared objective bell and a
-  // rear ring, capped turrets, and a mount clamped to the rail (throw lever on the left)
+  // rear ring, capped turrets, and a mount clamped to the rail (throw lever on the left). About 46 mm
+  // across, as a real compact red dot
   const sz = -0.03;
   const sb = new PartBuilder();
   sb.add(
     lathe(
       [
-        [sz - 0.038, 0.0265], [sz - 0.038, 0.0318], [sz - 0.034, 0.0324], [sz - 0.026, 0.0324], [sz - 0.022, 0.0302], [sz + 0.026, 0.0302],
-        [sz + 0.029, 0.0318], [sz + 0.036, 0.0318], [sz + 0.038, 0.0298], [sz + 0.038, 0.0265], [sz - 0.038, 0.0265],
+        [sz - 0.03, 0.019], [sz - 0.03, 0.0232], [sz - 0.027, 0.0236], [sz - 0.021, 0.0236], [sz - 0.018, 0.022], [sz + 0.02, 0.022],
+        [sz + 0.023, 0.0232], [sz + 0.028, 0.0232], [sz + 0.03, 0.0217], [sz + 0.03, 0.019], [sz - 0.03, 0.019],
       ],
       32,
     ),
     metal,
     ORIGIN,
   );
-  const turret = (): [number, number][] => [[0.026, 0], [0.026, 0.0105], [0.033, 0.0105], [0.0345, 0.0094], [0.04, 0.0094], [0.0412, 0.0082], [0.0412, 0]];
-  sb.add(lathe(turret(), 20, false, 'y'), metal, [0, 0, sz + 0.005]); // elevation
-  sb.add(lathe(turret(), 20, false, 'x'), metal, [0, 0, sz + 0.005]); // windage
-  sb.add(rbox(0.026, 0.0165, 0.045, 0.002), metal, [0, -0.0368, sz]); // mount
-  sb.add(rbox(0.036, 0.008, 0.05, 0.0015), metal, [0, -0.0425, sz]);
-  sb.add(rbox(0.004, 0.006, 0.034, 0.0015), steel, [-0.0195, -0.0425, sz]); // throw lever
-  sb.add(cylX(0.004, 0.004), steel, [0.0195, -0.0425, sz]); // cross-bolt nut
+  const turret = (): [number, number][] => [[0.019, 0], [0.019, 0.0077], [0.024, 0.0077], [0.0252, 0.0069], [0.0292, 0.0069], [0.03, 0.006], [0.03, 0]];
+  sb.add(lathe(turret(), 20, false, 'y'), metal, [0, 0, sz + 0.004]); // elevation
+  sb.add(lathe(turret(), 20, false, 'x'), metal, [0, 0, sz + 0.004]); // windage
+  sb.add(rbox(0.02, 0.022, 0.036, 0.002), metal, [0, -0.033, sz]); // mount
+  sb.add(rbox(0.032, 0.008, 0.044, 0.0015), metal, [0, -0.0425, sz]);
+  sb.add(rbox(0.004, 0.006, 0.03, 0.0015), steel, [-0.0175, -0.0425, sz]); // throw lever
+  sb.add(cylX(0.004, 0.004), steel, [0.0175, -0.0425, sz]); // cross-bolt nut
   bake(sb, g);
   const lens = new THREE.Mesh(
-    new THREE.CircleGeometry(0.025, 28),
+    new THREE.CircleGeometry(0.0185, 28),
     new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.1, depthWrite: false }),
   );
-  lens.position.set(0, 0, sz - 0.03);
+  lens.position.set(0, 0, sz - 0.024);
   lens.renderOrder = 1;
   // Depth-tested, so the sight's housing hides the dot whenever you aren't looking through the tube
   // (with depthTest off it was drawn on top of everything, floating over the sight at the hip)
   const dot = new THREE.Mesh(
-    new THREE.CircleGeometry(0.0016, 16),
+    new THREE.CircleGeometry(0.0012, 16),
     new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false }),
   );
-  dot.position.set(0, 0, sz - 0.0305);
+  dot.position.set(0, 0, sz - 0.0244);
   dot.renderOrder = 2;
   g.add(lens, dot);
 
   const muzzle = new THREE.Object3D();
-  muzzle.position.set(0, -0.058, -0.7);
+  muzzle.position.set(0, -0.058, -0.54);
   body.add(muzzle);
   const flash = new MuzzleFlash(0.4);
   muzzle.add(flash.group);
@@ -615,8 +619,9 @@ function buildRifle(mats: Materials): GunModel {
     id: 'rifle',
     group: g,
     body,
-    hip: new THREE.Vector3(0.2, -0.16, -0.44),
-    ads: new THREE.Vector3(0, 0, -0.36),
+    // Held as close as the pistol, so the hands are the same size in both views
+    hip: new THREE.Vector3(0.145, -0.116, -0.32),
+    ads: new THREE.Vector3(0, 0, -0.26),
     mag,
     dropMag,
     dropRound: null,
