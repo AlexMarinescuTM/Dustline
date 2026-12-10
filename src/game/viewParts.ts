@@ -12,6 +12,8 @@ export interface Materials {
   dark: THREE.Material; // black polymer and rubber, slots and openings
   grip: THREE.Material; // the rifle's stippled tan grip
   gripDark: THREE.Material; // the pistol's stippled grip panels
+  pistolSlide: THREE.Material; // its nitrided steel slide
+  pistolFrame: THREE.Material; // its black polymer frame
   brass: THREE.Material; // cartridge cases
   copper: THREE.Material; // bullets
   glove: THREE.Material; // the glove's stretch fabric

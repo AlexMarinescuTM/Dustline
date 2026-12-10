@@ -30,6 +30,7 @@ function fillet(pts: P2[], steps = 4): THREE.Vector2[] {
       out.push(P);
       continue;
     }
+    const k = r > 0.008 ? 2 * steps : steps; // a wide round needs more points to look round
     const da = new THREE.Vector2(a[0] - p[0], a[1] - p[1]), db = new THREE.Vector2(b[0] - p[0], b[1] - p[1]);
     const la = da.length(), lb = db.length();
     da.divideScalar(la);
@@ -37,8 +38,8 @@ function fillet(pts: P2[], steps = 4): THREE.Vector2[] {
     const angle = Math.acos(THREE.MathUtils.clamp(da.dot(db), -1, 1));
     const d = Math.min(r / Math.tan(angle / 2), la / 2, lb / 2);
     const p1 = P.clone().addScaledVector(da, d), p2 = P.clone().addScaledVector(db, d);
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps, u = 1 - t;
+    for (let s = 0; s <= k; s++) {
+      const t = s / k, u = 1 - t;
       out.push(new THREE.Vector2(u * u * p1.x + 2 * u * t * P.x + t * t * p2.x, u * u * p1.y + 2 * u * t * P.y + t * t * p2.y));
     }
   }
@@ -260,7 +261,27 @@ function greyMap(v: Float32Array) {
   return dataTexture(d);
 }
 
-export type Surface = 'anodized' | 'steel' | 'polymer' | 'stipple' | 'fabric' | 'paint';
+export type Surface = 'anodized' | 'steel' | 'polymer' | 'stipple' | 'fabric' | 'paint' | 'nitride' | 'dots';
+
+/**
+ * Raised dots, one in each of `cells` × `cells` cells at a random place in it (tileable): a height
+ * field, 1 at a dot's top. Each dot is a round-topped bump `size` cells across.
+ */
+function dots(u: number, v: number, cells: number, size: number, seed: number) {
+  const x = u * cells, y = v * cells;
+  const i = Math.floor(x), j = Math.floor(y);
+  let h = 0;
+  for (let dj = -1; dj <= 1; dj++)
+    for (let di = -1; di <= 1; di++) {
+      const ci = i + di, cj = j + dj;
+      const wi = ((ci % cells) + cells) % cells, wj = ((cj % cells) + cells) % cells;
+      const cx = ci + 0.2 + 0.6 * hash(wi, wj, seed), cy = cj + 0.2 + 0.6 * hash(wi, wj, seed + 1);
+      const r = (size / 2) * (0.8 + 0.4 * hash(wi, wj, seed + 2));
+      const d = Math.hypot(x - cx, y - cy) / r;
+      if (d < 1) h = Math.max(h, Math.sqrt(1 - d * d));
+    }
+  return h;
+}
 
 export interface SurfaceMaps {
   normal: THREE.Texture;
@@ -322,6 +343,25 @@ function surface(kind: Surface): SurfaceMaps {
         ),
         rough: greyMap(field((u, v) => 0.9 + 0.1 * fbm(u, v, 8, 8, 2, 41))),
         tile: 0.03,
+      };
+      break;
+    case 'nitride': // a nitrided, bead-blasted slide: a fine even grain, rubbed shinier where it is handled
+      maps = {
+        normal: normalMap(field((u, v) => fbm(u, v, 128, 128, 2, 61) + 0.4 * noise(u, v, 32, 32, 67)), 0.9),
+        rough: greyMap(
+          field((u, v) => {
+            const worn = THREE.MathUtils.smoothstep(fbm(u, v, 3, 3, 4, 71), 0.6, 0.78);
+            return 0.95 - 0.3 * worn + 0.05 * fbm(u, v, 64, 64, 1, 73);
+          }),
+        ),
+        tile: 0.06,
+      };
+      break;
+    case 'dots': // a pistol grip's stippling: close, hard dots moulded into the polymer, a little uneven
+      maps = {
+        normal: normalMap(field((u, v) => dots(u, v, 24, 0.75, 79) + 0.15 * noise(u, v, 64, 64, 83)), 7),
+        rough: greyMap(field((u, v) => 0.85 + 0.15 * (1 - dots(u, v, 24, 0.75, 79)))),
+        tile: 0.024,
       };
       break;
     case 'paint': // painted steel (the grenade): a slight orange peel, and worn, shinier spots
