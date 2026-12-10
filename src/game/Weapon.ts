@@ -61,6 +61,7 @@ interface ReloadPlan {
   drop: number; // the old magazine falls away from here
   dropVel: V3; // ... starting at this speed (gun space, m/s)
   thrown: V3 | null; // ... or it is flicked out of the gun and flies free at this speed (view space, m/s)
+  fall?: number; // ... falling this fast (m/s², in view space; 6 if not given)
   newMag: [number, number]; // the hand brings the new magazine, seated at the end
   pull: { key: number; span: [number, number]; max: number } | null; // the hand takes hold of the
   // slide at `key`, pulls it back up to `max` metres over `span`, then lets it fly forward
@@ -526,21 +527,22 @@ function buildPistol(mats: Materials): GunModel {
   const slide = new THREE.Group();
   const sl = new PartBuilder();
   const SW = PISTOL_SLIDE.halfWidth; // half its width
-  const slideX: P2[] = [[-SW, -0.0335], [SW, -0.0335], [SW, -0.0155], [0.0072, -0.0075, 0.001], [-0.0072, -0.0075, 0.001], [-SW, -0.0155]];
+  const slideX: P2[] = [[-SW, -0.0335, 0.0006], [SW, -0.0335, 0.0006], [SW, -0.0155, 0.002], [0.0072, -0.0075, 0.0025], [-0.0072, -0.0075, 0.0025], [-SW, -0.0155, 0.002]];
   const PORT0 = -0.044, PORT1 = -0.008; // the ejection port's front and back
-  // Its body in three square-ended lengths, the port's between the others; thin pieces at the
-  // nose and the back face round the slide's own ends. The chamfers' edges stay crisp (they meet
-  // the sides at 39°, so the default would smooth them, unevenly from one end of a length to the
-  // other, and each length would shade differently).
+  // Its body in three square-ended lengths, the port's between the others; short pieces at the
+  // nose and the back face round the slide's own ends. Its long edges are rounded (the corners of
+  // its outline); between them the faces stay flat (edges sharper than `crisp` stay crisp, so
+  // each length shades alike).
   const crisp = 0.55;
-  sl.add(along(slideX, PISTOL_NOSE, PISTOL_NOSE + 0.003, { bevel: 0.0012, crease: crisp }), metal, ORIGIN);
-  sl.add(along(slideX, PISTOL_REAR - 0.003, PISTOL_REAR, { bevel: 0.0012, crease: crisp }), metal, ORIGIN);
-  sl.add(along(slideX, PISTOL_NOSE + 0.0015, PORT0, { bevel: 0, crease: crisp }), metal, ORIGIN);
-  sl.add(along(slideX, PORT1, PISTOL_REAR - 0.0015, { bevel: 0, crease: crisp }), metal, ORIGIN);
+  const slideMetal = mats.pistolSlide;
+  sl.add(along(slideX, PISTOL_NOSE, PISTOL_NOSE + 0.008, { bevel: 0.003, segments: 4, crease: crisp }), slideMetal, ORIGIN);
+  sl.add(along(slideX, PISTOL_REAR - 0.006, PISTOL_REAR, { bevel: 0.0022, segments: 4, crease: crisp }), slideMetal, ORIGIN);
+  sl.add(along(slideX, PISTOL_NOSE + 0.004, PORT0, { bevel: 0, crease: crisp }), slideMetal, ORIGIN);
+  sl.add(along(slideX, PORT1, PISTOL_REAR - 0.003, { bevel: 0, crease: crisp }), slideMetal, ORIGIN);
   // Along the port only its left wall, its floor and the bottom of its right wall are left, and
   // the top as far as the middle; dark inside, under the hood
-  const portX: P2[] = [[-SW, -0.0335], [SW, -0.0335], [SW, -0.0235], [SW - 0.0025, -0.0235], [SW - 0.0025, -0.031], [-SW + 0.0025, -0.031], [-SW + 0.0025, -0.0155], [-0.0062, -0.0101], [0.0005, -0.0101], [0.0005, -0.0075], [-0.0072, -0.0075, 0.001], [-SW, -0.0155]];
-  sl.add(along(portX, PORT0, PORT1, { bevel: 0, crease: crisp }), metal, ORIGIN);
+  const portX: P2[] = [[-SW, -0.0335, 0.0006], [SW, -0.0335, 0.0006], [SW, -0.0235], [SW - 0.0025, -0.0235], [SW - 0.0025, -0.031], [-SW + 0.0025, -0.031], [-SW + 0.0025, -0.0155], [-0.0062, -0.0101], [0.0005, -0.0101], [0.0005, -0.0075], [-0.0072, -0.0075, 0.0025], [-SW, -0.0155, 0.002]];
+  sl.add(along(portX, PORT0, PORT1, { bevel: 0, crease: crisp }), slideMetal, ORIGIN);
   sl.add(box(2 * SW - 0.005, 0.0105, PORT1 - PORT0), dark, [0, -0.0258, (PORT0 + PORT1) / 2]);
   for (let i = 0; i < 8; i++) sl.add(rbox(2 * SW + 0.0008, 0.016, 0.0022, 0.0005), dark, [0, -0.0245, 0.0215 + i * 0.0045]);
   sl.add(rbox(0.0012, 0.0026, 0.016, 0.0005), steel, [SW + 0.0004, -0.0155, 0.0005]); // extractor
@@ -552,13 +554,13 @@ function buildPistol(mats: Materials): GunModel {
   sl.add(rbox(0.0045, 0.0035, 0.0015, 0.0005), dark, [-SW - 0.0001, -0.0315, -0.012]); // the slide stop's notch
   // Iron sights: the tops of the rear notch and the front post sit on the sight line (y = 0).
   // White dots either side of the notch frame the bright front post.
-  sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), metal, [-0.0072, -0.00425, 0.051]);
-  sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), metal, [0.0072, -0.00425, 0.051]);
-  sl.add(rbox(0.024, 0.003, 0.022, 0.0008), metal, [0, -0.0075, 0.0445]); // its long base
+  sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), slideMetal, [-0.0072, -0.00425, 0.051]);
+  sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), slideMetal, [0.0072, -0.00425, 0.051]);
+  sl.add(rbox(0.024, 0.003, 0.022, 0.0008), slideMetal, [0, -0.0075, 0.0445]); // its long base
   sl.add(new THREE.CircleGeometry(0.0011, 12), sightDotMat, [-0.0072, -0.0034, 0.0546]);
   sl.add(new THREE.CircleGeometry(0.0011, 12), sightDotMat, [0.0072, -0.0034, 0.0546]);
   sl.add(box(0.0035, 0.0085, 0.006), frontPostMat, [0, -0.00425, PISTOL_NOSE + 0.005]); // bright so it is easy to find
-  sl.add(rbox(0.0062, 0.0018, 0.009, 0.0004), metal, [0, -0.0066, PISTOL_NOSE + 0.005]); // ... on its dovetail
+  sl.add(rbox(0.0062, 0.0018, 0.009, 0.0004), slideMetal, [0, -0.0066, PISTOL_NOSE + 0.005]); // ... on its dovetail
   bake(sl, slide);
   g.add(slide);
   // The barrel: its hood shows in the ejection port, and its threaded tip, its crown chamfered,
@@ -579,11 +581,11 @@ function buildPistol(mats: Materials): GunModel {
   // under the barrel, the trigger guard cut through with the magazine release's paddle at its
   // back, the grip with stippled sides, pyramid checkering down the back strap and a notch either
   // side of its foot showing the magazine, the trigger, the pins and the levers
-  b.add(side(PISTOL_FRAME, PISTOL_FRAME_W, { bevel: 0.002, holes: [PISTOL_GUARD] }), dark, ORIGIN);
+  b.add(side(PISTOL_FRAME, PISTOL_FRAME_W, { bevel: 0.002, holes: [PISTOL_GUARD] }), mats.pistolFrame, ORIGIN);
   b.add(rbox(0.0278, 0.0015, 0.052, 0.0005), mats.gripDark, [0, -0.0405, -0.086]); // side grooves
   for (let i = 0; i < 4; i++) b.add(rbox(0.0278, 0.0032, 0.0042, 0.0006), mats.gripDark, [0, -0.0458, -0.1047 + i * 0.0087]); // cross slots
-  b.add(side(PISTOL_PANELS, PISTOL_PANELS_W, { bevel: 0.0015 }), mats.gripDark, ORIGIN);
-  b.add(side([[0.0512, -0.068], [0.0533, -0.0812], [0.0606, -0.1058], [0.0658, -0.121], [0.06, -0.121], [0.048, -0.068]], 0.02, { bevel: 0.0008 }), mats.gripDark, ORIGIN); // back strap
+  b.add(side(PISTOL_PANELS, PISTOL_PANELS_W, { bevel: 0.0025, segments: 4 }), mats.gripDark, ORIGIN);
+  b.add(side([[0.0512, -0.068], [0.0533, -0.0812], [0.0606, -0.1058], [0.0658, -0.121], [0.06, -0.121], [0.048, -0.068]], 0.02, { bevel: 0.0015 }), mats.gripDark, ORIGIN); // back strap
   backStrapCheckering(b, dark);
   b.add(cylZ(0.0021, 0.06, 10), steel, [0, -0.0293, PISTOL_NOSE + 0.0292]); // guide rod (it shows when the slide is back)
   b.add(side([[-0.013, -0.0732], [0.0035, -0.0738], [0.0048, -0.0768, 0.0012], [-0.013, -0.0768, 0.0012]], 0.0296, { bevel: 0.0006 }), metal, ORIGIN); // magazine release
@@ -704,7 +706,10 @@ function buildPistol(mats: Materials): GunModel {
   const pivot = new THREE.Vector3(...posedHand('pistolRight').geo.skeleton.at(0, 0, 0));
   // Tipped up and canted right, muzzle up and away, the top of the slide up and to the right: the
   // magazine well faces down and left, towards the left hand
-  const dropPose: Pose = { p: [0.0, 0.05, -0.07], r: facing([0.15, 0.5, -0.85], [0.55, 0.7, 0.45]) };
+  // (held up, so the old magazine is seen to slide out of the grip and fall)
+  const dropPose: Pose = { p: [0.0, 0.085, -0.07], r: facing([0.15, 0.5, -0.85], [0.55, 0.7, 0.45]) };
+  // Out of the well, down along the magazine as the gun is held then (view space)
+  const outOfWell = new THREE.Vector3(...up).negate().applyEuler(new THREE.Euler(...dropPose.r));
   const magPose: Pose = { p: [-0.01, 0.065, -0.08], r: facing([0.15, 0.6, -0.78], [0.62, 0.6, 0.5]) };
   const seatPose: Pose = { p: [-0.005, 0.07, -0.08], r: facing([0.18, 0.62, -0.76], [0.6, 0.6, 0.5]) }; // pushed up by the magazine
   // Muzzle up and left, the top of the slide towards you, for the hand to come over it
@@ -717,7 +722,9 @@ function buildPistol(mats: Materials): GunModel {
   const pouchRot = aimHand(palm, fore, [0.3, 0.6, -0.5], [-0.3, -0.8, 0.5]);
   const restRot: V3 = [0, 0, 0];
   const held = at('pistolMag'); // the new magazine seated, in the hand
-  const lined = at('pistolMag', upMag(-0.04, [-0.004, 0, 0])); // lined up under the well, its top in it
+  // Lined up under the well, its top just below it, then pushed straight up along it: off the
+  // well's line only while it is below the grip, so it never cuts through the grip's sides
+  const lined = at('pistolMag', upMag(-0.105));
   const rack = at('pistolRack'); // round the slide, locked back
   const withFore = (k: Pose & { t: number }, f: V3) => ({ ...k, f });
   const plan: ReloadPlan = {
@@ -727,11 +734,12 @@ function buildPistol(mats: Materials): GunModel {
       { t: 0.16, p: [-0.1, -0.2, 0.1], r: awayRot },
       { t: 0.24, p: POUCH, r: pouchRot },
       { t: 0.3, p: POUCH, r: pouchRot }, // a new magazine from the vest
-      withFore({ t: 0.4, p: add3(lined.p, upMag(-0.07, [-0.03, 0, 0.02])), r: lined.r }, insertFore), // coming up
-      withFore({ ...lined, t: 0.46 }, insertFore),
-      withFore({ ...at('pistolMag', upMag(-0.012)), t: 0.515 }, insertFore), // in
+      withFore({ ...at('pistolMag', upMag(-0.14)), t: 0.4 }, insertFore), // coming up
+      withFore({ ...lined, t: 0.45 }, insertFore),
+      withFore({ ...at('pistolMag', upMag(-0.055)), t: 0.49 }, insertFore), // in
+      withFore({ ...at('pistolMag', upMag(-0.015)), t: 0.525 }, insertFore),
       withFore({ ...held, t: 0.56 }, insertFore), // home with the heel of the palm
-      withFore({ t: 0.6, p: add3(held.p, upMag(-0.025, [-0.02, 0, 0.01])), r: held.r }, insertFore),
+      withFore({ t: 0.6, p: add3(held.p, upMag(-0.03)), r: held.r }, insertFore), // straight off it
       withFore({ ...at('pistolRack', [-0.035, 0.045, 0.025]), t: 0.67 }, rackFore), // reaching over, open
       withFore({ ...rack, t: 0.72 }, rackFore), // the whole hand round it
       withFore({ ...at('pistolRack', [0, 0, PULL]), t: 0.8 }, rackFore), // at the end of its travel
@@ -740,14 +748,15 @@ function buildPistol(mats: Materials): GunModel {
       { t: 0.95, p: add3(HAND, [-0.02, -0.02, 0.03]), r: restRot },
       { t: 1, p: HAND, r: restRot },
     ],
-    holdKey: 8,
+    holdKey: 9,
     seated: 0.56,
     oldMag: null,
     drop: 0.11,
     dropVel: [0, 0, 0],
-    thrown: [-0.25, -0.6, 0.05], // it drops out of the grip, away from the turned well
+    thrown: [outOfWell.x * 0.4 - 0.4, outOfWell.y * 0.4 + 0.1, outOfWell.z * 0.4 + 0.05], // out of the grip, tipped off to the left by the turn of the wrist
+    fall: 2.5,
     newMag: [0.3, 0.56],
-    pull: { key: 11, span: [0.72, 0.8], max: PISTOL_TRAVEL },
+    pull: { key: 12, span: [0.72, 0.8], max: PISTOL_TRAVEL },
     gunKeys: [
       { t: 0, ...REST },
       { t: 0.1, ...dropPose }, // the magazine dropped
@@ -782,8 +791,8 @@ function buildPistol(mats: Materials): GunModel {
     id: 'pistol',
     group: g,
     body: g,
-    hip: new THREE.Vector3(0.05, -0.05, -0.2),
-    ads: new THREE.Vector3(0, 0, -0.22),
+    hip: new THREE.Vector3(0.06, -0.06, -0.24), // a little further out, in the same place on screen
+    ads: new THREE.Vector3(0, 0, -0.25),
     mag,
     dropMag,
     dropRound,
@@ -993,7 +1002,9 @@ export class Weapon {
     const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
     const materials: Materials = {
       ...rifleMaterials(),
-      gripDark: withSurface(std({ color: 0x262729, roughness: 0.95 }), 'stipple', 0.8),
+      gripDark: withSurface(std({ color: 0x232426, roughness: 0.9 }), 'dots', 0.9),
+      pistolSlide: withSurface(std({ color: 0x3c3f44, roughness: 0.46, metalness: 0.5 }), 'nitride', 0.18),
+      pistolFrame: withSurface(std({ color: 0x1d1e20, roughness: 0.66 }), 'polymer', 0.5),
       brass: withSurface(std({ color: 0xc9a04a, roughness: 0.3, metalness: 0.85 }), 'steel', 0.15),
       copper: withSurface(std({ color: 0xb06a3c, roughness: 0.32, metalness: 0.8 }), 'steel', 0.15),
       glove: withSurface(std({ color: 0x3e352a, roughness: 0.92 }), 'fabric', 0.6),
@@ -1300,7 +1311,7 @@ export class Weapon {
     }
     const s = fly.s;
     const at = this.v.copy(fly.pos).addScaledVector(fly.vel, s);
-    at.y -= 6 * s * s; // falls (in view space: a short moment)
+    at.y -= (plan.fall ?? 6) * s * s; // falls (in view space: a short moment)
     const turn = this.q.copy(fly.quat).multiply(this.q2.setFromEuler(this.e.set(-5 * s, 0, 3 * s)));
     this.m2.compose(at, turn, this.one);
     this.m.copy(held).invert().multiply(this.m2).decompose(gun.dropMag.position, gun.dropMag.quaternion, gun.dropMag.scale);
