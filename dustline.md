@@ -352,7 +352,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/net-interpolation`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #70), after the required Test Run check passed.
 
 Option A of the owner's four animation choices (see `feat/bot-motion`): smooth network playback.
 
