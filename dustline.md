@@ -581,7 +581,7 @@ Files:
 - Changed: `src/game/Audio.ts`, `src/game/Engine.ts`, `src/game/audioSynth.ts`, `src/game/soundFiles.ts`, `tools/sounds/build.ts`, `tools/sounds/recipe.json`, `public/sounds/CREDITS.md`, `tests/sound-files.test.ts`, `README.md` (it still said every sound was synthesized), `dustline.md` (§2 assets, §6 file map, §7 items 30 and 34, this entry, and the release entry for PR #52 below).
 
 ### 2026-12-09 · `feat/pistol-hands-reload`
-**Status:** merged into `dev` (PR #65), after the required Test Run check passed. pushed and opened as a PR into `dev`. Before that, `dev` was merged into the branch to bring in PRs #54 and #55. The other session (`feat/grenade-throw-animation`) worked on the hands at the same time; the two sessions agreed who touched which file.
+**Status:** committed, pushed and opened as a PR into `dev`. Before that, `dev` was merged into the branch to bring in PRs #54 and #55. The other session (`feat/grenade-throw-animation`) worked on the hands at the same time; the two sessions agreed who touched which file.
 
 The owner asked for this while away, with the recommended choice wherever something was open:
 
