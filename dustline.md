@@ -347,7 +347,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/bot-motion`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #69), after the required Test Run check passed.
 
 The owner asked for smoother animations, with research first and options to choose from. They chose all four: A (smooth network playback), B (human-like bot motion), C (footwork and transitions) and D (first-person polish). This is B, the first of four branches.
 
