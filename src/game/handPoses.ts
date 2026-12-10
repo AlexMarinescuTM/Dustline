@@ -43,10 +43,13 @@ const BALL: Sdf = (x, y, z) => Math.hypot(x, y, z) - R - 0.0015;
 /** Where the grenade's pull ring sits on the left index finger (the left hand's origin, grenadeView). */
 export const LEFT_HOOK_AT: V3 = [-0.017, 0.004, 0.013];
 
-// The soldier's rifle (Soldier.ts): its pistol grip and handguard, as drawn there
-export const SOLDIER_GUN_X = 0.1;
-export const SOLDIER_GRIP = { at: [SOLDIER_GUN_X, -0.18, -0.22] as V3, tilt: 0.3, half: [0.016, 0.045, 0.0225] as V3 };
-export const SOLDIER_GUARD = { at: [SOLDIER_GUN_X, -0.095, -0.54] as V3, half: [0.03, 0.033, 0.13] as V3 };
+// The soldier's rifle (Soldier.ts) is the player's own (rifleModel.ts): where its body's origin
+// sits in the soldier's shoulder space, the butt pad against the shoulder and the bore 9 cm below it.
+// His hands close round its grip and handguard, moved there.
+export const SOLDIER_RIFLE: V3 = [0.1, -0.032, -0.333];
+/** A shape in the rifle's body space, moved to where the soldier holds it. */
+const onSoldier = (f: Sdf): Sdf => (x, y, z) => f(x - SOLDIER_RIFLE[0], y - SOLDIER_RIFLE[1], z - SOLDIER_RIFLE[2]);
+const toSoldier = (p: V3): V3 => [p[0] + SOLDIER_RIFLE[0], p[1] + SOLDIER_RIFLE[1], p[2] + SOLDIER_RIFLE[2]];
 const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
 
 // ---- The poses ---------------------------------------------------------------------------
@@ -244,24 +247,24 @@ const POSES = {
     thumb: { abduct: 0.4, flex: 0.15, mcp: 0.15, ip: 0.1 },
     cup: 0.15,
   }),
-  /** A soldier's right hand round his rifle's grip (Soldier.ts, shoulder space). */
+  /**
+   * A soldier's right hand round his rifle's grip (Soldier.ts, shoulder space), the index finger on
+   * the trigger and the thumb round the far side, as the player's own.
+   */
   soldierRight: () => {
-    const { at, tilt, half } = SOLDIER_GRIP;
-    const c = Math.cos(tilt), s = Math.sin(tilt);
-    const box = new RoundBox(at, [X, [0, c, s], [0, -s, c]], half, 0.01);
-    const grip: Sdf = (x, y, z) => box.d(x, y, z);
-    const p = handPose(1, [SOLDIER_GUN_X + 0.025, -0.215, -0.17], [-0.05, 0.7, -0.71], [1, 0, 0.1]);
+    const grip = onSoldier(profileX(RIFLE_GRIP, RIFLE_GRIP_W / 2));
+    const p = handPose(1, toSoldier([0.023, -0.16, 0.159]), [0.091, 0.182, -0.979], [0.986, 0.03, 0.162]); // where the player's starts
     p.cup = 0.6;
     seat(p, grip, 0.0008);
-    for (let i = 0; i < 4; i++) curlFinger(p, i, grip);
-    curlThumb(p, grip, { aim: [SOLDIER_GUN_X - 0.024, -0.15, -0.205] });
+    for (const i of [1, 2, 3]) curlFinger(p, i, grip);
+    triggerFinger(p, union(grip, onSoldier(RIFLE_LOWER_SDF)), onSoldier(RIFLE_TRIGGER_SDF), toSoldier([-0.004, -0.121, 0.021]), -0.3);
+    curlThumb(p, grip, { aim: toSoldier([-0.026, -0.118, 0.082]) });
     return p;
   },
-  /** ...and his left hand under the handguard, the fingers up its right side and over the top. */
+  /** ...and his left hand under the handguard, the fingers up its right side, the thumb up its left. */
   soldierLeft: () => {
-    const box = new RoundBox(SOLDIER_GUARD.at, [X, Y, Z], SOLDIER_GUARD.half, 0.01);
-    const guard: Sdf = (x, y, z) => box.d(x, y, z);
-    const p = handPose(-1, [SOLDIER_GUN_X - 0.038, -0.155, -0.44], [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
+    const guard = onSoldier(handguardSdf());
+    const p = handPose(-1, [0.062, -0.142, -0.52], [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
     seat(p, guard, 0.0008);
     for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: [-0.07, 0, 0.04, 0.08][i] });
     curlThumb(p, guard);

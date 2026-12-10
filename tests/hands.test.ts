@@ -67,7 +67,7 @@ describe('hand', () => {
   });
 
   it('builds every posed hand in the game, finite and in one piece', () => {
-    for (const id of ['rifleRight', 'pistolLeft', 'pistolMag', 'pistolRack', 'grenadeLeft', 'grenadeReach', 'soldierRight'] as const) {
+    for (const id of ['rifleRight', 'pistolLeft', 'pistolMag', 'pistolRack', 'grenadeLeft', 'grenadeReach', 'soldierRight', 'soldierLeft'] as const) {
       const { geo } = posedHand(id);
       expect(finite(geo.glove), id).toBe(true);
       expect(geo.glove.index!.count / 3, id).toBeGreaterThan(1000);
