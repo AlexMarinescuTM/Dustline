@@ -271,6 +271,7 @@ src/
     Weapon.ts         first-person rifle (rifleModel.ts: an M4 at its real size, 14.5" barrel, receivers as wide as the magazine; held as close as the pistol), pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol's slides out of the grip and falls, in view); the pistol's new magazine goes straight up the well; the left hand changes shape through a reload (`handShapes`, swapped at the wrist: the rifle's opens as it lets go; the pistol's opens, holds the new magazine by its foot, drives it home with the palm and racks the slide overhand with the whole hand); the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty (the pistol's slide on a timed cycle of its full travel, its barrel tipping to unlock, its hammer rocked back, and its slide stop rising as it locks back; the barrel's hood shows in its cut-through ejection port, and the guide rod in front of it when it is back; a magazine dropped from empty has no round on top); casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
     footwork.ts       spring (a critically damped spring, for blends that ease in and out) and Footwork (feet that stay planted while a soldier stands, stepping to catch up when it turns or shifts)
     interp.ts         snapshot interpolation: ServerClock (the server's clock, eased) and PoseTrack (a soldier's recent snapshots, sampled 100 ms in the past)
+    viewMotion.ts     ViewMotion: the first-person gun's bob, sway (with a roll into the turn), landing dip and sprint carry, on springs; handShapeAt: which hand shape shows during a reload, and the one dissolving out
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light, and a grenade blast's flash without a shadow (blast), so the level lights one point light: with both lit, the one brighter where you stand; warmUp draws its shadow once, dark, with two invisible stand-ins, one textured and one not, so all its shadow shaders and the sun's compile ahead of the first shot)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
     rifleModel.ts     the rifle's model (an M4 at its real size, with a red dot) and its materials: buildRifleParts builds it with every part at rest for the first-person view (Weapon.ts adds the hands and moves the bolt, charging handle and magazine); rifleGeometry merges it into one shape per material, once, shared by every soldier
@@ -346,6 +347,7 @@ src/
 | 39 | Leftovers from `feat/bot-motion`: a bot that sprints one way and then the other still reverses in about a tenth of a second (about 2 sharp turns per bot-minute, against 20 before), and bumping a wall still stops it at once; aiming at a target that moves sideways fast now trails it a little more while the turn builds up; the easing is the server's, so what other players see still depends on the network smoothing (`feat/net-interpolation`). Measured in simulation only, not play-tested by hand. | Open |
 | 40 | Leftovers from `feat/net-interpolation`: other soldiers are drawn 100 ms behind (plus the network's delay), while shots, hits, kills and footsteps arrive as soon as they happen, so a death or a sound can come a tenth of a second before the body gets there; a victim can be hit up to half a second after reaching cover, if the shooter saw them before it (the usual price of lag compensation, kept short by `MAX_UNLAG`); a client could send an older `view` than it saw (up to 0.5 s back), which is not checked (the game isn't cheat-proof); grenades aren't compensated (they fly on the server). Measured on recorded packets from a local match and in simulation, not over a real internet connection and not play-tested by hand. | Open |
 | 41 | Leftovers from `feat/soldier-footwork`: a very quick turn on the spot (180° in under a second) still slides the boots a little (13 cm over the turn), as a leg turns at most 57° and trails at most 30 cm before its foot is dragged along; the hips don't turn ahead of the shoulders when turning on the spot; your own body's feet are planted too, which shows only when you look down; checked in renders and numbers from the real `Soldier`, not play-tested by hand. | Open |
+| 42 | Leftovers from `feat/fp-motion`: the hand-shape dissolve is dithered (alphaHash), so for its 0.06 s the outgoing shape shows as a speckled ghost (clear in a still frame, a few frames in motion; `HAND_FADE = 0` in `Weapon.ts` turns it off); the hand shapes now have their own copies of the glove materials (a few more materials, the same look at rest: renders at rest are identical); the gun's sway swings back past centre once (by about 4%) when the mouse stops, which some players may not like; not play-tested by hand. | Open |
 
 ---
 
@@ -353,6 +355,35 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-10 · `feat/fp-motion`
+**Status:** merged into `dev` (PR #72), after the required Test Run check passed.
+
+Option D of the owner's four animation choices (see `feat/bot-motion`): first-person polish.
+
+**Why:** the first-person gun's motion had a few hard edges:
+- The step bob's up-and-down (`−|cos|`) had a sharp corner at every footfall.
+- On a jump the bob stopped dead, and on landing the dip went from nothing to its full 3 cm in one frame.
+- The sway behind the mouse and the sprint carry followed with a plain exponential chase, which starts at full speed.
+- During a reload the left hand popped from one shape to the next (open, holding the magazine, on the slide).
+
+**What changed (`src/game/viewMotion.ts`, new; `src/game/Weapon.ts`)**
+- **Bob:** up and down as a `cos²`, smooth at the top and bottom, as big as before. Its size eases in and out with your speed, and on leaving and landing on the ground.
+- **Landing:** a kick to a spring. The gun dips about 3 cm over 0.07 s, then springs back with a small rebound.
+- **Sway:** a slightly under-damped spring behind the mouse. It follows about as quickly as before, swings back past centre once when you stop turning, and rolls the gun a little into the turn (less when aiming). It is the same at any frame rate.
+- **Sprint carry:** on a critically damped spring, so it eases in and out.
+- **Hand shapes:** when the left hand changes shape during a reload, the old shape dissolves out over 0.06 s on top of the new one, which is drawn whole from the start, so the hand never looks see-through.
+  - Each shape has its own copy of the glove materials (they were shared, so fading one would have faded them all), dithered from the start (`alphaHash`), so `warmUp` compiles them as drawn.
+  - At rest the guns and hands render exactly as before.
+- `throwMag` and the reload's gun keys are unchanged.
+
+*Checked:*
+- Renders before and after: the rifle and pistol at rest (identical), and the pistol and rifle reloads at the moments the hand changes shape.
+- New tests: `tests/view-motion.test.ts` (6): the bob (smooth at footfalls, a quarter of the old jerk or less, the same size; no snap on a jump), the landing dip (no jump in a frame, peak and rebound), the sway (the same at 60 and 240 FPS, swings past and settles, rolls with it), the sprint carry (eases in and out), and the hand shapes (which shows, and which fades out, at span edges).
+- A real offline match in headless Chrome (built game) loads and plays with no errors.
+- `npx tsc --noEmit`, `npm test` (310, on top of the other three animation branches) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/viewMotion.ts` (new), `src/game/Weapon.ts`, `tests/view-motion.test.ts` (new), `dustline.md` (§6 file map, §7 item 42, this entry).
 ### 2026-12-10 · `feat/soldier-footwork`
 **Status:** merged into `dev` (PR #71), after the required Test Run check passed.
 
