@@ -444,7 +444,7 @@ export class Game {
       }
       for (const p of this.players.values()) {
         if (!p.bot) continue;
-        p.bot.update(p, this, dt);
+        p.bot.step(p, this, dt); // decides, then moves as a person would (gradually)
         if (p.alive) stepBody(p.body, dt, MAP_BOXES);
       }
       if (this.time >= this.matchEndsAt) this.endMatch();

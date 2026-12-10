@@ -145,6 +145,17 @@ const MIN_CROUCH = 0.8;
 const THREAT_MEMORY = 3;
 
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
+/**
+ * How quickly a bot's speed follows what it wants (1/s), as a player's does on the ground (14/s,
+ * Engine.updateMovement): about a quarter of a second from standing to full speed, or to a stop,
+ * and round turns instead of a sharp change of direction in one tick.
+ */
+export const BOT_ACCEL = 12;
+/**
+ * How quickly a bot's turning speeds up and slows down (rad/s²). It turns at up to its skill's
+ * turn speed, but eases into and out of a turn, and slows down in time to stop on its aim.
+ */
+export const BOT_TURN_ACCEL = 45;
 
 /**
  * The bot used for Easy and Medium. Hard uses HardBot (server/hardBot.ts), which builds on
@@ -170,6 +181,10 @@ export class Bot {
   protected aimErrPitch = 0;
   protected strafe = 0;
   protected strafeUntil = 0;
+  /** How fast the bot really moves (x, z) and turns (yaw, pitch): what it wants, reached gradually (step). */
+  protected moveVel: [number, number] = [0, 0];
+  protected yawRate = 0;
+  protected pitchRate = 0;
   protected lastSeenPos: Vec3 | null = null;
   protected lastSeenAt = -99;
   protected lastAttacker: string | null = null;
@@ -189,6 +204,8 @@ export class Bot {
   }
 
   onSpawn() {
+    this.moveVel = [0, 0];
+    this.yawRate = this.pitchRate = 0;
     this.path = [];
     this.targetId = null;
     this.lastSeenPos = null;
@@ -219,6 +236,30 @@ export class Bot {
 
   /** Called when this bot is taken out of the lobby (its slot is no longer wanted). */
   onRemove() {}
+
+  /**
+   * One server tick: the bot decides (update), setting the velocity it wants, and then moves
+   * towards that velocity as a person would (BOT_ACCEL) instead of jumping to it.
+   */
+  step(me: Player, game: Game, dt: number) {
+    this.update(me, game, dt);
+    const vel = me.body.vel;
+    if (!me.alive || game.phase !== 'playing') {
+      this.moveVel = [0, 0];
+      this.yawRate = this.pitchRate = 0;
+      return;
+    }
+    const k = 1 - Math.exp(-dt * BOT_ACCEL);
+    this.moveVel[0] += (vel[0] - this.moveVel[0]) * k;
+    this.moveVel[1] += (vel[2] - this.moveVel[1]) * k;
+    vel[0] = this.moveVel[0];
+    vel[2] = this.moveVel[1];
+  }
+
+  /** How fast the bot is really moving (its speed only follows what it wants gradually: step). */
+  protected speedNow() {
+    return Math.hypot(this.moveVel[0], this.moveVel[1]);
+  }
 
   update(me: Player, game: Game, dt: number) {
     const now = game.time;
@@ -509,7 +550,8 @@ export class Bot {
     // Shooting, in bursts (reloads and weapon swaps: manageWeapons)
     const aimed = Math.abs(angleDiff(me.yaw, wantYaw)) < 0.07;
     if (aimed && now >= this.reactAt && now >= this.nextShot && this.canFire(now)) {
-      const moving = Math.hypot(me.body.vel[0], me.body.vel[2]) > 0.5;
+      // Moving: still moving, if it has only just decided to stop (step)
+      const moving = Math.max(this.speedNow(), Math.hypot(me.body.vel[0], me.body.vel[2])) > 0.5;
       // Crouched, the aim is steadier, as it is for players
       const spread = (this.s.spread + (moving ? 0.015 : 0)) * (me.crouching ? CROUCH_SPREAD : 1);
       const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), spread);
@@ -625,11 +667,33 @@ export class Bot {
     return true;
   }
 
+  /**
+   * Turns towards a yaw and pitch at up to the skill's turn speed, easing in and out of the turn
+   * (BOT_TURN_ACCEL) and slowing down in time to stop on it, as a person turns, not at one fixed
+   * speed that starts and stops at once.
+   */
   protected turnTowards(me: Player, yaw: number, pitch: number, dt: number) {
-    const maxTurn = this.s.turn * dt;
-    me.yaw += clamp(angleDiff(me.yaw, yaw), -maxTurn, maxTurn);
-    me.yaw = Math.atan2(Math.sin(me.yaw), Math.cos(me.yaw));
-    me.pitch += clamp(pitch - me.pitch, -maxTurn, maxTurn);
-    me.pitch = clamp(me.pitch, -1.2, 1.2);
+    const a = BOT_TURN_ACCEL, kick = a * dt; // the most the rate changes in one tick
+    const turn = (err: number, rate: number) => {
+      // The quickest rate that can still stop on target in time, in whole ticks, at most the
+      // skill's turn speed
+      const brake = -kick / 2 + Math.sqrt((kick * kick) / 4 + 2 * a * Math.abs(err));
+      const want = Math.sign(err) * Math.min(this.s.turn, brake);
+      rate += clamp(want - rate, -kick, kick);
+      let step = rate * dt;
+      // Never past the target: stop on it, keeping no more speed than one tick can take away (a
+      // target that keeps moving builds it up again)
+      if (step * err <= 0 ? Math.abs(err) < 1e-9 : Math.abs(step) > Math.abs(err)) {
+        step = err;
+        rate = clamp(err / dt, -kick, kick);
+      }
+      return [step, rate];
+    };
+    const [dy, yr] = turn(angleDiff(me.yaw, yaw), this.yawRate);
+    this.yawRate = yr;
+    me.yaw = Math.atan2(Math.sin(me.yaw + dy), Math.cos(me.yaw + dy));
+    const [dp, pr] = turn(clamp(pitch, -1.2, 1.2) - me.pitch, this.pitchRate);
+    this.pitchRate = pr;
+    me.pitch = clamp(me.pitch + dp, -1.2, 1.2);
   }
 }
