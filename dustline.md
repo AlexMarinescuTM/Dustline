@@ -217,7 +217,7 @@ tests/                unit tests (Vitest, npm test)
   server-game.test.ts the server's Game through fake sockets on the real map: joining, input checks, shooting (damage, walls, spawn protection, fire rate, malformed shots), grenades (limits, fuse, damage by distance and cover, self-kills), kills, the match flow, bot aim, a minute of play against every bot difficulty
   audio-synth.test.ts every synthesized sound: real numbers, no clipping, not silent, the same every time
   sdf-mesh.test.ts    the shape modeller (sdfMesh.ts): closed, outward-facing meshes on the true surface, volume, blends, the round cone
-  hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, posed hands build, the boot's size and triangle budget, the hand worker's messages (one per hand, first-person first, the boot last, each with its own buffers)
+  hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, each trigger finger's pad on its trigger and the finger outside the frame, posed hands build, the boot's size and triangle budget, the hand worker's messages (one per hand, first-person first, the boot last, each with its own buffers)
   reflections.test.ts the echoes off the level: reflection point and delay, nothing from behind a face, past its edge or round a box, soft faces quieter, the strongest in sight kept, fewer is the start of the full list, on the real map
   muzzle-light.test.ts MuzzleLight as the shots' and the blasts' one light: a blast's set-up and fade, back to a shot's, both lit at once, warm-ups
   particles.test.ts   the effects' particles: idle with none alive, only the slots in use sent, colours only after an emit, the step itself
@@ -265,10 +265,10 @@ src/
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
     viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim, brass and copper for the pistol's rounds), shape shortcuts, gloveHand (adds a posed hand) and forearms
     sdfMesh.ts        the shape modeller for organic models: signed-distance shapes (round cones, ellipsoids, rounded boxes) with smooth blends, SdfScene (a base and blended groups), meshSdf (surface nets, vertices moved onto the true surface, folded creases fixed)
-    hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger, curlThumb, seat), the knuckle guard and seams as raised layers; buildHand
+    hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger, with an optional fingertip aim and its weight; curlThumb, seat), the knuckle guard and seams as raised layers; buildHand
     handPoses.ts      every hand pose (first person: rifle, pistol and grenade hands, the rifle's open left hand, the grenade's open left hand, and the pistol's left hand open, holding a magazine, pushing it home and racking the slide; the soldiers' two hands on the M4), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up, keeping each as it arrives
     handWorker.ts     the Web Worker that runs handPoses' buildEach, sending each hand and then the boot as soon as it is built
-    gunShapes.ts      the grip, handguard (an M4's 10" rail, 49 mm across) and pistol frame (traced from a side view of the UDP Compact) and trigger guard outlines, and the pistol's slide and magazine measurements, shared by the gun models and the hand fitting
+    gunShapes.ts      the grip, handguard (an M4's 10" rail, 49 mm across) and pistol frame (traced from a side view of the UDP Compact) and trigger guard outlines, the rifle's lower receiver, trigger guard and trigger and the pistol's trigger, and the pistol's slide and magazine measurements, shared by the gun models and the hand fitting
     boot.ts           the soldiers' desert boot (upper, laces with eyelets, lugged sole), built with sdfMesh
     grenadeModel.ts   the M67 grenade model (body, band, fuze, safety lever, pin and ring) at real size; the lever's swept shape (also used for the flying lever)
     grenadeView.ts    the grenade in your hands: keyframed poses for the hold (the left hand resting), the pin pull (the left hand hooks the ring and draws it), holding ready (for the far throw: cocked high on the right, the open left hand reaching out), and the overhand (far) and underhand (near) throws, with the hand opening on release; a throw blends in from wherever the hands are
@@ -337,7 +337,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `docs/soldier-rifle-length`
-**Status:** staged on `docs/soldier-rifle-length` (from `dev` at `28ac4e9`), not committed.
+**Status:** merged into `dev` (PR #61), after the required Test Run check passed.
 
 The owner asked: "make the soldiers' rifle match the new length too".
 
@@ -346,6 +346,54 @@ The owner asked: "make the soldiers' rifle match the new length too".
 - §7 item 35: the soldiers' rifle line now says it is already an M4's length, and what still differs (blockier receivers and handguard, about 5 cm more barrel in front of the handguard). Also removes a stray `\n` left at the end of that row.
 
 Files: `dustline.md` (§7 item 35, this entry).
+
+### 2026-12-10 · `feat/trigger-finger`
+**Status:** merged into `dev` (PR #60), after the required Test Run check passed.
+
+The owner asked:
+
+> before anythng an you please check the finger placement o nthe trigger? make sure it's correct and do the same for both the rifle and pistol.
+
+**What was wrong.** Each trigger finger was curled round the *grip*, like the other three fingers, with only a light pull of its tip towards a point on the trigger.
+- **Rifle:** the index finger was not on the trigger at all. It wrapped round the front of the grip, its tip 74 mm from its target and at least 41 mm from the trigger. It could never have reached it: the hand pointed 40° upwards with its knuckles in a line slanting back, so its index knuckle sat at the top back of the grip, 91 mm from the trigger, with an 85 mm finger.
+- **Pistol:** the finger's pad did touch the lower half of the trigger, but its tip was 24–30 mm off target and the middle of the finger went up to 11 mm through the top of the frame above the trigger guard opening. The hand also pointed 15° further up than its forearm, so the wrist was bent towards the thumb.
+
+**1. The trigger finger reaches for the trigger, round the gun (`handPoses.ts`, `hand.ts`)**
+- New `triggerFinger`: the index finger rests on the grip, the frame (with the trigger guard's opening cut through) and the trigger, and goes through none of them. Its fingertip is pulled hard (`aimWeight` 10) to just in front of the trigger's face, a little past the trigger's middle. It is turned away from the middle finger, towards the trigger.
+- The rifle's fingertip pad sits on the lower curve of the trigger and the pistol's a little below its middle, both 0.6–1 mm from the trigger face (a gloved touch). The finger lies along the side of the frame and turns in through the guard.
+- `curlFinger` takes a new optional `aimWeight` (how hard the tip is pulled to `aim`; the default 0.4 is unchanged for every other hand).
+
+**2. The hands tilted down to reach it (`handPoses.ts`, `Weapon.ts`)**
+- **Rifle:** the hand is turned 30° down about the back of the hand and moved 1 cm forward. The knuckles now run nearly upright along the grip's front, the other fingers wrap it level (each bone within 2 mm of the grip), and the thumb stays over the far side. The forearm comes in 20° flatter (elbow at `[0.148, -0.32, 0.524]`, was `[0.16, -0.42, 0.45]`), so the wrist bends 16° away from the thumb instead of 36°. That is normal on an AR grip. In play, the right hand and forearm are below the frame as before.
+- **Pistol:** the hand is turned 15° down. That also straightens the wrist: it bent 15° towards the thumb, now 3° away from it. The forearm is unchanged. The left hand, which wraps over the right one, re-fits itself as before.
+
+**3. One set of outlines (`gunShapes.ts`, `Weapon.ts`)**
+- The rifle's lower receiver, trigger guard (and its opening) and trigger, the pistol's trigger, and their widths moved from `Weapon.ts` into `gunShapes.ts`. The gun models and the trigger fingers use the same outlines, so moving a trigger moves the finger with it. The models are unchanged.
+
+*Checked:* measured on the built hands, both fingertips land within 1 mm of their aim, the pad touches the trigger and nothing goes into it, and the finger stays out of the frame. Close-up renders of both guns from five sides, of each hand and forearm, and the in-game view. New test in `tests/hands.test.ts`: each trigger finger's tip is on its trigger (within 1.5 mm), only the tip touches it, and the finger is outside the frame. The old poses fail it. `npm test` (260) and `npm run build` pass.
+
+Files: `src/game/handPoses.ts`, `src/game/hand.ts`, `src/game/gunShapes.ts`, `src/game/Weapon.ts`, `tests/hands.test.ts`, `dustline.md` (§6 file map, this entry).
+
+### 2026-12-10 · `feat/sleeves-to-wrist`
+**Status:** merged into `dev` (PR #59), after the required Test Run check passed.
+
+The owner asked:
+
+> [Hands]
+> - make the sleeves go up to the wrists.
+
+**What was off.** In the first-person views, the sleeve started 6 cm up the forearm from where the forearm leaves the glove, which is already 3 cm back from the wrist joint. So about 9 cm of glove cuff showed between the hand and the sleeve, like a gauntlet.
+
+**The sleeve now starts at the wrist (`viewParts.ts`)**
+- `CUFF` (where the sleeve starts, measured from the forearm's start) is 0, was 0.06. The sleeve and its rolled edge begin right where `gloveHand` says the forearm starts, 3 cm back from the wrist joint, and they cover the glove's cuff. Only the glove's wrist shows between the hand and the sleeve.
+- `armMesh` (the moving forearms: the rifle's and pistol's left hands, the pistol's right, both grenade hands) no longer builds a glove cuff, because the sleeve now hides it.
+- `forearm` (the rifle's right arm, which is part of the gun's mesh) builds the same flat-ended sleeve and 3.5 cm rolled edge as `armMesh`. It used to build capsules that started 10% of the way to the elbow, with a glove cuff.
+- `Weapon.ts` and `grenadeView.ts` stretch the sleeves by `len - CUFF`, so they reach the elbow as before, unchanged.
+- The third-person soldiers already end the sleeve at about the same place, so `Soldier.ts` is unchanged.
+
+*Checked:* close-up renders of all four wrists (rifle and pistol, left and right hands) from three angles each. The sleeve ends at the wrist on each, and nothing shows through the sleeve. On the pistol's right hand, the heel of the palm touches the sleeve's rim on one side. `npm test` (259) and `npm run build` pass.
+
+Files: `src/game/viewParts.ts`, `dustline.md` (this entry).
 
 ### 2026-12-10 · `feat/rifle-proportions`
 **Status:** merged into `dev` (PR #58), after the required Test Run check passed.

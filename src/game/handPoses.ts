@@ -5,7 +5,10 @@
 import * as THREE from 'three';
 import { GRENADE } from '../../shared/constants';
 import { bootGeometry, primeBootGeometry, type BootGeometry } from './boot';
-import { HANDGUARD, PISTOL_FRAME, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, RIFLE_GRIP, RIFLE_GRIP_W } from './gunShapes';
+import {
+  HANDGUARD, PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W,
+  RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE, RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
+} from './gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, handScene, hookPoint, seat, skeleton, type HandDetail, type HandGeometry, type HandPose } from './hand';
 import { profileX, RoundBox, union, type Sdf, type V3 } from './sdfMesh';
 
@@ -52,14 +55,18 @@ const X: V3 = [1, 0, 0], Y: V3 = [0, 1, 0], Z: V3 = [0, 0, 1];
 const BODY: HandDetail = { cell: 0.005, detail: null };
 
 const POSES = {
-  /** The rifle: the right hand round the grip, the index finger on the trigger, the thumb round the far side (body space). */
+  /**
+   * The rifle: the right hand round the grip, the index finger on the trigger, the thumb round the
+   * far side (body space). The knuckles run nearly upright along the grip's front, so the fingers
+   * wrap it level and the index finger reaches forward to the trigger.
+   */
   rifleRight: () => {
     const grip = profileX(RIFLE_GRIP, RIFLE_GRIP_W / 2);
-    const p = handPose(1, [0.025, -0.183, 0.158], [0.05, 0.65, -0.76], [1, 0, 0.15]);
+    const p = handPose(1, [0.023, -0.16, 0.159], [0.091, 0.182, -0.979], [0.986, 0.03, 0.162]);
     p.cup = 0.6;
     seat(p, grip, 0.0006);
     for (const i of [1, 2, 3]) curlFinger(p, i, grip);
-    curlFinger(p, 0, grip, { aim: [0.002, -0.121, 0.022] }); // its pad on the trigger's face
+    triggerFinger(p, union(grip, RIFLE_LOWER_SDF), RIFLE_TRIGGER_SDF, [-0.004, -0.121, 0.021], -0.3);
     curlThumb(p, grip, { aim: [-0.026, -0.118, 0.082] });
     return p;
   },
@@ -92,11 +99,11 @@ const POSES = {
   /** The pistol: the right hand round the grip, the index finger on the trigger, the thumb forward along the frame's left side. */
   pistolRight: () => {
     const grip = pistolGrip();
-    const p = handPose(1, [0.02, -0.158, 0.081], [0.03, 0.68, -0.73], [1, 0, 0.2]);
+    const p = handPose(1, [0.018, -0.147, 0.088], [0.064, 0.47, -0.881], [0.977, 0.024, 0.213]);
     p.cup = 0.5;
     seat(p, grip, 0.0006);
     for (const i of [1, 2, 3]) curlFinger(p, i, grip);
-    curlFinger(p, 0, grip, { aim: [0.001, -0.062, -0.025] }); // its pad on the trigger's face
+    triggerFinger(p, union(grip, PISTOL_FRAME_SDF), PISTOL_TRIGGER_SDF, [-0.005, -0.062, -0.03], -0.1);
     curlThumb(p, grip, { aim: [-0.022, -0.041, -0.008] });
     return p;
   },
@@ -262,6 +269,26 @@ const DETAIL: Partial<Record<HandId, HandDetail>> = { soldierRight: BODY, soldie
 function pistolGrip(): Sdf {
   const frame = profileX(PISTOL_FRAME, 0.014);
   return union(profileX(PISTOL_PANELS, PISTOL_PANELS_W / 2), (x, y, z) => (z < 0.0035 ? 1 : frame(x, y, z)));
+}
+
+/** A solid with a hole cut through it. */
+const cut = (solid: Sdf, hole: Sdf): Sdf => (x, y, z) => Math.max(solid(x, y, z), -hole(x, y, z));
+
+// What a trigger finger reaches round and rests on (gunShapes.ts): each trigger, and the frame
+// round it with the trigger guard's opening cut through
+const RIFLE_TRIGGER_SDF = profileX(RIFLE_TRIGGER, RIFLE_TRIGGER_W / 2);
+const RIFLE_LOWER_SDF = union(profileX(RIFLE_LOWER, RIFLE_LOWER_W / 2), cut(profileX(RIFLE_GUARD, RIFLE_GUARD_W / 2), profileX(RIFLE_GUARD_HOLE, 1)));
+const PISTOL_TRIGGER_SDF = profileX(PISTOL_TRIGGER, PISTOL_TRIGGER_W / 2);
+const PISTOL_FRAME_SDF = cut(profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2), profileX(PISTOL_GUARD, 1));
+
+/**
+ * Lays the index finger along the side of the gun and into the trigger guard, its fingertip's pad
+ * on the trigger's face: `aim` is where the fingertip's centre goes (just in front of the face, a
+ * little past the trigger's middle). It rests on `gun` (the grip and the frame) and the trigger and
+ * goes through none of them. `spread` turns it away from the middle finger, down towards the trigger.
+ */
+function triggerFinger(p: HandPose, gun: Sdf, trigger: Sdf, aim: V3, spread: number) {
+  curlFinger(p, 0, union(trigger, gun), { aim, aimWeight: 10, spread });
 }
 
 const add3 = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];

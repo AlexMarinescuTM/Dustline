@@ -288,6 +288,8 @@ export interface CurlLimits {
   tip?: number;
   /** Where the fingertip's centre should go, if somewhere (a trigger finger): pulled there as well. */
   aim?: V3;
+  /** How hard the fingertip is pulled to `aim`, against resting along the target (default 0.4). */
+  aimWeight?: number;
 }
 
 /**
@@ -303,6 +305,7 @@ export function curlFinger(pose: HandPose, i: number, target: Sdf, lim: CurlLimi
   const [d0, d1] = lim.dip ?? [0, 1.25];
   const spread = lim.spread ?? pose.fingers[i].spread ?? 0;
   const tip = lim.tip ?? 3;
+  const aimWeight = lim.aimWeight ?? 0.4;
   let best: FingerBend = { mcp: m0, pip: p0, dip: d0, spread };
   let bestCost = Infinity;
   const tryBend = (b: FingerBend) => {
@@ -311,7 +314,7 @@ export function curlFinger(pose: HandPose, i: number, target: Sdf, lim: CurlLimi
     const coupled = (b.dip - 0.68 * b.pip) ** 2 + Math.max(0, b.pip - b.mcp - 1.1) ** 2 + Math.max(0, -b.mcp) ** 2;
     const chain = fingerChain(base, i, b, pose.cup ?? 0);
     let c = fit(chain, target, palm, tip, 1) + 1e-5 * coupled; // (its first bone starts inside the palm's pad)
-    if (lim.aim) c += 0.4 * dist2(chain.joints[3], lim.aim);
+    if (lim.aim) c += aimWeight * dist2(chain.joints[3], lim.aim);
     if (c < bestCost) {
       bestCost = c;
       best = b;
