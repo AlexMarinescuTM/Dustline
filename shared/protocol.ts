@@ -40,7 +40,8 @@ export type ServerMsg =
   /** `killLimit`: the lobby's, which its first player may have chosen */
   | { t: 'welcome'; id: string; killLimit: number }
   | { t: 'full'; max: number }
-  | { t: 'state'; players: PlayerSnapshot[]; timeLeft: number; phase: Phase }
+  /** `time`: the server's clock (s), so clients can draw everyone at an even pace (src/game/interp.ts) */
+  | { t: 'state'; time: number; players: PlayerSnapshot[]; timeLeft: number; phase: Phase }
   | { t: 'spawn'; pos: Vec3; yaw: number; seq: number }
   /** `hitPlayer`: the bullet wounded someone (so there is blood); `head`: in the head (only with hitPlayer) */
   | { t: 'shot'; from: string; weapon: WeaponId; origin: Vec3; end: Vec3; normal: Vec3 | null; hitPlayer: boolean; head: boolean }
@@ -69,7 +70,11 @@ export type ClientMsg =
   | { t: 'join'; name: string; bots?: BotSkill[]; rules?: MatchRules }
   /** `lean`: -1 .. 1 (left .. right); a client that leaves it out never leans */
   | { t: 'input'; pos: Vec3; yaw: number; pitch: number; crouch: boolean; lean?: number; seq: number }
-  | { t: 'shoot'; weapon: WeaponId; origin: Vec3; dir: Vec3; seq: number }
+  /**
+   * `view`: the server time the shooter was seeing the others at (they are drawn a little in the
+   * past); the server checks the shot against where they were then. Left out: the present.
+   */
+  | { t: 'shoot'; weapon: WeaponId; origin: Vec3; dir: Vec3; seq: number; view?: number }
   /**
    * Throw a grenade from the hand at `origin`, towards where you look (`dir`), as `style`.
    * `carry`: your own velocity, which the grenade keeps.

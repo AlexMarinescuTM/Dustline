@@ -31,6 +31,7 @@ import type { ClientMsg, Phase, PlayerSnapshot, ServerMsg, Standing } from '../s
 import { Bot } from './bot';
 import { BotBrain } from './brain';
 import { HardBot } from './hardBot';
+import { MAX_UNLAG, PoseHistory } from './history';
 
 let nextId = 1;
 
@@ -73,6 +74,8 @@ export class Player {
   spawnSeq = 0;
   grenades: number = GRENADE.count;
   lastThrowAt = -99;
+  /** Where the player was over the last second, to check shots against what the shooter saw */
+  readonly history = new PoseHistory();
 
   constructor(
     public name: string,
@@ -225,7 +228,9 @@ export class Game {
     p.shotBudget -= interval;
     const eye = this.eyeOf(p);
     const origin: Vec3 = dist3(o, eye) < 1.5 ? o : eye;
-    this.fire(p, origin, normalize(d), msg.weapon);
+    // The moment the shooter saw (see server/history.ts), no further back than MAX_UNLAG
+    const view = typeof msg.view === 'number' && Number.isFinite(msg.view) ? clamp(msg.view, this.time - MAX_UNLAG, this.time) : this.time;
+    this.fire(p, origin, normalize(d), msg.weapon, view);
   }
 
   private handleThrow(p: Player, msg: Extract<ClientMsg, { t: 'throw' }>) {
@@ -298,7 +303,11 @@ export class Game {
     return bodyPoint(p.pos, eyeHeight(p.crouching), p.crouching, p.yaw, p.lean);
   }
 
-  fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle') {
+  /**
+   * `view`: the time the shooter saw the others at (a human's shot is checked against where they
+   * were then; bots see the present).
+   */
+  fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle', view = this.time) {
     const w = WEAPONS[weapon];
     shooter.shieldUntil = 0; // shooting ends spawn protection
     this.noises.push({ id: shooter.id, pos: [...shooter.pos] as Vec3, time: this.time, seq: ++this.noiseSeq });
@@ -306,13 +315,17 @@ export class Game {
     let maxT = world ? world.t : w.range;
     let victim: Player | null = null;
     let head = false;
+    let seenAt: Vec3 | null = null; // where the victim was when the shooter saw them
     for (const o of this.players.values()) {
       if (o === shooter || !o.alive) continue;
-      const hit = rayPlayer(origin, dir, o.pos, maxT, o.crouching, o.yaw, o.lean);
+      const pose = view < this.time - 1e-6 ? o.history.at(view) : o;
+      if (!pose) continue; // dead or not yet spawned at that moment
+      const hit = rayPlayer(origin, dir, pose.pos, maxT, pose.crouching, pose.yaw, pose.lean);
       if (hit && hit.t < maxT) {
         maxT = hit.t;
         victim = o;
         head = hit.head;
+        seenAt = pose.pos;
       }
     }
     const end: Vec3 = [origin[0] + dir[0] * maxT, origin[1] + dir[1] * maxT, origin[2] + dir[2] * maxT];
@@ -328,7 +341,11 @@ export class Game {
       hitPlayer: wounded,
       head: wounded && head,
     });
-    if (victim && wounded) this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head, end, w.caliber);
+    if (victim && wounded) {
+      // The same spot on the body, where the body is now (clients place the hit reaction from it)
+      const at: Vec3 = seenAt ? [end[0] + victim.pos[0] - seenAt[0], end[1] + victim.pos[1] - seenAt[1], end[2] + victim.pos[2] - seenAt[2]] : end;
+      this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head, at, w.caliber);
+    }
   }
 
   /**
@@ -380,6 +397,8 @@ export class Game {
     p.grenades = GRENADE.count;
     p.lastThrowAt = -99;
     p.spawnSeq++;
+    p.history.clear(); // no sliding from where they died
+    this.record(p);
     if (p.bot) p.bot.onSpawn();
     else this.send(p, { t: 'spawn', pos: pick.pos, yaw: pick.yaw, seq: p.spawnSeq });
   }
@@ -444,13 +463,14 @@ export class Game {
       }
       for (const p of this.players.values()) {
         if (!p.bot) continue;
-        p.bot.update(p, this, dt);
+        p.bot.step(p, this, dt); // decides, then moves as a person would (gradually)
         if (p.alive) stepBody(p.body, dt, MAP_BOXES);
       }
       if (this.time >= this.matchEndsAt) this.endMatch();
     } else if (this.time >= this.restartAt) {
       this.resetMatch();
     }
+    for (const p of this.players.values()) this.record(p);
 
     const players: PlayerSnapshot[] = [...this.players.values()].map((p) => ({
       id: p.id,
@@ -470,7 +490,11 @@ export class Game {
       lean: p.alive ? round(p.lean) : 0,
     }));
     const timeLeft = this.phase === 'playing' ? this.matchEndsAt - this.time : this.restartAt - this.time;
-    this.broadcast({ t: 'state', players, timeLeft: Math.max(0, timeLeft), phase: this.phase });
+    this.broadcast({ t: 'state', time: round(this.time), players, timeLeft: Math.max(0, timeLeft), phase: this.phase });
+  }
+
+  private record(p: Player) {
+    p.history.record({ t: this.time, pos: p.pos, yaw: p.yaw, lean: p.lean, crouching: p.crouching, alive: p.alive });
   }
 
   // ---- Networking helpers -----------------------------------------------------
