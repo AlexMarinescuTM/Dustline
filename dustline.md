@@ -356,7 +356,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/fp-motion`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #72), after the required Test Run check passed.
 
 Option D of the owner's four animation choices (see `feat/bot-motion`): first-person polish.
 
@@ -380,7 +380,7 @@ Option D of the owner's four animation choices (see `feat/bot-motion`): first-pe
 - Renders before and after: the rifle and pistol at rest (identical), and the pistol and rifle reloads at the moments the hand changes shape.
 - New tests: `tests/view-motion.test.ts` (6): the bob (smooth at footfalls, a quarter of the old jerk or less, the same size; no snap on a jump), the landing dip (no jump in a frame, peak and rebound), the sway (the same at 60 and 240 FPS, swings past and settles, rolls with it), the sprint carry (eases in and out), and the hand shapes (which shows, and which fades out, at span edges).
 - A real offline match in headless Chrome (built game) loads and plays with no errors.
-- `npx tsc --noEmit`, `npm test` (284) and `npm run build` pass.
+- `npx tsc --noEmit`, `npm test` (310, on top of the other three animation branches) and `npm run build` pass.
 - Not play-tested by hand.
 
 Files: `src/game/viewMotion.ts` (new), `src/game/Weapon.ts`, `tests/view-motion.test.ts` (new), `dustline.md` (§6 file map, §7 item 42, this entry).
