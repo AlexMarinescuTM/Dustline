@@ -347,6 +347,8 @@ export interface ThumbLimits {
   tip?: number;
   /** Where the thumb's tip should go, if somewhere (it is pulled there as well as onto the target). */
   aim?: V3;
+  /** How hard the tip is pulled to `aim`, against resting on the target (default 0.4). */
+  aimWeight?: number;
 }
 
 /** Bends the thumb so it wraps round `target` and rests on it. Returns the bend (and sets it in the pose). */
@@ -367,7 +369,7 @@ export function curlThumb(pose: HandPose, target: Sdf, lim: ThumbLimits = {}): T
     let cost = fit(chain, target, palm, tip, 1); // its first bone lies in the ball of the thumb, inside the palm
     if (lim.aim) {
       const t = chain.joints[3];
-      cost += 0.4 * dist2(t, lim.aim);
+      cost += (lim.aimWeight ?? 0.4) * dist2(t, lim.aim);
     }
     if (cost < bestCost) {
       bestCost = cost;
