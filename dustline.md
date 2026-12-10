@@ -631,7 +631,7 @@ Four new left-hand poses, each solved against the real shape it holds:
 
 Files: `src/game/Weapon.ts`, `src/game/handPoses.ts`, `src/game/gunShapes.ts`, `tests/hands.test.ts` (new test, two time limits), `dustline.md` (§6 file map, §7 items 26, 28 and 33, the `feat/lean-wall-pullback` status, this entry).
 ### 2026-12-09 · `feat/grenade-throw-animation`
-**Status:** merged into `dev` (PR #65), after the required Test Run check passed. pushed, PR open into `dev`.
+**Status:** committed, pushed, PR open into `dev`.
 
 The owner asked for the long throw to look like a reference video (a first-person shooter, 0:20–0:23), paying close attention to how the hands hold the grenade and how they move. The animation is our own: keyframes for our hands and our M67, matched to what the video shows. No footage, models or sounds from it are used.
 
@@ -3215,6 +3215,6 @@ Fixes all 14 findings from the first full `/code-review` of `src/`, `shared/` an
 - **Dependency check (no change):** `npm audit` found 0 vulnerabilities. Every dependency is at the newest version its range allows.
 
 ### 2026-12-06 · `main` @ `9e07a1b`
-**Status:** merged into `dev` (PR #65), after the required Test Run check passed.
+**Status:** committed.
 
 - First commit: the full game (client, server, shared code, README).
