@@ -264,11 +264,12 @@ src/
     clutter.ts        set dressing, none of it solid: stones, broken concrete, dry grass and litter on the ground (clutterLayout, a fixed seed; instanced), barbed wire on the perimeter walls, power poles and wires outside, broken concrete ruins (addRuins)
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
-    Soldier.ts        models for the other players (a bulky build in worn desert camo ripstop, a plate carrier with MOLLE webbing, pouches, a radio and a drag handle, a pack, a war belt, a drop-leg holster, knee and elbow pads; cloth from clothTextures.ts, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, and the player's own rifle (rifleModel.ts, one shared shape per material, the soldier's own materials so a hit's flash tints it)): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean, the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
+    Soldier.ts        models for the other players (a bulky build in worn desert camo ripstop, a plate carrier with MOLLE webbing, pouches, a radio and a drag handle, a pack, a war belt, a drop-leg holster, knee and elbow pads; cloth from clothTextures.ts, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, and the player's own rifle (rifleModel.ts, one shared shape per material, the soldier's own materials so a hit's flash tints it)): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean (crouch, gait, run and sprint blends on springs), feet planted while standing that step to catch up when the body turns (footwork.ts), the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
     clothTextures.ts  the soldiers' cloth: procedural normal, roughness and colour maps for the uniform's ripstop, the gear's Cordura and the plate carrier's MOLLE webbing, made once and tiled in metres; withUniform gives a material the camo ripstop (also your first-person sleeves)
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
     Weapon.ts         first-person rifle (rifleModel.ts: an M4 at its real size, 14.5" barrel, receivers as wide as the magazine; held as close as the pistol), pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol's slides out of the grip and falls, in view); the pistol's new magazine goes straight up the well; the left hand changes shape through a reload (`handShapes`, swapped at the wrist: the rifle's opens as it lets go; the pistol's opens, holds the new magazine by its foot, drives it home with the palm and racks the slide overhand with the whole hand); the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty (the pistol's slide on a timed cycle of its full travel, its barrel tipping to unlock, its hammer rocked back, and its slide stop rising as it locks back; the barrel's hood shows in its cut-through ejection port, and the guide rod in front of it when it is back; a magazine dropped from empty has no round on top); casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
+    footwork.ts       spring (a critically damped spring, for blends that ease in and out) and Footwork (feet that stay planted while a soldier stands, stepping to catch up when it turns or shifts)
     interp.ts         snapshot interpolation: ServerClock (the server's clock, eased) and PoseTrack (a soldier's recent snapshots, sampled 100 ms in the past)
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light, and a grenade blast's flash without a shadow (blast), so the level lights one point light: with both lit, the one brighter where you stand; warmUp draws its shadow once, dark, with two invisible stand-ins, one textured and one not, so all its shadow shaders and the sun's compile ahead of the first shot)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
@@ -344,6 +345,7 @@ src/
 | 38 | Leftovers from `feat/gritty-environment`: the clutter isn't solid, so you can walk through a stone or a tuft, and bullets don't hit it (it is all under 0.35 m, so it can't hide anyone); the film grain and vignette are always on (there is no option to turn them off yet); the weathering's dust and streaks follow simple rules (dust on anything facing up, streaks on any wall), not where the boxes' tops and edges really are; the concrete's pockmarks and tie holes repeat with its 3 m texture; bullet holes and blood don't get the weathering; the menu and other screens drawn outside three.js keep their colours; the barbed wire and power lines are 1-pixel lines, so they shimmer a little far away; about 26,000 more triangles and 9 more draw calls for the level, and a few more noise lookups per pixel, not measured on a real GPU. Not play-tested by hand. | Open |
 | 39 | Leftovers from `feat/bot-motion`: a bot that sprints one way and then the other still reverses in about a tenth of a second (about 2 sharp turns per bot-minute, against 20 before), and bumping a wall still stops it at once; aiming at a target that moves sideways fast now trails it a little more while the turn builds up; the easing is the server's, so what other players see still depends on the network smoothing (`feat/net-interpolation`). Measured in simulation only, not play-tested by hand. | Open |
 | 40 | Leftovers from `feat/net-interpolation`: other soldiers are drawn 100 ms behind (plus the network's delay), while shots, hits, kills and footsteps arrive as soon as they happen, so a death or a sound can come a tenth of a second before the body gets there; a victim can be hit up to half a second after reaching cover, if the shooter saw them before it (the usual price of lag compensation, kept short by `MAX_UNLAG`); a client could send an older `view` than it saw (up to 0.5 s back), which is not checked (the game isn't cheat-proof); grenades aren't compensated (they fly on the server). Measured on recorded packets from a local match and in simulation, not over a real internet connection and not play-tested by hand. | Open |
+| 41 | Leftovers from `feat/soldier-footwork`: a very quick turn on the spot (180° in under a second) still slides the boots a little (13 cm over the turn), as a leg turns at most 57° and trails at most 30 cm before its foot is dragged along; the hips don't turn ahead of the shoulders when turning on the spot; your own body's feet are planted too, which shows only when you look down; checked in renders and numbers from the real `Soldier`, not play-tested by hand. | Open |
 
 ---
 
@@ -351,6 +353,42 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-10 · `feat/soldier-footwork`
+**Status:** committed, pushed, PR open into `dev`.
+
+Option C of the owner's four animation choices (see `feat/bot-motion`): footwork and transitions.
+
+**Why:**
+- A soldier turning on the spot turned its feet with its body, as if standing on a turntable: in a 90° turn the boots slid 55 cm over the ground, and 110 cm in a 180° turn.
+- The crouch and the gait followed their targets with a plain exponential chase, which jumps to full speed the moment the target changes, so crouching, starting and stopping began with a jerk.
+
+**What changed (`src/game/footwork.ts`, new; `src/game/Soldier.ts`)**
+- **Feet planted while standing (`Footwork`):**
+  - When a soldier stands (no gait, on the ground, alive), each foot is put down where the gait left it and stays at that spot in the world. The body turns and shifts above it, the leg turning with it.
+  - When the body has turned 0.5 rad (29°) from a foot, or moved 12 cm from where it would stand, that foot steps there (0.24 s, quicker when it's far behind, lifting 7 cm). The other foot follows if it is off too.
+  - A leg turns at most 1 rad; beyond that, or 30 cm behind, the foot slides along, for very quick turns.
+  - It hands back to the gait within about 0.1 s when the soldier walks off, and stands square at once after a respawn.
+  - The leg is now solved in its own turned frame (the hips' Euler order is `YZX`, the twist outermost), so a turned leg doesn't swing its foot sideways.
+- **Blends on springs (`spring`, a critically damped spring after Daniel Holden's "Spring-It-On"):** the crouch, the gait (standing to walking) and the run and sprint blends now ease in as well as out. They take about as long as before, never overshoot, and give the same result at any frame rate.
+- Applies to every soldier, your own body included.
+
+**Measured** (the real `Soldier`, in the render rig, turning on the spot; boot tip movement while on the ground):
+
+| Turn | before | after |
+|---|---|---|
+| 45° in 0.4 s | 28 cm sliding, no steps | 0.4 cm, 2 steps |
+| 90° in 0.6 s | 56 cm, no steps | 4 cm, 3 steps |
+| 90° in 2 s | 55 cm, no steps | 1.7 cm, 4 steps |
+| 180° in 0.8 s | 110 cm, no steps | 13 cm, 6 steps |
+
+*Checked:*
+- Renders before and after of turning 90° and 180° on the spot, and of walking, stopping and walking on again (unchanged while moving).
+- New tests: `tests/footwork.test.ts` (7): the spring (eases in and out, no overshoot, the same at any frame rate) and the footwork (feet move only when they step, both feet step and end square, a small turn needs no step, handing back to the gait, a respawn).
+- A real offline match in headless Chrome (built game) loads and plays with no errors.
+- `npx tsc --noEmit`, `npm test` (285) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/footwork.ts` (new), `src/game/Soldier.ts`, `tests/footwork.test.ts` (new), `dustline.md` (§6 file map, §7 item 41, this entry).
 ### 2026-12-10 · `feat/net-interpolation`
 **Status:** merged into `dev` (PR #70), after the required Test Run check passed.
 

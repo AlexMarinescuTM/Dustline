@@ -25,6 +25,7 @@ import { PartBuilder, type V3 } from './parts';
 import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
 import { addHead, headLook } from './soldierHead';
 import { bootGeometry } from './boot';
+import { Footwork, spring, type FootOut, type FootXZ } from './footwork';
 import { posedHand, SOLDIER_RIFLE } from './handPoses';
 import { RIFLE_BODY_Y, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleGeometry, rifleMaterials } from './rifleModel';
 import { SHADOW_ONLY_LAYER } from './World';
@@ -149,6 +150,20 @@ export class Soldier {
   private gait = 0; // 0 standing .. 1 moving, smoothed
   private air = 0; // 0 grounded .. 1 clearly airborne, smoothed
   private crouch = 0; // 0 standing .. 1 crouched, smoothed
+  // Springs (see footwork.ts) for the crouch, the gait and the run and sprint blends, so each
+  // change eases in as well as out
+  private crouchS = { x: 0, v: 0 };
+  private gaitS = { x: 0, v: 0 };
+  private runS = { x: 0, v: 0 };
+  private sprintS = { x: 0, v: 0 };
+  // Feet planted while standing: turning on the spot, the body turns over them and they step to catch up
+  private footwork = new Footwork();
+  private anchorFeet = false;
+  private gaitFeet: FootXZ[] = [{ x: 0, z: 0 }, { x: 0, z: 0 }];
+  private restFeet: FootXZ[] = [{ x: -(HIP_X + 0.015), z: 0.02 }, { x: HIP_X + 0.015, z: 0.02 }];
+  private planted: FootOut[] = [{ x: 0, z: 0, lift: 0, twist: 0 }, { x: 0, z: 0, lift: 0, twist: 0 }];
+  private footY = [0, 0];
+  private footToe = [0, 0];
   private targetCrouch = 0;
   private lean = 0; // -1 (left) .. 1 (right), smoothed
   private targetLean = 0;
@@ -247,7 +262,7 @@ export class Soldier {
     for (const side of [-1, 1]) {
       const hip = new THREE.Group();
       hip.position.set(side * HIP_X, 0, 0);
-      hip.rotation.order = 'ZYX'; // roll applied after the forward/backward swing
+      hip.rotation.order = 'YZX'; // roll applied after the forward/backward swing, and a twist (planted feet) after both
       const thigh = new PartBuilder(true);
       thigh.limb([0, 0, 0], [0, -THIGH, 0], 0.1, pants, 0.0, 0.6, 12); // full at the top...
       thigh.limb([0, 0, 0], [0, -THIGH, 0], 0.083, pants, 0.4, 1, 12); // ...narrowing to the knee
@@ -464,7 +479,8 @@ export class Soldier {
       // Just spawned: no burst of speed from the jump, and the crouch as it is
       this.last.copy(this.target);
       this.vel.set(0, 0, 0);
-      this.crouch = this.targetCrouch;
+      this.crouch = this.crouchS.x = this.targetCrouch;
+      this.crouchS.v = 0;
       this.alive = true;
     }
     this.root.position.copy(this.target);
@@ -617,13 +633,17 @@ export class Soldier {
     this.local.set(this.vel.x, 0, this.vel.z).applyAxisAngle(UP, -this.yaw);
     const speed = this.alive ? Math.hypot(this.local.x, this.local.z) : 0;
 
-    this.crouch += (this.targetCrouch - this.crouch) * (1 - Math.exp(-dt * 14));
-    this.gait += (smoothstep(0.25, 1.4, speed) - this.gait) * Math.min(1, dt * 8);
+    spring(this.crouchS, this.targetCrouch, 0.065, dt);
+    this.crouch = THREE.MathUtils.clamp(this.crouchS.x, 0, 1);
+    spring(this.gaitS, smoothstep(0.25, 1.4, speed), 0.1, dt);
+    this.gait = THREE.MathUtils.clamp(this.gaitS.x, 0, 1);
     const airborne = this.alive && Math.abs(this.vel.y) > 1.4 ? 1 : 0;
     this.air += (airborne - this.air) * Math.min(1, dt * 8);
 
-    const run = smoothstep(2.0, 3.2, speed) * (1 - 0.7 * this.crouch); // 0 walking .. 1 running (with a flight phase)
-    const sprint = smoothstep(5.8, 7.2, speed) * (1 - this.crouch); // the rifle comes down
+    spring(this.runS, smoothstep(2.0, 3.2, speed), 0.06, dt);
+    spring(this.sprintS, smoothstep(5.8, 7.2, speed), 0.06, dt);
+    const run = THREE.MathUtils.clamp(this.runS.x, 0, 1) * (1 - 0.7 * this.crouch); // 0 walking .. 1 running (with a flight phase)
+    const sprint = THREE.MathUtils.clamp(this.sprintS.x, 0, 1) * (1 - this.crouch); // the rifle comes down
     const dirX = speed > 1e-3 ? this.local.x / speed : 0;
     const dirZ = speed > 1e-3 ? this.local.z / speed : -1;
     const forward = -dirZ; // 1 walking forwards, -1 backwards, 0 strafing
@@ -694,9 +714,29 @@ export class Soldier {
       let fx = leg.side * (HIP_X + 0.015 + 0.07 * Math.abs(dirX) * g) + dirX * s * g;
       if (leg.side * fx < 0.05) fx = leg.side * 0.05;
       fx += sway;
-      let fz = dirZ * s * g + 0.02;
-      let fy = ANKLE_Y + h * g;
-      toe *= g * Math.max(0, forward);
+      const fz = dirZ * s * g + 0.02;
+      this.gaitFeet[i].x = fx;
+      this.gaitFeet[i].z = fz;
+      this.footY[i] = ANKLE_Y + h * g;
+      this.footToe[i] = toe * g * Math.max(0, forward);
+    });
+
+    // Standing: the feet stay where they are while the body turns or shifts, and step to catch up
+    // (footwork.ts). Some give either way, so it doesn't flicker on and off.
+    const standing = this.alive && this.air < 0.05 && !this.ragdoll;
+    this.anchorFeet = this.anchorFeet ? standing && speed < 0.9 && this.gait < 0.35 : standing && speed < 0.5 && this.gait < 0.15;
+    // Where the body stands in the world (your own body hangs in a rig that moves behind the camera)
+    const r = this.root.position, rig = this.root.parent?.position;
+    if (dt > 0) this.footwork.update(dt, this.anchorFeet, r.x + (rig?.x ?? 0), r.z + (rig?.z ?? 0), this.yaw, this.gaitFeet, this.restFeet, this.planted);
+    const w = this.footwork.weight;
+
+    this.legs.forEach((leg, i) => {
+      const p = this.planted[i];
+      let fx = THREE.MathUtils.lerp(this.gaitFeet[i].x, p.x, w);
+      let fz = THREE.MathUtils.lerp(this.gaitFeet[i].z, p.z, w);
+      let fy = this.footY[i] + p.lift * w;
+      let toe = this.footToe[i] * (1 - w);
+      const twist = p.twist * w;
       // In the air: one knee drawn up, the other leg trailing
       if (this.air > 0.01) {
         const a = this.air;
@@ -705,7 +745,7 @@ export class Soldier {
         fz = THREE.MathUtils.lerp(fz, i === 0 ? -0.18 : 0.12, a);
         toe = THREE.MathUtils.lerp(toe, -0.4, a);
       }
-      this.solveLeg(leg, fx, fy, fz, hipY, hipYaw, hipRoll, sway + leanX, toe);
+      this.solveLeg(leg, fx, fy, fz, hipY, hipYaw, hipRoll, sway + leanX, toe, twist - hipYaw * w);
     });
 
     // Torso: lean into the run, the sprint and the crouch, turn against the hips, rock a little
@@ -887,21 +927,25 @@ export class Soldier {
    * The pelvis is turned by `hipYaw` and rolled by `hipRoll` (which raises one hip joint and
    * lowers the other); the leg undoes the roll so the foot lands where it should.
    */
-  private solveLeg(leg: Leg, fx: number, fy: number, fz: number, hipY: number, hipYaw: number, hipRoll: number, sway: number, toe: number) {
+  /** `twist`: the whole leg turned about the vertical (rad), for a foot planted at an angle to the body */
+  private solveLeg(leg: Leg, fx: number, fy: number, fz: number, hipY: number, hipYaw: number, hipRoll: number, sway: number, toe: number, twist = 0) {
     // Into the pelvis frame (it is turned by hipYaw), relative to this hip joint
     let x = fx - sway, z = fz;
     const c = Math.cos(-hipYaw), s = Math.sin(-hipYaw);
     [x, z] = [x * c + z * s, -x * s + z * c];
-    const dx = x - leg.side * HIP_X;
+    // ...and into the leg's own frame, turned by `twist` about the hip
+    const tc = Math.cos(twist), ts = Math.sin(twist);
+    const ox = x - leg.side * HIP_X;
+    const dx = ox * tc - z * ts;
     const dy = fy - (hipY + leg.side * HIP_X * Math.sin(hipRoll));
-    const dz = z;
+    const dz = ox * ts + z * tc;
     const roll = Math.atan2(dx, -dy);
     const v = Math.hypot(dx, dy); // length in the leg's plane, downwards
     const d = Math.min(REACH, Math.hypot(v, dz));
     const thighToFoot = Math.acos(THREE.MathUtils.clamp((THIGH * THIGH + d * d - SHIN * SHIN) / (2 * THIGH * d), -1, 1));
     const bend = Math.PI - Math.acos(THREE.MathUtils.clamp((THIGH * THIGH + SHIN * SHIN - d * d) / (2 * THIGH * SHIN), -1, 1));
     const swing = Math.atan2(-dz, v) + thighToFoot; // positive swings the leg forwards (-z)
-    leg.hip.rotation.set(swing, 0, roll - hipRoll);
+    leg.hip.rotation.set(swing, twist, roll - hipRoll);
     leg.knee.rotation.x = -bend;
     leg.ankle.rotation.set(bend - swing + toe, 0, -roll);
   }
