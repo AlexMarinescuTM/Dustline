@@ -339,7 +339,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/pistol-further`
-**Status:** committed.
+**Status:** merged into `dev` (PR #65), after the required Test Run check passed.
 
 The owner asked: "i would like for the pistol be held a bit further away when viewing in first perosn mode." Then, for the pistol's reload: "When droping the magazine you can't see the magazine dropping", "When loading the magazine it clips through the pistol grips. Basically make the clip visible all of the time while you reload the pistol". And for its looks: "MAke the trigger guard less square and add a bit of roundness to it", "where the pistol is to edgy (to square) make it a bit rounder", "add more realistic textures to it", "don't change the proportions of the pistol".
 
@@ -581,7 +581,7 @@ Files:
 - Changed: `src/game/Audio.ts`, `src/game/Engine.ts`, `src/game/audioSynth.ts`, `src/game/soundFiles.ts`, `tools/sounds/build.ts`, `tools/sounds/recipe.json`, `public/sounds/CREDITS.md`, `tests/sound-files.test.ts`, `README.md` (it still said every sound was synthesized), `dustline.md` (§2 assets, §6 file map, §7 items 30 and 34, this entry, and the release entry for PR #52 below).
 
 ### 2026-12-09 · `feat/pistol-hands-reload`
-**Status:** committed, pushed and opened as a PR into `dev`. Before that, `dev` was merged into the branch to bring in PRs #54 and #55. The other session (`feat/grenade-throw-animation`) worked on the hands at the same time; the two sessions agreed who touched which file.
+**Status:** merged into `dev` (PR #65), after the required Test Run check passed. pushed and opened as a PR into `dev`. Before that, `dev` was merged into the branch to bring in PRs #54 and #55. The other session (`feat/grenade-throw-animation`) worked on the hands at the same time; the two sessions agreed who touched which file.
 
 The owner asked for this while away, with the recommended choice wherever something was open:
 
@@ -631,7 +631,7 @@ Four new left-hand poses, each solved against the real shape it holds:
 
 Files: `src/game/Weapon.ts`, `src/game/handPoses.ts`, `src/game/gunShapes.ts`, `tests/hands.test.ts` (new test, two time limits), `dustline.md` (§6 file map, §7 items 26, 28 and 33, the `feat/lean-wall-pullback` status, this entry).
 ### 2026-12-09 · `feat/grenade-throw-animation`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #65), after the required Test Run check passed. pushed, PR open into `dev`.
 
 The owner asked for the long throw to look like a reference video (a first-person shooter, 0:20–0:23), paying close attention to how the hands hold the grenade and how they move. The animation is our own: keyframes for our hands and our M67, matched to what the video shows. No footage, models or sounds from it are used.
 
@@ -3215,6 +3215,6 @@ Fixes all 14 findings from the first full `/code-review` of `src/`, `shared/` an
 - **Dependency check (no change):** `npm audit` found 0 vulnerabilities. Every dependency is at the newest version its range allows.
 
 ### 2026-12-06 · `main` @ `9e07a1b`
-**Status:** committed.
+**Status:** merged into `dev` (PR #65), after the required Test Run check passed.
 
 - First commit: the full game (client, server, shared code, README).
