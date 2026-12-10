@@ -102,23 +102,29 @@ const POSES = {
   /** The pistol: the right hand round the grip, the index finger on the trigger, the thumb forward along the frame's left side. */
   pistolRight: () => {
     const grip = pistolGrip();
-    const p = handPose(1, [0.018, -0.147, 0.088], [0.064, 0.47, -0.881], [0.977, 0.024, 0.213]);
+    // A high grip: as far up the grip as it goes, the middle finger snug under the trigger guard,
+    // the web of the hand wrapped round the back so the thumb lies forward along the left side
+    const p = handPose(1, [0.0049, -0.1382, 0.0897], [0.3053, 0.488, -0.8184], [0.8458, 0.1128, 0.5219]);
     p.cup = 0.5;
     seat(p, grip, 0.0006);
     for (const i of [1, 2, 3]) curlFinger(p, i, grip);
-    triggerFinger(p, union(grip, PISTOL_FRAME_SDF), PISTOL_TRIGGER_SDF, [-0.005, -0.062, -0.03], -0.1);
-    curlThumb(p, grip, { aim: [-0.022, -0.041, -0.008] });
+    const gun = union(grip, PISTOL_FRAME_SDF);
+    triggerFinger(p, gun, PISTOL_TRIGGER_SDF, [-0.005, -0.062, -0.03], -0.15);
+    curlThumb(p, gun, { aim: [-0.03, -0.05, 0.035], aimWeight: 10, roll: 0.6 });
     return p;
   },
-  /** ...the left hand wrapped over the right hand's fingers, its thumb forward under the right one. */
+  /**
+   * ...the left hand wrapped over the right hand's fingers, below the trigger guard and out of it
+   * (the guard counts as solid), its thumb forward along the left side under the right one.
+   */
   pistolLeft: () => {
     const rightHand = handScene(skeleton(pose('pistolRight')));
-    const held = union(pistolGrip(), (x, y, z) => rightHand.d(x, y, z));
-    const p = handPose(-1, [-0.03, -0.164, 0.074], [-0.08, 0.68, -0.73], [-1, 0, 0.3]);
+    const held = union(union(pistolGrip(), PISTOL_FRAME_FILLED), (x, y, z) => rightHand.d(x, y, z));
+    const p = handPose(-1, [-0.0151, -0.1225, 0.0857], [-0.3851, 0.2447, -0.8908], [-0.867, 0.1307, 0.5667]);
     p.cup = 0.4;
     seat(p, held, 0.0006);
     for (let i = 0; i < 4; i++) curlFinger(p, i, held, { spread: [-0.05, 0, 0.03, 0.06][i] });
-    curlThumb(p, held, { aim: [-0.024, -0.05, -0.036] });
+    curlThumb(p, held, { aim: [-0.028, -0.075, 0.02], aimWeight: 10 });
     return p;
   },
   /**
@@ -283,6 +289,8 @@ const RIFLE_TRIGGER_SDF = profileX(RIFLE_TRIGGER, RIFLE_TRIGGER_W / 2);
 const RIFLE_LOWER_SDF = union(profileX(RIFLE_LOWER, RIFLE_LOWER_W / 2), cut(profileX(RIFLE_GUARD, RIFLE_GUARD_W / 2), profileX(RIFLE_GUARD_HOLE, 1)));
 const PISTOL_TRIGGER_SDF = profileX(PISTOL_TRIGGER, PISTOL_TRIGGER_W / 2);
 const PISTOL_FRAME_SDF = cut(profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2), profileX(PISTOL_GUARD, 1));
+/** ...and with the trigger guard filled in, for the other hand's fingers to wrap round and stay out of. */
+const PISTOL_FRAME_FILLED = profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2);
 
 /**
  * Lays the index finger along the side of the gun and into the trigger guard, its fingertip's pad

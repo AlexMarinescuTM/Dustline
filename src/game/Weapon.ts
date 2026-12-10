@@ -620,7 +620,7 @@ function buildPistol(mats: Materials): GunModel {
   // wraps over its fingers, both thumbs forward along the left side of the frame
   // (its forearm is apart from the gun, so the reload turns the gun at the wrist)
   const rightWrist = gloveHand(b, mats, posedHand('pistolRight'));
-  const rightElbow: V3 = [0.12, -0.33, 0.42];
+  const rightElbow: V3 = [0.09, -0.33, 0.43];
   const rightArm = armMesh(mats);
   const rightFore = new THREE.Vector3(...rightElbow).sub(new THREE.Vector3(...rightWrist));
   rightArm.group.position.set(...rightWrist); // at rest; Weapon.placeRightArm lays it from here on
@@ -632,7 +632,7 @@ function buildPistol(mats: Materials): GunModel {
   // The left hand. It lets go to reload and changes its shape as it goes: open, holding the new
   // magazine by its foot, pushing it home with the palm, over the slide to rack it (handPoses.ts)
   const HAND: V3 = [-0.024, -0.114, 0.04];
-  const elbow: V3 = [-0.16, -0.33, 0.42];
+  const elbow: V3 = [-0.075, -0.294, 0.467];
   const left = posedHand('pistolLeft');
   const lh = new PartBuilder();
   const wrist = gloveHand(lh, mats, left);

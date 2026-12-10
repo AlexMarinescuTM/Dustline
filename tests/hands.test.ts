@@ -105,6 +105,23 @@ describe('hand', () => {
       expect(solid, `${id}: the finger outside the frame`).toBeGreaterThan(-0.0015);
     }
   }, SLOW);
+  it('puts one finger in the pistol\'s trigger guard: the right index finger, and no other finger of either hand', () => {
+    const opening = profileX(PISTOL_GUARD, PISTOL_FRAME_W / 2); // the guard's opening, across the frame's width
+    for (const id of ['pistolRight', 'pistolLeft'] as const) {
+      const sk = skeleton(posedHand(id).pose);
+      [...sk.fingers, sk.thumb].forEach((c, i) => {
+        let into = -Infinity;
+        for (let k = 0; k < 3; k++)
+          for (let s = 0; s <= 20; s++) {
+            const t = s / 20;
+            const p = c.joints[k].map((v, j) => v + (c.joints[k + 1][j] - v) * t) as [number, number, number];
+            into = Math.max(into, (c.rad[k] + (c.rad[k + 1] - c.rad[k]) * t) - opening(...p));
+          }
+        if (id === 'pistolRight' && i === 0) expect(into, 'the trigger finger is in the guard').toBeGreaterThan(0.01);
+        else expect(into, `${id} ${['index', 'middle', 'ring', 'little', 'thumb'][i]} stays out of the guard`).toBeLessThan(0.0005);
+      });
+    }
+  }, SLOW);
   it('racks the pistol slide overhand with the whole hand: knuckles over the top, all four fingers round its right side', () => {
     const sk = skeleton(posedHand('pistolRack').pose);
     for (const f of sk.fingers) {

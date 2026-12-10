@@ -217,7 +217,7 @@ tests/                unit tests (Vitest, npm test)
   server-game.test.ts the server's Game through fake sockets on the real map: joining, input checks, shooting (damage, walls, spawn protection, fire rate, malformed shots), grenades (limits, fuse, damage by distance and cover, self-kills), kills, the match flow, bot aim, a minute of play against every bot difficulty
   audio-synth.test.ts every synthesized sound: real numbers, no clipping, not silent, the same every time
   sdf-mesh.test.ts    the shape modeller (sdfMesh.ts): closed, outward-facing meshes on the true surface, volume, blends, the round cone
-  hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, each trigger finger's pad on its trigger and the finger outside the frame, posed hands build, the boot's size and triangle budget, the hand worker's messages (one per hand, first-person first, the boot last, each with its own buffers)
+  hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, each trigger finger's pad on its trigger and the finger outside the frame, only the right index finger in the pistol's trigger guard, posed hands build, the boot's size and triangle budget, the hand worker's messages (one per hand, first-person first, the boot last, each with its own buffers)
   reflections.test.ts the echoes off the level: reflection point and delay, nothing from behind a face, past its edge or round a box, soft faces quieter, the strongest in sight kept, fewer is the start of the full list, on the real map
   muzzle-light.test.ts MuzzleLight as the shots' and the blasts' one light: a blast's set-up and fade, back to a shot's, both lit at once, warm-ups
   particles.test.ts   the effects' particles: idle with none alive, only the slots in use sent, colours only after an emit, the step itself
@@ -266,7 +266,7 @@ src/
     rifleModel.ts     the rifle's model (an M4 at its real size, with a red dot) and its materials: buildRifleParts builds it with every part at rest for the first-person view (Weapon.ts adds the hands and moves the bolt, charging handle and magazine); rifleGeometry merges it into one shape per material, once, shared by every soldier
     viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim, brass and copper for the pistol's rounds), shape shortcuts, gloveHand (adds a posed hand) and forearms
     sdfMesh.ts        the shape modeller for organic models: signed-distance shapes (round cones, ellipsoids, rounded boxes) with smooth blends, SdfScene (a base and blended groups), meshSdf (surface nets, vertices moved onto the true surface, folded creases fixed)
-    hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger, with an optional fingertip aim and its weight; curlThumb, seat), the knuckle guard and seams as raised layers; buildHand
+    hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger and curlThumb, each with an optional tip aim and its weight; seat), the knuckle guard and seams as raised layers; buildHand
     handPoses.ts      every hand pose (first person: rifle, pistol and grenade hands, the rifle's open left hand, the grenade's open left hand, and the pistol's left hand open, holding a magazine, pushing it home and racking the slide; the soldiers' two hands on the player's rifle, moved to where they hold it (`SOLDIER_RIFLE`)), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up, keeping each as it arrives
     handWorker.ts     the Web Worker that runs handPoses' buildEach, sending each hand and then the boot as soon as it is built
     gunShapes.ts      the grip, handguard (an M4's 10" rail, 49 mm across) and pistol frame (traced from a side view of the UDP Compact) and trigger guard outlines, the rifle's lower receiver, trigger guard and trigger and the pistol's trigger, and the pistol's slide and magazine measurements, shared by the gun models and the hand fitting
@@ -337,6 +337,40 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-10 · `feat/pistol-high-grip`
+**Status:** merged into `dev` (PR #63), after the required Test Run check passed.
+
+The owner asked: "for the pistol i would like for the hand grip to be higher up on the pistol grip", then: "fix the thumb too also not sure from the picture but i want only one finger on the trigger."
+
+**What was wrong**
+- **Low grip:** the right hand's middle finger sat about 6 mm under the trigger guard, and its little finger hung below the grip.
+- **Two fingers in the guard (the left hand's):** the left hand was fitted round the grip and the right hand only, not the frame. So its index and middle fingers went into the trigger guard and through the trigger (9 mm and 3 mm).
+- **Right thumb:** its target, forward along the frame, was 119 mm from the thumb's base with a 96 mm thumb. So it curled back round the grip.
+- **Left thumb:** it tucked under the bottom of the grip, its base 117 mm from the frame.
+
+**1. A high grip (`handPoses.ts`)**
+- `pistolRight` moved 8 mm up the grip, along its rake. The middle finger is now 1 mm under the trigger guard, which is as high as it goes.
+- The hand is also turned 20° round the grip, so the web of the hand wraps further round the back. That puts the thumb's knuckle at the grip's back left corner.
+- The trigger finger is re-aimed (spread −0.15). Its fingertip pad is still on the trigger face.
+
+**2. One finger in the trigger guard (`handPoses.ts`)**
+- The left hand now wraps round the frame with the trigger guard filled in (`PISTOL_FRAME_FILLED`), so no finger can go into it. The hand is re-placed for that: its fingers are tilted 30° down and it is turned 15°. Its index finger rests against the front of the trigger guard, and its other fingers wrap over the right hand's below it.
+- Only the right index finger is in the guard. A new test checks this for every finger of both hands; the old poses fail it.
+
+**3. The thumbs (`handPoses.ts`, `hand.ts`)**
+- **Right thumb:** it now lies forward along the left side of the frame, high, its tip about 4 mm from its aim, touching nothing. It doesn't reach as far forward as a real thumb would: the model's thumb is too short for that from this hand position.
+- **Left thumb:** it lies forward along the left side of the trigger guard's bottom edge, about 4 mm off the frame, instead of under the grip.
+- `curlThumb` takes an optional `aimWeight`, like `curlFinger`. The default is unchanged for every other hand.
+
+**4. Wrists (`Weapon.ts`)**
+- The turned hands would have bent the wrists hard against the old forearms: the left 35° sideways and 40° down. The elbows moved so each forearm comes in nearer the hand's line. The left elbow is at `[-0.075, -0.294, 0.467]` (was `[-0.16, -0.33, 0.42]`), bending the wrist 20° sideways and 28° down. The right elbow is at `[0.09, -0.33, 0.43]` (was `[0.12, -0.33, 0.42]`), bending it 12° sideways and 29° down.
+- The two forearms meet at the cuffs, where the hands share the grip, as in a real two-handed grip.
+- The reload's left-hand shapes are placed round what they hold, so they are unchanged.
+
+*Checked:* by measurement: fingers in the guard, gaps to the grip, frame, trigger and the right hand, the slide's path (14 mm clear) and wrist angles. Also renders from the right, the left, below and behind (the player's side), before and after. `npm test` (261) and `npm run build` pass. Not play-tested by hand.
+
+Files: `src/game/handPoses.ts`, `src/game/hand.ts`, `src/game/Weapon.ts`, `tests/hands.test.ts`, `dustline.md` (§6 file map, this entry).
 
 ### 2026-12-10 · `feat/soldiers-same-rifle`
 **Status:** merged into `dev` (PR #62), after the required Test Run check passed.
