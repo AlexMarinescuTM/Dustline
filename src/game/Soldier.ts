@@ -19,6 +19,7 @@ import { raycastWorld } from '../../shared/physics';
 import { nameTagTexture } from './textures';
 import { withCloth, withUniform } from './clothTextures';
 import { rbox, withSurface } from './gunParts';
+import { emptyPose, PoseTrack } from './interp';
 import { MuzzleFlash } from './muzzleFlash';
 import { PartBuilder, type V3 } from './parts';
 import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
@@ -136,6 +137,11 @@ export class Soldier {
   private yaw = 0;
   private pitch = 0;
   private initialized = false;
+  /** Snapshots with the server's time on them, drawn at `renderTime` (see interp.ts) */
+  private track = new PoseTrack();
+  private pose = emptyPose();
+  /** The server time to draw this soldier at this frame (set by the engine); null: chase the newest */
+  renderTime: number | null = null;
   private last = new THREE.Vector3();
   private vel = new THREE.Vector3(); // smoothed world velocity of the rendered body
   private local = new THREE.Vector3(); // the same, in body space (forward is -z)
@@ -410,12 +416,18 @@ export class Soldier {
     this.home = parts.map((obj) => ({ obj, parent: obj.parent!, pos: obj.position.clone(), quat: obj.quaternion.clone() }));
   }
 
-  setState(p: PlayerSnapshot) {
+  /** A snapshot of this soldier; `serverTime`: the server's clock when it was taken. */
+  setState(p: PlayerSnapshot, serverTime?: number) {
     const wasAlive = this.alive;
+    const jumped = this.target.distanceToSquared(this.tmp.set(p.pos[0], p.pos[1], p.pos[2])) > 16;
     this.target.set(p.pos[0], p.pos[1], p.pos[2]);
     this.targetYaw = p.yaw;
     this.targetPitch = p.pitch;
     const respawned = p.alive && !wasAlive;
+    if (serverTime !== undefined) {
+      if (respawned || jumped) this.track.clear(); // don't glide from where it was
+      this.track.push({ t: serverTime, pos: [...p.pos] as Vec3, yaw: p.yaw, pitch: p.pitch, lean: p.alive ? (p.lean ?? 0) : 0, crouching: p.alive && p.crouching });
+    }
     if (!this.initialized || respawned || this.target.distanceTo(this.root.position) > 4) {
       // Appear in place (first sight, respawn or teleport) without a burst of speed
       this.root.position.copy(this.target);
@@ -498,6 +510,11 @@ export class Soldier {
     r.shoveZ.v += 0.9 * j * d.z;
   }
 
+  /** How the body is drawn now, for checking your own shots against it (as the server will). */
+  get drawnPose() {
+    return { yaw: this.yaw, lean: this.lean, crouching: this.targetCrouch > 0.5 };
+  }
+
   getMuzzleWorld(out = new THREE.Vector3()) {
     return this.muzzle.getWorldPosition(out);
   }
@@ -513,11 +530,22 @@ export class Soldier {
   update(dt: number) {
     dt = Math.min(dt, 0.1);
     this.time += dt;
-    const k = 1 - Math.exp(-dt * 16);
-    this.root.position.lerp(this.target, k);
-    this.yaw += angleDiff(this.yaw, this.targetYaw) * k;
-    this.pitch += (this.targetPitch - this.pitch) * k;
-    this.lean += (this.targetLean - this.lean) * k;
+    if (this.alive && this.renderTime !== null && this.track.sample(this.renderTime, this.pose)) {
+      // Where it was at renderTime, between the snapshots either side: an even pace
+      const q = this.pose;
+      this.root.position.set(q.pos[0], q.pos[1], q.pos[2]);
+      this.yaw = q.yaw;
+      this.pitch = q.pitch;
+      this.lean = q.lean;
+      this.targetCrouch = q.crouching ? 1 : 0;
+    } else {
+      // No server times (or the player's own body): chase the newest snapshot
+      const k = 1 - Math.exp(-dt * 16);
+      this.root.position.lerp(this.target, k);
+      this.yaw += angleDiff(this.yaw, this.targetYaw) * k;
+      this.pitch += (this.targetPitch - this.pitch) * k;
+      this.lean += (this.targetLean - this.lean) * k;
+    }
     this.root.rotation.y = this.yaw;
 
     const p = this.root.position;
