@@ -341,7 +341,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/bulkier-soldiers`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #66), after the required Test Run check passed.
 
 The owner asked: "Improve the model of the player and the bots - make them a bit bulkier - add more textures to the clothes they are wearing".
 
