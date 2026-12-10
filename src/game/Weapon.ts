@@ -6,7 +6,10 @@ import { PartBuilder, type V3 } from './parts';
 import { along, lathe, picatinny, rbox, side, slottedPanel, withSurface, type P2 } from './gunParts';
 import { penumbraScale } from './softShadows';
 import { aimHand, armMesh, bake, box, CUFF, cylX, cylY, cylZ, forearm, gloveHand, handGroup, ORIGIN, type Arm, type Materials } from './viewParts';
-import { HANDGUARD, PISTOL_FRAME, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, RIFLE_GRIP, RIFLE_GRIP_W } from './gunShapes';
+import {
+  HANDGUARD, PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W,
+  RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE, RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
+} from './gunShapes';
 import { posedHand, type HandId, type PosedHand } from './handPoses';
 import { GRENADE_HIP, GrenadeView, type GrenadeFrame } from './grenadeView';
 
@@ -368,7 +371,7 @@ function buildRifle(mats: Materials): GunModel {
   body.add(puller);
   // Lower receiver: the body, the flared magazine well, the trigger guard (cut through), pins
   b.add(
-    side([[-0.096, -0.0675], [0.132, -0.0675], [0.132, -0.084, 0.004], [0.118, -0.1, 0.006], [0.07, -0.112], [-0.096, -0.112, 0.003]], 0.032, { bevel: 0.002 }),
+    side(RIFLE_LOWER, RIFLE_LOWER_W, { bevel: 0.002 }),
     metal,
     ORIGIN,
   );
@@ -379,14 +382,11 @@ function buildRifle(mats: Materials): GunModel {
   );
   b.add(rbox(0.028, 0.001, 0.07, 0.0003), dark, [0, -0.1412, -0.065]); // the well's opening
   b.add(
-    side([[-0.022, -0.108], [0.074, -0.108], [0.074, -0.124, 0.004], [0.066, -0.1375, 0.005], [-0.022, -0.1375, 0.003]], 0.012, {
-      bevel: 0.0015,
-      holes: [[[-0.013, -0.1135], [0.064, -0.1135], [0.064, -0.124, 0.006], [0.058, -0.131, 0.004], [-0.013, -0.131, 0.003]]],
-    }),
+    side(RIFLE_GUARD, RIFLE_GUARD_W, { bevel: 0.0015, holes: [RIFLE_GUARD_HOLE] }),
     metal,
     ORIGIN,
   );
-  b.add(side([[0.028, -0.108], [0.037, -0.108], [0.0365, -0.119, 0.005], [0.03, -0.1285, 0.003], [0.0265, -0.128], [0.0305, -0.119, 0.005]], 0.005, { bevel: 0.0008 }), steel, ORIGIN); // trigger
+  b.add(side(RIFLE_TRIGGER, RIFLE_TRIGGER_W, { bevel: 0.0008 }), steel, ORIGIN); // trigger
   for (const [z, y] of [[-0.088, -0.074], [0.122, -0.074], [0.033, -0.104], [0.063, -0.098]]) b.add(cylX(0.0028, 0.0335), steel, [0, y, z]); // pins
   b.add(cylX(0.0055, 0.036), steel, [0, -0.085, 0.08]); // selector
   b.add(rbox(0.003, 0.0055, 0.026, 0.0012), steel, [-0.0185, -0.081, 0.071], [-0.35, 0, 0]);
@@ -447,7 +447,7 @@ function buildRifle(mats: Materials): GunModel {
   b.add(new THREE.CircleGeometry(0.0062, 16).rotateY(Math.PI), dark, [0, HG_Y, -0.5045]); // bore
 
   // Right hand round the grip, the index finger on the trigger and the thumb round the far side
-  forearm(b, mats, gloveHand(b, mats, posedHand('rifleRight')), [0.16, -0.42, 0.45]);
+  forearm(b, mats, gloveHand(b, mats, posedHand('rifleRight')), [0.148, -0.32, 0.524]);
   bake(b, body);
 
   // Left hand under the handguard, fingers round its right side and the thumb up its left. It
@@ -722,7 +722,7 @@ function buildPistol(mats: Materials): GunModel {
   // under the barrel, the trigger guard cut through with the magazine release's paddle at its
   // back, the grip with stippled sides, pyramid checkering down the back strap and a notch either
   // side of its foot showing the magazine, the trigger, the pins and the levers
-  b.add(side(PISTOL_FRAME, 0.027, { bevel: 0.002, holes: [PISTOL_GUARD] }), dark, ORIGIN);
+  b.add(side(PISTOL_FRAME, PISTOL_FRAME_W, { bevel: 0.002, holes: [PISTOL_GUARD] }), dark, ORIGIN);
   b.add(rbox(0.0278, 0.0015, 0.052, 0.0005), mats.gripDark, [0, -0.0405, -0.086]); // side grooves
   for (let i = 0; i < 4; i++) b.add(rbox(0.0278, 0.0032, 0.0042, 0.0006), mats.gripDark, [0, -0.0458, -0.1047 + i * 0.0087]); // cross slots
   b.add(side(PISTOL_PANELS, PISTOL_PANELS_W, { bevel: 0.0015 }), mats.gripDark, ORIGIN);
@@ -732,7 +732,7 @@ function buildPistol(mats: Materials): GunModel {
   b.add(side([[-0.013, -0.0732], [0.0035, -0.0738], [0.0048, -0.0768, 0.0012], [-0.013, -0.0768, 0.0012]], 0.0296, { bevel: 0.0006 }), metal, ORIGIN); // magazine release
   for (const [z, y] of [[-0.017, -0.0445], [0, -0.0445], [0.0595, -0.0405], [-0.034, -0.0405]]) b.add(cylX(0.0016, 0.0277, 10), steel, [0, y, z]); // pins
   b.add(side([[0.0315, -0.1286], [0.0315, -0.1245, 0.004], [0.0455, -0.1245, 0.004], [0.0455, -0.1286]], 0.0276), steel, ORIGIN); // the notch: the magazine shows
-  b.add(side([[-0.0215, -0.0485], [-0.0135, -0.0485], [-0.0145, -0.058, 0.004], [-0.0195, -0.069, 0.003], [-0.0238, -0.0713, 0.0012], [-0.0256, -0.0698, 0.001], [-0.0208, -0.0595, 0.006]], 0.006, { bevel: 0.0008 }), steel, ORIGIN); // trigger
+  b.add(side(PISTOL_TRIGGER, PISTOL_TRIGGER_W, { bevel: 0.0008 }), steel, ORIGIN); // trigger
   b.add(rbox(0.0025, 0.0045, 0.012, 0.001), steel, [-0.0144, -0.0415, -0.054]); // takedown lever
   b.add(rbox(0.003, 0.0055, 0.028, 0.0015), steel, [-0.0147, -0.0402, 0.038], [0.11, 0, 0]); // control lever at the back
   for (let i = 0; i < 3; i++) b.add(rbox(0.0006, 0.0048, 0.0008, 0.0002), dark, [-0.0163, -0.0402 - (0.044 + i * 0.003 - 0.038) * 0.11, 0.044 + i * 0.003], [0.11, 0, 0]); // ... ridged
