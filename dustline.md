@@ -30,7 +30,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends. A Play Offline host can choose 1–30 minutes and 5–100 kills. |
 | **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
 | **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
-| **Assets** | Textures are drawn on canvases. The guns' sounds (shots near, mid and far, your own shot, magazines, bolt, slide, dry fire) are real recordings from The Free Firearm Sound Library (CC0), in `public/sounds/` (credits in `public/sounds/CREDITS.md`); every other sound is synthesized in code (`audioSynth.ts`). All are played with the Web Audio API. |
+| **Assets** | Textures are drawn on canvases. The guns' sounds (shots near, mid and far, your own shot, magazines, the charging handle and bolt, slide, dry fire, the trigger resetting) are real recordings from The Free Firearm Sound Library (CC0), in `public/sounds/` (credits in `public/sounds/CREDITS.md`); every other sound is synthesized in code (`audioSynth.ts`). All are played with the Web Audio API. |
 
 ---
 
@@ -226,7 +226,7 @@ public/favicon.svg
 public/sounds/        the recorded sounds (AAC .m4a, mono), named by their place in the sound bank (gunshotOwn.rifle-0.m4a); CREDITS.md: each source and its license
 tools/sounds/
   build.ts            builds public/sounds/ and src/game/soundFiles.ts from downloaded recordings: cuts, high-passes, limits, levels and encodes each take, writes the credits (needs ffmpeg; --scan lists a folder's files and where their sounds start)
-  recipe.json         every recorded take: its source file, start, length and microphone; per sound the limiter, the gain trim and the sync point; the sources and their licenses
+  recipe.json         every recorded take: its source file, start, length and microphone (and its own limiter amount, if it differs); per sound the limiter, the gain trim and the sync point; the sources and their licenses
 shared/
   constants.ts        every gameplay number, including the calibers (impact per round), the lean geometry (leanShift, leanDrop, leanPivot, rightOf) and the grenade (GRENADE, blastDamage)
   map.ts              level boxes, quadrant rotation, spawn points
@@ -281,7 +281,7 @@ src/
     audioSynth.ts     every sound synthesized sample by sample, standing in for the recorded ones until they load and for good for the rest (gunshots near and far, bullet cracks, ricochets, impacts and footsteps per material, body hits, reload parts, casings, grenade pin, lever, swish, bounces and blasts, wind, the reverb's echo), in several variants each
     audioWorker.ts    runs audioSynth in a Web Worker at the first click (once per page: later matches reuse the sounds), so the game doesn't stall while the sounds are made
     reflections.ts    the echoes of a sound off the level's upright faces (image-source method): where each is heard from, its path, and how much and how brightly each kind of box sends it back; ranked first, then checked for visibility strongest first until enough are found
-    soundFiles.ts     written by tools/sounds/build.ts: which sounds have recordings and how many, their gain trims, and where a magazine's seating click falls in them
+    soundFiles.ts     written by tools/sounds/build.ts: which sounds have recordings and how many, their gain trims, and where a magazine's seating click or a bolt's or slide's slam falls in them
     menuSound.ts      the main menu's synthesized click (buttons, sliders) and the heavier clack for Deploy and Connect; suspended during a match
     textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip, the soldiers' desert camouflage and the blast scorch mark)
     hud.ts            HudState types
@@ -323,16 +323,69 @@ src/
 | 27 | Leftovers from `feat/rifle-reload`: the pistol's reload was redone too (item 28); the right hand doesn't move, so its trigger finger doesn't press the magazine release while the gun cants (the cant alone shows it); the left hand swaps between its gripping and open shapes from one frame to the next; the left forearm still comes close to the camera while the hand works the charging handle (it sits about 30 cm from the eye); other players still show no reload (item 10); the reload times are unchanged (2.6 s from empty, 1.9 s with rounds left; the video's takes about 2.9 s). Not play-tested by hand. | Open |
 | 28 | Leftovers from `feat/pistol-reload`: ~~the pistol's left hand keeps one gripping shape throughout~~ (since `feat/pistol-hands-reload` it changes shape: item 33); the right forearm takes a fixed share of the gun's turn rather than an elbow and shoulder working it out, so at the most turned moments the wrist bends further than a real one would; the left hand over the slide is large in the view as it racks; the reload times are unchanged (the video's from empty takes about 2.3 s, the game's 1.8 s); other players still show no reload (item 10). Not play-tested by hand. | Open |
 | 29 | Leftovers from `feat/pistol-model` and `feat/pistol-detail`: the pistol's colours are unchanged (a grey steel slide on a dark frame; the reference is blued black all over, and the rifle is tan and black). The grip's stippling is a surface map, not relief (the back strap's checkering is modelled). The slide's markings aren't modelled. The world's dropped pistol magazine has no rounds. The threaded muzzle's 1.6 cm is between the two references (about 2 cm and 1.2 cm). The rack pose (from empty) is as before and still holds the gun close. The third-person soldiers still carry only the rifle. Not play-tested by hand. | Open |
-| 30 | Leftovers from `feat/sound-overhaul`: **listened to only by the owner, not by the person who built it** (it was checked by measurement: levels, timing, decoding); only the guns are recorded so far: bullet cracks, ricochets, impacts, footsteps, body hits, casings, the magazine drop, the grenade (pin, lever, bounces, blast), the pouch, the palm tap, weapon switches, wind and the HUD ticks are still synthesized (the build tool is ready for CC0 footsteps, impacts and a blast when they are downloaded; no real grenade recording under CC0 was found); the rifle has one magazine-in take and one charging-handle take, the pistol one magazine-out take; the recordings are of an AR-15 and a Walther PPQ, close to but not exactly the game's M4 and pistol; your own shot's recording includes the range it was recorded on, as well as the echoes the level adds; the pistol's "near" takes are both microphones of the same shots, so some variants are alike; other players' guns are heard as the rifle unless they switch (item 8); a browser that can't decode AAC (Firefox on Linux without system codecs) keeps the synthesized guns; echoes are first order only (no echo of an echo) and off box faces only (not the ground or soldiers); headless Chrome runs audio at 16 kHz, so the measurements forced 48 kHz. | Open |
+| 30 | Leftovers from `feat/sound-overhaul`: **listened to only by the owner, not by the person who built it** (it was checked by measurement: levels, timing, decoding); only the guns are recorded so far: bullet cracks, ricochets, impacts, footsteps, body hits, casings, the magazine drop, the grenade (pin, lever, bounces, blast), the pouch, the palm tap, weapon switches, wind and the HUD ticks are still synthesized (the build tool is ready for CC0 footsteps, impacts and a blast when they are downloaded; no real grenade recording under CC0 was found); the rifle has one magazine-in take, the pistol one magazine-out take (the charging handle has two recordings since `feat/ffsl-remaining-sounds`, item 34); the recordings are of an AR-15 and a Walther PPQ, close to but not exactly the game's M4 and pistol; your own shot's recording includes the range it was recorded on, as well as the echoes the level adds; the pistol's "near" takes are both microphones of the same shots, so some variants are alike; other players' guns are heard as the rifle unless they switch (item 8); a browser that can't decode AAC (Firefox on Linux without system codecs) keeps the synthesized guns; echoes are first order only (no echo of an echo) and off box faces only (not the ground or soldiers); headless Chrome runs audio at 16 kHz, so the measurements forced 48 kHz. | Open |
 | 31 | Leftovers from `perf/review-fixes`: **heavy fire sounds a little different** and wasn't listened to: echoes are panned with equal power (no HRTF height or front-back cues), another soldier's shot has its 3 strongest echoes (not 6), and past 48 echoes or 24 HRTF sounds playing at once, new ones are left out or panned the cheap way (the limits were picked, not tuned by ear); when a shot and a blast are lit at the same moment, only the one brighter where you stand lights the scene (both did before); the kept sounds stay in memory while the page is open (the same a match held anyway); the frame-time gains (particles, the second light, garbage) weren't measured, only checked to give the same pictures; Easy and Medium bots now aim 5 cm higher, as first intended; what that does to their hits wasn't measured. Not play-tested by hand. | Open |
 | 32 | Leftovers from `feat/grenade-throw-animation`: the hands are fixed shapes, so the fingers don't move while the grenade is held or as the left hand reaches out (the right hand still swaps to an open shape on release); the throw keeps its old timing (0.45 s), quicker than the reference's (about 0.9 s from the wind-up to the end of the follow-through); the reference's grenade is a different one, held in the fingers, so the M67 sits a little deeper in the fist with its lever under the palm; the left hand reaching out sits low and left of the aim, and stays there for as long as the throw is held ready; other players still don't see the throw (item 23). Checked in renders of the real first-person view, not play-tested by hand. | Open |
 | 33 | Leftovers from `feat/pistol-hands-reload`: the shapes swap from one frame to the next, not blended, so the fingers snap open or closed; the right hand still doesn't move (its thumb doesn't press the magazine release, and its fingers don't shift as the gun cants); the hand is fitted to the magazine and slide only, so at the very end of the push and on the slide it can touch the right hand's fingers; the rifle's left hand still holds its magazine and charging handle in its handguard grip (only the pistol got the new shapes); the press check seen in the video (1:44–1:48) wasn't added; the hip hold is closer than before, which blocks a little more of the view at the bottom right; other players still show no reload (item 10). Not play-tested by hand. | Open |
+| 34 | Leftovers from `feat/ffsl-remaining-sounds`: **not listened to by the person who built it** (checked by measurement and in a real match in headless Chrome); the close rifle shots from beside the shooter are picked at random with the ones from in front, not by where you stand relative to the shooter's muzzle, and all are levelled alike (a real muzzle blast is loudest in front); the full rack is a single take; the trigger reset follows any release after firing, so after a quick tap it lands under the shot's ring, and other soldiers' guns make none; the pistol's slide is still separate pull and release takes (the library's full slide cycles weren't downloaded); `X_32` (a clipped, noisy pistol shot at mid distance) and the two revolver files stay unused in the downloads. Not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-10 · `feat/ffsl-remaining-sounds`
+**Status:** committed, pushed and opened as a PR into `dev`.
+
+The owner first asked where the more realistic sounds they had heard had gone. They were in `dev` and `main` all along: the main folder's built game (`dist/`) dated from before the sound overhaul, so `npm start` served the old synthesized sounds, and a pull and a rebuild fix it. Then the owner asked:
+
+> ok please add the sounds from the ~/Downloads/dustline-sounds/ffsl, and when it's done commit, push , crate the PR and merge to dev.
+
+**What was in the folder:** the 38 recordings (324 MB) downloaded for the sound overhaul, of which 28 were in use. The other 10, by the library's track list:
+
+| File | Track | Now |
+|---|---|---|
+| AR-15 `D_28`, `D_30` | gunshot, right of the shooter (5 shots) | 5 more takes of another soldier's rifle close by (`gunshot.rifle`: 10 takes) |
+| AR-15 `D_14` | full rack, loaded magazine | the charging handle drawn back and let fly, in one recording (`reload.rack`, new) |
+| AR-15 `D_10` | return charging handle | the handle latching home (`reload.chargeHome`, new) |
+| AR-15 `D_22` | release trigger after firing (2 takes) | the rifle's trigger reset (`reload.triggerReset`, new) |
+| PPQ `X_24` | release trigger after firing | the pistol's trigger reset (`reload.pistolTriggerReset`, new) |
+| PPQ `X_14` | lock back slide, loaded magazine | a second take of the slide drawn back (`reload.slideBack`), cut before the slide stop catches |
+| PPQ `X_32` | gunshot, mid distance | left out: both channels clip on every shot, the right one has a second clipped bang 0.11 s later (by its timing, the bullet striking the target), and its noise floor is about 35 dB above the other files' |
+| Ruger `S_3`, S&W `V_3` | revolvers, extract shells | left out: the ejector rod pushing shells out by hand (a scrape and a click, 12 times; `V_3` is one faint knock), not brass landing on the ground; the game has no revolver |
+
+**In the game (`Audio.ts`, `Engine.ts`)**
+- **Rifle reload from empty:** half the time the charging handle is now the full-rack recording, timed by its slam (0.228 s in) to land at 0.88 of the reload. That puts its pull at 0.79, while the hand is pulling. The other half it is the separate pull and bolt recordings, as before, now with the handle latching 12 ms after the bolt slams.
+- **Trigger reset:** letting go of the trigger after firing plays that gun's reset click under your finger, quietly. There is none after a press that fired nothing (a dry fire, or during a weapon switch), nor if the gun was put away or you died while holding the trigger. Only your own guns make it.
+- **Pistol reload back in time with its hands:** `feat/pistol-hands-reload` (PR #56) re-timed the pistol's reload from empty (magazine dropped at 0.11, was 0.14; slide pulled over 0.72–0.80, was 0.76–0.86; slam at 0.82, was 0.875) but not its sounds, so the slide slammed about 0.1 s after you saw it. The magazine release now plays at 0.09 (0.115 in the tactical reload), the slide drawn back at 0.75 and its slam at 0.825.
+- **Bolt and slide timed by their slam:** each bolt and slide-home take now starts 12 ms before its slam, and the game allows for it (`SOUND_LEADS`). Before, the slams fell 12–60 ms into the takes. Two bolt takes lose the faint bolt-catch press before the slam, which a hand letting go of the handle doesn't make.
+
+**The build (`tools/sounds/`)**
+- 65 files, 614 KB (was 54 and 546 KB). Rebuilding left every unchanged file byte for byte the same.
+- A take can set its own limiter amount (`limit`). The shots from beside the shooter take 19 dB off instead of 16. They came out about 3 dB quieter than the ones from in front, which the game picks among at random. K-weighted, they now sit at -28.8 to -29.4 LUFS, inside the others' -24.4 to -29.4.
+- The synthesized stand-ins for the four new sounds are made after every other sound, from seeds of their own. All 161 earlier synthesized sounds come out exactly as before (compared sample by sample with `dev`'s).
+
+*Verification:*
+- `npm test` (259 tests, 1 new: each sound's sync point falls inside every one of its takes), the type check and `npm run build` pass.
+- In the built files, every bolt, slide and latch is loudest from 11–14 ms in; the rack's slam is at 228 ms.
+- Headless Chrome, the game's own `GameAudio` with audio forced to 48 kHz:
+  - all 65 files decode;
+  - 16 rifle reloads from empty: the rack 7 times, its slam at 2.288 s (0.88 × 2.6 s); otherwise the bolt slams at 2.288 s and the latch follows 12 ms later;
+  - the pistol's slide slams at 1.485 s, against the animation's 1.476 s;
+  - both trigger resets play, and all 10 close rifle takes come up.
+- The built game on the real server, a match against a bot, 10 checks pass:
+  - the mouse is captured and all 65 recordings decode;
+  - holding the trigger fires the rifle (6 shots) with no reset until you let go, then its reset;
+  - one pistol shot, then the pistol's reset;
+  - a press that fires nothing plays none;
+  - no page errors.
+- Not listened to by the person who built it.
+
+Files:
+- New: 11 files in `public/sounds/`: `gunshot.rifle-5` to `-9`, `reload.rack-0`, `reload.chargeHome-0`, `reload.triggerReset-0` and `-1`, `reload.pistolTriggerReset-0`, `reload.slideBack-1`.
+- Re-cut: `reload.boltHome-0` to `-2`, `reload.slideHome-0` and `-1`.
+- Changed: `src/game/Audio.ts`, `src/game/Engine.ts`, `src/game/audioSynth.ts`, `src/game/soundFiles.ts`, `tools/sounds/build.ts`, `tools/sounds/recipe.json`, `public/sounds/CREDITS.md`, `tests/sound-files.test.ts`, `README.md` (it still said every sound was synthesized), `dustline.md` (§2 assets, §6 file map, §7 items 30 and 34, this entry, and the release entry for PR #52 below).
 
 ### 2026-12-09 · `feat/pistol-hands-reload`
 **Status:** committed, pushed and opened as a PR into `dev`. Before that, `dev` was merged into the branch to bring in PRs #54 and #55. The other session (`feat/grenade-throw-animation`) worked on the hands at the same time; the two sessions agreed who touched which file.
@@ -431,6 +484,15 @@ The owner asked to swap the two guns' damage ("regarding the damage can you plea
 Files: `shared/constants.ts`, `README.md` (Gameplay), `dustline.md` (§4 Bots pistol line, §5 weapon rows, this entry).
 
 *Verification:* `npm run build` (type-check and production build) passes on Node 22.23.2, and the unit tests (`npm test`) pass: 257 of 257 in 14 files. Not play-tested by hand.
+
+### 2026-12-09 · `dev` → `main` (release)
+**Status:** merged into `main` (PR #52, merge commit `fa26b0c`).
+
+The owner asked to merge `dev` into `main`, check that the two are the same, pull both, and delete every branch but `dev` and `main`.
+- **Release:** PR #52 could not merge at first. The `require-test-run` ruleset wants the head branch up to date with its base, and `dev` lacked `main`'s four earlier release merge commits (PRs #17, #19, #26 and #39), which change no files. PR #53 (`chore/sync-main`) merged `main` into `dev` without changing any file, and then PR #52 merged.
+- **Same commit:** `dev` was then fast-forwarded to `main`'s merge commit, which had passed Test Run. Both pointed at `fa26b0c`, with identical trees, so the next release needs no sync PR.
+- **Branches:** every other branch, 32 on GitHub and 16 local, had been merged into `dev`, and all were deleted. `perf/review-fixes` stayed locally, checked out in another worktree.
+- This entry was added with the next change, as the release changed no files.
 
 ### 2026-12-09 · `perf/review-fixes`
 **Status:** merged into `dev` (PR #51), after the required Test Run check passed.
