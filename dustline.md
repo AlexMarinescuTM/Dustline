@@ -337,7 +337,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/pistol-high-grip`
-**Status:** committed.
+**Status:** merged into `dev` (PR #63), after the required Test Run check passed.
 
 The owner asked: "for the pistol i would like for the hand grip to be higher up on the pistol grip", then: "fix the thumb too also not sure from the picture but i want only one finger on the trigger."
 
