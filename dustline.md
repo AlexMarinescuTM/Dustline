@@ -345,7 +345,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/gritty-environment`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #68), after the required Test Run check passed.
 
 The owner asked: "Update the environment graphics, make it a bit more gritty. You can check Stalker 2 for some inspiration." Stalker 2 was taken as a mood only: hazy light, muted colour, worn and rusted surfaces, junk, wires and ruins. Nothing was copied from it.
 
