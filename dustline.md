@@ -340,6 +340,20 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-10 · `feat/pistol-further-out`
+**Status:** merged into `dev` (PR #67), after the required Test Run check passed.
+
+After `feat/pistol-further` the owner looked at both guns side by side at true scale (pistol 200 × 145 × 32 mm, about a Glock 17's size) and chose: "Too big on screen, but the model is fine: push it further out again".
+
+**Held further out again (`Weapon.ts`)**
+- At the hip the pistol is at `(0.072, -0.072, -0.288)` (was `(0.06, -0.06, -0.24)`): another 20% further along the same line from the eye, so it is in the same place on screen and looks about a sixth smaller again. Since PR #56's `(0.05, -0.05, -0.2)` that is 44% further out, about 30% smaller on screen.
+- Aiming, it is at `(0, 0, -0.29)` (was `-0.25`). The sights stay on the sight line; the sleeve now shows at the bottom of the screen when aiming.
+- The model is unchanged. The reload's keys are in the gun's space, so it moves with the gun; it was checked in view from start to end (the magazine drop, the insert, the rack).
+
+*Checked:* first-person renders at the hip and aiming, before and after, and the reload from empty. `npm test` (265) and `npm run build` pass. Not play-tested by hand.
+
+Files: `src/game/Weapon.ts`, `dustline.md` (this entry).
+
 ### 2026-12-10 · `feat/bulkier-soldiers`
 **Status:** merged into `dev` (PR #66), after the required Test Run check passed.
 

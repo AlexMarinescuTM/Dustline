@@ -792,8 +792,8 @@ function buildPistol(mats: Materials): GunModel {
     id: 'pistol',
     group: g,
     body: g,
-    hip: new THREE.Vector3(0.06, -0.06, -0.24), // a little further out, in the same place on screen
-    ads: new THREE.Vector3(0, 0, -0.25),
+    hip: new THREE.Vector3(0.072, -0.072, -0.288), // well out from the eye, in the same place on screen
+    ads: new THREE.Vector3(0, 0, -0.29),
     mag,
     dropMag,
     dropRound,
