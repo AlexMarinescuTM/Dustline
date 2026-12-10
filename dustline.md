@@ -336,6 +336,27 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-10 · `feat/sleeves-to-wrist`
+**Status:** merged into `dev` (PR #59), after the required Test Run check passed.
+
+The owner asked:
+
+> [Hands]
+> - make the sleeves go up to the wrists.
+
+**What was off.** In the first-person views, the sleeve started 6 cm up the forearm from where the forearm leaves the glove, which is already 3 cm back from the wrist joint. So about 9 cm of glove cuff showed between the hand and the sleeve, like a gauntlet.
+
+**The sleeve now starts at the wrist (`viewParts.ts`)**
+- `CUFF` (where the sleeve starts, measured from the forearm's start) is 0, was 0.06. The sleeve and its rolled edge begin right where `gloveHand` says the forearm starts, 3 cm back from the wrist joint, and they cover the glove's cuff. Only the glove's wrist shows between the hand and the sleeve.
+- `armMesh` (the moving forearms: the rifle's and pistol's left hands, the pistol's right, both grenade hands) no longer builds a glove cuff, because the sleeve now hides it.
+- `forearm` (the rifle's right arm, which is part of the gun's mesh) builds the same flat-ended sleeve and 3.5 cm rolled edge as `armMesh`. It used to build capsules that started 10% of the way to the elbow, with a glove cuff.
+- `Weapon.ts` and `grenadeView.ts` stretch the sleeves by `len - CUFF`, so they reach the elbow as before, unchanged.
+- The third-person soldiers already end the sleeve at about the same place, so `Soldier.ts` is unchanged.
+
+*Checked:* close-up renders of all four wrists (rifle and pistol, left and right hands) from three angles each. The sleeve ends at the wrist on each, and nothing shows through the sleeve. On the pistol's right hand, the heel of the palm touches the sleeve's rim on one side. `npm test` (259) and `npm run build` pass.
+
+Files: `src/game/viewParts.ts`, `dustline.md` (this entry).
+
 ### 2026-12-10 · `feat/rifle-proportions`
 **Status:** merged into `dev` (PR #58), after the required Test Run check passed.
 

@@ -61,27 +61,39 @@ export function gloveHand(b: PartBuilder, mats: Materials, hand: PosedHand): V3 
 /** How far inside the glove (back from the wrist joint, along the hand) its forearm starts. */
 const CUFF_IN = -0.03;
 
-/** Glove cuff and sleeve from the wrist to the elbow (off screen). */
+/**
+ * The sleeve from the wrist (where `gloveHand` says the forearm starts) to the elbow (off screen):
+ * the same shape as `armMesh`'s, for a forearm that doesn't move.
+ */
 export function forearm(b: PartBuilder, mats: Materials, wrist: V3, elbow: V3) {
-  b.limb(wrist, elbow, 0.03, mats.glove, 0, 0.14, 14); // glove cuff
-  b.limb(wrist, elbow, 0.042, mats.sleeve, 0.1, 1, 14);
-  b.limb(wrist, elbow, 0.045, mats.sleeve, 0.1, 0.17, 14); // rolled sleeve edge
+  const a = new THREE.Vector3(...wrist);
+  const dir = new THREE.Vector3(...elbow).sub(a);
+  const len = dir.length();
+  const lay = new THREE.Matrix4().compose(a, new THREE.Quaternion().setFromUnitVectors(Y_UP, dir.normalize()), new THREE.Vector3(1, 1, 1));
+  const tube = (r: number, h: number) => new THREE.CylinderGeometry(r, r, h, 14).translate(0, h / 2, 0).applyMatrix4(lay);
+  b.add(tube(0.042, len), mats.sleeve, ORIGIN);
+  b.add(tube(0.045, EDGE), mats.sleeve, ORIGIN); // rolled sleeve edge
 }
+const Y_UP = new THREE.Vector3(0, 1, 0);
 
 /**
- * A forearm that follows a moving hand: glove cuff, rolled sleeve edge and a sleeve stretched to
+ * A forearm that follows a moving hand: a rolled sleeve edge at the wrist and a sleeve stretched to
  * the elbow, laid along +Y from the wrist.
  */
 export interface Arm {
   group: THREE.Group;
   sleeve: THREE.Mesh;
 }
-export const CUFF = 0.06; // where the sleeve starts, from the wrist
+/**
+ * Where the sleeve starts, from the forearm's start: right there, so the sleeve reaches the wrist
+ * and covers the glove's cuff.
+ */
+export const CUFF = 0;
+const EDGE = 0.035; // the rolled sleeve edge's length
 export function armMesh(mats: Materials): Arm {
   const group = new THREE.Group();
   const b = new PartBuilder();
-  b.limb([0, 0, 0], [0, CUFF + 0.02, 0], 0.03, mats.glove, 0, 1, 14);
-  b.add(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 14), mats.sleeve, [0, CUFF + 0.017, 0]);
+  b.add(new THREE.CylinderGeometry(0.045, 0.045, EDGE, 14), mats.sleeve, [0, CUFF + EDGE / 2, 0]);
   bake(b, group);
   const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1, 14).translate(0, 0.5, 0), mats.sleeve);
   projectUVs(sleeve.geometry);
