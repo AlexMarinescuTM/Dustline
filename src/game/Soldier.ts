@@ -23,7 +23,8 @@ import { PartBuilder, type V3 } from './parts';
 import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
 import { addHead, headLook } from './soldierHead';
 import { bootGeometry } from './boot';
-import { posedHand, SOLDIER_GRIP, SOLDIER_GUARD, SOLDIER_GUN_X } from './handPoses';
+import { posedHand, SOLDIER_RIFLE } from './handPoses';
+import { RIFLE_BODY_Y, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleGeometry, rifleMaterials } from './rifleModel';
 import { SHADOW_ONLY_LAYER } from './World';
 
 // Proportions (metres). The head centre stays at 1.6 m standing and 1.1 m crouched, where the
@@ -39,12 +40,11 @@ const SHOULDER_Y = 0.5; // shoulder pivot above the hips
 const HEAD_Y = 0.2; // head centre above the shoulder pivot (0.9 + 0.5 + 0.2 = 1.6)
 // Arm joints and the rifle, relative to the shoulder pivot: right hand on the grip, left hand on
 // the handguard
-const R_SHOULDER: V3 = [0.2, -0.03, 0.01], R_ELBOW: V3 = [0.25, -0.26, -0.09], R_HAND: V3 = [0.115, -0.17, -0.22];
-const L_SHOULDER: V3 = [-0.2, -0.03, 0.01], L_ELBOW: V3 = [-0.17, -0.25, -0.23], L_HAND: V3 = [0.07, -0.13, -0.46];
-const GUN_X = SOLDIER_GUN_X;
-// The rifle's pistol grip and handguard, which the hands close round (handPoses.ts)
-const { at: GRIP_AT, tilt: GRIP_TILT, half: GRIP_HALF } = SOLDIER_GRIP;
-const { at: GUARD_AT, half: GUARD_HALF } = SOLDIER_GUARD;
+const R_SHOULDER: V3 = [0.2, -0.03, 0.01], R_ELBOW: V3 = [0.225, -0.259, -0.101], R_HAND: V3 = [0.106, -0.148, -0.224];
+const L_SHOULDER: V3 = [-0.2, -0.03, 0.01], L_ELBOW: V3 = [-0.129, -0.196, -0.263], L_HAND: V3 = [0.07, -0.115, -0.54];
+const GUN_X = SOLDIER_RIFLE[0];
+/** A point in the rifle's body space (rifleModel.ts), where the soldier holds it. */
+const onRifle = (p: V3): V3 => [p[0] + SOLDIER_RIFLE[0], p[1] + SOLDIER_RIFLE[1], p[2] + SOLDIER_RIFLE[2]];
 /** A soldier's gloved hand round his rifle, and where the forearm's sleeve ends (over the glove's cuff). */
 function soldierHand(id: 'soldierRight' | 'soldierLeft') {
   const h = posedHand(id);
@@ -228,7 +228,6 @@ export class Soldier {
     const sole = mat(0x4a3d2f, 0.85); // their rubber soles
     const dark = mat(0x1e1c19, 0.6); // soles, rails, mounts, frames
     const glove = cloth(0x5c5847, false, 1.2, 0.9);
-    const gun = withSurface(mat(0x1c1d1f, 0.5, 0.35), 'polymer', 0.6);
     const band = mat(color, 0.55); // armbands, helmet band, chest patch: who this is
     const lens = mat(0x0b0f12, 0.12, 0.7);
     // Which parts cast shadows. Every soldier is drawn into the sun's shadow map every frame (it
@@ -344,28 +343,24 @@ export class Soldier {
       b.add(new THREE.SphereGeometry(0.05, 10, 8), gear, L_ELBOW, [0, 0, 0], [1, 1.1, 0.85]);
       b.add(hands.left.glove.clone(), glove, [0, 0, 0]); // hand under the handguard
     });
-    // Rifle: an M4 with a rail, an optic, a curved magazine and a collapsible stock
-    const gx = GUN_X;
+    // Rifle: the player's own (rifleModel.ts), its shapes shared by every soldier. The materials
+    // are his own, so a hit's flash tints the rifle too. Its big parts cast shadows.
+    const rifleMats = rifleMaterials();
+    this.mats.push(...Object.values(rifleMats));
+    for (const [k, geo] of rifleGeometry()) {
+      const mesh = new THREE.Mesh(geo, rifleMats[k]);
+      mesh.position.set(...SOLDIER_RIFLE);
+      mesh.castShadow = k === 'metal' || k === 'polymer' || k === 'dark';
+      mesh.receiveShadow = true;
+      mesh.userData.shared = true; // dispose() leaves the shapes alone
+      this.rifle.add(mesh);
+    }
     const rb = new PartBuilder(true);
-    rb.add(rbox(0.05, 0.075, 0.24, 0.006), gun, [gx, -0.1, -0.3]); // upper receiver
-    rb.add(rbox(0.044, 0.05, 0.14, 0.006), gun, [gx, -0.145, -0.32]); // lower receiver
-    rb.add(rbox(GUARD_HALF[0] * 2, GUARD_HALF[1] * 2, GUARD_HALF[2] * 2, 0.01), gun, GUARD_AT); // handguard
-    rb.add(rbox(0.022, 0.012, 0.5, 0.002), dark, [gx, -0.056, -0.43]); // top rail
-    rb.add(new THREE.CylinderGeometry(0.012, 0.012, 0.13, 8), gun, [gx, -0.09, -0.735], [Math.PI / 2, 0, 0]); // barrel
-    rb.add(new THREE.CylinderGeometry(0.017, 0.017, 0.06, 8), dark, [gx, -0.09, -0.83], [Math.PI / 2, 0, 0]); // flash hider
-    rb.add(new THREE.CylinderGeometry(0.016, 0.016, 0.14, 8), gun, [gx, -0.092, -0.12], [Math.PI / 2, 0, 0]); // buffer tube
-    rb.add(rbox(0.04, 0.07, 0.15, 0.014), gun, [gx, -0.118, -0.06]); // stock
-    rb.add(rbox(0.044, 0.12, 0.03, 0.01), dark, [gx, -0.13, 0.015]); // butt pad
-    rb.add(rbox(GRIP_HALF[0] * 2, GRIP_HALF[1] * 2, GRIP_HALF[2] * 2, 0.01), gun, GRIP_AT, [GRIP_TILT, 0, 0]); // pistol grip
-    rb.add(rbox(0.026, 0.1, 0.06, 0.006), gun, [gx, -0.2, -0.355], [-0.12, 0, 0]); // magazine...
-    rb.add(rbox(0.026, 0.085, 0.058, 0.006), gun, [gx, -0.28, -0.38], [-0.38, 0, 0]); // ...curving forwards
-    rb.add(new THREE.CylinderGeometry(0.02, 0.02, 0.1, 12), dark, [gx, -0.025, -0.3], [Math.PI / 2, 0, 0]); // optic
-    rb.add(rbox(0.024, 0.02, 0.05, 0.004), dark, [gx, -0.045, -0.3]); // its mount
-    rb.add(new THREE.CylinderGeometry(0.019, 0.019, 0.006, 12), lens, [gx, -0.025, -0.351], [Math.PI / 2, 0, 0]);
-    rb.build(this.rifle, only(gun));
-    this.muzzle.position.set(gx, -0.09, -0.86);
+    rb.add(new THREE.CylinderGeometry(0.0185, 0.0185, 0.002, 16), lens, onRifle([0, -RIFLE_BODY_Y, RIFLE_SIGHT_Z - 0.024]), [Math.PI / 2, 0, 0]); // the red dot's lens
+    rb.build(this.rifle, false);
+    this.muzzle.position.set(...onRifle(RIFLE_MUZZLE));
     this.rifle.add(this.muzzle);
-    this.eject.position.set(gx + 0.03, -0.09, -0.29);
+    this.eject.position.set(...onRifle(RIFLE_EJECT));
     this.eject.rotation.x = -Math.PI / 2;
     this.rifle.add(this.eject);
     this.hold.add(...this.arms, this.rifle);
@@ -876,7 +871,7 @@ export class Soldier {
     this.muzzleFlash.dispose();
     this.root.traverse((o) => {
       if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
-        if (o instanceof THREE.Mesh) o.geometry.dispose(); // sprites share one geometry
+        if (o instanceof THREE.Mesh && !o.userData.shared) o.geometry.dispose(); // sprites share one geometry, and the rifles theirs
         const m = o.material as THREE.Material & { map?: THREE.Texture | null };
         if (m.map !== camo) m.map?.dispose(); // the name tag (the camo is shared)
         m.dispose();

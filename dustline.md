@@ -30,7 +30,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends. A Play Offline host can choose 1–30 minutes and 5–100 kills. |
 | **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
 | **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
-| **Assets** | Textures are drawn on canvases. The guns' sounds (shots near, mid and far, your own shot, magazines, bolt, slide, dry fire) are real recordings from The Free Firearm Sound Library (CC0), in `public/sounds/` (credits in `public/sounds/CREDITS.md`); every other sound is synthesized in code (`audioSynth.ts`). All are played with the Web Audio API. |
+| **Assets** | Textures are drawn on canvases. The guns' sounds (shots near, mid and far, your own shot, magazines, the charging handle and bolt, slide, dry fire, the trigger resetting) are real recordings from The Free Firearm Sound Library (CC0), in `public/sounds/` (credits in `public/sounds/CREDITS.md`); every other sound is synthesized in code (`audioSynth.ts`). All are played with the Web Audio API. |
 
 ---
 
@@ -139,7 +139,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 - **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries both guns, with endless reserve ammo and the players' reload rules (`reloadPlan`, tactical vs empty).
   - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the rifle runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the rifle (2.6 s). Shot while reloading the rifle (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
   - *In the clear* (neither of those): back to the rifle, and only now is the rifle reloaded. When it is also quiet (Hard: nothing seen or heard for 2 s, or holding in cover after a retreat), they top up the pistol below half a magazine once the rifle is loaded.
-  - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (30 per hit, 100 m).
+  - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (25 per hit, 100 m).
 - **Crouching** (`postureFor` in `server/bot.ts`):
   - *Low cover:* the bot's spot is low cover when a crouched body (0.9 m) is hidden from every enemy it knows about, but standing (chest at 1.2 m) it can see over to at least one of them.
   - *In low cover:* every bot crouches and holds still there while it can't shoot (reloading, switching, empty), facing the threat. Medium and Hard also fight from it, crouched, when the target can be seen from a crouch (eyes at 1.12 m), and stand up to shoot otherwise.
@@ -183,9 +183,9 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 | Wall pull-back | rays from the eyes (and the barrel at the hip) along the aim, against the level only · rifle from 1.0 m to fully raised at 0.45 m, pistol 0.62 → 0.38 m · raised 0.75 or more: no firing or aiming down sights · other soldiers' rifles come up from 0.95 m to 0.4 m from their shoulders |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
 | Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills (a Play Offline host can pick 5–100) · 5 min (1–30) · intermission 10 s |
-| M4 Carbine (key 1) | full auto · 25 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
+| M4 Carbine (key 1) | full auto · 30 damage (×2 headshot) · 600 rpm · 30-round mag · 120 reserve · reload 1.9 s with rounds left (keeps the chambered round: 30 + 1) or 2.6 s from empty (30) · 200 m range |
 | M4 spread (rad) | hip 0.014 · aiming 0.003 · moving +0.022 · in the air +0.05 · recoil 0.011 + up to 0.006 per shot |
-| M9 Pistol (key 2) | semi-auto (one shot per click) · 30 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
+| M9 Pistol (key 2) | semi-auto (one shot per click) · 25 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
 | Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): M4 5.56×45 mm NATO impact 1 · M9 9×19 mm Parabellum impact 0.7 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
 | Weapons | spawn with the rifle · switching (1, 2 or X) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off; taking out a grenade does the same) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 120, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
@@ -217,7 +217,7 @@ tests/                unit tests (Vitest, npm test)
   server-game.test.ts the server's Game through fake sockets on the real map: joining, input checks, shooting (damage, walls, spawn protection, fire rate, malformed shots), grenades (limits, fuse, damage by distance and cover, self-kills), kills, the match flow, bot aim, a minute of play against every bot difficulty
   audio-synth.test.ts every synthesized sound: real numbers, no clipping, not silent, the same every time
   sdf-mesh.test.ts    the shape modeller (sdfMesh.ts): closed, outward-facing meshes on the true surface, volume, blends, the round cone
-  hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, posed hands build, the boot's size and triangle budget, the hand worker's messages (one per hand, first-person first, the boot last, each with its own buffers)
+  hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, each trigger finger's pad on its trigger and the finger outside the frame, only the right index finger in the pistol's trigger guard, posed hands build, the boot's size and triangle budget, the hand worker's messages (one per hand, first-person first, the boot last, each with its own buffers)
   reflections.test.ts the echoes off the level: reflection point and delay, nothing from behind a face, past its edge or round a box, soft faces quieter, the strongest in sight kept, fewer is the start of the full list, on the real map
   muzzle-light.test.ts MuzzleLight as the shots' and the blasts' one light: a blast's set-up and fade, back to a shot's, both lit at once, warm-ups
   particles.test.ts   the effects' particles: idle with none alive, only the slots in use sent, colours only after an emit, the step itself
@@ -226,7 +226,7 @@ public/favicon.svg
 public/sounds/        the recorded sounds (AAC .m4a, mono), named by their place in the sound bank (gunshotOwn.rifle-0.m4a); CREDITS.md: each source and its license
 tools/sounds/
   build.ts            builds public/sounds/ and src/game/soundFiles.ts from downloaded recordings: cuts, high-passes, limits, levels and encodes each take, writes the credits (needs ffmpeg; --scan lists a folder's files and where their sounds start)
-  recipe.json         every recorded take: its source file, start, length and microphone; per sound the limiter, the gain trim and the sync point; the sources and their licenses
+  recipe.json         every recorded take: its source file, start, length and microphone (and its own limiter amount, if it differs); per sound the limiter, the gain trim and the sync point; the sources and their licenses
 shared/
   constants.ts        every gameplay number, including the calibers (impact per round), the lean geometry (leanShift, leanDrop, leanPivot, rightOf) and the grenade (GRENADE, blastDamage)
   map.ts              level boxes, quadrant rotation, spawn points
@@ -257,21 +257,22 @@ src/
     World.ts          level meshes (merged into one mesh per material: the level never moves), lights (sun with contact-hardening soft shadows, sky environment map), sky, ground contact shadows; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
-    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, M4): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean, the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
+    Soldier.ts        models for the other players (desert camouflage, plate carrier and gear, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, and the player's own rifle (rifleModel.ts, one shared shape per material, the soldier's own materials so a hit's flash tints it)): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean, the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
-    Weapon.ts         first-person rifle, pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol drops it); the rifle opens the left hand as it lets go; the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty (the pistol's slide on a timed cycle of its full travel, its barrel tipping to unlock, its hammer rocked back, and its slide stop rising as it locks back; the barrel's hood shows in its cut-through ejection port, and the guide rod in front of it when it is back; a magazine dropped from empty has no round on top); casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
+    Weapon.ts         first-person rifle (rifleModel.ts: an M4 at its real size, 14.5" barrel, receivers as wide as the magazine; held as close as the pistol), pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol drops it); the left hand changes shape through a reload (`handShapes`, swapped at the wrist: the rifle's opens as it lets go; the pistol's opens, holds the new magazine by its foot, drives it home with the palm and racks the slide overhand with the whole hand); the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty (the pistol's slide on a timed cycle of its full travel, its barrel tipping to unlock, its hammer rocked back, and its slide stop rising as it locks back; the barrel's hood shows in its cut-through ejection port, and the guide rod in front of it when it is back; a magazine dropped from empty has no round on top); casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light, and a grenade blast's flash without a shadow (blast), so the level lights one point light: with both lit, the one brighter where you stand; warmUp draws its shadow once, dark, with two invisible stand-ins, one textured and one not, so all its shadow shaders and the sun's compile ahead of the first shot)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
+    rifleModel.ts     the rifle's model (an M4 at its real size, with a red dot) and its materials: buildRifleParts builds it with every part at rest for the first-person view (Weapon.ts adds the hands and moves the bolt, charging handle and magazine); rifleGeometry merges it into one shape per material, once, shared by every soldier
     viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim, brass and copper for the pistol's rounds), shape shortcuts, gloveHand (adds a posed hand) and forearms
     sdfMesh.ts        the shape modeller for organic models: signed-distance shapes (round cones, ellipsoids, rounded boxes) with smooth blends, SdfScene (a base and blended groups), meshSdf (surface nets, vertices moved onto the true surface, folded creases fixed)
-    hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger, curlThumb, seat), the knuckle guard and seams as raised layers; buildHand
-    handPoses.ts      every hand pose (first person: rifle, pistol and grenade hands, and the rifle's open left hand; the soldiers' two hands on the M4), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up, keeping each as it arrives
+    hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger and curlThumb, each with an optional tip aim and its weight; seat), the knuckle guard and seams as raised layers; buildHand
+    handPoses.ts      every hand pose (first person: rifle, pistol and grenade hands, the rifle's open left hand, the grenade's open left hand, and the pistol's left hand open, holding a magazine, pushing it home and racking the slide; the soldiers' two hands on the player's rifle, moved to where they hold it (`SOLDIER_RIFLE`)), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up, keeping each as it arrives
     handWorker.ts     the Web Worker that runs handPoses' buildEach, sending each hand and then the boot as soon as it is built
-    gunShapes.ts      the grip, handguard and pistol frame (traced from a side view of the UDP Compact) and trigger guard outlines shared by the gun models and the hand fitting
+    gunShapes.ts      the grip, handguard (an M4's 10" rail, 49 mm across) and pistol frame (traced from a side view of the UDP Compact) and trigger guard outlines, the rifle's lower receiver, trigger guard and trigger and the pistol's trigger, and the pistol's slide and magazine measurements, shared by the gun models and the hand fitting
     boot.ts           the soldiers' desert boot (upper, laces with eyelets, lugged sole), built with sdfMesh
     grenadeModel.ts   the M67 grenade model (body, band, fuze, safety lever, pin and ring) at real size; the lever's swept shape (also used for the flying lever)
-    grenadeView.ts    the grenade in your hands: keyframed poses for the draw, the pin pull (the left hand hooks the ring and draws it), holding ready, and the overhand (far) and underhand (near) throws, with the hand opening on release
+    grenadeView.ts    the grenade in your hands: keyframed poses for the hold (the left hand resting), the pin pull (the left hand hooks the ring and draws it), holding ready (for the far throw: cocked high on the right, the open left hand reaching out), and the overhand (far) and underhand (near) throws, with the hand opening on release; a throw blends in from wherever the hands are
     grenades.ts       grenades in the world: flown with the shared steps from the server's message (your own shown at once from your numbers, then lined up with the server's), tumbling as they fly; reports bounces for their sound; a hidden one in the scene so the load-time compile covers its shaders
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs and a choice of which edges stay crisp, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness, including a painted steel one for the grenade)
     debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level
@@ -281,7 +282,7 @@ src/
     audioSynth.ts     every sound synthesized sample by sample, standing in for the recorded ones until they load and for good for the rest (gunshots near and far, bullet cracks, ricochets, impacts and footsteps per material, body hits, reload parts, casings, grenade pin, lever, swish, bounces and blasts, wind, the reverb's echo), in several variants each
     audioWorker.ts    runs audioSynth in a Web Worker at the first click (once per page: later matches reuse the sounds), so the game doesn't stall while the sounds are made
     reflections.ts    the echoes of a sound off the level's upright faces (image-source method): where each is heard from, its path, and how much and how brightly each kind of box sends it back; ranked first, then checked for visibility strongest first until enough are found
-    soundFiles.ts     written by tools/sounds/build.ts: which sounds have recordings and how many, their gain trims, and where a magazine's seating click falls in them
+    soundFiles.ts     written by tools/sounds/build.ts: which sounds have recordings and how many, their gain trims, and where a magazine's seating click or a bolt's or slide's slam falls in them
     menuSound.ts      the main menu's synthesized click (buttons, sliders) and the heavier clack for Deploy and Connect; suspended during a match
     textures.ts       canvas-drawn textures (including 4 blood splatter shapes, a blood drip, the soldiers' desert camouflage and the blast scorch mark)
     hud.ts            HudState types
@@ -319,18 +320,334 @@ src/
 | 23 | Leftovers from `feat/frag-grenade-sounds`. **Grenades:** bots don't throw grenades and don't run from them; other players don't show the grenade in their hands or the throw (their grenade appears from their hand, and you hear its lever fly off); dying with the pin out loses that grenade instead of dropping it live; grenades bounce off the level only, so they pass through soldiers, ragdolls and debris, and a blast doesn't push ragdolls or debris; the lob aimed level lands about 6–7 m away, inside the 9 m damage radius, so with nothing in between it costs the thrower about 27 health (measured: aim it up for more distance); a blast in mid-air leaves no scorch mark, and scorch marks go on the ground or a box top, never on walls; there are no grenade pickups. the grenade in your hand cants with a lean but isn't pushed back by a wall in front (the guns are). **Sounds:** checked by measuring the output in headless Chrome (every sound plays, distance and cover make it quieter, a close blast muffles and rings), not by ear, so the HRTF panning and the reverb are untested by listening; other players' footsteps are timed by how far they move between snapshots, not by their legs' animation; the sounds take about 0.25 s to make after the first click, and anything in that moment is silent (since `perf/review-fixes`, only in a page's first match). Not play-tested by hand. | Open |
 | 24 | Leftovers from `chore/test-suite`. **The required check:** the ruleset `require-test-run` (id 29085177) requires Test Run, from GitHub Actions only, on `dev` and `main`. It also requires the branch to be up to date with its base, and it has no bypass, owner included. A direct push to `dev` or `main` goes through only with commits that already passed Test Run. A pull request opened before the workflow existed gets its first Test Run at its next push. **Not covered by the tests:** anything that needs a browser (rendering, Engine, input, Audio's mixing, the menus) and `server/index.ts`, which starts the server when it is imported (message parsing, HTTP). The browser checks from earlier changes were one-off scripts and are not in the repo. The bot lobby test plays with real randomness, so it checks rules that always hold (positions in the arena, no errors), not exact outcomes. **Found by the tests, not changed:** the comment on `GRENADE.throws` in `shared/constants.ts`, §5 and the `feat/frag-grenade-sounds` entry say a far throw aimed 30° up goes about 38 m. On open ground it lands at about 30 m and stops at about 33 m. The other three figures fit. | Open |
 | 25 | Leftovers from `fix/warmup-gaps`: the first-person warm-up draws every part once more while the match loads (about 90 ms here); in the main scene, shaders are compiled at load but set up at their first draw (blood, tracers, the thrown grenade), which didn't show as slow frames here; not measured on a weaker GPU or on Windows, where compiling is slower. Not play-tested by hand. | Open |
-| 26 | Leftovers from `feat/realistic-hands-feet`: the hand poses are fixed shapes, so fingers don't move during reloads, on the trigger as you fire, or as the left hand reaches for the pistol's slide (item 15; since `feat/rifle-reload` the rifle's left hand swaps to an open shape as it lets go, item 27); if a match starts before the background build finishes (about 2.7 s of work from the moment the game loads), or module workers aren't available, the hands are built at once instead, a one-time stall of about 2.4 s (since `perf/review-fixes` the worker sends each hand as it is built, so an early match builds only those still missing); each soldier gains roughly 25,000 triangles (two hands and two boots) and the first-person view draws about 80,000 for its two hands, not measured on a real GPU; the boot's heel is still a little rounded; the closed grenade hand hides much of the grenade; looking down shows your chest rig rather than your boots (as before, item 17). Not play-tested by hand. | Open |
+| 26 | Leftovers from `feat/realistic-hands-feet`: the hand poses are fixed shapes, so fingers don't move during reloads, on the trigger as you fire, or as the left hand reaches for the pistol's slide (item 15; since `feat/rifle-reload` the rifle's left hand swaps to an open shape as it lets go, item 27; since `feat/pistol-hands-reload` the pistol's left hand changes shape through its whole reload, item 33); if a match starts before the background build finishes (about 2.7 s of work from the moment the game loads), or module workers aren't available, the hands are built at once instead, a one-time stall of about 2.4 s (since `perf/review-fixes` the worker sends each hand as it is built, so an early match builds only those still missing); each soldier gains roughly 25,000 triangles (two hands and two boots) and the first-person view draws about 80,000 for its two hands, not measured on a real GPU; the boot's heel is still a little rounded; the closed grenade hand hides much of the grenade; looking down shows your chest rig rather than your boots (as before, item 17). Not play-tested by hand. | Open |
 | 27 | Leftovers from `feat/rifle-reload`: the pistol's reload was redone too (item 28); the right hand doesn't move, so its trigger finger doesn't press the magazine release while the gun cants (the cant alone shows it); the left hand swaps between its gripping and open shapes from one frame to the next; the left forearm still comes close to the camera while the hand works the charging handle (it sits about 30 cm from the eye); other players still show no reload (item 10); the reload times are unchanged (2.6 s from empty, 1.9 s with rounds left; the video's takes about 2.9 s). Not play-tested by hand. | Open |
-| 28 | Leftovers from `feat/pistol-reload`: the pistol's left hand keeps one gripping shape throughout (no open hand, unlike the rifle); the right forearm takes a fixed share of the gun's turn rather than an elbow and shoulder working it out, so at the most turned moments the wrist bends further than a real one would; the left hand over the slide is large in the view as it racks; the reload times are unchanged (the video's from empty takes about 2.3 s, the game's 1.8 s); other players still show no reload (item 10). Not play-tested by hand. | Open |
+| 28 | Leftovers from `feat/pistol-reload`: ~~the pistol's left hand keeps one gripping shape throughout~~ (since `feat/pistol-hands-reload` it changes shape: item 33); the right forearm takes a fixed share of the gun's turn rather than an elbow and shoulder working it out, so at the most turned moments the wrist bends further than a real one would; the left hand over the slide is large in the view as it racks; the reload times are unchanged (the video's from empty takes about 2.3 s, the game's 1.8 s); other players still show no reload (item 10). Not play-tested by hand. | Open |
 | 29 | Leftovers from `feat/pistol-model` and `feat/pistol-detail`: the pistol's colours are unchanged (a grey steel slide on a dark frame; the reference is blued black all over, and the rifle is tan and black). The grip's stippling is a surface map, not relief (the back strap's checkering is modelled). The slide's markings aren't modelled. The world's dropped pistol magazine has no rounds. The threaded muzzle's 1.6 cm is between the two references (about 2 cm and 1.2 cm). The rack pose (from empty) is as before and still holds the gun close. The third-person soldiers still carry only the rifle. Not play-tested by hand. | Open |
-| 30 | Leftovers from `feat/sound-overhaul`: **listened to only by the owner, not by the person who built it** (it was checked by measurement: levels, timing, decoding); only the guns are recorded so far: bullet cracks, ricochets, impacts, footsteps, body hits, casings, the magazine drop, the grenade (pin, lever, bounces, blast), the pouch, the palm tap, weapon switches, wind and the HUD ticks are still synthesized (the build tool is ready for CC0 footsteps, impacts and a blast when they are downloaded; no real grenade recording under CC0 was found); the rifle has one magazine-in take and one charging-handle take, the pistol one magazine-out take; the recordings are of an AR-15 and a Walther PPQ, close to but not exactly the game's M4 and pistol; your own shot's recording includes the range it was recorded on, as well as the echoes the level adds; the pistol's "near" takes are both microphones of the same shots, so some variants are alike; other players' guns are heard as the rifle unless they switch (item 8); a browser that can't decode AAC (Firefox on Linux without system codecs) keeps the synthesized guns; echoes are first order only (no echo of an echo) and off box faces only (not the ground or soldiers); headless Chrome runs audio at 16 kHz, so the measurements forced 48 kHz. | Open |
+| 30 | Leftovers from `feat/sound-overhaul`: **listened to only by the owner, not by the person who built it** (it was checked by measurement: levels, timing, decoding); only the guns are recorded so far: bullet cracks, ricochets, impacts, footsteps, body hits, casings, the magazine drop, the grenade (pin, lever, bounces, blast), the pouch, the palm tap, weapon switches, wind and the HUD ticks are still synthesized (the build tool is ready for CC0 footsteps, impacts and a blast when they are downloaded; no real grenade recording under CC0 was found); the rifle has one magazine-in take, the pistol one magazine-out take (the charging handle has two recordings since `feat/ffsl-remaining-sounds`, item 34); the recordings are of an AR-15 and a Walther PPQ, close to but not exactly the game's M4 and pistol; your own shot's recording includes the range it was recorded on, as well as the echoes the level adds; the pistol's "near" takes are both microphones of the same shots, so some variants are alike; other players' guns are heard as the rifle unless they switch (item 8); a browser that can't decode AAC (Firefox on Linux without system codecs) keeps the synthesized guns; echoes are first order only (no echo of an echo) and off box faces only (not the ground or soldiers); headless Chrome runs audio at 16 kHz, so the measurements forced 48 kHz. | Open |
 | 31 | Leftovers from `perf/review-fixes`: **heavy fire sounds a little different** and wasn't listened to: echoes are panned with equal power (no HRTF height or front-back cues), another soldier's shot has its 3 strongest echoes (not 6), and past 48 echoes or 24 HRTF sounds playing at once, new ones are left out or panned the cheap way (the limits were picked, not tuned by ear); when a shot and a blast are lit at the same moment, only the one brighter where you stand lights the scene (both did before); the kept sounds stay in memory while the page is open (the same a match held anyway); the frame-time gains (particles, the second light, garbage) weren't measured, only checked to give the same pictures; Easy and Medium bots now aim 5 cm higher, as first intended; what that does to their hits wasn't measured. Not play-tested by hand. | Open |
+| 32 | Leftovers from `feat/grenade-throw-animation`: the hands are fixed shapes, so the fingers don't move while the grenade is held or as the left hand reaches out (the right hand still swaps to an open shape on release); the throw keeps its old timing (0.45 s), quicker than the reference's (about 0.9 s from the wind-up to the end of the follow-through); the reference's grenade is a different one, held in the fingers, so the M67 sits a little deeper in the fist with its lever under the palm; the left hand reaching out sits low and left of the aim, and stays there for as long as the throw is held ready; other players still don't see the throw (item 23). Checked in renders of the real first-person view, not play-tested by hand. | Open |
+| 33 | Leftovers from `feat/pistol-hands-reload`: the shapes swap from one frame to the next, not blended, so the fingers snap open or closed; the right hand still doesn't move (its thumb doesn't press the magazine release, and its fingers don't shift as the gun cants); the hand is fitted to the magazine and slide only, so at the very end of the push and on the slide it can touch the right hand's fingers; the rifle's left hand still holds its magazine and charging handle in its handguard grip (only the pistol got the new shapes); the press check seen in the video (1:44–1:48) wasn't added; the hip hold is closer than before, which blocks a little more of the view at the bottom right; other players still show no reload (item 10). Not play-tested by hand. | Open |
+| 34 | Leftovers from `feat/ffsl-remaining-sounds`: **not listened to by the person who built it** (checked by measurement and in a real match in headless Chrome); the close rifle shots from beside the shooter are picked at random with the ones from in front, not by where you stand relative to the shooter's muzzle, and all are levelled alike (a real muzzle blast is loudest in front); the full rack is a single take; the trigger reset follows any release after firing, so after a quick tap it lands under the shot's ring, and other soldiers' guns make none; the pistol's slide is still separate pull and release takes (the library's full slide cycles weren't downloaded); `X_32` (a clipped, noisy pistol shot at mid distance) and the two revolver files stay unused in the downloads. Not play-tested by hand. | Open |
+| 35 | Leftovers from `feat/rifle-proportions`: the receivers' lengths and the grip are unchanged (they are close to real, a few centimetres long); the red dot is smaller, so the window through it is the same size only because the rifle is held nearer when aiming; the hip pose was moved straight towards the eye, not re-posed (you still see mostly the top of the gun at the hip); not play-tested by hand. (The other soldiers' rifle, a separate and blockier model, was replaced by the player's own in `feat/soldiers-same-rifle`.) | Open |
+| 36 | Leftovers from `feat/soldiers-same-rifle`: each soldier's rifle is now about 19,000 triangles (the old one was about 1,300), some 18,000 more for each of up to 8 bots, and its big parts are drawn into the sun's shadow map. The geometry is shared, but the triangles are still drawn for every soldier; there is no simpler model for far away. The left arm reaches further, to the player's handguard (92% of its length, the elbow at about 135°). Checked in renders only, not play-tested by hand; the frame rate in a full match was not measured. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-10 · `feat/pistol-high-grip`
+**Status:** merged into `dev` (PR #63), after the required Test Run check passed.
+
+The owner asked: "for the pistol i would like for the hand grip to be higher up on the pistol grip", then: "fix the thumb too also not sure from the picture but i want only one finger on the trigger."
+
+**What was wrong**
+- **Low grip:** the right hand's middle finger sat about 6 mm under the trigger guard, and its little finger hung below the grip.
+- **Two fingers in the guard (the left hand's):** the left hand was fitted round the grip and the right hand only, not the frame. So its index and middle fingers went into the trigger guard and through the trigger (9 mm and 3 mm).
+- **Right thumb:** its target, forward along the frame, was 119 mm from the thumb's base with a 96 mm thumb. So it curled back round the grip.
+- **Left thumb:** it tucked under the bottom of the grip, its base 117 mm from the frame.
+
+**1. A high grip (`handPoses.ts`)**
+- `pistolRight` moved 8 mm up the grip, along its rake. The middle finger is now 1 mm under the trigger guard, which is as high as it goes.
+- The hand is also turned 20° round the grip, so the web of the hand wraps further round the back. That puts the thumb's knuckle at the grip's back left corner.
+- The trigger finger is re-aimed (spread −0.15). Its fingertip pad is still on the trigger face.
+
+**2. One finger in the trigger guard (`handPoses.ts`)**
+- The left hand now wraps round the frame with the trigger guard filled in (`PISTOL_FRAME_FILLED`), so no finger can go into it. The hand is re-placed for that: its fingers are tilted 30° down and it is turned 15°. Its index finger rests against the front of the trigger guard, and its other fingers wrap over the right hand's below it.
+- Only the right index finger is in the guard. A new test checks this for every finger of both hands; the old poses fail it.
+
+**3. The thumbs (`handPoses.ts`, `hand.ts`)**
+- **Right thumb:** it now lies forward along the left side of the frame, high, its tip about 4 mm from its aim, touching nothing. It doesn't reach as far forward as a real thumb would: the model's thumb is too short for that from this hand position.
+- **Left thumb:** it lies forward along the left side of the trigger guard's bottom edge, about 4 mm off the frame, instead of under the grip.
+- `curlThumb` takes an optional `aimWeight`, like `curlFinger`. The default is unchanged for every other hand.
+
+**4. Wrists (`Weapon.ts`)**
+- The turned hands would have bent the wrists hard against the old forearms: the left 35° sideways and 40° down. The elbows moved so each forearm comes in nearer the hand's line. The left elbow is at `[-0.075, -0.294, 0.467]` (was `[-0.16, -0.33, 0.42]`), bending the wrist 20° sideways and 28° down. The right elbow is at `[0.09, -0.33, 0.43]` (was `[0.12, -0.33, 0.42]`), bending it 12° sideways and 29° down.
+- The two forearms meet at the cuffs, where the hands share the grip, as in a real two-handed grip.
+- The reload's left-hand shapes are placed round what they hold, so they are unchanged.
+
+*Checked:* by measurement: fingers in the guard, gaps to the grip, frame, trigger and the right hand, the slide's path (14 mm clear) and wrist angles. Also renders from the right, the left, below and behind (the player's side), before and after. `npm test` (261) and `npm run build` pass. Not play-tested by hand.
+
+Files: `src/game/handPoses.ts`, `src/game/hand.ts`, `src/game/Weapon.ts`, `tests/hands.test.ts`, `dustline.md` (§6 file map, this entry).
+
+### 2026-12-10 · `feat/soldiers-same-rifle`
+**Status:** merged into `dev` (PR #62), after the required Test Run check passed.
+
+The owner asked:
+
+> i would like the soldiers (bots) to use the exact same rifle model as me.
+
+**What was different.** The soldiers carried their own simple rifle in `Soldier.ts`: 13 boxes and cylinders (about 1,300 triangles), all black, receivers about 50 mm wide and a 60 × 66 mm box for a handguard. Their hands were fitted to a box standing in for the grip and another for the handguard (`SOLDIER_GRIP`, `SOLDIER_GUARD`).
+
+**1. One rifle model for both (`rifleModel.ts`, new; `Weapon.ts`)**
+- The rifle's model moved out of `buildRifle` in `Weapon.ts` into `rifleModel.ts`, unchanged: `buildRifleParts` builds the gun with every part at rest (the bolt carrier home, the charging handle and magazine in place, the red dot), and `rifleMaterials` makes its five materials. The positions the view uses (bolt, magazine, muzzle, ejection port, sight) are exported from there too.
+- `buildRifle` builds those parts and adds the hands, the lens and dot, the muzzle flash and the reload as before. The first-person view is byte-for-byte the same in renders (hip, aiming, mid-reload), with the same triangle count.
+
+**2. The soldiers carry it (`Soldier.ts`, `rifleModel.ts`)**
+- `rifleGeometry` merges the whole rifle at rest into one shape per material, the first time a soldier is made, and every soldier shares it (dispose leaves it alone). Each soldier gets its own copy of the rifle's materials, so a hit's red flash still tints his rifle. The receivers, furniture and magazine cast shadows, as the old rifle's body did; small parts don't.
+- It sits where the old one did: the butt pad at the shoulder, the bore 9 cm below it (`SOLDIER_RIFLE` in `handPoses.ts`). It is 0.90 m long (the old one 0.89 m). The muzzle flash, tracers and ejected cases start from the new muzzle and port.
+
+**3. The hands hold it as the player's do (`handPoses.ts`, `Soldier.ts`)**
+- **Right hand:** fitted to the rifle's real grip outline, starting from the player's own right-hand pose moved onto the soldier's rifle. The index finger is on the trigger (`triggerFinger`, as the player's), the other three fingers wrap the grip, the thumb is round the far side.
+- **Left hand:** fitted to the eight-sided handguard under it, 8 cm further forward than before (the player's handguard starts further forward than the old box did). The left elbow moved so both arm segments keep their lengths (`L_ELBOW` `[-0.129, -0.196, -0.263]`, was `[-0.17, -0.25, -0.23]`); the arm is at 92% of its reach. The right elbow moved by under 3 cm for the same reason.
+- The ragdoll's hand points follow the hands. `SOLDIER_GRIP` and `SOLDIER_GUARD` are gone.
+
+*Checked:* renders before and after from both sides, the front and 8 m away, crouched, aiming up, pressed against a wall and as a ragdoll; close-ups of both hands. New `tests/soldier-rifle.test.ts`: the soldiers' merged rifle has every triangle of the player's, is made once, is an M4's length with the muzzle where shots leave it, and both hands' fingers lie on the grip and the handguard without going through them (the left-hand check fails with the hand moved back 10 cm). `tests/hands.test.ts` now also builds `soldierLeft`. `npm test` (264) and `npm run build` pass.
+
+Cost: each soldier's rifle is about 19,000 triangles (was 1,300); a whole soldier went from about 46,000 to 64,000. See §7 item 36.
+
+Files: `src/game/rifleModel.ts` (new), `src/game/Weapon.ts`, `src/game/Soldier.ts`, `src/game/handPoses.ts`, `tests/soldier-rifle.test.ts` (new), `tests/hands.test.ts`, `dustline.md` (§6 file map, §7 items 35 and 36, this entry).
+
+### 2026-12-10 · `docs/soldier-rifle-length`
+**Status:** merged into `dev` (PR #61), after the required Test Run check passed.
+
+The owner asked: "make the soldiers' rifle match the new length too".
+
+*Finding:* it already does. Measured side on at the same scale, the soldiers' rifle is 0.89 m from the butt to the muzzle and the player's (since `feat/rifle-proportions`) is 0.90 m. The old player rifle was 1.1 m; the soldiers' never was. Open item 35 said otherwise, which was wrong, so this corrects it. No code changed.
+
+- §7 item 35: the soldiers' rifle line now says it is already an M4's length, and what still differs (blockier receivers and handguard, about 5 cm more barrel in front of the handguard). Also removes a stray `\n` left at the end of that row.
+
+Files: `dustline.md` (§7 item 35, this entry).
+
+### 2026-12-10 · `feat/trigger-finger`
+**Status:** merged into `dev` (PR #60), after the required Test Run check passed.
+
+The owner asked:
+
+> before anythng an you please check the finger placement o nthe trigger? make sure it's correct and do the same for both the rifle and pistol.
+
+**What was wrong.** Each trigger finger was curled round the *grip*, like the other three fingers, with only a light pull of its tip towards a point on the trigger.
+- **Rifle:** the index finger was not on the trigger at all. It wrapped round the front of the grip, its tip 74 mm from its target and at least 41 mm from the trigger. It could never have reached it: the hand pointed 40° upwards with its knuckles in a line slanting back, so its index knuckle sat at the top back of the grip, 91 mm from the trigger, with an 85 mm finger.
+- **Pistol:** the finger's pad did touch the lower half of the trigger, but its tip was 24–30 mm off target and the middle of the finger went up to 11 mm through the top of the frame above the trigger guard opening. The hand also pointed 15° further up than its forearm, so the wrist was bent towards the thumb.
+
+**1. The trigger finger reaches for the trigger, round the gun (`handPoses.ts`, `hand.ts`)**
+- New `triggerFinger`: the index finger rests on the grip, the frame (with the trigger guard's opening cut through) and the trigger, and goes through none of them. Its fingertip is pulled hard (`aimWeight` 10) to just in front of the trigger's face, a little past the trigger's middle. It is turned away from the middle finger, towards the trigger.
+- The rifle's fingertip pad sits on the lower curve of the trigger and the pistol's a little below its middle, both 0.6–1 mm from the trigger face (a gloved touch). The finger lies along the side of the frame and turns in through the guard.
+- `curlFinger` takes a new optional `aimWeight` (how hard the tip is pulled to `aim`; the default 0.4 is unchanged for every other hand).
+
+**2. The hands tilted down to reach it (`handPoses.ts`, `Weapon.ts`)**
+- **Rifle:** the hand is turned 30° down about the back of the hand and moved 1 cm forward. The knuckles now run nearly upright along the grip's front, the other fingers wrap it level (each bone within 2 mm of the grip), and the thumb stays over the far side. The forearm comes in 20° flatter (elbow at `[0.148, -0.32, 0.524]`, was `[0.16, -0.42, 0.45]`), so the wrist bends 16° away from the thumb instead of 36°. That is normal on an AR grip. In play, the right hand and forearm are below the frame as before.
+- **Pistol:** the hand is turned 15° down. That also straightens the wrist: it bent 15° towards the thumb, now 3° away from it. The forearm is unchanged. The left hand, which wraps over the right one, re-fits itself as before.
+
+**3. One set of outlines (`gunShapes.ts`, `Weapon.ts`)**
+- The rifle's lower receiver, trigger guard (and its opening) and trigger, the pistol's trigger, and their widths moved from `Weapon.ts` into `gunShapes.ts`. The gun models and the trigger fingers use the same outlines, so moving a trigger moves the finger with it. The models are unchanged.
+
+*Checked:* measured on the built hands, both fingertips land within 1 mm of their aim, the pad touches the trigger and nothing goes into it, and the finger stays out of the frame. Close-up renders of both guns from five sides, of each hand and forearm, and the in-game view. New test in `tests/hands.test.ts`: each trigger finger's tip is on its trigger (within 1.5 mm), only the tip touches it, and the finger is outside the frame. The old poses fail it. `npm test` (260) and `npm run build` pass.
+
+Files: `src/game/handPoses.ts`, `src/game/hand.ts`, `src/game/gunShapes.ts`, `src/game/Weapon.ts`, `tests/hands.test.ts`, `dustline.md` (§6 file map, this entry).
+
+### 2026-12-10 · `feat/sleeves-to-wrist`
+**Status:** merged into `dev` (PR #59), after the required Test Run check passed.
+
+The owner asked:
+
+> [Hands]
+> - make the sleeves go up to the wrists.
+
+**What was off.** In the first-person views, the sleeve started 6 cm up the forearm from where the forearm leaves the glove, which is already 3 cm back from the wrist joint. So about 9 cm of glove cuff showed between the hand and the sleeve, like a gauntlet.
+
+**The sleeve now starts at the wrist (`viewParts.ts`)**
+- `CUFF` (where the sleeve starts, measured from the forearm's start) is 0, was 0.06. The sleeve and its rolled edge begin right where `gloveHand` says the forearm starts, 3 cm back from the wrist joint, and they cover the glove's cuff. Only the glove's wrist shows between the hand and the sleeve.
+- `armMesh` (the moving forearms: the rifle's and pistol's left hands, the pistol's right, both grenade hands) no longer builds a glove cuff, because the sleeve now hides it.
+- `forearm` (the rifle's right arm, which is part of the gun's mesh) builds the same flat-ended sleeve and 3.5 cm rolled edge as `armMesh`. It used to build capsules that started 10% of the way to the elbow, with a glove cuff.
+- `Weapon.ts` and `grenadeView.ts` stretch the sleeves by `len - CUFF`, so they reach the elbow as before, unchanged.
+- The third-person soldiers already end the sleeve at about the same place, so `Soldier.ts` is unchanged.
+
+*Checked:* close-up renders of all four wrists (rifle and pistol, left and right hands) from three angles each. The sleeve ends at the wrist on each, and nothing shows through the sleeve. On the pistol's right hand, the heel of the palm touches the sleeve's rim on one side. `npm test` (259) and `npm run build` pass.
+
+Files: `src/game/viewParts.ts`, `dustline.md` (this entry).
+
+### 2026-12-10 · `feat/rifle-proportions`
+**Status:** merged into `dev` (PR #58), after the required Test Run check passed.
+
+The owner asked:
+
+> [Rifle]
+> - I like th way the pistol looks now (there are still some things that i would like to chnage in the future). But it seems that the Rifle and the pistol are not the same proportions. Can you please adjust the rifle proportions to look better and match the pistol ?
+
+**What was off.** The pistol was traced from a side view of the UDP Compact, so it is at real size (a 27 mm slide, 172 mm long), and since PR #56 it is held 0.2 m from the eyes. The first-person rifle, sold as an M4, was not:
+- **Too long:** 1.1 m from muzzle to butt, against a real M4's 0.76 m (stock closed) to 0.84 m (open). Most of the extra was the barrel, about a 20" (M16) barrel instead of the M4's 14.5".
+- **Too wide:** the receivers were 50–56 mm across, about twice a real AR's. Its own magazine (26 mm, real size) looked thin in its well. The handguard was 63 mm across, and the red dot 64 mm, about the size of a large scope.
+- **Held twice as far away as the pistol** (0.44 m against 0.2 m), so the same gloved hands looked half the size on the rifle.
+
+**1. The rifle at an M4's real size (`Weapon.ts`, `gunShapes.ts`)**
+- **Barrel:** cut to 14.5", so the muzzle is 16 cm further back. The gas block sits just in front of the handguard, and the handguard is 10" (was 11.4"). The flash hider, front sight and muzzle point moved with it.
+- **Widths:** upper receiver 34 mm (was 52), lower 32 mm (was 50), magazine well 36 mm (was 56), so the 26 mm magazine fills its well. The handguard is 49 mm across (was 63) and the buffer tube 31 mm. The charging handle, pins, selector, magazine release, bolt catch, ejection port, bolt carrier, brass deflector and forward assist moved in to the narrower sides.
+- **Red dot:** 46 mm across (was 64), as a real compact red dot. The tube, turrets, mount, lens and dot are all scaled with it.
+- **Stock:** two clicks in from fully out (5.5 cm), so the whole gun is about 0.9 m.
+- The hands re-fit themselves: the left hand's grip is solved against `HANDGUARD`, which is now slimmer. The right hand's grip shape is unchanged.
+
+**2. Held as close as the pistol (`Weapon.ts`)**
+- **At the hip:** (0.145, −0.116, −0.32), was (0.2, −0.16, −0.44). That is the same place on screen, 27% nearer, so the gun and hands are 1.4 times bigger.
+- **Aiming:** −0.26, was −0.36. The red dot is smaller, so it is held nearer: the window through it is the same size on screen as before, and the receiver behind it is bigger.
+
+**3. The wall pull-back follows the shorter gun (`Engine.ts`)**
+- The rifle starts to come back from a wall 0.84 m away, was 1.0 m. That is the 16 cm the barrel lost.
+
+*Checked:* side-on renders of the old and new rifle against the pistol, all at the same scale. Also renders of the hip and aiming views, the reload from empty and the tactical reload, the wall pose, sprinting and the draw. Nothing goes through the camera or leaves the frame in a way it didn't before. The reload keys are unchanged: the magazine, the charging handle and the grip are where they were. `npm test` (258) and `npm run build` pass.
+
+Files: `src/game/Weapon.ts`, `src/game/gunShapes.ts`, `src/game/Engine.ts`, `dustline.md` (§6 file map, §7 item 35, this entry).
+
+### 2026-12-10 · `feat/ffsl-remaining-sounds`
+**Status:** merged into `dev` (PR #57), after the required Test Run check passed.
+
+The owner first asked where the more realistic sounds they had heard had gone. They were in `dev` and `main` all along: the main folder's built game (`dist/`) dated from before the sound overhaul, so `npm start` served the old synthesized sounds, and a pull and a rebuild fix it. Then the owner asked:
+
+> ok please add the sounds from the ~/Downloads/dustline-sounds/ffsl, and when it's done commit, push , crate the PR and merge to dev.
+
+**What was in the folder:** the 38 recordings (324 MB) downloaded for the sound overhaul, of which 28 were in use. The other 10, by the library's track list:
+
+| File | Track | Now |
+|---|---|---|
+| AR-15 `D_28`, `D_30` | gunshot, right of the shooter (5 shots) | 5 more takes of another soldier's rifle close by (`gunshot.rifle`: 10 takes) |
+| AR-15 `D_14` | full rack, loaded magazine | the charging handle drawn back and let fly, in one recording (`reload.rack`, new) |
+| AR-15 `D_10` | return charging handle | the handle latching home (`reload.chargeHome`, new) |
+| AR-15 `D_22` | release trigger after firing (2 takes) | the rifle's trigger reset (`reload.triggerReset`, new) |
+| PPQ `X_24` | release trigger after firing | the pistol's trigger reset (`reload.pistolTriggerReset`, new) |
+| PPQ `X_14` | lock back slide, loaded magazine | a second take of the slide drawn back (`reload.slideBack`), cut before the slide stop catches |
+| PPQ `X_32` | gunshot, mid distance | left out: both channels clip on every shot, the right one has a second clipped bang 0.11 s later (by its timing, the bullet striking the target), and its noise floor is about 35 dB above the other files' |
+| Ruger `S_3`, S&W `V_3` | revolvers, extract shells | left out: the ejector rod pushing shells out by hand (a scrape and a click, 12 times; `V_3` is one faint knock), not brass landing on the ground; the game has no revolver |
+
+**In the game (`Audio.ts`, `Engine.ts`)**
+- **Rifle reload from empty:** half the time the charging handle is now the full-rack recording, timed by its slam (0.228 s in) to land at 0.88 of the reload. That puts its pull at 0.79, while the hand is pulling. The other half it is the separate pull and bolt recordings, as before, now with the handle latching 12 ms after the bolt slams.
+- **Trigger reset:** letting go of the trigger after firing plays that gun's reset click under your finger, quietly. There is none after a press that fired nothing (a dry fire, or during a weapon switch), nor if the gun was put away or you died while holding the trigger. Only your own guns make it.
+- **Pistol reload back in time with its hands:** `feat/pistol-hands-reload` (PR #56) re-timed the pistol's reload from empty (magazine dropped at 0.11, was 0.14; slide pulled over 0.72–0.80, was 0.76–0.86; slam at 0.82, was 0.875) but not its sounds, so the slide slammed about 0.1 s after you saw it. The magazine release now plays at 0.09 (0.115 in the tactical reload), the slide drawn back at 0.75 and its slam at 0.825.
+- **Bolt and slide timed by their slam:** each bolt and slide-home take now starts 12 ms before its slam, and the game allows for it (`SOUND_LEADS`). Before, the slams fell 12–60 ms into the takes. Two bolt takes lose the faint bolt-catch press before the slam, which a hand letting go of the handle doesn't make.
+
+**The build (`tools/sounds/`)**
+- 65 files, 614 KB (was 54 and 546 KB). Rebuilding left every unchanged file byte for byte the same.
+- A take can set its own limiter amount (`limit`). The shots from beside the shooter take 19 dB off instead of 16. They came out about 3 dB quieter than the ones from in front, which the game picks among at random. K-weighted, they now sit at -28.8 to -29.4 LUFS, inside the others' -24.4 to -29.4.
+- The synthesized stand-ins for the four new sounds are made after every other sound, from seeds of their own. All 161 earlier synthesized sounds come out exactly as before (compared sample by sample with `dev`'s).
+
+*Verification:*
+- `npm test` (259 tests, 1 new: each sound's sync point falls inside every one of its takes), the type check and `npm run build` pass.
+- In the built files, every bolt, slide and latch is loudest from 11–14 ms in; the rack's slam is at 228 ms.
+- Headless Chrome, the game's own `GameAudio` with audio forced to 48 kHz:
+  - all 65 files decode;
+  - 16 rifle reloads from empty: the rack 7 times, its slam at 2.288 s (0.88 × 2.6 s); otherwise the bolt slams at 2.288 s and the latch follows 12 ms later;
+  - the pistol's slide slams at 1.485 s, against the animation's 1.476 s;
+  - both trigger resets play, and all 10 close rifle takes come up.
+- The built game on the real server, a match against a bot, 10 checks pass:
+  - the mouse is captured and all 65 recordings decode;
+  - holding the trigger fires the rifle (6 shots) with no reset until you let go, then its reset;
+  - one pistol shot, then the pistol's reset;
+  - a press that fires nothing plays none;
+  - no page errors.
+- Not listened to by the person who built it.
+
+Files:
+- New: 11 files in `public/sounds/`: `gunshot.rifle-5` to `-9`, `reload.rack-0`, `reload.chargeHome-0`, `reload.triggerReset-0` and `-1`, `reload.pistolTriggerReset-0`, `reload.slideBack-1`.
+- Re-cut: `reload.boltHome-0` to `-2`, `reload.slideHome-0` and `-1`.
+- Changed: `src/game/Audio.ts`, `src/game/Engine.ts`, `src/game/audioSynth.ts`, `src/game/soundFiles.ts`, `tools/sounds/build.ts`, `tools/sounds/recipe.json`, `public/sounds/CREDITS.md`, `tests/sound-files.test.ts`, `README.md` (it still said every sound was synthesized), `dustline.md` (§2 assets, §6 file map, §7 items 30 and 34, this entry, and the release entry for PR #52 below).
+
+### 2026-12-09 · `feat/pistol-hands-reload`
+**Status:** committed, pushed and opened as a PR into `dev`. Before that, `dev` was merged into the branch to bring in PRs #54 and #55. The other session (`feat/grenade-throw-animation`) worked on the hands at the same time; the two sessions agreed who touched which file.
+
+The owner asked for this while away, with the recommended choice wherever something was open:
+
+> [Hands and Pistol Animation]
+> - I don't understand why you can't get the hand animation corect. Please check this video in order to get the hand position correct. Check thsi video from 1:20 to 1:50 in order to get the hands and pistol animation correct
+> - Make the hands and fingers like in the video from 1:20 to 1:50
+
+and then:
+
+> also an extra feature please include more attentinon to detail regarding the reload animations. they seem very off.
+
+> why when are you pulling the slider do you pinch with the two finger? looks weird. please use the whole hard for the slider slide animation. like in the video i showed you.
+
+**The reference.** The video is a weapons showcase from another game; 1:20–1:50 shows a compact pistol. At the owner's request, that 34 s clip was downloaded (yt-dlp) and cut into stills with ffmpeg: every half second, plus close-ups of the hip hold, the sights, the reload and the press check. The stills were compared with renders of the game's own `Weapon` code throughout. The clip and stills stayed in the session's scratch folder; none of it is in the repo.
+
+**Why it looked wrong.** Through the whole pistol reload, the left hand kept one shape: wrapped round the right hand on the grip. It carried the magazine in that claw, seated it with that claw and, from empty, pinched the slide with it. The rifle already had a second, open shape; the pistol had none.
+
+**1. The left hand changes shape through the reload (`handPoses.ts`, `gunShapes.ts`)**
+
+Four new left-hand poses, each solved against the real shape it holds:
+- **`pistolOpen`:** the gripping hand opened, for letting go and travelling.
+- **`pistolMag`:** holding the new magazine by its foot. The base plate sits in the palm, the fingers go up round its front, the index finger runs straighter up the front (it guides the magazine into the grip), and the thumb lies up the left side.
+- **`pistolSeat`:** the same wrist with the fingers opened, so the heel of the palm pushes the magazine home.
+- **`pistolRack`:** overhand on the slide locked back. The whole hand wraps the back of the slide: knuckles over the top, all four fingers curled tight round its right side on the serrations, and the thumb down the left. This replaces the two-finger pinch.
+
+`gunShapes.ts` now holds the pistol's slide (`PISTOL_SLIDE`) and magazine (`PISTOL_MAG`) measurements. The model and the hand fitting share them, so a hand is fitted to what is drawn.
+
+**2. Any number of hand shapes, swapped at the wrist (`Weapon.ts`)**
+- `GunModel.handGrip` and `handOpen` became `handShapes` (the grip first, the open hand second), and `ReloadPlan.open` became `shapes`, a list of `[from, to, shape]` spans.
+- Each extra shape is built so that its wrist lands where the gripping hand's wrist does (`handShape`). A key therefore places every shape alike, and swapping shapes keeps the wrist and forearm still.
+- `heldAs` gives the key that puts a shape exactly where it was posed (round the seated magazine, round the locked-back slide), optionally moved. So the magazine in the hand, the push and the rack line up with the gun by construction, not by hand-tuned numbers.
+- A tactical reload now sends the hand back to the gun open, not in its gripping claw (rifle and pistol).
+
+**3. The pistol reload re-timed and re-posed to the video (`Weapon.ts`)**
+- **Magazine drop:** the gun tips up and cants right, muzzle up and away, with the top of the slide up and to the right. The magazine well then faces down and left, towards the left hand (it used to turn muzzle up and left). The left hand opens and drops away, and the old magazine falls out of the turned well.
+- **New magazine:** the hand comes up from the vest holding the magazine by its foot, with the round showing. It lines the magazine up under the well, pushes it in, then opens and drives it home with the heel of the palm. The magazine seats at 0.56 of the reload, as before (the sounds are unchanged).
+- **From empty:** the wrist rolls the gun the other way, muzzle up and left with the top of the slide towards you. The hand comes over the top open, closes round the slide (0.72), drags it to the end of its travel (0.80), and lets go open, so the slide slams home at 0.82. The hand then returns to the grip.
+- **Hip and aim:** the pistol is held closer, higher and nearer the middle at the hip (0.05, −0.05, −0.2; was 0.12, −0.1, −0.3), and closer when aiming (−0.22; was −0.3). Both elbows are higher, so the forearms come up towards the gun as in the video. The gun and hands are bigger in the view as a result.
+- The reload times are unchanged (1.8 s from empty, 1.3 s with rounds left).
+
+**Checked:**
+- `npm run build` and `npm test` pass: 258 tests, including a new one in `tests/hands.test.ts` that checks the rack hand's knuckles are over the slide's top and all four fingers down its right side. The new magazine and rack hands were added to the "builds every posed hand" check.
+- On GitHub's runner, the first Test Run failed. "builds every posed hand" took 6.6 s with the two extra hands, over vitest's default 5 s limit. That test and the hand-worker test (4.7 s there) now have a 20 s limit.
+- Every phase was rendered with the game's own `Weapon` code, empty and tactical, and compared with the video's stills. The rifle's reload was rendered too, to check it still works with the shared code.
+
+**Not done:** see §7 item 33.
+
+Files: `src/game/Weapon.ts`, `src/game/handPoses.ts`, `src/game/gunShapes.ts`, `tests/hands.test.ts` (new test, two time limits), `dustline.md` (§6 file map, §7 items 26, 28 and 33, the `feat/lean-wall-pullback` status, this entry).
+### 2026-12-09 · `feat/grenade-throw-animation`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked for the long throw to look like a reference video (a first-person shooter, 0:20–0:23), paying close attention to how the hands hold the grenade and how they move. The animation is our own: keyframes for our hands and our M67, matched to what the video shows. No footage, models or sounds from it are used.
+
+**The reference.** Only that clip (0:18–0:25) was downloaded, with `yt-dlp` installed in a temporary folder (not in the project), and read frame by frame (20 fps through the throw, close-ups of the hold, the cocked arm and the release):
+- *Hold:* the right fist low on the right, seen from the back of the hand, the forearm coming up from the bottom right corner, the fuze sticking out of the top of the fist between the thumb and the index finger and tipped in towards the middle of the screen. The left hand rests low on the left.
+- *Pin:* the right hand brings the grenade in low, the left index finger hooks the ring and pulls it away.
+- *Long throw:* the right hand drops out of sight, swings out to the side and comes up cocked high on the right (the arm out sideways, the palm down, the fuze pointing in), while the open left hand reaches out towards the target. Then the left arm drops, the right arm comes over the top, lets go high and forward with the palm towards the target and the fingers opening, and follows through down and away.
+
+**What changed (first person only):**
+
+| | Before | Now |
+|---|---|---|
+| Hold | the palm side towards you, the fuze straight up, the hand close in | the back of the fist towards you, the forearm from the bottom right corner, the fuze tipped up and in |
+| Grip | the fuze out of the thumb side of the fist | the grenade turned 40° in the fist (`GRIP_TILT`), so the fuze comes out between the thumb and the index finger, leaning towards the fingers. The hand's shape is unchanged (its fingers close round a ball), and the lever stays under the palm |
+| Left hand | only during the pin pull, coming in from off screen | rests low on the left with the grenade up and reaches over from there |
+| Long throw, held ready | the hand drawn back beside the head | the hand drops away and swings up cocked high on the right, the arm out sideways, while the open left hand reaches out low and left of the aim (a new open-hand pose, `grenadeReach`) |
+| Long throw | a swing over the shoulder, let go in front of the face | back behind the head, over the top, let go high on the right with the palm towards the target, then down in front and away. The left arm drops as the throw starts |
+| Short throw (lob) | — | unchanged, apart from the new hold and pin pull it starts from |
+
+- **Timing is unchanged:** the pin takes 0.5 s and the throw 0.45 s, and the grenade still leaves the hand 42% of the way through. So nothing about when a grenade flies changes. The release point is now higher and further right (about 18 cm right and 15 cm up of the eye, was 5 cm and 3 cm). The server takes any hand position within 1 m of the eye, so throws still start from the hand.
+- **The ready stage now has a progress:** `Engine.nadeProgress` reports 0–1 over `READY_TIME` (0.35 s, `grenadeView.ts`) while the throw is held ready, so the hands can settle into the long throw's stance. They then stay there. Before, it was always 0.
+- **A throw starts from wherever the hands are.** A quick tap throws as soon as the pin is out, before the stance has settled. So the view keeps where the hands were as the throw started and blends into the throw over its first 15% (`THROW_BLEND`).
+- **How the poses were made:** each key was worked out from where the hand should be on screen, which way its forearm runs and which way the fuze (or the back of the left hand) points. A small solver turned that into the rotation, so each forearm lines up with its hand (with up to about 20° of wrist bend). Several candidate holds were rendered side by side, and the one closest to the reference was kept.
+
+Files: `src/game/grenadeView.ts` (the poses, the grip turn, the left hand's rest, reach and drop, the throw's blend-in), `src/game/handPoses.ts` (the `grenadeReach` pose, after `grenadeLeft`), `src/game/Engine.ts` (the ready stage's progress), `tests/hands.test.ts` (builds `grenadeReach` too), `README.md` (How to play), `dustline.md` (§6 `grenadeView.ts` and `handPoses.ts`, §7 item 32, this entry).
+
+*Verification:* `npm run build` (type-check and production build) passes on Node 22.23.2, and the unit tests (`npm test`) pass: 257 of 257 in 14 files. The first-person view was rendered in headless Chrome through the real `Weapon` class (its camera, lights and materials, with an environment map like the game's), frame by frame through both throws, before and after, and a quick-tap throw. Not play-tested by hand.
+
+### 2026-12-09 · `fix/swap-weapon-damage`
+**Status:** merged into `dev` (PR #54).
+
+The owner asked to swap the two guns' damage ("regarding the damage can you please inverse ?"), after seeing the table of the swapped values first.
+
+| | Before | Now |
+|---|---|---|
+| M4 Carbine, body / headshot | 25 / 50 | **30 / 60** |
+| M9 Pistol, body / headshot | 30 / 60 | **25 / 50** |
+
+- **Hits to kill (100 HP) don't change:** both guns still need 4 body hits or 2 headshots. Rifle: 3 × 30 = 90, so it takes a fourth. Pistol: 4 × 25 = 100.
+- **Damage per second:** rifle about 300 (was 250), pistol at most 125 (was 150). The rifle is now about 2.4 times the pistol (was 1.7). That makes the bots' switch to the pistol mid-fight (§4) a bigger step down. Bots use the same numbers as players.
+- Only `RIFLE.damage` and `PISTOL.damage` changed (`shared/constants.ts`); the server works out every hit from them, and the unit tests compute their expectations from them too.
+
+Files: `shared/constants.ts`, `README.md` (Gameplay), `dustline.md` (§4 Bots pistol line, §5 weapon rows, this entry).
+
+*Verification:* `npm run build` (type-check and production build) passes on Node 22.23.2, and the unit tests (`npm test`) pass: 257 of 257 in 14 files. Not play-tested by hand.
+
+### 2026-12-09 · `dev` → `main` (release)
+**Status:** merged into `main` (PR #52, merge commit `fa26b0c`).
+
+The owner asked to merge `dev` into `main`, check that the two are the same, pull both, and delete every branch but `dev` and `main`.
+- **Release:** PR #52 could not merge at first. The `require-test-run` ruleset wants the head branch up to date with its base, and `dev` lacked `main`'s four earlier release merge commits (PRs #17, #19, #26 and #39), which change no files. PR #53 (`chore/sync-main`) merged `main` into `dev` without changing any file, and then PR #52 merged.
+- **Same commit:** `dev` was then fast-forwarded to `main`'s merge commit, which had passed Test Run. Both pointed at `fa26b0c`, with identical trees, so the next release needs no sync PR.
+- **Branches:** every other branch, 32 on GitHub and 16 local, had been merged into `dev`, and all were deleted. `perf/review-fixes` stayed locally, checked out in another worktree.
+- This entry was added with the next change, as the release changed no files.
 
 ### 2026-12-09 · `perf/review-fixes`
 **Status:** merged into `dev` (PR #51), after the required Test Run check passed.
@@ -1135,7 +1452,7 @@ Files: `shared/grenade.ts` (new), `src/game/grenadeModel.ts` (new), `src/game/gr
 - **Not play-tested by hand, and the sounds were not listened to** (§7 item 23).
 
 ### 2026-12-08 · `feat/lean-wall-pullback`
-**Status:** committed, pushed, PR #41 into `dev`, after merging `dev` into the branch for PR #40 (`feat/hitmarker-options`; only this record conflicted: both added an open item 21 and a change log entry).
+**Status:** merged into `dev` (PR #41, merge commit `ac19754`), after merging `dev` into the branch for PR #40 (`feat/hitmarker-options`; only this record conflicted: both added an open item 21 and a change log entry).
 
 The owner asked for two weapon mechanics, and for the recommended choice wherever something was open:
 

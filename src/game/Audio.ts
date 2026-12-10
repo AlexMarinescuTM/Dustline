@@ -557,9 +557,12 @@ export class GameAudio {
    * chambered round, and its magazine change is stretched (in at 0.68, then a palm tap).
    * - The rifle from empty: the release pressed as the magazine is flicked out (0.17), the hand in
    *   the pouch (0.27), the magazine seated (0.645), the charging handle drawn back (0.8) and the
-   *   bolt slamming home (0.88).
-   * - The pistol from empty: the magazine dropped (0.12), the pouch (0.26), the magazine in
-   *   (0.55), the slide drawn back (0.77) and let go (0.875).
+   *   bolt slamming home (0.88). Once recorded, half the time that last pair is one recording of the
+   *   whole rack (handle back and let fly), timed by its slam; the other half, the handle's latch
+   *   lands with the bolt.
+   * - The pistol from empty (Weapon.ts's plan since the reload was matched to its video): the
+   *   magazine dropped (0.09), the pouch (0.26), the magazine in (0.55), the slide drawn back to
+   *   the end of its travel (0.75) and let go (0.825).
    */
   reload(T: number, empty: boolean, weapon: WeaponId = 'rifle') {
     if (!this.live) return;
@@ -568,32 +571,35 @@ export class GameAudio {
     const pistol = weapon === 'pistol';
     const magOut: ReloadPart = pistol ? 'pistolMagRelease' : 'magRelease';
     const magIn: ReloadPart = pistol ? 'pistolMagIn' : 'magIn';
+    const rack: [ReloadPart, number, number][] =
+      this.recorded.has('reload.rack') && Math.random() < 0.5
+        ? [['rack', 0.88, 0.65]]
+        : [
+            ['chargeBack', 0.8, 0.5],
+            ['boltHome', 0.88, 0.65],
+            ['chargeHome', 0.88, 0.35],
+          ];
     const parts: [ReloadPart, number, number][] = !empty
       ? [
-          [magOut, pistol ? 0.15 : 0.18, 0.5],
+          [magOut, pistol ? 0.115 : 0.18, 0.5],
           ['pouch', pistol ? 0.36 : 0.3, 0.4],
           [magIn, 0.68, 0.55],
           ['tap', 0.76, 0.45],
         ]
       : !pistol
-        ? [
-            [magOut, 0.17, 0.5],
-            ['pouch', 0.27, 0.4],
-            [magIn, 0.645, 0.55],
-            ['chargeBack', 0.8, 0.5],
-            ['boltHome', 0.88, 0.65],
-          ]
+        ? [[magOut, 0.17, 0.5], ['pouch', 0.27, 0.4], [magIn, 0.645, 0.55], ...rack]
         : [
-            [magOut, 0.12, 0.5],
+            [magOut, 0.09, 0.5],
             ['pouch', 0.26, 0.4],
             [magIn, 0.55, 0.55],
-            ['slideBack', 0.77, 0.5],
-            ['slideHome', 0.875, 0.6],
+            ['slideBack', 0.75, 0.5],
+            ['slideHome', 0.825, 0.6],
           ];
     this.cancelReload();
     for (const [part, when, gain] of parts) {
-      // A magazine going in is timed by its seating click: MAG_SEAT into a synthesized one, wherever
-      // the recording has it in a recorded one (SOUND_LEADS, soundFiles.ts)
+      // A sound is timed by its moment (a magazine seating, the bolt or slide slamming home): MAG_SEAT
+      // into a synthesized magazine, wherever the recording has it in a recorded one (SOUND_LEADS,
+      // soundFiles.ts)
       const slot = `reload.${part}`;
       const lead = this.recorded.has(slot) ? (SOUND_LEADS[slot] ?? 0) : part === magIn ? MAG_SEAT : 0;
       this.reloadSounds.push(this.local(this.pick(r[part]), gain, { at: t0 + Math.max(0, T * when - lead), wet: 0.06 }));
@@ -624,6 +630,13 @@ export class GameAudio {
     if (!this.live) return;
     const r = this.bank!.reload;
     this.local(this.pick(weapon === 'pistol' ? r.pistolDry : r.dry), 0.5, { wet: 0.05 });
+  }
+
+  /** The trigger let go after firing: it resets with a small click under your finger. */
+  triggerReset(weapon: WeaponId) {
+    if (!this.live) return;
+    const r = this.bank!.reload;
+    this.local(this.pick(weapon === 'pistol' ? r.pistolTriggerReset : r.triggerReset), 0.3, { wet: 0.03 });
   }
 
   // ---- Movement -----------------------------------------------------------------------

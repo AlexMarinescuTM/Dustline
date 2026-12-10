@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 import { bootGeometry } from '../src/game/boot';
-import { RIFLE_GRIP, RIFLE_GRIP_W } from '../src/game/gunShapes';
+import {
+  PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W, RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE,
+  RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
+} from '../src/game/gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, seat, skeleton, type HandPose } from '../src/game/hand';
 import { buildEach, posedHand, type Built } from '../src/game/handPoses';
-import { profileX } from '../src/game/sdfMesh';
+import { profileX, union, type Sdf } from '../src/game/sdfMesh';
+
+// Building every hand takes a few seconds, longer on a slow CI runner than vitest's default 5 s
+const SLOW = 20_000;
 
 // The gloved hands are posed by bending each finger round what it holds (hand.ts) and the poses are
 // fixed in handPoses.ts. These check that the poses come out sound: a hand of a real hand's size, its
@@ -61,12 +67,66 @@ describe('hand', () => {
   });
 
   it('builds every posed hand in the game, finite and in one piece', () => {
-    for (const id of ['rifleRight', 'pistolLeft', 'grenadeLeft', 'soldierRight'] as const) {
+    for (const id of ['rifleRight', 'pistolLeft', 'pistolMag', 'pistolRack', 'grenadeLeft', 'grenadeReach', 'soldierRight', 'soldierLeft'] as const) {
       const { geo } = posedHand(id);
       expect(finite(geo.glove), id).toBe(true);
       expect(geo.glove.index!.count / 3, id).toBeGreaterThan(1000);
       const [w, h, d] = bounds(geo.glove);
       expect(Math.max(w, h, d), id).toBeLessThan(0.28); // no stray pieces far off
+    }
+  }, SLOW);
+  it('lays each trigger finger along the frame and its fingertip\'s pad on the trigger, through nothing', () => {
+    const cut = (a: Sdf, b: Sdf): Sdf => (x, y, z) => Math.max(a(x, y, z), -b(x, y, z));
+    const guns = {
+      rifleRight: {
+        trigger: profileX(RIFLE_TRIGGER, RIFLE_TRIGGER_W / 2),
+        gun: union(profileX(RIFLE_GRIP, RIFLE_GRIP_W / 2), union(profileX(RIFLE_LOWER, RIFLE_LOWER_W / 2), cut(profileX(RIFLE_GUARD, RIFLE_GUARD_W / 2), profileX(RIFLE_GUARD_HOLE, 1)))),
+      },
+      pistolRight: {
+        trigger: profileX(PISTOL_TRIGGER, PISTOL_TRIGGER_W / 2),
+        gun: cut(profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2), profileX(PISTOL_GUARD, 1)),
+      },
+    };
+    for (const [id, { trigger, gun }] of Object.entries(guns)) {
+      const f = skeleton(posedHand(id as 'rifleRight').pose).fingers[0];
+      // Along the index finger: how near the trigger each bone comes, and how near the gun
+      const near = [Infinity, Infinity, Infinity];
+      let solid = Infinity;
+      for (let k = 0; k < 3; k++)
+        for (let s = 0; s <= 20; s++) {
+          const t = s / 20;
+          const p = f.joints[k].map((v, j) => v + (f.joints[k + 1][j] - v) * t) as [number, number, number];
+          const r = f.rad[k] + (f.rad[k + 1] - f.rad[k]) * t;
+          near[k] = Math.min(near[k], trigger(...p) - r);
+          solid = Math.min(solid, gun(...p) - r);
+        }
+      expect(Math.abs(near[2]), `${id}: the fingertip on the trigger`).toBeLessThan(0.0015);
+      expect(near[1], `${id}: only the fingertip touches it`).toBeGreaterThan(0.003);
+      expect(solid, `${id}: the finger outside the frame`).toBeGreaterThan(-0.0015);
+    }
+  }, SLOW);
+  it('puts one finger in the pistol\'s trigger guard: the right index finger, and no other finger of either hand', () => {
+    const opening = profileX(PISTOL_GUARD, PISTOL_FRAME_W / 2); // the guard's opening, across the frame's width
+    for (const id of ['pistolRight', 'pistolLeft'] as const) {
+      const sk = skeleton(posedHand(id).pose);
+      [...sk.fingers, sk.thumb].forEach((c, i) => {
+        let into = -Infinity;
+        for (let k = 0; k < 3; k++)
+          for (let s = 0; s <= 20; s++) {
+            const t = s / 20;
+            const p = c.joints[k].map((v, j) => v + (c.joints[k + 1][j] - v) * t) as [number, number, number];
+            into = Math.max(into, (c.rad[k] + (c.rad[k + 1] - c.rad[k]) * t) - opening(...p));
+          }
+        if (id === 'pistolRight' && i === 0) expect(into, 'the trigger finger is in the guard').toBeGreaterThan(0.01);
+        else expect(into, `${id} ${['index', 'middle', 'ring', 'little', 'thumb'][i]} stays out of the guard`).toBeLessThan(0.0005);
+      });
+    }
+  }, SLOW);
+  it('racks the pistol slide overhand with the whole hand: knuckles over the top, all four fingers round its right side', () => {
+    const sk = skeleton(posedHand('pistolRack').pose);
+    for (const f of sk.fingers) {
+      expect(f.joints[0][1]).toBeGreaterThan(PISTOL_SLIDE.y1); // the knuckle above the slide's top
+      expect((f.joints[1][0] + f.joints[2][0]) / 2).toBeGreaterThan(PISTOL_SLIDE.halfWidth); // the middle bone down its right side
     }
   });
 });
@@ -107,5 +167,5 @@ describe('the hand worker', () => {
       const own = parts.flatMap((a) => (a ? [a.position.buffer, a.normal.buffer, a.index.buffer] : []));
       expect(new Set(t)).toEqual(new Set(own));
     }
-  });
+  }, SLOW);
 });

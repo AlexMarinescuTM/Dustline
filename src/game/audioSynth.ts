@@ -486,12 +486,20 @@ function gear(s: Synth): Mono {
 
 /** The parts of a reload, each its own sound, so they can be timed to the hands (the pistol's magazine and trigger have their own). */
 const RELOAD_PARTS = ['magRelease', 'pouch', 'magIn', 'tap', 'chargeBack', 'boltHome', 'slideBack', 'slideHome', 'dry', 'pistolMagRelease', 'pistolMagIn', 'pistolDry'] as const;
-export type ReloadPart = (typeof RELOAD_PARTS)[number];
+/**
+ * The gun sounds added later: the rifle's charging handle drawn back and let fly in one go, the
+ * handle latching home, and each gun's trigger resetting as it is let go after a shot. They are
+ * made after every other sound, from seeds of their own, so adding them changed none of the rest.
+ */
+const LATER_PARTS = ['rack', 'chargeHome', 'triggerReset', 'pistolTriggerReset'] as const;
+export type ReloadPart = (typeof RELOAD_PARTS)[number] | (typeof LATER_PARTS)[number];
 /** When the magazine seats in a magIn sound (it slides in first). */
 export const MAG_SEAT = 0.06;
+/** When the bolt slams home in a rack sound (after the handle's pull). */
+const RACK_SLAM = 0.2;
 
 function reloadPart(s: Synth, part: ReloadPart): Mono {
-  const x = s.buf(part === 'pouch' ? 0.3 : 0.25);
+  const x = s.buf(part === 'pouch' ? 0.3 : part === 'rack' ? 0.45 : 0.25);
   switch (part) {
     case 'magRelease': // the catch pressed, the magazine sliding out of the well
       s.click(x, 0, 2600, 1);
@@ -539,6 +547,20 @@ function reloadPart(s: Synth, part: ReloadPart): Mono {
     case 'dry': // the trigger on an empty chamber: the hammer falls on nothing
       s.click(x, 0, 3200, 1);
       s.mode(x, 0, 5100, 0.12, 0.005);
+      break;
+    case 'rack': // the charging handle drawn back and let fly: the bolt slams home
+      s.click(x, 0, 3000, 0.3);
+      s.scrape(x, 0, 0.09, 2600, 0.5);
+      s.clack(x, RACK_SLAM, 1100, 1);
+      break;
+    case 'chargeHome': // the charging handle latching home
+      s.click(x, 0, 2800, 0.6);
+      break;
+    case 'triggerReset': // the trigger let forward after a shot: the sear catching again
+      s.click(x, 0, 2600, 0.5);
+      break;
+    case 'pistolTriggerReset': // the same in the pistol's striker trigger: lighter and brighter
+      s.click(x, 0, 3800, 0.5);
       break;
   }
   s.fadeOut(x, 0.03);
@@ -860,7 +882,7 @@ export function synthesize(sr: number): SoundSamples {
   s.seed(9001);
   const reverb = reverbIR(s);
   s.seed(9002);
-  return {
+  const bank: SoundSamples = {
     gunshotOwn: per(guns, 4, (g) => gunshot(s, g)),
     gunshot: per(guns, 4, (g) => gunshot(s, g)),
     gunshotMid: per(guns, 2, (g) => gunshotFar(s, g)),
@@ -875,7 +897,7 @@ export function synthesize(sr: number): SoundSamples {
     bodyFall: variants(2, () => bodyFall(s)),
     footstep: per(SURFACES, 5, (k) => footstep(s, k)),
     gear: variants(3, () => gear(s)),
-    reload: per(RELOAD_PARTS, 2, (p) => reloadPart(s, p)),
+    reload: per(RELOAD_PARTS, 2, (p) => reloadPart(s, p)) as Record<ReloadPart, Mono[]>, // LATER_PARTS: below
     switchGun: variants(2, () => weaponSwitch(s, false)),
     switchGrenade: variants(2, () => weaponSwitch(s, true)),
     casing: per(guns, 3, (g) => casing(s, g, false)),
@@ -894,4 +916,6 @@ export function synthesize(sr: number): SoundSamples {
     wind: wind(s, 12),
     reverb,
   };
+  Object.assign(bank.reload, per(LATER_PARTS, 2, (p) => reloadPart(s, p)));
+  return bank;
 }

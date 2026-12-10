@@ -40,7 +40,7 @@ import { MuzzleLight } from './muzzleFlash';
 import { parseFov, verticalFov, zoomedFov } from './fov';
 import { FrameLoop, FrameStats, type GraphicsSettings } from './graphics';
 import { Grenades } from './grenades';
-import { PIN_PULL_FROM, type GrenadeStage } from './grenadeView';
+import { PIN_PULL_FROM, READY_TIME, type GrenadeStage } from './grenadeView';
 import type { HitmarkerSettings } from './hitmarker';
 import type { Network } from './Network';
 import { SHADOW_MAP_TYPE } from './softShadows';
@@ -89,7 +89,7 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
  * body's radius) has either gun raised.
  */
 const WALL_REACH: Record<WeaponId, { reach: number; raised: number }> = {
-  rifle: { reach: 1.0, raised: 0.45 },
+  rifle: { reach: 0.84, raised: 0.45 }, // (1.0 before the barrel was cut to an M4's 14.5")
   pistol: { reach: 0.62, raised: 0.38 },
 };
 /** Raised this far (0..1) or more, the gun can't fire or aim down sights. */
@@ -176,6 +176,7 @@ export class Engine {
   private nextFireAt = 0;
   private lastShotAt = -1;
   private triggerFresh = true;
+  private firedWith: WeaponId | null = null; // the gun that fired during this pull of the trigger (its reset clicks as you let go)
   private adsT = 0;
   private sprinting = false;
   private crouching = false; // crouched right now (what the server uses for the hitbox)
@@ -392,6 +393,7 @@ export class Engine {
         break;
       case 'fire':
         this.triggerFresh = true; // a new press is a new trigger pull, even if we missed the last release
+        this.firedWith = null;
         break;
       case 'leanLeft':
         this.leanLast = -1;
@@ -433,8 +435,12 @@ export class Engine {
       this.nadeHeld = false;
       this.nadeKey = null;
     }
-    if (action === 'fire') this.triggerFresh = true;
-    else if (action === 'scoreboard' && this.showScores) {
+    if (action === 'fire') {
+      this.triggerFresh = true;
+      // Let go after firing, the trigger resets with a click (not after a dry fire, nor once the gun is put away)
+      if (this.firedWith && this.firedWith === this.weaponId && this.alive && !this.switching && !this.nadeOut) this.audio.triggerReset(this.firedWith);
+      this.firedWith = null;
+    } else if (action === 'scoreboard' && this.showScores) {
       this.showScores = false;
       this.emitHud();
     }
@@ -784,10 +790,22 @@ export class Engine {
     this.nadeArmed = false;
   }
 
-  /** How far through its stage the grenade throw is (0-1; the pin and the throw are timed). */
+  /**
+   * How far through its stage the grenade throw is (0-1; the pin and the throw are timed, and held
+   * ready the hands settle into the throw's stance over READY_TIME, then stay there).
+   */
   private get nadeProgress() {
     const age = this.now - this.nadeStageAt;
-    return this.nadeStage === 'pin' ? age / GRENADE.pinTime : this.nadeStage === 'throw' ? age / GRENADE.throwTime : 0;
+    switch (this.nadeStage) {
+      case 'pin':
+        return age / GRENADE.pinTime;
+      case 'ready':
+        return Math.min(1, age / READY_TIME);
+      case 'throw':
+        return age / GRENADE.throwTime;
+      default:
+        return 0;
+    }
   }
 
   /**
@@ -979,6 +997,7 @@ export class Engine {
     const w = this.stats;
     this.nextFireAt = (now - this.nextFireAt < 0.05 ? this.nextFireAt : now) + w.fireInterval;
     this.lastShotAt = now;
+    this.firedWith = this.weaponId;
     this.gun.ammo--;
 
     const aim = dirFromYawPitch(this.viewYaw, this.pitch + this.recoilPitch);

@@ -14,7 +14,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOUNDS = path.join(ROOT, 'public/sounds');
 const recipe = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/sounds/recipe.json'), 'utf8')) as {
   sources: Record<string, { license: string; url: string }>;
-  slots: Record<string, { src: string }[]>;
+  slots: Record<string, { src: string; dur: number }[]>;
 };
 
 describe('recorded sounds', () => {
@@ -38,6 +38,13 @@ describe('recorded sounds', () => {
   it('the list matches the recipe, and gains and timings only name recorded sounds', () => {
     expect(Object.fromEntries(Object.entries(recipe.slots).map(([k, v]) => [k, v.length]))).toEqual(SOUND_FILES);
     for (const k of [...Object.keys(SOUND_GAINS), ...Object.keys(SOUND_LEADS)]) expect(SOUND_FILES[k], k).toBeGreaterThan(0);
+  });
+
+  it('each sound is timed by a moment inside every one of its takes', () => {
+    for (const [slot, lead] of Object.entries(SOUND_LEADS)) {
+      expect(lead, slot).toBeGreaterThan(0);
+      for (const t of recipe.slots[slot]) expect(lead, slot).toBeLessThan(t.dur);
+    }
   });
 
   it('every recording is public domain (CC0) and credited', () => {
