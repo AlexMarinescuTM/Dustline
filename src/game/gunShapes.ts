@@ -12,7 +12,7 @@ export const RIFLE_GRIP: P[] = [
 export const RIFLE_GRIP_W = 0.032;
 
 /** The rifle's handguard: an eight-sided tube along z, flat on top (body space). */
-export const HANDGUARD = { y: -0.058, apothem: 0.0314, z0: -0.445, z1: -0.156 };
+export const HANDGUARD = { y: -0.058, apothem: 0.0245, z0: -0.41, z1: -0.156 };
 
 /**
  * The pistol's frame (traced from a side view of the UDP Compact): a deep dust cover under the
