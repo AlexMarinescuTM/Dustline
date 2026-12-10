@@ -5,6 +5,7 @@ import { MuzzleFlash } from './muzzleFlash';
 import { BOLT, BOLT_LEN, buildRifleParts, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleMaterials } from './rifleModel';
 import { PartBuilder, type V3 } from './parts';
 import { along, lathe, rbox, side, withSurface, type P2 } from './gunParts';
+import { withUniform } from './clothTextures';
 import { penumbraScale } from './softShadows';
 import { aimHand, armMesh, bake, box, CUFF, cylX, cylZ, forearm, gloveHand, handGroup, ORIGIN, type Arm, type Materials } from './viewParts';
 import { PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W } from './gunShapes';
@@ -1010,7 +1011,7 @@ export class Weapon {
       glove: withSurface(std({ color: 0x3e352a, roughness: 0.92 }), 'fabric', 0.6),
       gloveGuard: withSurface(std({ color: 0x262421, roughness: 0.62 }), 'polymer', 0.35),
       gloveTrim: withSurface(std({ color: 0x4a3f31, roughness: 0.97 }), 'fabric', 0.9),
-      sleeve: withSurface(std({ color: 0x555b3b, roughness: 0.95 }), 'fabric', 0.6),
+      sleeve: withUniform(std({ color: 0xffffff, roughness: 0.92 }), 0, 0.9), // the uniform's desert camo, as on your own body (Soldier.ts)
     };
     this.guns = { rifle: buildRifle(materials), pistol: buildPistol(materials) };
     for (const g of Object.values(this.guns)) {
