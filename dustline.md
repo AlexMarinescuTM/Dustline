@@ -328,13 +328,24 @@ src/
 | 32 | Leftovers from `feat/grenade-throw-animation`: the hands are fixed shapes, so the fingers don't move while the grenade is held or as the left hand reaches out (the right hand still swaps to an open shape on release); the throw keeps its old timing (0.45 s), quicker than the reference's (about 0.9 s from the wind-up to the end of the follow-through); the reference's grenade is a different one, held in the fingers, so the M67 sits a little deeper in the fist with its lever under the palm; the left hand reaching out sits low and left of the aim, and stays there for as long as the throw is held ready; other players still don't see the throw (item 23). Checked in renders of the real first-person view, not play-tested by hand. | Open |
 | 33 | Leftovers from `feat/pistol-hands-reload`: the shapes swap from one frame to the next, not blended, so the fingers snap open or closed; the right hand still doesn't move (its thumb doesn't press the magazine release, and its fingers don't shift as the gun cants); the hand is fitted to the magazine and slide only, so at the very end of the push and on the slide it can touch the right hand's fingers; the rifle's left hand still holds its magazine and charging handle in its handguard grip (only the pistol got the new shapes); the press check seen in the video (1:44–1:48) wasn't added; the hip hold is closer than before, which blocks a little more of the view at the bottom right; other players still show no reload (item 10). Not play-tested by hand. | Open |
 | 34 | Leftovers from `feat/ffsl-remaining-sounds`: **not listened to by the person who built it** (checked by measurement and in a real match in headless Chrome); the close rifle shots from beside the shooter are picked at random with the ones from in front, not by where you stand relative to the shooter's muzzle, and all are levelled alike (a real muzzle blast is loudest in front); the full rack is a single take; the trigger reset follows any release after firing, so after a quick tap it lands under the shot's ring, and other soldiers' guns make none; the pistol's slide is still separate pull and release takes (the library's full slide cycles weren't downloaded); `X_32` (a clipped, noisy pistol shot at mid distance) and the two revolver files stay unused in the downloads. Not play-tested by hand. | Open |
-| 35 | Leftovers from `feat/rifle-proportions`: the other soldiers' rifle (`Soldier.ts`, a separate, simpler model) keeps its old length; the receivers' lengths and the grip are unchanged (they are close to real, a few centimetres long); the red dot is smaller, so the window through it is the same size only because the rifle is held nearer when aiming; the hip pose was moved straight towards the eye, not re-posed (you still see mostly the top of the gun at the hip); not play-tested by hand. | Open |\n
+| 35 | Leftovers from `feat/rifle-proportions`: the receivers' lengths and the grip are unchanged (they are close to real, a few centimetres long); the red dot is smaller, so the window through it is the same size only because the rifle is held nearer when aiming; the hip pose was moved straight towards the eye, not re-posed (you still see mostly the top of the gun at the hip); not play-tested by hand. The other soldiers' rifle (`Soldier.ts`, a separate, simpler model) was already an M4's length (0.89 m, against 0.90 m for the player's), so it needed no change; it is still blockier (receivers about 50 mm wide, handguard 60 × 66 mm) and its barrel shows about 5 cm more in front of the handguard. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-10 · `docs/soldier-rifle-length`
+**Status:** merged into `dev` (PR #61), after the required Test Run check passed.
+
+The owner asked: "make the soldiers' rifle match the new length too".
+
+*Finding:* it already does. Measured side on at the same scale, the soldiers' rifle is 0.89 m from the butt to the muzzle and the player's (since `feat/rifle-proportions`) is 0.90 m. The old player rifle was 1.1 m; the soldiers' never was. Open item 35 said otherwise, which was wrong, so this corrects it. No code changed.
+
+- §7 item 35: the soldiers' rifle line now says it is already an M4's length, and what still differs (blockier receivers and handguard, about 5 cm more barrel in front of the handguard). Also removes a stray `\n` left at the end of that row.
+
+Files: `dustline.md` (§7 item 35, this entry).
 
 ### 2026-12-10 · `feat/trigger-finger`
 **Status:** merged into `dev` (PR #60), after the required Test Run check passed.
