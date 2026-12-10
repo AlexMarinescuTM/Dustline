@@ -336,7 +336,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/ffsl-remaining-sounds`
-**Status:** committed, pushed and opened as a PR into `dev`.
+**Status:** merged into `dev` (PR #57), after the required Test Run check passed.
 
 The owner first asked where the more realistic sounds they had heard had gone. They were in `dev` and `main` all along: the main folder's built game (`dist/`) dated from before the sound overhaul, so `npm start` served the old synthesized sounds, and a pull and a rebuild fix it. Then the owner asked:
 
