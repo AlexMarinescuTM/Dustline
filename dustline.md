@@ -94,7 +94,9 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 - **The client owns its own movement.** It runs the shared physics locally and sends `input` (position, yaw, pitch, crouch) 30 times a second. The server uses the crouch flag for that player's hitbox and eye height.
 - **The server owns everything else**: HP, hit detection, kills, respawns, the match clock and the bots. It runs a fixed 30 Hz tick and broadcasts a `state` snapshot every tick.
-- **Shots:** the client sends `shoot` (weapon, origin, direction) and draws a predicted impact right away. The server raycasts the shot against the level boxes and the player hitboxes with that weapon's range and damage, then broadcasts `shot` (which names the weapon, so other clients play the right sound), `hit` and `kill`.
+- **Other soldiers are drawn 100 ms in the past** (`src/game/interp.ts`). Every `state` carries the server's clock (`time`). Each client keeps the last second of snapshots per soldier and draws them between the two either side of "server time minus 100 ms" (snapshot interpolation), so they move at an even speed however unevenly packets arrive. The client's estimate of the server's clock is averaged over the packets and eases to new values, so the drawn time never jerks. When snapshots run out it carries on for at most 100 ms, then waits. Your own body is not delayed.
+- **Lag compensation** (`server/history.ts`). The server records everyone's position, facing, lean, crouch and alive state every tick for 1 s. A `shoot` carries `view`, the server time the shooter was seeing the others at; the server checks the shot against where they were then (no more than 0.5 s back, `MAX_UNLAG`), so you hit what you see. A soldier who was dead at that moment can't be hit there. Bots shoot at the present. The `hit` message's `at` is moved onto the victim's body where it is now, so the hit reaction lands on the right spot.
+- **Shots:** the client sends `shoot` (weapon, origin, direction, view time) and draws a predicted impact right away, against the soldiers as drawn. The server raycasts the shot against the level boxes and the player hitboxes with that weapon's range and damage, then broadcasts `shot` (which names the weapon, so other clients play the right sound), `hit` and `kill`.
 - **Grenades:** the client sends `throw` (style, hand position, view direction, its own velocity) when the grenade leaves the hand. The server checks it, works out the start (from the hand, pulled back from a wall right in front) and the throw velocity, rounds both to 1 mm and 1 mm/s, and broadcasts `grenade`. The server and every client then fly it with the same fixed steps (`stepGrenade` in `shared/grenade.ts`, 1/120 s, plain arithmetic only), so they agree on every bounce and where it stops without sending positions. The thrower's own client shows it flying at once from the same numbers and lines up with the server's copy when it arrives. After the 3 s fuse the server broadcasts `explode`, then `hit` and `kill` for everyone it reaches.
 - **Server-side checks:**
   - **Message shape.** Anything that isn't a JSON object is ignored. `pos`, `origin` and `dir` must each be exactly 3 finite numbers (`isVec3` in `shared/math.ts`), and `dir` can't be zero. `weapon` must be a real weapon id (`isWeaponId` in `shared/constants.ts`, which uses `Object.hasOwn`). Message handling is wrapped in try/catch, and every socket has an `error` listener, so one bad client can't crash the server.
@@ -110,8 +112,8 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name, bots?, rules?}` · `input {pos, yaw, pitch, crouch, lean?, seq}` · `shoot {weapon, origin, dir, seq}` · `throw {style, origin, dir, carry, seq}` |
-| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit {attacker, victim, damage, head, from, at, cause}` · `kill {killer, victim, head, grenade?}` · `grenade {id, owner, pos, vel, fuse, style}` · `explode {id, pos}` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+| Client → Server | `join {name, bots?, rules?}` · `input {pos, yaw, pitch, crouch, lean?, seq}` · `shoot {weapon, origin, dir, seq, view?}` · `throw {style, origin, dir, carry, seq}` |
+| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {time, players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit {attacker, victim, damage, head, from, at, cause}` · `kill {killer, victim, head, grenade?}` · `grenade {id, owner, pos, vel, fuse, style}` · `explode {id, pos}` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
 Each player in a `state` snapshot carries `crouching` (false while dead) and `lean` (−1 left .. 1 right, 0 while dead), so other clients can show the pose and predict hits on the moved hitbox. The server clamps a client's `lean` to −1..1 and to the walls beside it (`leanLimit`); a client that sends no `lean` never leans. A `hit`'s `cause` is the round (`'5.56x45'`, `'9x19'`) or `'frag'` for a grenade, and sets how hard the hit shoves the body (`impactOf`). For a grenade, `from` is where it went off.
 
@@ -237,7 +239,8 @@ shared/
   grenade.ts          grenade flight in fixed steps (bounce, slide, roll per surface; the same on server and clients), throw velocity and start, keepCarry, blastReach (how much of a soldier a blast reaches past cover)
 server/
   index.ts            HTTP static server for dist/, WebSocket /ws, 30 Hz loop, heartbeat
-  game.ts             Player and Game classes: join/leave, bot top-up, combat, grenades (throws, flight, blasts), respawn, match flow
+  game.ts             Player and Game classes: join/leave, bot top-up, combat (shots checked against where the shooter saw the targets), grenades (throws, flight, blasts), respawn, match flow
+  history.ts          PoseHistory: each player's last second of positions, for lag compensation (MAX_UNLAG)
   bot.ts              bot AI and skill presets (Easy and Medium use Bot as is); step() eases speed and turning like a person's
   hardBot.ts          HardBot: the Hard bot's tactics (extends Bot)
   brain.ts            BotBrain: what Hard bots learn, shared; saved to and loaded from a JSON file
@@ -266,6 +269,7 @@ src/
     clothTextures.ts  the soldiers' cloth: procedural normal, roughness and colour maps for the uniform's ripstop, the gear's Cordura and the plate carrier's MOLLE webbing, made once and tiled in metres; withUniform gives a material the camo ripstop (also your first-person sleeves)
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
     Weapon.ts         first-person rifle (rifleModel.ts: an M4 at its real size, 14.5" barrel, receivers as wide as the magazine; held as close as the pistol), pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol's slides out of the grip and falls, in view); the pistol's new magazine goes straight up the well; the left hand changes shape through a reload (`handShapes`, swapped at the wrist: the rifle's opens as it lets go; the pistol's opens, holds the new magazine by its foot, drives it home with the palm and racks the slide overhand with the whole hand); the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty (the pistol's slide on a timed cycle of its full travel, its barrel tipping to unlock, its hammer rocked back, and its slide stop rising as it locks back; the barrel's hood shows in its cut-through ejection port, and the guide rod in front of it when it is back; a magazine dropped from empty has no round on top); casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
+    interp.ts         snapshot interpolation: ServerClock (the server's clock, eased) and PoseTrack (a soldier's recent snapshots, sampled 100 ms in the past)
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light, and a grenade blast's flash without a shadow (blast), so the level lights one point light: with both lit, the one brighter where you stand; warmUp draws its shadow once, dark, with two invisible stand-ins, one textured and one not, so all its shadow shaders and the sun's compile ahead of the first shot)
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
     rifleModel.ts     the rifle's model (an M4 at its real size, with a red dot) and its materials: buildRifleParts builds it with every part at rest for the first-person view (Weapon.ts adds the hands and moves the bolt, charging handle and magazine); rifleGeometry merges it into one shape per material, once, shared by every soldier
@@ -339,6 +343,7 @@ src/
 | 37 | Leftovers from `feat/bulkier-soldiers`: the camouflage is projected onto each part from the side it faces most, so where a round limb turns from facing front to facing sideways the pattern mirrors itself (it did before too); the dust and grime are spread evenly over the cloth, not gathered where they would be (knees, cuffs, seat); the holster is empty, its shape a box (the soldiers still carry only the rifle, item 29); the ragdoll's collision sizes are unchanged, so a body lies a few millimetres into the ground or a wall; each soldier is about 2,000 triangles and 4 meshes more. Checked in renders only, not play-tested by hand. | Open |
 | 38 | Leftovers from `feat/gritty-environment`: the clutter isn't solid, so you can walk through a stone or a tuft, and bullets don't hit it (it is all under 0.35 m, so it can't hide anyone); the film grain and vignette are always on (there is no option to turn them off yet); the weathering's dust and streaks follow simple rules (dust on anything facing up, streaks on any wall), not where the boxes' tops and edges really are; the concrete's pockmarks and tie holes repeat with its 3 m texture; bullet holes and blood don't get the weathering; the menu and other screens drawn outside three.js keep their colours; the barbed wire and power lines are 1-pixel lines, so they shimmer a little far away; about 26,000 more triangles and 9 more draw calls for the level, and a few more noise lookups per pixel, not measured on a real GPU. Not play-tested by hand. | Open |
 | 39 | Leftovers from `feat/bot-motion`: a bot that sprints one way and then the other still reverses in about a tenth of a second (about 2 sharp turns per bot-minute, against 20 before), and bumping a wall still stops it at once; aiming at a target that moves sideways fast now trails it a little more while the turn builds up; the easing is the server's, so what other players see still depends on the network smoothing (`feat/net-interpolation`). Measured in simulation only, not play-tested by hand. | Open |
+| 40 | Leftovers from `feat/net-interpolation`: other soldiers are drawn 100 ms behind (plus the network's delay), while shots, hits, kills and footsteps arrive as soon as they happen, so a death or a sound can come a tenth of a second before the body gets there; a victim can be hit up to half a second after reaching cover, if the shooter saw them before it (the usual price of lag compensation, kept short by `MAX_UNLAG`); a client could send an older `view` than it saw (up to 0.5 s back), which is not checked (the game isn't cheat-proof); grenades aren't compensated (they fly on the server). Measured on recorded packets from a local match and in simulation, not over a real internet connection and not play-tested by hand. | Open |
 
 ---
 
@@ -346,6 +351,38 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-10 · `feat/net-interpolation`
+**Status:** committed, pushed, PR open into `dev`.
+
+Option A of the owner's four animation choices (see `feat/bot-motion`): smooth network playback.
+
+**Why:** each client drew other soldiers by chasing the newest snapshot (`k = 1 − e^(−16 dt)`). Snapshots arrive unevenly (30 a second, a few ms to tens of ms early or late), so a soldier running steadily was drawn speeding up and slowing down every few frames, and the legs, which follow the drawn speed, stuttered with it.
+
+**What changed**
+- **Snapshot interpolation (`src/game/interp.ts`, new; `Soldier.ts`, `Engine.ts`):** the server stamps every `state` with its clock. Each soldier keeps its last second of snapshots and is drawn 100 ms in the past, between the two either side (`PoseTrack`). Position, facing, aim, lean and crouch come from there.
+  - The clock (`ServerClock`) averages the packets' travel times and eases towards that average over about a second, so it never makes the soldiers jerk. A jump of over 0.25 s (a new server, a tab that slept, packets queued while loading) is taken at once.
+  - If snapshots run out, a soldier carries on for at most 100 ms, then waits. A respawn or teleport starts a fresh track, so nobody glides across the map.
+  - 100 ms because 50 and 67 ms ran dry on late packets in simulation (the soldier stopped, then jumped).
+  - Your own body and the old chase (when a server sends no clock) are unchanged.
+- **Lag compensation (`server/history.ts`, new; `server/game.ts`):** the server records everyone's pose every tick for 1 s. Each `shoot` carries `view`, the moment you were seeing; the shot is checked against where everyone was then, at most 0.5 s back (`MAX_UNLAG`). Someone dead at that moment isn't hit. The `hit` message's `at` is moved onto the victim's body where it is now. Bots shoot at the present, as before.
+- Your own predicted impacts check the soldiers as drawn (their drawn facing, lean and crouch), as the server now does.
+- Protocol: `state` gets `time`; `shoot` gets an optional `view`. A client without them still works (it chases, and its shots are checked at the present).
+
+**Measured:**
+
+| | before (chase) | after (interpolation) |
+|---|---|---|
+| Real packets from a local match (headless Chrome, 20 s, bots), replayed at 144 fps: drawn speed against the server's while a bot runs steadily (rms) | 15.8% | 1.5% |
+| Simulated steady run at 4.4 m/s, packets 40–60 ms late plus 2% another 50 ms: drawn speed wobble | 20.3% | 1.0% |
+| Frames with no snapshot to draw from (both cases) | – | 0 |
+
+*Checked:*
+- New tests: `tests/net-smoothing.test.ts` (13): the track (in between, turning the short way, carrying on then waiting, late and repeated packets, a new server), the clock (settling, jumping), the steady run (wobble, never dry), the server's history, and lag compensation through the real server (a shot where you saw a runner hits and lands on the body where it is now, the same shot without `view` misses, no further back than 0.5 s, not while dead, `state` carries the clock).
+- A real offline match in headless Chrome (built game, `npm start`) loads and plays with no errors.
+- `npx tsc --noEmit`, `npm test` (291) and `npm run build` pass.
+- Not tested over a real internet connection, and not play-tested by hand.
+
+Files: `shared/protocol.ts`, `server/game.ts`, `server/history.ts` (new), `src/game/interp.ts` (new), `src/game/Soldier.ts`, `src/game/Engine.ts`, `tests/net-smoothing.test.ts` (new), `dustline.md` (§4 networking and protocol, §6 file map, §7 item 40, this entry).
 ### 2026-12-10 · `feat/bot-motion`
 **Status:** merged into `dev` (PR #69), after the required Test Run check passed.
 

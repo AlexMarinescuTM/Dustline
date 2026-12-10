@@ -37,6 +37,7 @@ import { isToggleAction, mouseCode, type Action, type Bindings, type ToggleActio
 import { Effects } from './Effects';
 import type { DebrisKind } from './debris';
 import { MuzzleLight } from './muzzleFlash';
+import { ServerClock } from './interp';
 import { parseFov, verticalFov, zoomedFov } from './fov';
 import { FrameLoop, FrameStats, type GraphicsSettings } from './graphics';
 import { Grenades } from './grenades';
@@ -134,6 +135,10 @@ export class Engine {
   private sunlight = 1; // how much sun reaches the first-person gun and hands (0 = in shadow)
   private ownFlashUntil = 0; // your own shot's flash has the light until then
   private soldiers = new Map<string, Soldier>();
+  /** The server's clock, to draw the other soldiers at an even pace (see interp.ts) */
+  private clock = new ServerClock();
+  /** The server time the others are drawn at this frame (null until the first state) */
+  private viewTime: number | null = null;
   private players = new Map<string, PlayerSnapshot>();
   // Your own body, seen when you look down: made from the first state message (it has your name
   // and colour), and held by ownRig a little behind the camera (updateOwnBody)
@@ -531,7 +536,11 @@ export class Engine {
     this.updateWallBlock(dt);
     this.updateGun(dt);
     this.updateGrenade();
-    for (const s of this.soldiers.values()) s.update(dt);
+    this.viewTime = this.clock.ready ? this.clock.renderTime(now) : null;
+    for (const s of this.soldiers.values()) {
+      s.renderTime = this.viewTime;
+      s.update(dt);
+    }
     this.updateOwnBody(dt);
     this.grenades.update(dt);
     this.effects.update(dt);
@@ -1007,7 +1016,8 @@ export class Engine {
     const aim = dirFromYawPitch(this.viewYaw, this.pitch + this.recoilPitch);
     const dir = applySpread(aim, this.currentSpread());
     const origin = this.eyePos(); // the bullet leaves from your eyes, out to the side when leaning
-    this.net.send({ t: 'shoot', weapon: this.weaponId, origin, dir, seq: this.spawnSeq });
+    // `view`: the moment you were seeing the others at, which the server checks the shot against
+    this.net.send({ t: 'shoot', weapon: this.weaponId, origin, dir, seq: this.spawnSeq, ...(this.viewTime !== null ? { view: this.viewTime } : {}) });
 
     // Predict the impact locally so shooting feels instant (the server decides real hits)
     const world = raycastWorld(origin, dir, w.range, MAP_BOXES);
@@ -1017,8 +1027,8 @@ export class Engine {
     let hitHead = false;
     for (const [id, s] of this.soldiers) {
       if (!s.alive) continue;
-      const snap = this.players.get(id);
-      const h = rayPlayer(origin, dir, s.position, t, !!snap?.crouching, snap?.yaw ?? 0, snap?.lean ?? 0);
+      const drawn = s.drawnPose; // where you see them, which is what the server checks too
+      const h = rayPlayer(origin, dir, s.position, t, drawn.crouching, drawn.yaw, drawn.lean);
       if (h) {
         t = h.t;
         hitSoldier = true;
@@ -1199,6 +1209,8 @@ export class Engine {
   }
 
   private onState(m: Extract<ServerMsg, { t: 'state' }>) {
+    const time = typeof m.time === 'number' ? m.time : undefined; // an older server sends none
+    if (time !== undefined) this.clock.sample(time, performance.now() / 1000);
     this.phase = m.phase;
     this.timeLeft = m.timeLeft;
     const seen = new Set<string>();
@@ -1225,7 +1237,7 @@ export class Engine {
         this.scene.add(s.root);
         this.renderer.compile(s.root, this.camera, this.scene); // its shaders now (see the constructor)
       }
-      s.setState(p);
+      s.setState(p, time);
       if (fresh) this.muzzleLight.warmUp(s.root.position); // and its shadow's, once it's in place
     }
     for (const [id, s] of this.soldiers) {
