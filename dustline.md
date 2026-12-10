@@ -337,7 +337,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-10 · `feat/sleeves-to-wrist`
-**Status:** staged.
+**Status:** merged into `dev` (PR #59), after the required Test Run check passed.
 
 The owner asked:
 
