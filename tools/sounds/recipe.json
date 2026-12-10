@@ -17,6 +17,7 @@
     "gunshotFar.rifle": 5,
     "gunshotFar.pistol": 5,
     "reload.boltHome": 3,
+    "reload.rack": 3,
     "reload.slideHome": 3,
     "reload.pistolMagRelease": 4
   },
@@ -30,11 +31,16 @@
     "gunshotFar.rifle": 6,
     "gunshotFar.pistol": 6,
     "reload.boltHome": 5,
+    "reload.rack": 5,
+    "reload.chargeHome": 4,
     "reload.slideHome": 5,
     "reload.pistolMagRelease": 4
   },
   "leads": {
     "reload.magIn": 0.32,
+    "reload.boltHome": 0.012,
+    "reload.rack": 0.228,
+    "reload.slideHome": 0.012,
     "reload.pistolMagIn": 0.12
   },
   "slots": {
@@ -147,6 +153,43 @@
         "start": 5.644,
         "dur": 0.6,
         "channel": "left"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_28.wav",
+        "start": 0.448,
+        "dur": 0.6,
+        "limit": 19,
+        "note": "near, right of the shooter: the two channels are the same, so mixed; limited harder, to be as loud as the front takes"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_28.wav",
+        "start": 5.457,
+        "dur": 0.6,
+        "limit": 19
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_28.wav",
+        "start": 10.832,
+        "dur": 0.6,
+        "limit": 19
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_30.wav",
+        "start": 0.494,
+        "dur": 0.6,
+        "limit": 19,
+        "note": "near, right of the shooter"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_30.wav",
+        "start": 5.437,
+        "dur": 0.6,
+        "limit": 19
       }
     ],
     "gunshot.pistol": [
@@ -358,22 +401,40 @@
       {
         "src": "ffsl",
         "file": "ffsl/AR-15/D_13.wav",
-        "start": 0.33,
+        "start": 0.377,
         "dur": 0.4,
-        "note": "bolt dropped on a loaded magazine"
+        "note": "bolt dropped on a loaded magazine: each take starts 12 ms before the slam"
       },
       {
         "src": "ffsl",
         "file": "ffsl/AR-15/D_13.wav",
-        "start": 1.18,
+        "start": 1.228,
         "dur": 0.4
       },
       {
         "src": "ffsl",
         "file": "ffsl/AR-15/D_11.wav",
-        "start": 0.4,
+        "start": 0.411,
         "dur": 0.4,
         "note": "bolt dropped, empty magazine"
+      }
+    ],
+    "reload.rack": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_14.wav",
+        "start": 0.505,
+        "dur": 0.6,
+        "note": "full rack, loaded magazine: the handle drawn back, let fly, the bolt slamming home at 0.228 s"
+      }
+    ],
+    "reload.chargeHome": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_10.wav",
+        "start": 0.335,
+        "dur": 0.3,
+        "note": "return charging handle: the latch at 12 ms"
       }
     ],
     "reload.dry": [
@@ -385,6 +446,23 @@
         "note": "dry fire"
       }
     ],
+    "reload.triggerReset": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_22.wav",
+        "start": 0.248,
+        "dur": 0.2,
+        "highpass": 150,
+        "note": "release trigger after firing"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AR-15/D_22.wav",
+        "start": 0.894,
+        "dur": 0.2,
+        "highpass": 150
+      }
+    ],
     "reload.slideBack": [
       {
         "src": "ffsl",
@@ -392,20 +470,28 @@
         "start": 0.85,
         "dur": 0.3,
         "note": "slide pulled back, loaded magazine"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_14.wav",
+        "start": 0.745,
+        "dur": 0.13,
+        "fadeOut": 0.03,
+        "note": "lock back slide, loaded magazine: cut before the slide stop catches (0.888 s)"
       }
     ],
     "reload.slideHome": [
       {
         "src": "ffsl",
         "file": "ffsl/Walther PPQ/X_11.wav",
-        "start": 0.73,
+        "start": 0.772,
         "dur": 0.35,
-        "note": "slide released on a loaded magazine"
+        "note": "slide released on a loaded magazine: each take starts 12 ms before the slam"
       },
       {
         "src": "ffsl",
         "file": "ffsl/Walther PPQ/X_17.wav",
-        "start": 1.13,
+        "start": 1.155,
         "dur": 0.35,
         "note": "slide dropped on a loaded magazine"
       }
@@ -442,6 +528,16 @@
         "start": 0.57,
         "dur": 0.3,
         "note": "dry fire"
+      }
+    ],
+    "reload.pistolTriggerReset": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Walther PPQ/X_24.wav",
+        "start": 0.849,
+        "dur": 0.2,
+        "highpass": 150,
+        "note": "release trigger after firing"
       }
     ]
   }

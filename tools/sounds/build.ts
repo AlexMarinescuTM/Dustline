@@ -36,6 +36,7 @@ interface Take {
   fadeIn?: number; // s (default 0.002)
   fadeOut?: number; // s (default a fifth of the take, at most 0.15)
   channel?: 'mix' | 'left' | 'right'; // default: the two mixed
+  limit?: number; // dB the limiter takes off this take's peak (default: its slot's, `limits`)
   note?: string;
 }
 interface Recipe {
@@ -192,7 +193,7 @@ function build(dir: string) {
       const x = pickCh.slice(i0, i0 + Math.round(t.dur * SR));
       biquad(x, 'highpass', t.highpass ?? 30);
       if (t.lowpass) biquad(x, 'lowpass', t.lowpass);
-      limit(x, recipe.limits?.[slot] ?? 0);
+      limit(x, t.limit ?? recipe.limits?.[slot] ?? 0);
       const fi = Math.round((t.fadeIn ?? 0.002) * SR);
       for (let k = 0; k < fi && k < x.length; k++) x[k] *= k / fi;
       const fo = Math.round(Math.min(t.fadeOut ?? Math.min(0.15, t.dur / 5), t.dur) * SR);
