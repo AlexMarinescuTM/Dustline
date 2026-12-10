@@ -11,6 +11,7 @@ import { aimHand, armMesh, bake, box, CUFF, cylX, cylZ, forearm, gloveHand, hand
 import { PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W } from './gunShapes';
 import { posedHand, type HandId, type PosedHand } from './handPoses';
 import { GRENADE_HIP, GrenadeView, type GrenadeFrame } from './grenadeView';
+import { handShapeAt, ViewMotion } from './viewMotion';
 
 export const SIGHTS_UP = 0.6;
 const SPRINT_ROT = new THREE.Euler(-0.25, 0.75, 0.35);
@@ -18,6 +19,8 @@ const SPRINT_ROT = new THREE.Euler(-0.25, 0.75, 0.35);
 const WALL_POSE: Pose = { p: [0.02, -0.06, 0.12], r: [0.7, 0.1, 0.18] };
 /** How far the gun cants (rad) at a full lean, on top of the view's own tilt. */
 const LEAN_CANT = 0.06;
+/** A hand shape dissolves into the next over this long (s) during a reload */
+const HAND_FADE = 0.06; // 0 turns the dissolve off (the shapes swap as before)
 const KEY_INTENSITY = 2.2; // the sun's light on the gun and hands, in full sun
 const KEY_DISTANCE = 2.5; // how far back towards the sun the key light sits from the gun
 const SKY_INTENSITY = 0.9; // sky and sand light on the gun (hemisphere)
@@ -955,11 +958,7 @@ export class Weapon {
   private sky = new THREE.HemisphereLight(0xe8eeff, 0x6b5a40, SKY_INTENSITY); // sky above, sand below
   private probes = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   private flashLightT = 0;
-  private bob = 0;
-  private sway = new THREE.Vector2();
-  private sprintT = 0;
-  private landDip = 0;
-  private wasGround = true;
+  private motion = new ViewMotion(); // bob, sway, landing dip and sprint carry, on springs
   private lastReload: number | null = null;
   private droppedMag: WeaponId | null = null;
   private heldAt = new Heave(); // where a gun with heft is, following its reload's gun keys
@@ -1015,6 +1014,15 @@ export class Weapon {
     };
     this.guns = { rifle: buildRifle(materials), pistol: buildPistol(materials) };
     for (const g of Object.values(this.guns)) {
+      // Each hand shape gets its own materials, dithered (alphaHash), so one can dissolve into the
+      // next (see pose). They are dithered from the start, so warmUp compiles them as they'll be drawn.
+      for (const shape of g.handShapes)
+        shape.traverse((o) => {
+          if (!(o instanceof THREE.Mesh)) return;
+          const m = (o.material as THREE.Material).clone();
+          m.alphaHash = true;
+          o.material = m;
+        });
       g.group.visible = false;
       this.root.add(g.group);
       this.pose(g, null, false);
@@ -1201,9 +1209,13 @@ export class Weapon {
     } else this.handAt(rl, r, hand.position, hand.quaternion, fore);
     // Its shape: gripping the gun, or open, holding a magazine, on the slide... (the shapes share
     // the wrist, so one is swapped for another in place)
-    let shape = 0;
-    if (r !== null) for (const [a, b, k] of plan.shapes) if (r >= a && r < b) shape = k;
-    gun.handShapes.forEach((h, k) => (h.visible = k === shape));
+    // The shape that was showing dissolves into the new one over HAND_FADE seconds, on top of it
+    const { shape, from, w } = handShapeAt(plan.shapes, r, HAND_FADE / reloadTime);
+    gun.handShapes.forEach((h, k) => {
+      h.visible = k === shape || (k === from && w > 0);
+      const opacity = k === shape ? 1 : w;
+      if (h.visible) h.traverse((o) => { if (o instanceof THREE.Mesh) (o.material as THREE.Material).opacity = opacity; });
+    });
     const start = this.v.copy(gun.wrist).applyQuaternion(hand.quaternion).add(hand.position);
     const len = gun.forearm.length();
     gun.arm.group.position.copy(start);
@@ -1335,25 +1347,12 @@ export class Weapon {
     this.flashLightT = Math.max(0, this.flashLightT - dt);
     this.flashLight.intensity = 0.25 * (this.flashLightT / 0.05) ** 2;
 
-    this.sprintT += ((f.sprinting ? 1 : 0) - this.sprintT) * (1 - Math.exp(-dt * 10));
-    if (f.onGround && !this.wasGround) this.landDip = 1;
-    this.wasGround = f.onGround;
-    this.landDip *= Math.exp(-dt * 8);
-
-    // Bob
-    const moving = f.onGround ? Math.min(1, f.speed / 5.5) : 0;
-    this.bob += dt * (6 + f.speed * 1.2) * (moving > 0.05 ? 1 : 0);
-    const bobAmt = moving * (1 - f.ads * 0.85) * (1 + this.sprintT * 0.8);
-    const bx = Math.sin(this.bob) * 0.012 * bobAmt;
-    const by = -Math.abs(Math.cos(this.bob)) * 0.012 * bobAmt;
-
-    // Sway lags behind mouse look
-    // Sway follows how fast the mouse moves, so it is the same at any frame rate (the mouse
-    // movement per frame shrinks as the frame rate rises). Scaled so 60 FPS is as before.
-    const swayScale = (1 - f.ads * 0.8) * (dt > 0 ? 1 / (60 * dt) : 0);
-    this.sway.x += (-f.lookDX * 0.0004 * swayScale - this.sway.x) * Math.min(1, dt * 8);
-    this.sway.y += (f.lookDY * 0.0004 * swayScale - this.sway.y) * Math.min(1, dt * 8);
-    this.sway.clampScalar(-0.04, 0.04);
+    // Bob, sway behind the mouse (which also rolls the gun into the turn), landing dip and sprint
+    // carry: springs, so each eases in and out (viewMotion.ts)
+    const m = this.motion;
+    m.step(dt, f);
+    const { bx, by, sprint: sprintT, dip: landDip, roll } = m;
+    const sway = { x: m.swayX, y: m.swayY };
 
     // After a switch the gun comes up from below the screen, fast at first then settling
     const lower = Math.pow(1 - Math.min(1, Math.max(0, f.draw)), 3);
@@ -1362,14 +1361,14 @@ export class Weapon {
       // The grenade hands carry their own poses; the whole view still bobs, sways, comes up and
       // cants with a lean (it is held close, so a wall in front doesn't push it back)
       this.root.position.set(
-        GRENADE_HIP.x + bx + this.sway.x + this.sprintT * -0.05,
-        GRENADE_HIP.y + by + this.sway.y - this.landDip * 0.03 - this.sprintT * 0.04 - lower * 0.25,
+        GRENADE_HIP.x + bx + sway.x + sprintT * -0.05,
+        GRENADE_HIP.y + by + sway.y - landDip * 0.03 - sprintT * 0.04 - lower * 0.25,
         GRENADE_HIP.z,
       );
       this.root.rotation.set(
-        SPRINT_ROT.x * this.sprintT * 0.6 - lower * 0.6,
-        SPRINT_ROT.y * this.sprintT * 0.4 + this.sway.x * 1.5,
-        SPRINT_ROT.z * this.sprintT * 0.5 - f.lean * LEAN_CANT,
+        SPRINT_ROT.x * sprintT * 0.6 - lower * 0.6,
+        SPRINT_ROT.y * sprintT * 0.4 + sway.x * 1.5,
+        SPRINT_ROT.z * sprintT * 0.5 - f.lean * LEAN_CANT + roll,
       );
       return;
     }
@@ -1400,15 +1399,15 @@ export class Weapon {
     // never pokes into it (eased in and out: smoothstep on the engine's 0..1)
     const w = f.wall * f.wall * (3 - 2 * f.wall);
     const pos = new THREE.Vector3().lerpVectors(gun.hip, gun.ads, f.ads).add(reload.pos);
-    pos.x += bx + this.sway.x + this.sprintT * -0.05 + WALL_POSE.p[0] * w;
-    pos.y += by + this.sway.y - this.landDip * 0.03 - this.sprintT * 0.04 - lower * 0.25 + WALL_POSE.p[1] * w;
+    pos.x += bx + sway.x + sprintT * -0.05 + WALL_POSE.p[0] * w;
+    pos.y += by + sway.y - landDip * 0.03 - sprintT * 0.04 - lower * 0.25 + WALL_POSE.p[1] * w;
     pos.z += this.kick * (0.045 - f.ads * 0.02) + WALL_POSE.p[2] * w;
     this.root.position.copy(pos);
 
     this.root.rotation.set(
-      this.kick * gun.kick * 0.07 * (1 - f.ads * 0.6) + reload.rot.x + SPRINT_ROT.x * this.sprintT - lower * 0.6 + WALL_POSE.r[0] * w,
-      this.kick * this.kickSide * 0.015 + reload.rot.y + SPRINT_ROT.y * this.sprintT + this.sway.x * 1.5 + WALL_POSE.r[1] * w,
-      reload.rot.z + SPRINT_ROT.z * this.sprintT + WALL_POSE.r[2] * w - f.lean * LEAN_CANT,
+      this.kick * gun.kick * 0.07 * (1 - f.ads * 0.6) + reload.rot.x + SPRINT_ROT.x * sprintT - lower * 0.6 + WALL_POSE.r[0] * w,
+      this.kick * this.kickSide * 0.015 + reload.rot.y + SPRINT_ROT.y * sprintT + sway.x * 1.5 + WALL_POSE.r[1] * w,
+      reload.rot.z + SPRINT_ROT.z * sprintT + WALL_POSE.r[2] * w - f.lean * LEAN_CANT + roll * (1 - f.ads * 0.7),
     );
   }
 
