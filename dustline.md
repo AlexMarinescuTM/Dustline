@@ -382,7 +382,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-11 · `feat/background-sky`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #84), after the required Test Run check passed.
 
 The owner asked:
 
