@@ -12,6 +12,7 @@ import { RIFLE_CHARGER, PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, 
 import { posedHand, type HandId, type PosedHand } from './handPoses';
 import { GRENADE_HIP, GrenadeView, type GrenadeFrame } from './grenadeView';
 import { handShapeAt, ViewMotion } from './viewMotion';
+import { markLayer, markUntoned } from './postFx';
 
 export const SIGHTS_UP = 0.6;
 const SPRINT_ROT = new THREE.Euler(-0.25, 0.75, 0.35);
@@ -382,13 +383,13 @@ function buildRifle(mats: Materials): GunModel {
   const sz = RIFLE_SIGHT_Z;
   const lens = new THREE.Mesh(
     new THREE.PlaneGeometry(0.03, 0.023),
-    new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }),
+    markLayer(new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }), 0.03),
   );
   lens.position.set(0, 0, sz - 0.02);
   lens.renderOrder = 1;
   // Depth-tested, so the sight's hood hides the reticle whenever you aren't looking through the
   // window (with depthTest off it was drawn on top of everything, floating over the sight at the hip)
-  const red = new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false });
+  const red = markUntoned(new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false })); // never tone mapped (postFx.ts)
   const dot = new THREE.Group();
   const centre = new THREE.Mesh(new THREE.CircleGeometry(0.0006, 12), red);
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.0052, 0.0058, 40), red);
@@ -878,7 +879,7 @@ function buildPistol(mats: Materials): GunModel {
   });
 }
 
-const sightDotMat = new THREE.MeshBasicMaterial({ color: 0x3dff6a, toneMapped: false }); // the sights' three green dots, bright in any light
+const sightDotMat = markUntoned(new THREE.MeshBasicMaterial({ color: 0x3dff6a, toneMapped: false })); // the sights' three green dots, bright in any light
 const indicatorMat = new THREE.MeshBasicMaterial({ color: 0xc8231e }); // the pistol's red ready-to-fire dot
 
 /**

@@ -1,0 +1,400 @@
+// Post effects: ambient occlusion and bloom, drawn from an off-screen picture of the frame.
+//
+// Without them, every material tone maps and grades its own colour (grade.ts) and draws straight
+// onto the screen. With them, the frame is first drawn into an off-screen picture that keeps the
+// full range of light (half floats, 4× multisampled for smooth edges, linear colour), then:
+//
+// 1. Ambient occlusion (after the world, before the gun and hands): three.js's GTAO works out how
+//    much of the sky each point can see from the depth of the picture, at half resolution, and
+//    darkens the creases: where a crate stands against a container, the foot of every wall, inside
+//    corners, under ledges. Real ambient occlusion only hides light that comes from all around (sky
+//    and bounce), not the sun, so it is weaker on bright, sunlit points; and it fades into the haze
+//    with distance. The gun and hands are drawn after it, so they are never darkened by the world.
+// 2. Bloom (the final pass): a soft glow round the brightest things (muzzle flashes, blasts, the
+//    sun), the way bright light spreads in a camera lens and in the eye. Built the way Call of Duty:
+//    Advanced Warfare's is (Jimenez, SIGGRAPH 2014): the picture is halved again and again with a
+//    13-tap filter (the first halving weighted so single bright pixels don't flicker), then added
+//    back up with a 3×3 tent filter, and a small share of the result is mixed in. No threshold: every
+//    bright pixel glows in proportion to how bright it is, so it stays subtle except on real light.
+// 3. The final pass tone maps with the same graded curve as the materials do (CustomToneMapping,
+//    grade.ts), turns the colour to sRGB and draws the film grain and vignette, onto the screen.
+//
+// A few materials skip tone mapping (the sights' dots). Drawn straight they set `toneMapped: false`;
+// here they mark their pixels instead (`markUntoned`): they write 0 to the picture's alpha, and the
+// final pass leaves those pixels as they are.
+import * as THREE from 'three';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { FILM, FILM_GLSL } from './grade';
+
+export interface PostFxOptions {
+  ao: boolean;
+  bloom: boolean;
+}
+
+/** How the ambient occlusion looks. */
+export const AO = {
+  radius: 1.5, // metres it looks round each point
+  strength: 1, // 0: none, 1: full
+  contrast: 1.7, // a power on the occlusion: deeper in the creases, the open faces left alone
+  sunlit: 0.35, // how much weaker it is on the brightest, sunlit points (0: the same)
+  fade: [35, 120] as [number, number], // metres over which it fades out into the haze
+};
+
+/** How the bloom looks. */
+export const BLOOM = {
+  strength: 0.06, // the share of the glow mixed into the picture
+  levels: 6, // how many times the picture is halved
+  radius: 0.0055, // the tent filter's reach as a share of the picture's height, when adding back up
+};
+
+const QUAD_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+// --- Untoned materials --------------------------------------------------------------------
+
+const untoned = new Set<THREE.Material>();
+let untonedOn = false;
+
+function setUntoned(m: THREE.Material, on: boolean) {
+  m.toneMapped = false; // drawn straight: no tone mapping (off-screen nothing tone maps anyway)
+  m.blending = on ? THREE.NoBlending : THREE.NormalBlending; // NoBlending: three then writes the alpha as it is
+  m.opacity = on ? 0 : 1; // the mark: alpha 0 in the off-screen picture
+  m.needsUpdate = true;
+}
+
+/** A material that keeps its colour as it is, never tone mapped or graded (an opaque, unlit material). */
+export function markUntoned<M extends THREE.Material>(m: M): M {
+  untoned.add(m);
+  setUntoned(m, untonedOn);
+  return m;
+}
+
+// --- See-through layers ------------------------------------------------------------------
+
+// A faint layer over the picture (the sight's glass) is blended after tone mapping when drawn
+// straight, but before it here, in linear light: the same opacity then counts for much more against a
+// dark background. Such a layer gives the opacity it should have here, to look as it did.
+const layers = new Map<THREE.Material, [number, number]>();
+
+/** A see-through material whose `opacity` is `offscreen` with the post effects on (it is as made otherwise). */
+export function markLayer<M extends THREE.Material>(m: M, offscreen: number): M {
+  layers.set(m, [m.opacity, offscreen]);
+  m.opacity = untonedOn ? offscreen : m.opacity;
+  return m;
+}
+
+const setLayers = (on: boolean) => layers.forEach(([straight, offscreen], m) => (m.opacity = on ? offscreen : straight));
+
+// A light source drawn as a picture (the muzzle flash) skips tone mapping when drawn straight, to
+// stay bright. Here everything is tone mapped, so its hot core is made as bright as real fire
+// instead: each pixel is brightened by how bright it already is (the faint glow round it stays as
+// it was, so the sprite's edge never shows), the core comes out white-hot and the bloom spreads from
+// it. One uniform shared by every such material: 0 drawn straight.
+const brightBoost = { value: 0 };
+const BRIGHT_SCALE = 2; // how many times brighter the hottest pixels get, at most
+const bright = new Set<THREE.Material>();
+
+/** An unlit, additive light source (a flame) whose hot core is drawn brighter with the post effects on. */
+export function markBright<M extends THREE.Material>(m: M): M {
+  bright.add(m);
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.brightBoost = brightBoost;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform float brightBoost;\nvoid main() {')
+      .replace(
+        '#include <opaque_fragment>',
+        `#include <opaque_fragment>
+        float heat = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722)) * gl_FragColor.a;
+        gl_FragColor.rgb *= 1.0 + brightBoost * smoothstep(0.35, 0.9, heat);`,
+      );
+  };
+  return m;
+}
+
+/** Switches every mark to drawing off-screen (`on`, while a PostFx exists) or straight to the screen. */
+export function setOffscreenMarks(on: boolean) {
+  untonedOn = on;
+  for (const m of untoned) setUntoned(m, on);
+  setLayers(on);
+  brightBoost.value = on ? BRIGHT_SCALE - 1 : 0;
+}
+
+/** Forgets a material marked with markUntoned, markLayer or markBright (when it is disposed). */
+export function unmark(m: THREE.Material) {
+  untoned.delete(m);
+  layers.delete(m);
+  bright.delete(m);
+}
+
+// --- Shaders --------------------------------------------------------------------------------
+
+/** Multiplied onto the picture: the ambient occlusion, faded on sunlit points and into the haze. */
+const AO_APPLY = /* glsl */ `
+  #include <packing>
+  uniform sampler2D tAo, tDepth, tColor;
+  uniform float strength, sunlit, cameraNear, cameraFar, fadeNear, fadeFar;
+  varying vec2 vUv;
+  void main() {
+    float depth = texture2D(tDepth, vUv).r;
+    if (depth >= 1.0) { gl_FragColor = vec4(1.0); return; } // the sky
+    float ao = texture2D(tAo, vUv).r;
+    float dist = -perspectiveDepthToViewZ(depth, cameraNear, cameraFar);
+    ao = mix(ao, 1.0, smoothstep(fadeNear, fadeFar, dist));
+    #ifdef SUNLIT
+      // Bright points are mostly lit by the sun, which ambient occlusion doesn't hide
+      float l = dot(texture2D(tColor, vUv).rgb, vec3(0.2126, 0.7152, 0.0722));
+      ao = mix(ao, 1.0, sunlit * smoothstep(0.12, 0.6, l));
+    #endif
+    gl_FragColor = vec4(vec3(mix(1.0, ao, strength)), 1.0);
+  }`;
+
+/** One halving of the bloom chain: Jimenez's 13 taps, the first halving weighted against fireflies. */
+const DOWNSAMPLE = /* glsl */ `
+  uniform sampler2D tSource;
+  uniform vec2 texel; // the source's texel size
+  varying vec2 vUv;
+  vec3 tap(vec2 o) { return min(texture2D(tSource, vUv + o * texel).rgb, vec3(64.0)); }
+  float weight(vec3 c) { return 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722))); }
+  void main() {
+    vec3 a = tap(vec2(-2, 2)), b = tap(vec2(0, 2)), c = tap(vec2(2, 2));
+    vec3 d = tap(vec2(-2, 0)), e = tap(vec2(0, 0)), f = tap(vec2(2, 0));
+    vec3 g = tap(vec2(-2, -2)), h = tap(vec2(0, -2)), i = tap(vec2(2, -2));
+    vec3 j = tap(vec2(-1, 1)), k = tap(vec2(1, 1)), l = tap(vec2(-1, -1)), m = tap(vec2(1, -1));
+    #ifdef FIRST
+      // Karis average: each group of four weighted by 1 / (1 + brightness)
+      vec3 g0 = (a + b + d + e) * 0.25, g1 = (b + c + e + f) * 0.25, g2 = (d + e + g + h) * 0.25, g3 = (e + f + h + i) * 0.25, g4 = (j + k + l + m) * 0.25;
+      float w0 = weight(g0) * 0.125, w1 = weight(g1) * 0.125, w2 = weight(g2) * 0.125, w3 = weight(g3) * 0.125, w4 = weight(g4) * 0.5;
+      vec3 sum = (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / (w0 + w1 + w2 + w3 + w4);
+    #else
+      vec3 sum = e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125;
+    #endif
+    gl_FragColor = vec4(max(sum, vec3(0.0001)), 1.0);
+  }`;
+
+/** One step back up the chain: a 3×3 tent filter, added onto the next larger level. */
+const UPSAMPLE = /* glsl */ `
+  uniform sampler2D tSource;
+  uniform vec2 radius; // in uv
+  varying vec2 vUv;
+  vec3 tap(float x, float y) { return texture2D(tSource, vUv + vec2(x, y) * radius).rgb; }
+  void main() {
+    vec3 sum = tap(0.0, 0.0) * 4.0
+      + (tap(0.0, 1.0) + tap(-1.0, 0.0) + tap(1.0, 0.0) + tap(0.0, -1.0)) * 2.0
+      + tap(-1.0, 1.0) + tap(1.0, 1.0) + tap(-1.0, -1.0) + tap(1.0, -1.0);
+    gl_FragColor = vec4(sum / 16.0, 1.0);
+  }`;
+
+/** The final pass: bloom, the graded tone mapping, sRGB, and the film grain and vignette. */
+const FINAL = /* glsl */ `
+  uniform sampler2D tScene, tBloom;
+  uniform float bloomStrength;
+  varying vec2 vUv;
+  #include <tonemapping_pars_fragment>
+  // (sRGBTransferOETF comes with every ShaderMaterial)
+  ${FILM_GLSL}
+  void main() {
+    vec4 scene = texture2D(tScene, vUv);
+    vec3 c = scene.rgb;
+    #ifdef BLOOM
+      // (each level added back up carries the whole picture's light once: divide by how many)
+      c = mix(c, texture2D(tBloom, vUv).rgb / float(BLOOM_LEVELS), bloomStrength);
+    #endif
+    vec3 toned = CustomToneMapping(max(c, vec3(0.0)));
+    // Pixels marked untoned (alpha 0) keep their colour, as drawn straight they would
+    c = mix(clamp(scene.rgb, 0.0, 1.0), toned, clamp(scene.a, 0.0, 1.0));
+    c = sRGBTransferOETF(vec4(c, 1.0)).rgb;
+    c = clamp(c * 2.0 * filmOverlay(vUv), 0.0, 1.0);
+    gl_FragColor = vec4(c, 1.0);
+  }`;
+
+// --- The pipeline -----------------------------------------------------------------------------
+
+/** Whether this browser can draw into a half-float picture (WebGL 2 with float colour buffers). */
+export function postFxSupported(renderer: THREE.WebGLRenderer): boolean {
+  const ext = renderer.extensions;
+  return renderer.capabilities.isWebGL2 && (ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float'));
+}
+
+export class PostFx {
+  /** The off-screen picture the frame is drawn into. */
+  readonly target: THREE.WebGLRenderTarget;
+  private gtao: GTAOPass | null = null;
+  private aoMaterial: THREE.ShaderMaterial | null = null;
+  private down: THREE.ShaderMaterial[] = [];
+  private up: THREE.ShaderMaterial | null = null;
+  private mips: THREE.WebGLRenderTarget[] = [];
+  private final: THREE.ShaderMaterial;
+  private quad = new FullScreenQuad();
+  private width = 1;
+  private height = 1;
+
+  constructor(
+    private renderer: THREE.WebGLRenderer,
+    scene: THREE.Scene,
+    private camera: THREE.PerspectiveCamera,
+    readonly options: PostFxOptions,
+  ) {
+    this.target = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      samples: 4,
+      depthTexture: new THREE.DepthTexture(1, 1),
+    });
+    if (options.ao) {
+      this.gtao = new GTAOPass(scene, camera, 1, 1, { depthTexture: this.target.depthTexture ?? undefined });
+      this.gtao.updateGtaoMaterial({ radius: AO.radius, distanceExponent: 1, thickness: 1, scale: AO.contrast, samples: 16 });
+      this.gtao.output = GTAOPass.OUTPUT.Off; // keep its result (pdRenderTarget) for AO_APPLY
+      // Sampling the picture while drawing into it is only safe with a separate resolve (no
+      // multisampled-render-to-texture extension); without it, AO skips the sunlit fade
+      const sunlit = !renderer.extensions.has('EXT_multisampled_render_to_texture');
+      this.aoMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+          tAo: { value: this.gtao.pdRenderTarget.texture },
+          tDepth: { value: this.target.depthTexture },
+          tColor: { value: this.target.texture },
+          strength: { value: AO.strength },
+          sunlit: { value: AO.sunlit },
+          cameraNear: { value: camera.near },
+          cameraFar: { value: camera.far },
+          fadeNear: { value: AO.fade[0] },
+          fadeFar: { value: AO.fade[1] },
+        },
+        defines: sunlit ? { SUNLIT: '' } : {},
+        vertexShader: QUAD_VERTEX,
+        fragmentShader: AO_APPLY,
+        depthTest: false,
+        depthWrite: false,
+        // picture × ao (and its alpha × 1, so the marks stay)
+        blending: THREE.CustomBlending,
+        blendEquation: THREE.AddEquation,
+        blendSrc: THREE.DstColorFactor,
+        blendDst: THREE.ZeroFactor,
+      });
+    }
+    if (options.bloom) {
+      for (let i = 0; i < BLOOM.levels; i++) {
+        this.mips.push(new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
+        this.down.push(
+          new THREE.ShaderMaterial({
+            uniforms: { tSource: { value: null }, texel: { value: new THREE.Vector2() } },
+            defines: i === 0 ? { FIRST: '' } : {},
+            vertexShader: QUAD_VERTEX,
+            fragmentShader: DOWNSAMPLE,
+            depthTest: false,
+            depthWrite: false,
+            blending: THREE.NoBlending,
+          }),
+        );
+      }
+      this.up = new THREE.ShaderMaterial({
+        uniforms: { tSource: { value: null }, radius: { value: new THREE.Vector2() } },
+        vertexShader: QUAD_VERTEX,
+        fragmentShader: UPSAMPLE,
+        depthTest: false,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+    }
+    this.final = new THREE.ShaderMaterial({
+      uniforms: {
+        tScene: { value: this.target.texture },
+        tBloom: { value: this.mips[0]?.texture ?? null },
+        bloomStrength: { value: BLOOM.strength },
+        toneMappingExposure: { value: renderer.toneMappingExposure },
+        seed: { value: 0 },
+        grain: { value: FILM.grain },
+        vignette: { value: FILM.vignette },
+        aspect: { value: 16 / 9 },
+      },
+      defines: options.bloom ? { BLOOM: '', BLOOM_LEVELS: BLOOM.levels } : {},
+      vertexShader: QUAD_VERTEX,
+      fragmentShader: FINAL,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    setOffscreenMarks(true);
+  }
+
+  /** The size of the canvas's drawing buffer, in device pixels. */
+  setSize(width: number, height: number) {
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    this.target.setSize(this.width, this.height);
+    this.gtao?.setSize(Math.ceil(this.width / 2), Math.ceil(this.height / 2));
+    let w = this.width, h = this.height;
+    this.mips.forEach((m, i) => {
+      w = Math.max(1, Math.ceil(w / 2));
+      h = Math.max(1, Math.ceil(h / 2));
+      m.setSize(w, h);
+      // Each halving reads the level above it (or the picture), at that level's texel size
+      const src = i === 0 ? [this.width, this.height] : [this.mips[i - 1].width, this.mips[i - 1].height];
+      this.down[i].uniforms.texel.value.set(1 / src[0], 1 / src[1]);
+    });
+    this.final.uniforms.aspect.value = this.width / this.height;
+  }
+
+  /** Starts a frame: everything drawn from here goes into the off-screen picture. */
+  begin() {
+    this.renderer.setRenderTarget(this.target);
+    this.renderer.clear();
+  }
+
+  /** Darkens the world's creases (after the world is drawn, before the gun and hands). */
+  applyAo() {
+    if (!this.gtao || !this.aoMaterial) return;
+    const r = this.renderer;
+    const none = null as unknown as THREE.WebGLRenderTarget; // its output is Off: it writes only to its own targets
+    this.gtao.render(r, none, none, 0, false); // reads the picture's depth (resolved after the world)
+    const u = this.aoMaterial.uniforms;
+    u.cameraNear.value = this.camera.near;
+    u.cameraFar.value = this.camera.far;
+    r.setRenderTarget(this.target);
+    this.quad.material = this.aoMaterial;
+    this.quad.render(r);
+  }
+
+  /** Finishes the frame: bloom, then tone mapping, grain and vignette onto the screen. */
+  end() {
+    const r = this.renderer;
+    if (this.up) {
+      // Halve the picture down the chain...
+      let src: THREE.Texture = this.target.texture;
+      this.mips.forEach((m, i) => {
+        this.down[i].uniforms.tSource.value = src;
+        r.setRenderTarget(m);
+        this.quad.material = this.down[i];
+        this.quad.render(r);
+        src = m.texture;
+      });
+      // ...and add it back up, each level onto the next larger one
+      this.quad.material = this.up;
+      for (let i = this.mips.length - 1; i > 0; i--) {
+        this.up.uniforms.tSource.value = this.mips[i].texture;
+        this.up.uniforms.radius.value.set((BLOOM.radius * this.height) / this.width, BLOOM.radius);
+        r.setRenderTarget(this.mips[i - 1]);
+        this.quad.render(r);
+      }
+    }
+    const u = this.final.uniforms;
+    u.seed.value = (u.seed.value + 7.31) % 1000;
+    u.toneMappingExposure.value = r.toneMappingExposure;
+    r.setRenderTarget(null);
+    this.quad.material = this.final;
+    this.quad.render(r);
+  }
+
+  dispose() {
+    setOffscreenMarks(false);
+    this.target.depthTexture?.dispose();
+    this.target.dispose();
+    this.gtao?.dispose();
+    this.aoMaterial?.dispose();
+    for (const m of this.mips) m.dispose();
+    for (const m of this.down) m.dispose();
+    this.up?.dispose();
+    this.final.dispose();
+    this.quad.dispose();
+  }
+}

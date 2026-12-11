@@ -1,6 +1,7 @@
 // Muzzle flashes: the visible flame (first-person guns and other soldiers) and the flash of
 // light it throws on the level, with shadows.
 import * as THREE from 'three';
+import { markBright, unmark } from './postFx';
 
 const STAR_VARIANTS = 4;
 const PLUME_VARIANTS = 4;
@@ -137,7 +138,7 @@ export class MuzzleFlash {
     // Each starts with a texture (fire() swaps it), so the shader compiled while the match loads
     // is the one a shot uses; without one, the first shot compiled another and stalled a frame
     const mat = (map: THREE.Texture) =>
-      new THREE.MeshBasicMaterial({
+      markBright(new THREE.MeshBasicMaterial({
         map,
         transparent: true,
         blending: THREE.AdditiveBlending,
@@ -145,7 +146,7 @@ export class MuzzleFlash {
         side: THREE.DoubleSide,
         toneMapped: false,
         fog: false,
-      });
+      }));
     this.star = new THREE.Mesh(s.star, mat(s.stars[0]));
     this.plume = new THREE.Mesh(s.plume, mat(s.plumes[0]));
     this.star.renderOrder = this.plume.renderOrder = 3;
@@ -187,6 +188,8 @@ export class MuzzleFlash {
 
   /** Frees the materials (the textures and shapes are shared and stay). */
   dispose() {
+    unmark(this.star.material);
+    unmark(this.plume.material);
     this.star.material.dispose();
     this.plume.material.dispose();
   }
