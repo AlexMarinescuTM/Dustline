@@ -25,9 +25,11 @@ interface Props {
   crosshairColor: string;
   crosshairSize: number;
   onLeave: () => void;
+  /** The join screen's button: into the match. */
+  onJoin: () => void;
 }
 
-export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType, crosshairColor, crosshairSize, onLeave }: Props) {
+export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType, crosshairColor, crosshairSize, onLeave, onJoin }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
@@ -37,6 +39,11 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
     e.stopPropagation();
     onLeave();
   };
+  const join = (e: MouseEvent) => {
+    e.stopPropagation();
+    onJoin();
+  };
+  const fighting = hud.players.filter((p) => !p.waiting).length;
 
   return (
     <div className="hud">
@@ -150,7 +157,7 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
       {hud.shielded && <div className="shield-note">SPAWN PROTECTION</div>}
 
       {/* Death */}
-      {!hud.alive && hud.phase === 'playing' && !hud.matchEnd && (
+      {hud.deployed && !hud.alive && hud.phase === 'playing' && !hud.matchEnd && (
         <div className="death">
           {hud.killedBy ? (
             <div className="death-title">
@@ -187,7 +194,32 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
         </div>
       )}
 
-      {!hud.locked && !hud.matchEnd && (
+      {!hud.deployed && !hud.matchEnd && (
+        <div className="overlay join">
+          <div className="panel">
+            <div className="eyebrow">FREE FOR ALL</div>
+            <h2>JOIN MATCH</h2>
+            <div className="join-info">
+              {hud.phase === 'playing' ? (
+                <>
+                  {fighting} {fighting === 1 ? 'soldier' : 'soldiers'} fighting · first to {hud.killLimit} kills · {fmtTime(hud.timeLeft)} left
+                </>
+              ) : (
+                <>Next match in {fmtTime(hud.timeLeft)}</>
+              )}
+            </div>
+            <button className="btn join-btn" autoFocus onClick={join}>
+              Join match
+            </button>
+            <Controls bindings={bindings} toggles={toggles} />
+            <button className="btn ghost" onClick={leave}>
+              Leave match
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hud.deployed && !hud.locked && !hud.matchEnd && (
         <div className="overlay pause">
           <div className="panel">
             <h2>{hud.alive ? 'CLICK TO PLAY' : 'CLICK TO RESUME'}</h2>

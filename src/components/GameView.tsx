@@ -50,6 +50,7 @@ export function GameView({ net, welcome, options, crosshairType, crosshairColor,
           crosshairColor={crosshairColor}
           crosshairSize={crosshairSize}
           onLeave={() => exitRef.current()}
+          onJoin={() => engineRef.current?.deploy()}
         />
       )}
     </div>

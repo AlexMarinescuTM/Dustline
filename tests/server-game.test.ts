@@ -56,10 +56,14 @@ class FakeSocket {
 let game: Game;
 const sockets = new Map<Player, FakeSocket>();
 
-function join(name = 'Tester', rules: MatchRules | null = null, bots: BotSkill[] | null = null) {
+/** A human joins the lobby and (unless `deploy` is false) the match, spawning on the next tick. */
+function join(name = 'Tester', rules: MatchRules | null = null, bots: BotSkill[] | null = null, deploy = true) {
   const ws = new FakeSocket();
   const p = game.addHuman(ws as unknown as WebSocket, name, bots, rules);
-  if (p) sockets.set(p, ws);
+  if (p) {
+    sockets.set(p, ws);
+    if (deploy) game.handleMessage(p, { t: 'deploy' });
+  }
   return p;
 }
 const socketOf = (p: Player) => sockets.get(p)!;
@@ -160,6 +164,63 @@ describe('joining', () => {
     expect(socketOf(p).of('spawn')).toEqual([expect.objectContaining({ seq: p.spawnSeq })]);
     const me = socketOf(p).of('state').at(-1)!.players.find((s) => s.id === p.id)!;
     expect(me.shielded).toBe(true);
+  });
+});
+
+describe('the join screen', () => {
+  const snapshotOf = (p: Player, of = p) => socketOf(p).of('state').at(-1)!.players.find((s) => s.id === of.id)!;
+
+  it('a human who joins waits outside the match, not on the map, until they join it', () => {
+    const p = join('Waiting', null, null, false)!;
+    run(5);
+    expect(p.alive).toBe(false);
+    expect(socketOf(p).of('spawn')).toHaveLength(0);
+    expect(snapshotOf(p).waiting).toBe(true);
+    // Nothing they send counts while they wait
+    send(p, { t: 'input', pos: OPEN_5, yaw: 0, pitch: 0, crouch: false, seq: p.spawnSeq });
+    expect(p.pos).not.toEqual(OPEN_5);
+  });
+
+  it('joining the match spawns them on the next tick, spawn-protected; asking again does nothing', () => {
+    const p = join('Late', null, null, false)!;
+    run(2);
+    send(p, { t: 'deploy' });
+    expect(p.alive).toBe(false);
+    game.tick(TICK);
+    expect(p.alive).toBe(true);
+    expect(socketOf(p).of('spawn')).toHaveLength(1);
+    expect(snapshotOf(p).shielded).toBe(true);
+    expect(snapshotOf(p).waiting).toBeUndefined();
+    send(p, { t: 'deploy' });
+    run(1);
+    expect(socketOf(p).of('spawn')).toHaveLength(1);
+  });
+
+  it('a new match spawns only those in it; one who joins between matches spawns as the next starts', () => {
+    const shooter = join('Shooter', { minutes: 5, killLimit: 1 })!;
+    const target = join('Target')!;
+    const waiting = join('Waiting', null, null, false)!;
+    game.tick(TICK);
+    place(shooter, OPEN_5);
+    place(target, DROP);
+    target.hp = 1;
+    shoot(shooter, up(DROP, 1.2));
+    expect(game.phase).toBe('ended');
+    run(INTERMISSION + 0.1);
+    expect(game.phase).toBe('playing');
+    expect(waiting.alive).toBe(false);
+
+    shooter.hp = 1;
+    place(target, OPEN_5);
+    target.shieldUntil = 0;
+    place(shooter, DROP);
+    shoot(target, up(DROP, 1.2)); // ends this match too
+    expect(game.phase).toBe('ended');
+    send(waiting, { t: 'deploy' });
+    run(1);
+    expect(waiting.alive).toBe(false); // not during the intermission
+    run(INTERMISSION);
+    expect(waiting.alive).toBe(true);
   });
 });
 

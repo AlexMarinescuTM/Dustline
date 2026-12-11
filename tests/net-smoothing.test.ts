@@ -157,6 +157,7 @@ function join(name: string) {
   const ws = new FakeSocket();
   const p = game.addHuman(ws as unknown as WebSocket, name, null, null)!;
   sockets.set(p, ws);
+  game.handleMessage(p, { t: 'deploy' }); // into the match: spawns on the next tick
   return p;
 }
 function place(p: Player, feet: Vec3) {

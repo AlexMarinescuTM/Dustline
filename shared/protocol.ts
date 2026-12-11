@@ -22,6 +22,8 @@ export interface PlayerSnapshot {
   crouching: boolean;
   /** -1 (leaning fully left) .. 1 (fully right); see leanShift */
   lean: number;
+  /** true for a human who has joined the lobby but not the match yet (they haven't sent `deploy`): not on the map */
+  waiting?: boolean;
 }
 
 export interface Standing {
@@ -68,6 +70,11 @@ export type ClientMsg =
    * first human on an empty server; otherwise ignored.
    */
   | { t: 'join'; name: string; bots?: BotSkill[]; rules?: MatchRules }
+  /**
+   * Into the match: a human who joins the lobby waits outside it (watching) until they send this,
+   * then spawns on the next tick. Sent once; later ones are ignored.
+   */
+  | { t: 'deploy' }
   /** `lean`: -1 .. 1 (left .. right); a client that leaves it out never leans */
   | { t: 'input'; pos: Vec3; yaw: number; pitch: number; crouch: boolean; lean?: number; seq: number }
   /**

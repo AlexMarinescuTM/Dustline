@@ -28,7 +28,7 @@ import {
   type WeaponId,
 } from '../../shared/constants';
 import { keepCarry, throwOrigin, throwVelocity } from '../../shared/grenade';
-import { MAP_BOXES, type BoxKind } from '../../shared/map';
+import { ARENA, MAP_BOXES, type BoxKind } from '../../shared/map';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, lerp, yawTowards, type Vec3 } from '../../shared/math';
 import { leanLimit, lineOfSight, raycastWorld, rayPlayer, stepBody, type Body } from '../../shared/physics';
 import type { Phase, PlayerSnapshot, ServerMsg, Standing } from '../../shared/protocol';
@@ -60,6 +60,9 @@ import type { DamageIndicator, HudState, KillFeedItem } from './hud';
 // The first-person gun is drawn with its own camera, always at these (vertical) FOVs, so it
 // looks the same and its sights stay lined up whatever field of view the player picks.
 const VIEWMODEL_FOV = 75;
+// The join screen's view: circling the arena this high (m), this fast (rad/s)
+const OVERVIEW_HEIGHT = 16;
+const OVERVIEW_TURN = 0.05;
 const VIEWMODEL_ADS_FOV = 50;
 /** How much aiming down sights magnifies the view: as much as 75° → 50° vertical always did. */
 const ADS_ZOOM = Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((VIEWMODEL_ADS_FOV * Math.PI) / 360);
@@ -157,6 +160,12 @@ export class Engine {
   private recoilYaw = 0;
   private bloom = 0;
   private alive = false;
+  /**
+   * You asked to join the match (the join screen's button): until then you wait outside it, watching
+   * from above, and the server doesn't spawn you. `spawnedOnce`: you have spawned at least once.
+   */
+  private deployed = false;
+  private spawnedOnce = false;
   private hp = MAX_HP;
   private shielded = false;
   private spawnSeq = 0;
@@ -321,16 +330,25 @@ export class Engine {
     this.loop = new FrameLoop(this.frame, opts.graphics.vsync, this.renderer.getContext() as WebGL2RenderingContext);
   }
 
-  /** Called from a click: grabs the mouse and unlocks audio. */
+  /** Called from a click: grabs the mouse and unlocks audio (not on the join screen: only its button joins). */
   lock() {
     this.audio.resume();
-    if (this.locked) return;
+    if (this.locked || !this.deployed) return;
     try {
       const r: Promise<void> | undefined = this.renderer.domElement.requestPointerLock();
       r?.catch(() => {});
     } catch {
       /* browser refused (e.g. clicked too soon after Esc) */
     }
+  }
+
+  /** The join screen's button: into the match. The server spawns you on its next tick; the mouse is grabbed now (it needs this click). */
+  deploy() {
+    if (this.deployed) return;
+    this.deployed = true;
+    this.net.send({ t: 'deploy' });
+    this.lock();
+    this.emitHud();
   }
 
   dispose() {
@@ -1137,6 +1155,13 @@ export class Engine {
       const eye = this.eyePos();
       this.camera.position.set(eye[0] + sx * 0.03, eye[1] + bob + sy * 0.03, eye[2]);
       this.camera.rotation.set(this.pitch + this.recoilPitch + sy * 0.025, this.viewYaw + sx * 0.025, -this.lean * LEAN_ROLL + sx * 0.02);
+    } else if (!this.spawnedOnce) {
+      // On the join screen (or about to spawn for the first time): circling slowly high over the
+      // arena, looking down into the middle of it
+      const a = this.now * OVERVIEW_TURN;
+      const r = ARENA * 0.85;
+      this.camera.position.set(Math.sin(a) * r, OVERVIEW_HEIGHT, Math.cos(a) * r);
+      this.camera.rotation.set(-Math.atan2(OVERVIEW_HEIGHT - 2, r), a, 0, 'YXZ');
     } else {
       // Death cam: drop to the ground and turn towards the killer
       const k = Math.min(1, (this.now - this.deathAt) / 0.8);
@@ -1165,6 +1190,7 @@ export class Engine {
         this.recoilPitch = this.recoilYaw = this.bloom = 0;
         this.spawnSeq = m.seq;
         this.alive = true;
+        this.spawnedOnce = true;
         this.hp = MAX_HP;
         this.guns = fullLoadout();
         this.barrels = { rifle: new BarrelHeat(), pistol: new BarrelHeat() }; // fresh guns, cold barrels
@@ -1287,6 +1313,10 @@ export class Engine {
         if (!p.alive && this.alive) this.die(null);
         continue;
       }
+      if (p.waiting) {
+        seen.delete(p.id); // not on the map yet: no soldier (one first seen dead would lie at the middle of it)
+        continue;
+      }
       this.remoteFootsteps(p);
       let s = this.soldiers.get(p.id);
       const fresh = !s;
@@ -1305,7 +1335,7 @@ export class Engine {
       s.dispose();
       this.soldiers.delete(id);
     }
-    for (const id of [...this.players.keys()]) if (!seen.has(id)) this.players.delete(id);
+    for (const id of [...this.players.keys()]) if (!m.players.some((p) => p.id === id)) this.players.delete(id);
     for (const id of [...this.remoteSteps.keys()]) if (!seen.has(id)) this.remoteSteps.delete(id);
   }
 
@@ -1480,6 +1510,7 @@ export class Engine {
         ? { winner: this.matchEnd.winner, standings: this.matchEnd.standings, restartIn: Math.max(0, this.matchEnd.restartAt - now) }
         : null,
       locked: this.locked,
+      deployed: this.deployed,
       showScores: this.showScores,
       frames: this.frameStats.report,
     });

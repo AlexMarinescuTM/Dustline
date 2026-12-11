@@ -69,6 +69,11 @@ export class Player {
   kills = 0;
   deaths = 0;
   respawnAt = 0;
+  /**
+   * In the match: a human who joins waits outside it until they ask to join (`deploy`), so nobody
+   * is shot while still on the join screen. Bots are always in.
+   */
+  deployed = false;
   shieldUntil = 0;
   crouching = false;
   /** -1 .. 1: leaning left .. right (players only; bots stand straight) */
@@ -158,7 +163,7 @@ export class Game {
     const name = (rawName || 'Soldier').replace(/[^\w .\-']/g, '').trim().slice(0, 16) || 'Soldier';
     // Make room first: the human takes the last bot's place (and could otherwise get no free color)
     const p = new Player(name, 0, ws, null);
-    p.respawnAt = this.time; // spawns on the next tick
+    p.respawnAt = Infinity; // waits outside the match until it asks to join (handleDeploy)
     this.players.set(p.id, p);
     this.syncBots();
     p.color = this.freeColor(p);
@@ -188,6 +193,7 @@ export class Game {
       const controller = skill === 'hard' ? new HardBot(slot, this.brain) : new Bot(skill, slot);
       const b = new Player(BOT_NAMES[slot] ?? `Bot ${slot + 1}`, 0, null, controller);
       b.color = this.freeColor(b);
+      b.deployed = true;
       b.respawnAt = this.time + 0.5;
       this.players.set(b.id, b);
     }
@@ -203,6 +209,15 @@ export class Game {
     if (msg.t === 'input') this.handleInput(p, msg);
     else if (msg.t === 'shoot') this.handleShoot(p, msg);
     else if (msg.t === 'throw') this.handleThrow(p, msg);
+    else if (msg.t === 'deploy') this.handleDeploy(p);
+  }
+
+  /** A human waiting outside the match joins it: they spawn on the next tick (or when the next match starts, between matches). */
+  private handleDeploy(p: Player) {
+    if (p.deployed) return;
+    p.deployed = true;
+    p.respawnAt = this.time;
+    console.log(`[game] ${p.name} joined the match`);
   }
 
   private handleInput(p: Player, msg: Extract<ClientMsg, { t: 'input' }>) {
@@ -448,7 +463,7 @@ export class Game {
     // Move everyone to a fresh spawn right away. (Marking them dead instead made every
     // client play a death that never happened.) One at a time, so each spawn pick already
     // sees where the players before it landed.
-    for (const p of this.players.values()) this.respawn(p);
+    for (const p of this.players.values()) if (p.deployed) this.respawn(p);
   }
 
   // ---- Simulation -------------------------------------------------------------
@@ -493,6 +508,7 @@ export class Game {
       shielded: this.time < p.shieldUntil,
       crouching: p.alive && p.crouching,
       lean: p.alive ? round(p.lean) : 0,
+      ...(p.deployed ? {} : { waiting: true }),
     }));
     const timeLeft = this.phase === 'playing' ? this.matchEndsAt - this.time : this.restartAt - this.time;
     this.broadcast({ t: 'state', time: round(this.time), players, timeLeft: Math.max(0, timeLeft), phase: this.phase });
