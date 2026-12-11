@@ -1,5 +1,6 @@
 // Builds the level meshes, lights, sky and distant scenery.
 import * as THREE from 'three';
+import { installHaze, SUN_GLOW_GLSL } from './haze';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MAP_BOXES, type Box } from '../../shared/map';
 import {
@@ -20,6 +21,7 @@ import { addClutter, addRuins } from './clutter';
 export const SKY_HORIZON = 0xc9b998;
 const SKY_TOP = 0x7393b0;
 export const SUN_DIR = new THREE.Vector3(0.55, 0.75, 0.35).normalize();
+installHaze(SUN_DIR); // sunlit dust in the fog (haze.ts), before any material compiles
 /**
  * Objects on this layer cast the sun's shadow but aren't drawn: the camera only sees layer 0, while
  * the sun's shadow camera sees both. The player's own head, arms and rifle are on it (Soldier).
@@ -70,6 +72,7 @@ function skyMaterial(forEnvironment: boolean) {
       uniform vec3 ground;
       uniform vec3 sunDir;
       varying vec3 vDir;
+      ${SUN_GLOW_GLSL}
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
@@ -82,7 +85,7 @@ function skyMaterial(forEnvironment: boolean) {
           col += vec3(1.0, 0.85, 0.6) * pow(s, 8.0) * 0.5;
         #else
           col += vec3(1.0, 0.92, 0.75) * pow(s, 600.0) * 4.0;
-          col += vec3(1.0, 0.85, 0.6) * pow(s, 12.0) * 0.35;
+          col += dlSunGlow(s); // the same glow as the haze towards the sun (haze.ts)
         #endif
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>

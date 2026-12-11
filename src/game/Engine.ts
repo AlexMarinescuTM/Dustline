@@ -53,6 +53,7 @@ import { SIGHTS_UP, Weapon } from './Weapon';
 import { buildWorld, SUN_DIR } from './World';
 import type { ShadowCascade } from './shadowCascade';
 import { FilmOverlay, useGrade } from './grade';
+import { PostFx, postFxSupported } from './postFx';
 import type { DamageIndicator, HudState, KillFeedItem } from './hud';
 
 // The first-person gun is drawn with its own camera, always at these (vertical) FOVs, so it
@@ -234,6 +235,8 @@ export class Engine {
   private frameStats = new FrameStats();
   private disposed = false;
   private film = new FilmOverlay();
+  /** Ambient occlusion and bloom (postFx.ts), when either is on in the graphics settings. */
+  private post: PostFx | null = null;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
   private seg = new THREE.Line3();
@@ -246,7 +249,10 @@ export class Engine {
     private opts: EngineOptions,
     private onHud: (h: HudState) => void,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    // With the post effects on, the frame is multisampled in their off-screen picture, so the
+    // canvas itself needn't be
+    const wantPost = opts.graphics.ambientOcclusion || opts.graphics.bloom;
+    this.renderer = new THREE.WebGLRenderer({ antialias: !wantPost, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = SHADOW_MAP_TYPE; // contact-hardening soft shadows (softShadows.ts)
@@ -263,6 +269,9 @@ export class Engine {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera, this.ownRig);
     const world = buildWorld(this.scene, this.renderer);
+    if (wantPost && postFxSupported(this.renderer)) {
+      this.post = new PostFx(this.renderer, this.scene, this.camera, { ao: opts.graphics.ambientOcclusion, bloom: opts.graphics.bloom });
+    }
     this.sky = world.sky;
     this.shadowCascade = world.cascade;
     this.muzzleLight = new MuzzleLight(this.scene);
@@ -335,6 +344,7 @@ export class Engine {
     if (document.pointerLockElement) document.exitPointerLock();
     this.audio.close();
     this.film.dispose();
+    this.post?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
@@ -510,6 +520,8 @@ export class Engine {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h);
+    const px = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.post?.setSize(px.x, px.y);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.weapon.setFov(lerp(VIEWMODEL_FOV, VIEWMODEL_ADS_FOV, this.adsT), w / h);
@@ -589,13 +601,17 @@ export class Engine {
 
     this.sky.position.copy(this.camera.position);
     this.shadowCascade?.update(this.camera);
-    this.renderer.clear();
+    const post = this.post;
+    if (post) post.begin(); // into the off-screen picture (postFx.ts)
+    else this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
+    post?.applyAo(); // the world's creases, before the gun and hands
     if (this.alive) {
       this.renderer.clearDepth();
       this.renderer.render(this.weapon.scene, this.weapon.camera);
     }
-    this.film.render(this.renderer, this.renderer.domElement.width, this.renderer.domElement.height); // grain and vignette over it all
+    if (post) post.end(); // bloom, tone mapping, grain and vignette onto the screen
+    else this.film.render(this.renderer, this.renderer.domElement.width, this.renderer.domElement.height); // grain and vignette over it all
   };
 
   /**

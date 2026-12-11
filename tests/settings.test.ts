@@ -83,7 +83,16 @@ describe('hitmarker and graphics settings', () => {
   });
   it('keep saved true and false values', () => {
     expect(parseHitmarker({ show: false, sound: true, headRed: false })).toEqual({ show: false, sound: true, headRed: false });
-    expect(parseGraphics({ vsync: false, showFps: true, showFrameTime: true })).toEqual({ vsync: false, showFps: true, showFrameTime: true });
+    expect(parseGraphics({ vsync: false, showFps: true, showFrameTime: true, ambientOcclusion: false, bloom: false })).toEqual({
+      vsync: false,
+      showFps: true,
+      showFrameTime: true,
+      ambientOcclusion: false,
+      bloom: false,
+    });
+  });
+  it('turn ambient occlusion and bloom on in settings saved before they existed', () => {
+    expect(parseGraphics({ vsync: false, showFps: true, showFrameTime: false })).toEqual({ vsync: false, showFps: true, showFrameTime: false, ambientOcclusion: true, bloom: true });
   });
 });
 

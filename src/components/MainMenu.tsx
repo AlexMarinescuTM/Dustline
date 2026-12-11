@@ -105,6 +105,8 @@ const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string }[] = [
   { key: 'vsync', label: 'VSync' },
   { key: 'showFps', label: 'Show FPS counter' },
   { key: 'showFrameTime', label: 'Show frame time' },
+  { key: 'ambientOcclusion', label: 'Ambient occlusion' },
+  { key: 'bloom', label: 'Bloom' },
 ];
 
 const HITMARKER_SWITCHES: { key: keyof HitmarkerSettings; label: string }[] = [
