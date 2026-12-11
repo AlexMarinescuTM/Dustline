@@ -373,7 +373,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-11 · `feat/pistol-guard-port-sight`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #75), after the required Test Run check passed.
 
 The owner looked at the pistol in a 3D viewer and asked for three changes:
 
