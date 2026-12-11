@@ -94,6 +94,12 @@ export const rightOf = (yaw: number): [number, number] => [Math.cos(yaw), -Math.
 
 // Match rules
 export const MAX_HP = 100;
+/**
+ * Health coming back on its own: once a living player's health is at or under `below`, it climbs by
+ * `rate` per second (a whole point at a time) until it reaches `upTo`, even if they are hit again
+ * on the way. Above `below`, nothing comes back.
+ */
+export const HEALTH_REGEN = { below: 30, rate: 5, upTo: 50 } as const;
 export const RESPAWN_TIME = 5; // seconds (the body lies there until then)
 export const SPAWN_PROTECTION = 1.5; // seconds of invulnerability after spawning
 export const KILL_LIMIT = 20; // the default; a Play Offline host can pick MIN_KILL_LIMIT..MAX_KILL_LIMIT

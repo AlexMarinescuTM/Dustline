@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EYE_HEIGHT,
   GRENADE,
+  HEALTH_REGEN,
   INTERMISSION,
   MAX_HP,
   NO_BOTS_LOBBY,
@@ -305,6 +306,66 @@ describe('shooting', () => {
 
   it('ignores an unknown message', () => {
     expect(() => send(shooter, { t: 'teleport', pos: [0, 0, 0] })).not.toThrow();
+  });
+});
+
+describe('health coming back', () => {
+  let p: Player;
+  beforeEach(() => {
+    p = join('Hurt')!;
+    game.tick(TICK);
+    place(p, DROP);
+  });
+  const sentHp = () => socketOf(p).of('state').at(-1)!.players.find((s) => s.id === p.id)!.hp;
+
+  it(`at ${HEALTH_REGEN.below} or under, climbs ${HEALTH_REGEN.rate} a second up to ${HEALTH_REGEN.upTo}, then stops`, () => {
+    p.hp = HEALTH_REGEN.below;
+    run(1);
+    expect(p.hp).toBe(HEALTH_REGEN.below + HEALTH_REGEN.rate);
+    expect(sentHp()).toBe(p.hp); // every client sees it
+    run(2);
+    expect(p.hp).toBe(HEALTH_REGEN.below + 3 * HEALTH_REGEN.rate);
+    run(5);
+    expect(p.hp).toBe(HEALTH_REGEN.upTo);
+    expect(Number.isInteger(p.hp)).toBe(true);
+  });
+
+  it(`comes back from very low too, and nothing comes back above ${HEALTH_REGEN.below}`, () => {
+    p.hp = 1;
+    run(2);
+    expect(p.hp).toBe(1 + 2 * HEALTH_REGEN.rate);
+    p.hp = HEALTH_REGEN.below + 1;
+    p.regenerating = false;
+    run(5);
+    expect(p.hp).toBe(HEALTH_REGEN.below + 1);
+  });
+
+  it('keeps coming back after a hit on the way up that leaves it above the threshold', () => {
+    p.hp = HEALTH_REGEN.below;
+    run(3);
+    expect(p.hp).toBe(45);
+    p.hp = 35; // hit for 10 while it was coming back
+    run(1);
+    expect(p.hp).toBe(40);
+    run(5);
+    expect(p.hp).toBe(HEALTH_REGEN.upTo);
+  });
+
+  it('a shot that brings someone low starts it, and a dead player gets nothing back', () => {
+    const shooter = join('Shooter')!;
+    game.tick(TICK);
+    place(shooter, OPEN_5);
+    place(p, DROP);
+    p.hp = 50;
+    shoot(shooter, up(DROP, 1.2)); // the rifle: 50 → 20
+    expect(p.hp).toBe(50 - RIFLE.damage);
+    run(2);
+    expect(p.hp).toBe(50 - RIFLE.damage + 2 * HEALTH_REGEN.rate);
+    p.hp = RIFLE.damage;
+    shoot(shooter, up(DROP, 1.2));
+    expect(p.alive).toBe(false);
+    run(RESPAWN_TIME - 0.5);
+    expect(p.hp).toBeLessThanOrEqual(0);
   });
 });
 
