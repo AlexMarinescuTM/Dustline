@@ -35,7 +35,7 @@ describe('hand', () => {
     const hand = buildHand(pose, { cell: 0.003, detail: null });
     expect(finite(hand.glove)).toBe(true);
     const [w, h, d] = bounds(hand.glove);
-    // A gloved man's hand: 10-16 cm across with the thumb out flat, about 19 cm from the wrist joint to
+    // A gloved man's hand: 10-16 cm across with the thumb out flat, about 18 cm from the wrist joint to
     // the middle fingertip, with some 7 cm of wrist below it (inside the sleeve's cuff), a few
     // centimetres thick
     expect(w).toBeGreaterThan(0.1);

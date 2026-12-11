@@ -60,8 +60,12 @@ export function gloveHand(b: PartBuilder, mats: Materials, hand: PosedHand): V3 
   }
   return hand.geo.skeleton.at(0, CUFF_IN, 0);
 }
-/** How far inside the glove (back from the wrist joint, along the hand) its forearm starts. */
-const CUFF_IN = -0.03;
+/**
+ * How far back from the wrist joint (along the hand) its forearm, and so the sleeve, starts: just
+ * behind the joint, so the sleeve comes down to the wrist. (It was 3 cm back, and where the wrist
+ * bends, as on the rifle's handguard, a few centimetres of glove showed between hand and sleeve.)
+ */
+const CUFF_IN = -0.012;
 
 /**
  * The sleeve from the wrist (where `gloveHand` says the forearm starts) to the elbow (off screen):
