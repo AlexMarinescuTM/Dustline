@@ -92,7 +92,7 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
  * body's radius) has either gun raised.
  */
 const WALL_REACH: Record<WeaponId, { reach: number; raised: number }> = {
-  rifle: { reach: 0.84, raised: 0.45 }, // (1.0 before the barrel was cut to an M4's 14.5")
+  rifle: { reach: 1.0, raised: 0.45 }, // the battle rifle's muzzle, 1.09 m long
   pistol: { reach: 0.62, raised: 0.38 },
 };
 /** Raised this far (0..1) or more, the gun can't fire or aim down sights. */

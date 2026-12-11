@@ -7,17 +7,17 @@ import { GRENADE } from '../../shared/constants';
 import { bootGeometry, primeBootGeometry, type BootGeometry } from './boot';
 import {
   HANDGUARD, PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W,
-  RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE, RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
+  RIFLE_CHARGER, RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE, RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
 } from './gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, handScene, hookPoint, seat, skeleton, type HandDetail, type HandGeometry, type HandPose } from './hand';
 import { profileX, RoundBox, union, type Sdf, type V3 } from './sdfMesh';
 
 // ---- What the hands hold ------------------------------------------------------------------
 
-/** The rifle's handguard for the hand to grip (gunShapes.ts): its lower half and its upper cover, each a rounded rectangle along z. */
+/** The rifle's handguard for the hand to grip (gunShapes.ts): its rounded rectangle along z, and the bare barrel over it. */
 export function handguardSdf(): Sdf {
-  const { y: axis, z0: lowerZ0, z1, lower, upper } = HANDGUARD;
-  const half = (h: { halfW: number; y0: number; y1: number; r: number }, z0: number): Sdf => {
+  const { y: axis, z0, z1, lower } = HANDGUARD;
+  const half = (h: { halfW: number; y0: number; y1: number; r: number }): Sdf => {
     const cy = axis + (h.y0 + h.y1) / 2, hy = (h.y1 - h.y0) / 2;
     return (x, y, z) => {
       // a rounded rectangle across (x, y)...
@@ -28,7 +28,8 @@ export function handguardSdf(): Sdf {
       return Math.min(Math.max(across, along), 0) + Math.hypot(Math.max(across, 0), Math.max(along, 0));
     };
   };
-  return union(half(lower, lowerZ0), half(upper, upper.z0));
+  const barrel: Sdf = (x, y, z) => Math.max(Math.hypot(x, y - axis) - 0.0125, z0 - z, z - z1);
+  return union(half(lower), barrel);
 }
 
 const R = GRENADE.radius;
@@ -98,6 +99,24 @@ const POSES = {
     thumb: { abduct: 0.5, flex: 0.1, mcp: 0.15, ip: 0.1 },
     cup: 0.15,
   }),
+  /**
+   * ...the left hand on the charging handle (its knob swung out, the handle home): behind the knob,
+   * the palm forward, the index and middle fingers up its back and hooked over it, the others curled
+   * in, the thumb against the receiver under it. Pulling back drags the handle with the hook.
+   */
+  rifleCharge: () => {
+    const held = chargerSdf();
+    const { y, z, hingeX, knob: k } = RIFLE_CHARGER;
+    const p = handPose(-1, [-0.068, -0.19, z + 0.009], [0.12, 1, 0.08], [-0.3, 0, 1]);
+    const front = z - k.thick / 2 - 0.006; // the fingertips' middles, in front of the knob
+    curlFinger(p, 0, held, { spread: 0.02, aim: [hingeX - 0.004, y - 0.002, front], aimWeight: 0.8 });
+    curlFinger(p, 1, held, { spread: -0.02, aim: [hingeX - k.length + 0.006, y - 0.002, front], aimWeight: 0.8 });
+    p.fingers[2] = { mcp: 1.25, pip: 1.45, dip: 0.8, spread: -0.03 };
+    p.fingers[3] = { mcp: 1.3, pip: 1.45, dip: 0.8, spread: -0.08 };
+    p.cup = 0.4;
+    curlThumb(p, held, { aim: [-0.024, -0.062, z - 0.004] });
+    return p;
+  },
   /** The pistol: the right hand round the grip, the index finger on the trigger, the thumb forward along the frame's left side. */
   pistolRight: () => {
     const grip = pistolGrip();
@@ -274,6 +293,15 @@ export type HandId = keyof typeof POSES;
 const DETAIL: Partial<Record<HandId, HandDetail>> = { soldierRight: BODY, soldierLeft: BODY };
 
 /** The pistol's grip: its panels, and the frame behind the trigger guard (the guard is solid in the outline, so it is left out). */
+/** The rifle's charging handle with its knob swung out, and the receiver behind it (body space), for the hand that pulls it. */
+function chargerSdf(): Sdf {
+  const { y, z, hingeX, knob: k } = RIFLE_CHARGER;
+  const lever = new RoundBox([hingeX - k.length / 2, y, z], [X, Y, Z], [k.length / 2, k.height / 2, k.thick / 2], 0.002);
+  const stub = new RoundBox([-0.022, y, z], [X, Y, Z], [0.004, 0.0035, 0.006], 0.0015);
+  const receiver = new RoundBox([0, -0.054, 0], [X, Y, Z], [0.018, 0.024, 0.14], 0.002);
+  return (px, py, pz) => Math.min(lever.d(px, py, pz), stub.d(px, py, pz), receiver.d(px, py, pz));
+}
+
 function pistolGrip(): Sdf {
   const frame = profileX(PISTOL_FRAME, 0.014);
   return union(profileX(PISTOL_PANELS, PISTOL_PANELS_W / 2), (x, y, z) => (z < 0.0035 ? 1 : frame(x, y, z)));

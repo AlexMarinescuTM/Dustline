@@ -45,15 +45,15 @@ describe("the soldiers' rifle", () => {
     expect(rifleGeometry()).toBe(merged);
   });
 
-  it("is an M4 with a 17.4-inch barrel, with the muzzle where its shots leave it", () => {
+  it("is a battle rifle at its real size (1090 mm, a 21-inch barrel), with the muzzle where its shots leave it", () => {
     const box = new THREE.Box3();
     for (const g of rifleGeometry().values()) {
       g.computeBoundingBox();
       box.union(g.boundingBox!);
     }
-    // a real M4 is 0.84 m with the stock open; this barrel is 74 mm longer (17.4", a fifth longer than 14.5")
-    expect(box.max.z - box.min.z).toBeGreaterThan(0.95);
-    expect(box.max.z - box.min.z).toBeLessThan(1.0);
+    // the real rifle it follows is 1090 mm long with its fixed stock
+    expect(box.max.z - box.min.z).toBeGreaterThan(1.07);
+    expect(box.max.z - box.min.z).toBeLessThan(1.11);
     expect(box.min.z).toBeCloseTo(RIFLE_MUZZLE[2], 2);
   });
 
