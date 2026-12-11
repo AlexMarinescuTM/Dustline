@@ -88,11 +88,11 @@ interface FingerShape {
   rad: [number, number, number, number]; // the half-width at each of those four points
 }
 /**
- * The fingers' bones are 10% shorter than first built (the thumb's 5%), and the palm is unchanged:
- * the fingers looked too long for the palm. The wrist joint to the middle fingertip is now about
- * 18.7 cm (was 19.7), an average man's hand in a thin glove.
+ * The fingers' bones are 20% shorter than first built (the thumb's 10%), and the palm is unchanged:
+ * the owner found them too long, then still too long at 10%. The wrist joint to the middle
+ * fingertip is now about 17.8 cm (it was 19.7, then 18.7).
  */
-const FINGER_LENGTH = 0.9, THUMB_LENGTH = 0.95;
+const FINGER_LENGTH = 0.8, THUMB_LENGTH = 0.9;
 const fingerBones = (a: number, b: number, c: number): [number, number, number] => [a * FINGER_LENGTH, b * FINGER_LENGTH, c * FINGER_LENGTH];
 const FINGERS: FingerShape[] = [
   { mcp: [0.027, 0.091, 0.0], carpal: [0.013, 0.024, -0.001], splay: 0.07, len: fingerBones(0.042, 0.025, 0.018), rad: [0.0102, 0.0092, 0.0083, 0.0075] },
