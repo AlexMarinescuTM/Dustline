@@ -1,7 +1,7 @@
 // The first-person gun's motion (src/game/viewMotion.ts): bob, sway, landing dip and sprint carry
 // on springs, and hand shapes that dissolve into each other during a reload.
 import { describe, expect, it } from 'vitest';
-import { handShapeAt, ViewMotion, type MotionInput } from '../src/game/viewMotion';
+import { handShapeAt, SPRINT_FIRE_READY, ViewMotion, type MotionInput } from '../src/game/viewMotion';
 
 const still: MotionInput = { speed: 0, onGround: true, ads: 0, sprinting: false, lookDX: 0, lookDY: 0 };
 
@@ -88,6 +88,17 @@ describe('the sprint carry', () => {
     expect(f[2].sprint - f[1].sprint).toBeGreaterThan(f[1].sprint - f[0].sprint);
     expect(f.find((x) => x.t >= 0.45)!.sprint).toBeGreaterThan(0.97);
     expect(f.at(-1)!.sprint).toBeLessThan(0.03);
+  });
+
+  // Firing ends a sprint, and the gun fires once the carry is below SPRINT_FIRE_READY: soon, but
+  // not while the gun is still turned for running
+  it('lets the gun fire about 0.11 s after a full sprint ends, at any frame rate', () => {
+    for (const fps of [30, 60, 144, 240]) {
+      const f = run(1.5, fps, (t) => ({ sprinting: t < 1, speed: 8 }));
+      const ready = f.find((x) => x.t >= 1 && x.sprint < SPRINT_FIRE_READY)!.t - 1;
+      expect(ready).toBeGreaterThan(0.08);
+      expect(ready).toBeLessThan(0.14);
+    }
   });
 });
 

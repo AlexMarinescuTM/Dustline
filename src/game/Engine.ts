@@ -50,6 +50,7 @@ import { sunVisibility } from './sunlight';
 import { reflections } from './reflections';
 import { surfaceAt, type Surface } from './surfaces';
 import { SIGHTS_UP, Weapon } from './Weapon';
+import { SPRINT_FIRE_READY } from './viewMotion';
 import { buildWorld, SUN_DIR, tickSky } from './World';
 import { BarrelHeat } from './barrelHeat';
 import type { ShadowCascade } from './shadowCascade';
@@ -964,8 +965,12 @@ export class Engine {
       this.reloading = false;
     }
     const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading && !this.switching && !this.nadeOut && !this.wallBlocked;
+    // Firing ends a sprint, and the first shot waits until the gun is up out of the sprint carry
+    // (about 0.11 s): a shot never leaves the gun while it is still turned for running. A click
+    // in that time is kept, so the shot comes as soon as the gun is up.
+    const gunUp = this.weapon.sprintCarry < SPRINT_FIRE_READY;
     // Semi-automatic weapons need a fresh click for every shot
-    if (this.fireHeld && canShoot && now >= this.nextFireAt && (w.auto || this.triggerFresh)) {
+    if (this.fireHeld && canShoot && gunUp && now >= this.nextFireAt && (w.auto || this.triggerFresh)) {
       if (gun.ammo > 0) {
         this.shoot(now);
         if (!w.auto) this.triggerFresh = false;

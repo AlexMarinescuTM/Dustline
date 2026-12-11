@@ -1126,6 +1126,11 @@ export class Weapon {
     this.flying = null;
   }
 
+  /** 0 .. 1: how far the gun is still carried for running (the gun waits for it to drop before it fires) */
+  get sprintCarry() {
+    return this.motion.sprint;
+  }
+
   fire() {
     this.kick = 1;
     this.shotT = 0;

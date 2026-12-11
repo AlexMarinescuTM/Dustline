@@ -37,6 +37,7 @@ const HIP_X = 0.1; // hip joints left/right of the middle
 const THIGH = 0.42;
 const SHIN = 0.43;
 const ANKLE_Y = 0.08; // ankle joint above the sole
+const SHOT_RAISE = 0.5; // s after a shot that the rifle stays up, out of the sprint carry
 const REACH = (THIGH + SHIN) * 0.999;
 const CROUCH_DROP = 0.5; // how far the hips and upper body sink when crouching
 const SHOULDER_Y = 0.5; // shoulder pivot above the hips
@@ -156,6 +157,7 @@ export class Soldier {
   private gaitS = { x: 0, v: 0 };
   private runS = { x: 0, v: 0 };
   private sprintS = { x: 0, v: 0 };
+  private shotAt = -Infinity; // this.time of the last shot: a soldier who fires raises the rifle out of a sprint
   // Feet planted while standing: turning on the spot, the body turns over them and they step to catch up
   private footwork = new Footwork();
   private anchorFeet = false;
@@ -489,6 +491,7 @@ export class Soldier {
 
   flash() {
     this.muzzleFlash.fire();
+    this.shotAt = this.time;
   }
 
   /**
@@ -641,7 +644,10 @@ export class Soldier {
     this.air += (airborne - this.air) * Math.min(1, dt * 8);
 
     spring(this.runS, smoothstep(2.0, 3.2, speed), 0.06, dt);
-    spring(this.sprintS, smoothstep(5.8, 7.2, speed), 0.06, dt);
+    // Sprinting is picked from speed, but a player who fires has stopped sprinting while still
+    // going fast for a moment: so for a while after a shot the rifle stays up, and comes up quickly
+    const shooting = this.time - this.shotAt < SHOT_RAISE;
+    spring(this.sprintS, shooting ? 0 : smoothstep(5.8, 7.2, speed), shooting ? 0.03 : 0.06, dt);
     const run = THREE.MathUtils.clamp(this.runS.x, 0, 1) * (1 - 0.7 * this.crouch); // 0 walking .. 1 running (with a flight phase)
     const sprint = THREE.MathUtils.clamp(this.sprintS.x, 0, 1) * (1 - this.crouch); // the rifle comes down
     const dirX = speed > 1e-3 ? this.local.x / speed : 0;
