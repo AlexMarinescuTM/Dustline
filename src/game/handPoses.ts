@@ -14,22 +14,21 @@ import { profileX, RoundBox, union, type Sdf, type V3 } from './sdfMesh';
 
 // ---- What the hands hold ------------------------------------------------------------------
 
-/** The rifle's handguard for the hand to grip: an eight-sided tube along z (Inigo Quilez's octagon). */
-function handguardSdf(): Sdf {
-  const { y: y0, apothem, z0, z1 } = HANDGUARD;
-  const kx = -0.9238795325, ky = 0.3826834323, kz = 0.4142135623;
-  return (x, y, z) => {
-    let px = Math.abs(x), py = Math.abs(y - y0);
-    let d = 2 * Math.min(kx * px + ky * py, 0);
-    px -= d * kx; py -= d * ky;
-    d = 2 * Math.min(-kx * px + ky * py, 0);
-    px += d * kx; py -= d * ky;
-    px -= Math.min(Math.max(px, -kz * apothem), kz * apothem);
-    py -= apothem;
-    const across = Math.hypot(px, py) * Math.sign(py);
-    const along = Math.max(z0 - z, z - z1);
-    return Math.min(Math.max(across, along), 0) + Math.hypot(Math.max(across, 0), Math.max(along, 0));
+/** The rifle's handguard for the hand to grip (gunShapes.ts): its lower half and its upper cover, each a rounded rectangle along z. */
+export function handguardSdf(): Sdf {
+  const { y: axis, z0: lowerZ0, z1, lower, upper } = HANDGUARD;
+  const half = (h: { halfW: number; y0: number; y1: number; r: number }, z0: number): Sdf => {
+    const cy = axis + (h.y0 + h.y1) / 2, hy = (h.y1 - h.y0) / 2;
+    return (x, y, z) => {
+      // a rounded rectangle across (x, y)...
+      const qx = Math.abs(x) - h.halfW + h.r, qy = Math.abs(y - cy) - hy + h.r;
+      const across = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - h.r;
+      // ...from z0 to z1
+      const along = Math.max(z0 - z, z - z1);
+      return Math.min(Math.max(across, along), 0) + Math.hypot(Math.max(across, 0), Math.max(along, 0));
+    };
   };
+  return union(half(lower, lowerZ0), half(upper, upper.z0));
 }
 
 const R = GRENADE.radius;
@@ -76,7 +75,7 @@ const POSES = {
   /** ...the left hand under the handguard, the fingers side by side up its right side, the thumb up its left. */
   rifleLeft: () => {
     const guard = handguardSdf();
-    const p = handPose(-1, [-0.022, -0.115, -0.235], [0.55, 0.12, -0.83], [0.1, -0.98, 0.04]);
+    const p = handPose(-1, [-0.022, -0.104, -0.235], [0.55, 0.12, -0.83], [0.1, -0.98, 0.04]);
     seat(p, guard, 0.0006);
     const together = [-0.07, 0, 0.04, 0.08]; // not fanned out
     for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: together[i] });
@@ -264,7 +263,7 @@ const POSES = {
   /** ...and his left hand under the handguard, the fingers up its right side, the thumb up its left. */
   soldierLeft: () => {
     const guard = onSoldier(handguardSdf());
-    const p = handPose(-1, [0.062, -0.142, -0.52], [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
+    const p = handPose(-1, [0.062, -0.131, -0.52], [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
     seat(p, guard, 0.0008);
     for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: [-0.07, 0, 0.04, 0.08][i] });
     curlThumb(p, guard);

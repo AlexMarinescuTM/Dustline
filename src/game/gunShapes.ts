@@ -22,8 +22,19 @@ export const RIFLE_GUARD_W = 0.012;
 export const RIFLE_TRIGGER: P[] = [[0.028, -0.108], [0.037, -0.108], [0.0365, -0.119, 0.005], [0.03, -0.1285, 0.003], [0.0265, -0.128], [0.0305, -0.119, 0.005]];
 export const RIFLE_TRIGGER_W = 0.005;
 
-/** The rifle's handguard: an eight-sided tube along z, flat on top (body space). */
-export const HANDGUARD = { y: -0.058, apothem: 0.0245, z0: -0.41, z1: -0.156 };
+/**
+ * The rifle's handguard, after the FAL's: a deep lower half under the barrel from `z0` to `z1`, and
+ * a slim upper cover over the barrel and the gas tube that runs on out to the gas block (to its own
+ * `z0`), body space. Each half's cross-section is a rounded rectangle: half its width, its bottom and
+ * top (y, from the barrel's axis at `y`) and the radius of its corners.
+ */
+export const HANDGUARD = {
+  y: -0.047, // the barrel's axis: a third of the way down the upper receiver
+  z0: -0.454,
+  z1: -0.15, // up to the receiver's front
+  lower: { halfW: 0.026, y0: -0.044, y1: 0.003, r: 0.012 },
+  upper: { halfW: 0.0205, y0: 0, y1: 0.024, r: 0.01, z0: -0.495 },
+};
 
 /**
  * The pistol's frame (traced from a side view of the UDP Compact): a deep dust cover under the

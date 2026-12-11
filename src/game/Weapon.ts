@@ -335,10 +335,10 @@ function facing(muzzle: V3, top: V3): V3 {
   return [e.x, e.y, e.z];
 }
 
-/** M4-style carbine with a tube red-dot sight. */
+/** M4-style rifle with a long barrel under a FAL-style handguard and a holographic sight. */
 function buildRifle(mats: Materials): GunModel {
   // The rifle (rifleModel.ts, the soldiers carry the same one), with the hands added here
-  const { gun: g, body, bolt: boltPart, puller, mag } = buildRifleParts(mats);
+  const { gun: g, body, bolt: boltPart, puller, mag } = buildRifleParts(mats, mats);
   const b = new PartBuilder();
 
   // Right hand round the grip, the index finger on the trigger and the thumb round the far side
@@ -347,7 +347,7 @@ function buildRifle(mats: Materials): GunModel {
 
   // Left hand under the handguard, fingers round its right side and the thumb up its left. It
   // lets go to reload, and opens as it lets go.
-  const HAND: V3 = [-0.014, -0.098, -0.3];
+  const HAND: V3 = [-0.014, -0.087, -0.3];
   const elbow: V3 = [-0.42, -0.42, 0.0];
   const left = posedHand('rifleLeft');
   const lh = new PartBuilder();
@@ -366,6 +366,7 @@ function buildRifle(mats: Materials): GunModel {
   body.add(hand, arm.group);
 
   const dropMag = mag.clone();
+  const dropRound = dropMag.getObjectByName('round') ?? null; // its rounds: none if it was dropped empty
   dropMag.visible = false;
   body.add(dropMag);
 
@@ -374,21 +375,23 @@ function buildRifle(mats: Materials): GunModel {
   eject.rotation.x = -Math.PI / 2; // the case's bullet end faces forward
   body.add(eject);
 
+  // The holographic sight's window glass, and its reticle: a ring with a dot in the middle
   const sz = RIFLE_SIGHT_Z;
   const lens = new THREE.Mesh(
-    new THREE.CircleGeometry(0.0185, 28),
-    new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.1, depthWrite: false }),
+    new THREE.PlaneGeometry(0.03, 0.023),
+    new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }),
   );
-  lens.position.set(0, 0, sz - 0.024);
+  lens.position.set(0, 0, sz - 0.02);
   lens.renderOrder = 1;
-  // Depth-tested, so the sight's housing hides the dot whenever you aren't looking through the tube
-  // (with depthTest off it was drawn on top of everything, floating over the sight at the hip)
-  const dot = new THREE.Mesh(
-    new THREE.CircleGeometry(0.0012, 16),
-    new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false }),
-  );
-  dot.position.set(0, 0, sz - 0.0244);
-  dot.renderOrder = 2;
+  // Depth-tested, so the sight's hood hides the reticle whenever you aren't looking through the
+  // window (with depthTest off it was drawn on top of everything, floating over the sight at the hip)
+  const red = new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false });
+  const dot = new THREE.Group();
+  const centre = new THREE.Mesh(new THREE.CircleGeometry(0.0006, 12), red);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.0052, 0.0058, 40), red);
+  dot.add(centre, ring);
+  for (const m of [centre, ring]) m.renderOrder = 2;
+  dot.position.set(0, 0, sz - 0.0204);
   g.add(lens, dot);
 
   const muzzle = new THREE.Object3D();
@@ -486,7 +489,7 @@ function buildRifle(mats: Materials): GunModel {
     ads: new THREE.Vector3(0, 0, -0.26),
     mag,
     dropMag,
-    dropRound: null,
+    dropRound,
     hand,
     handShapes: [handGrip, handOpen],
     arm,
