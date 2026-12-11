@@ -380,7 +380,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-11 · `feat/post-effects`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #83), after the required Test Run check passed.
 
 The owner asked: "Improve the shaders. Please do research on this and decide what would be the best updaptes for this." After the research, they chose four items: "yes, start with item 1. But do all 4 of them". They agreed to skip the rest for now: the WebGPU move, screen-space contact shadows, reflections, TAA and light shafts.
 
