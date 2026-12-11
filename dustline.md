@@ -377,7 +377,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-11 · `fix/rifle-charge-hand`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #81), after the required Test Run check passed.
 
 The owner said: "When you pull back on the charging handle, the hand animation looks a bit weird." Frame by frame, three things were wrong:
 - **The hand on the knob** (`rifleCharge` in `handPoses.ts`) sat about 15 cm below the knob, so only the index finger reached it, stretched straight up like a raised finger, with the rest of the hand hanging under the gun. It is refitted: the knuckles sit a little below and behind the knob, the index and middle fingers hook over it and down its front (`curlFinger` with the knuckle kept from bending back, and the fingertips drawn to the knob's front), the ring and little fingers are curled in, and the thumb is tucked in against them. It used to lie over the receiver's top or stick forward under the handguard.
