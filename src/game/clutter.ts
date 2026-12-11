@@ -207,15 +207,17 @@ function addBarbedWire(scene: THREE.Scene) {
 }
 
 /** Wooden power poles outside the walls, some leaning, with wires sagging between them. */
+/** The power lines' routes on the ground ([x, z] ends): one along the north side, one along the east, each a little crooked. */
+export const POWER_LINES: [[number, number], [number, number]][] = [
+  [[-70, -39], [70, -43]],
+  [[41, -60], [37, 70]],
+];
+
 function addPowerLines(scene: THREE.Scene, r: () => number) {
   const wood = new THREE.MeshStandardMaterial({ color: 0x4a3f33, roughness: 0.95 });
   const poles: THREE.BufferGeometry[] = [];
   const wires: number[] = [];
-  // Two lines: one along the north side, one along the east, each a little crooked
-  const lines: [THREE.Vector3, THREE.Vector3][] = [
-    [new THREE.Vector3(-70, 0, -39), new THREE.Vector3(70, 0, -43)],
-    [new THREE.Vector3(41, 0, -60), new THREE.Vector3(37, 0, 70)],
-  ];
+  const lines = POWER_LINES.map(([a, b]) => [new THREE.Vector3(a[0], 0, a[1]), new THREE.Vector3(b[0], 0, b[1])]);
   for (const [a, b] of lines) {
     const len = a.distanceTo(b);
     const count = Math.round(len / 24);
@@ -259,40 +261,65 @@ function addPowerLines(scene: THREE.Scene, r: () => number) {
   scene.add(new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x24211d })));
 }
 
+/** One broken building outside the arena (ruinLayout): where it stands and what is left of it. */
+export interface Ruin {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  turn: number;
+  body: number; // the height of the main block
+  pieces: { along: boolean; pw: number; ph: number; px: number; pz: number }[]; // wall pieces on top
+  heap: { r: number; h: number; sz: number; x: number }; // the rubble at its foot
+}
+
+/** The broken buildings' layout (a fixed seed): the same every time, and readable without a renderer. */
+export function ruinLayout(): Ruin[] {
+  const r = rng(42);
+  const ruins: Ruin[] = [];
+  for (let i = 0; i < 14; i++) {
+    const a = r() * Math.PI * 2;
+    const dist = 48 + r() * 40;
+    const w = 6 + r() * 10, d = 6 + r() * 10, h = 6 + r() * 9;
+    const turn = r() * Math.PI;
+    // The main block, lower than the building was
+    const body = h * (0.55 + r() * 0.2);
+    // What is left of the upper floors: wall pieces at different heights along the edges
+    const pieces: Ruin['pieces'] = [];
+    const count = 3 + Math.floor(r() * 4);
+    for (let k = 0; k < count; k++) {
+      const along = r() < 0.5;
+      const pw = (along ? w : d) * (0.15 + r() * 0.35), ph = (h - body) * (0.3 + r() * 0.9), t = 0.35;
+      const px = along ? (r() - 0.5) * (w - pw) : (r() < 0.5 ? -1 : 1) * (w / 2 - t / 2);
+      const pz = along ? (r() < 0.5 ? -1 : 1) * (d / 2 - t / 2) : (r() - 0.5) * (d - pw);
+      pieces.push({ along, pw, ph, px, pz });
+    }
+    // Rubble heaped against one side
+    const heap = { r: 2 + r() * 3, h: 1.2 + r() * 1.6, sz: 0.6 + r() * 0.5, x: (r() - 0.5) * w };
+    ruins.push({ x: Math.cos(a) * dist, z: Math.sin(a) * dist, w, d, turn, body, pieces, heap });
+  }
+  return ruins;
+}
+
 /**
  * Broken concrete buildings outside the arena: a shell with blown-out windows, a jagged top of
  * walls at different heights, and a heap of rubble at the foot.
  */
 export function addRuins(scene: THREE.Scene, tiledBox: (w: number, h: number, d: number, tile: number | null) => THREE.BufferGeometry) {
-  const r = rng(42);
   const tex = ruinTexture();
   const mat = weather(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }), WEATHER.ruin, 'ruin');
   const heapMat = weather(new THREE.MeshStandardMaterial({ color: 0x77726a, roughness: 1, flatShading: true }), WEATHER.ruin, 'ruin-heap');
   const parts: THREE.BufferGeometry[] = [];
   const heaps: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 14; i++) {
-    const a = r() * Math.PI * 2;
-    const dist = 48 + r() * 40;
-    const cx = Math.cos(a) * dist, cz = Math.sin(a) * dist;
-    const w = 6 + r() * 10, d = 6 + r() * 10, h = 6 + r() * 9;
-    const turn = r() * Math.PI;
-    const place = (g: THREE.BufferGeometry) => g.rotateY(turn).translate(cx, 0, cz);
-    // The main block, lower than the building was
-    const body = h * (0.55 + r() * 0.2);
-    parts.push(place(tiledBox(w, body, d, 6).translate(0, body / 2, 0)));
-    // What is left of the upper floors: wall pieces at different heights along the edges
-    const pieces = 3 + Math.floor(r() * 4);
-    for (let k = 0; k < pieces; k++) {
-      const along = r() < 0.5;
-      const pw = (along ? w : d) * (0.15 + r() * 0.35), ph = (h - body) * (0.3 + r() * 0.9), t = 0.35;
-      const px = along ? (r() - 0.5) * (w - pw) : (r() < 0.5 ? -1 : 1) * (w / 2 - t / 2);
-      const pz = along ? (r() < 0.5 ? -1 : 1) * (d / 2 - t / 2) : (r() - 0.5) * (d - pw);
-      const g = tiledBox(along ? pw : t, ph, along ? t : pw, 6).translate(px, body + ph / 2, pz);
-      parts.push(place(g));
+  for (const ru of ruinLayout()) {
+    const place = (g: THREE.BufferGeometry) => g.rotateY(ru.turn).translate(ru.x, 0, ru.z);
+    parts.push(place(tiledBox(ru.w, ru.body, ru.d, 6).translate(0, ru.body / 2, 0)));
+    for (const p of ru.pieces) {
+      const t = 0.35;
+      parts.push(place(tiledBox(p.along ? p.pw : t, p.ph, p.along ? t : p.pw, 6).translate(p.px, ru.body + p.ph / 2, p.pz)));
     }
-    // Rubble heaped against one side
-    const heap = new THREE.ConeGeometry(2 + r() * 3, 1.2 + r() * 1.6, 7, 1).scale(1, 1, 0.6 + r() * 0.5);
-    heaps.push(place(heap.translate((r() - 0.5) * w, 0.5, d / 2 + 0.8)));
+    const heap = new THREE.ConeGeometry(ru.heap.r, ru.heap.h, 7, 1).scale(1, 1, ru.heap.sz);
+    heaps.push(place(heap.translate(ru.heap.x, 0.5, ru.d / 2 + 0.8)));
   }
   const ruins = new THREE.Mesh(mergeGeometries(parts), mat);
   ruins.castShadow = ruins.receiveShadow = true;

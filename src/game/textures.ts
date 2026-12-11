@@ -207,6 +207,89 @@ export function ruinTexture() {
   }, 21);
 }
 
+/**
+ * The town's walls (skyline.ts): pale plaster, 4 window bays by 4 storeys of 3 m (one tile is 12 m
+ * square), with glass, roller shutters, boarded and blown-out windows, AC units, floor slabs and
+ * streaks of grime. Near-white, so each building's own tint (its vertex colour) sets its colour.
+ */
+export function townTexture() {
+  return make(512, (g, s, r) => {
+    const bay = s / 4;
+    g.fillStyle = '#ddd7cb';
+    g.fillRect(0, 0, s, s);
+    blotches(g, s, r, 30, '#aea493', 0.4, 70);
+    speckle(g, s, r, 9000, ['#d6cfc1', '#efe9dd', '#c9c1b2'], 1, 2, 0.5);
+    for (let row = 0; row < 4; row++) {
+      const top = row * bay; // canvas y of this storey's top (the canvas's top is the tile's top)
+      // The floor slab: a band of bare concrete a little proud of the wall
+      g.fillStyle = 'rgba(120,112,100,0.55)';
+      g.fillRect(0, top + bay - 6, s, 6);
+      for (let col = 0; col < 4; col++) {
+        const x = col * bay + bay * (0.3 + (r() - 0.5) * 0.04), w = bay * 0.4;
+        const y = top + bay * 0.23, h = bay * 0.47; // sill 0.9 m up, 1.4 m tall
+        const kind = r();
+        g.fillStyle = 'rgba(60,54,46,0.5)'; // the reveal round the opening
+        g.fillRect(x - 3, y - 3, w + 6, h + 6);
+        if (kind < 0.45) {
+          // Glass: dark, a little of the sky reflected at the top
+          const grd = g.createLinearGradient(0, y, 0, y + h);
+          grd.addColorStop(0, '#6d7884');
+          grd.addColorStop(1, '#2a2e33');
+          g.fillStyle = grd;
+          g.fillRect(x, y, w, h);
+          g.fillStyle = 'rgba(40,36,30,0.9)';
+          g.fillRect(x + w / 2 - 1.5, y, 3, h); // the frame's mullion
+        } else if (kind < 0.75) {
+          // A roller shutter, part way down
+          const down = h * (0.4 + r() * 0.6);
+          g.fillStyle = '#26282b';
+          g.fillRect(x, y, w, h);
+          g.fillStyle = '#a7a39a';
+          g.fillRect(x, y, w, down);
+          g.fillStyle = 'rgba(60,58,54,0.6)';
+          for (let k = 3; k < down; k += 5) g.fillRect(x, y + k, w, 1.5);
+        } else if (kind < 0.88) {
+          // Boarded up
+          g.fillStyle = '#7b6a52';
+          g.fillRect(x, y, w, h);
+          g.fillStyle = 'rgba(40,32,22,0.6)';
+          for (let k = 0; k < 4; k++) g.fillRect(x, y + (k * h) / 4, w, 2);
+        } else {
+          // Blown out: black, the plaster chipped round it and soot above
+          g.fillStyle = '#121110';
+          g.fillRect(x, y, w, h);
+          const soot = g.createLinearGradient(0, y - bay * 0.35, 0, y);
+          soot.addColorStop(0, 'rgba(20,18,16,0)');
+          soot.addColorStop(1, 'rgba(20,18,16,0.55)');
+          g.fillStyle = soot;
+          g.fillRect(x - 4, y - bay * 0.35, w + 8, bay * 0.35);
+        }
+        g.fillStyle = 'rgba(80,74,64,0.8)'; // the sill
+        g.fillRect(x - 5, y + h, w + 10, 4);
+        // A streak of grime from the sill's corners
+        const streak = g.createLinearGradient(0, y + h, 0, y + h + bay * 0.5);
+        streak.addColorStop(0, 'rgba(70,62,50,0.35)');
+        streak.addColorStop(1, 'rgba(70,62,50,0)');
+        g.fillStyle = streak;
+        g.fillRect(x - 4, y + h + 4, 5, bay * 0.5);
+        g.fillRect(x + w - 1, y + h + 4, 5, bay * 0.5);
+        // An AC unit hung beside some windows
+        if (r() < 0.3) {
+          const ax = col * bay + (r() < 0.5 ? bay * 0.06 : bay * 0.76), ay = y + h * 0.35;
+          g.fillStyle = '#c9c6be';
+          g.fillRect(ax, ay, bay * 0.18, bay * 0.13);
+          g.fillStyle = 'rgba(60,58,54,0.7)';
+          g.beginPath();
+          g.arc(ax + bay * 0.09, ay + bay * 0.065, bay * 0.045, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+    }
+    runoff(g, s, r, 22, '70,64,54', 0.3);
+    cracks(g, s, r, 8, 'rgba(70,64,56,0.6)', 120, 1.2);
+  }, 31);
+}
+
 export function blockWallTexture() {
   return make(512, (g, s, r) => {
     g.fillStyle = '#5a554c'; // mortar, dirty

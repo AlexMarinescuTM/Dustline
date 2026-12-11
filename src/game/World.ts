@@ -15,7 +15,8 @@ import {
 import { penumbraScale, SOFT_SHADOWS } from './softShadows';
 import { ShadowCascade } from './shadowCascade';
 import { normalFromTexture, WEATHER, weather } from './weathering';
-import { addClutter, addRuins } from './clutter';
+import { addClutter, addRuins, POWER_LINES, ruinLayout } from './clutter';
+import { addTown, ruinSites } from './skyline';
 
 // A hazy, dust-laden sky: a pale brownish horizon and a washed-out, greyish blue overhead
 export const SKY_HORIZON = 0xc9b998;
@@ -30,6 +31,7 @@ export const SHADOW_ONLY_LAYER = 1;
 const GROUND_BOUNCE = 0x85704f; // the colour of sunlight bounced off the sand
 const AO_EXTENT = 34; // metres either side of the centre covered by the ground contact shadows
 const AO_REACH = 2.5; // how far from a box its contact shadow can reach
+const GROUND = 800; // metres across the ground plane: its edge is lost in the fog (280 m), inside the sky dome (450 m)
 
 /** Box geometry whose UVs are scaled so textures tile at `tile` metres (null = one texture per face). */
 function tiledBox(w: number, h: number, d: number, tile: number | null) {
@@ -47,7 +49,20 @@ function tiledBox(w: number, h: number, d: number, tile: number | null) {
   return g;
 }
 
-/** The sky shader. `forEnvironment`: also draws sunlit sand below the horizon, for lighting. */
+/** The clouds (the sky dome only): how much of the sky they cover, and how fast they drift. */
+export const CLOUDS = {
+  cover: 0.5, // the noise level where cloud starts: higher is clearer sky
+  wind: [0.006, 0.0025] as [number, number], // drift, in cloud-plane units a second
+};
+/** The sun's disc: its angular radius (radians; the real sun's is 0.0047) and brightness (linear). */
+const SUN_DISC = { radius: 0.021, brightness: 22 }; // drawn about 4.5 times the real size, to read as the sun
+
+/**
+ * The sky shader. `forEnvironment`: also draws sunlit sand below the horizon, for lighting (no
+ * sun disc, no clouds). The dome itself draws the sun's disc with a corona, and clouds: puffy
+ * fair-weather cumulus lit from the sun's side, and faint high wisps, drifting with `time`
+ * (tickSky), thinning into the haze towards the horizon.
+ */
 function skyMaterial(forEnvironment: boolean) {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -58,6 +73,7 @@ function skyMaterial(forEnvironment: boolean) {
       horizon: { value: new THREE.Color(SKY_HORIZON) },
       ground: { value: new THREE.Color(GROUND_BOUNCE) },
       sunDir: { value: SUN_DIR },
+      time: { value: 0 },
     },
     defines: forEnvironment ? { ENVIRONMENT: '' } : {},
     vertexShader: /* glsl */ `
@@ -71,8 +87,32 @@ function skyMaterial(forEnvironment: boolean) {
       uniform vec3 horizon;
       uniform vec3 ground;
       uniform vec3 sunDir;
+      uniform float time;
       varying vec3 vDir;
       ${SUN_GLOW_GLSL}
+      #ifndef ENVIRONMENT
+        // Value noise and fractal noise for the clouds (2D, on a flat cloud layer)
+        float hash(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+        }
+        float fbm(vec2 p) {
+          float v = 0.0, a = 0.5;
+          mat2 turn = mat2(1.6, 1.2, -1.2, 1.6);
+          for (int i = 0; i < 5; i++) {
+            v += a * noise(p);
+            p = turn * p;
+            a *= 0.5;
+          }
+          return v;
+        }
+      #endif
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
@@ -84,8 +124,35 @@ function skyMaterial(forEnvironment: boolean) {
           col = d.y < 0.0 ? mix(horizon, ground, smoothstep(0.0, -0.25, d.y)) : col;
           col += vec3(1.0, 0.85, 0.6) * pow(s, 8.0) * 0.5;
         #else
-          col += vec3(1.0, 0.92, 0.75) * pow(s, 600.0) * 4.0;
+          // The sun: a disc a little darker at its rim, a tight corona, and the haze's broad glow
+          float r = length(d - sunDir) / ${SUN_DISC.radius.toFixed(5)}; // 1 at the disc's edge
+          float disc = 1.0 - smoothstep(0.88, 1.0, r);
+          col += vec3(1.0, 0.95, 0.86) * disc * mix(0.55, 1.0, sqrt(max(1.0 - r * r, 0.0))) * ${SUN_DISC.brightness.toFixed(1)};
+          // Tight and faint, so the sky round the disc stays below white and the disc's edge shows
+          col += vec3(1.0, 0.9, 0.72) * (pow(s, 2400.0) * 0.4 + pow(s, 600.0) * 0.15);
           col += dlSunGlow(s); // the same glow as the haze towards the sun (haze.ts)
+          if (d.y > 0.0) {
+            // A flat cloud layer seen from below: nearer the horizon, the same cloud is further away
+            vec2 uv = d.xz / (d.y + 0.06);
+            vec2 wind = vec2(${CLOUDS.wind[0]}, ${CLOUDS.wind[1]}) * time;
+            vec2 p = uv * 2.2 + wind;
+            float n = fbm(p);
+            float cover = smoothstep(${CLOUDS.cover.toFixed(3)}, ${(CLOUDS.cover + 0.16).toFixed(3)}, n);
+            // Faint high wisps: the noise a little stretched across the wind
+            vec2 q = vec2(uv.x * 1.1 + uv.y * 0.9, uv.y * 2.0 - uv.x * 0.7) + wind * 0.5;
+            float wisp = smoothstep(0.62, 0.9, fbm(q + 7.3)) * 0.14;
+            // Lit from the sun's side: where the cloud thins towards the sun, light gets in
+            float n2 = fbm(p + normalize(sunDir.xz) * 0.12);
+            float lit = clamp(0.6 + (n - n2) * 5.0, 0.0, 1.0);
+            vec3 shade = mix(horizon, vec3(0.5, 0.52, 0.57), 0.55);
+            vec3 cloud = mix(shade, vec3(1.0, 0.96, 0.9) * 1.3, lit);
+            cloud += dlSunGlow(s) * (2.2 - cover * 1.4); // thin cloud near the sun shines
+            // Far (low) cloud fades into the haze, and none sits right on the horizon
+            float up = smoothstep(0.0, 0.3, d.y);
+            cloud = mix(horizon * 1.05, cloud, 0.35 + 0.65 * up);
+            float a = max(cover * 0.92, wisp) * smoothstep(0.015, 0.16, d.y);
+            col = mix(col, cloud, a);
+          }
         #endif
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
@@ -140,7 +207,9 @@ function groundOcclusion(): THREE.Texture {
  */
 export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   scene.background = new THREE.Color(SKY_HORIZON);
-  scene.fog = new THREE.Fog(SKY_HORIZON, 28, 210); // dust in the air: the far side of the arena is a little hazy
+  // Dust in the air: the town fades into it, and by 280 m everything is the sky's horizon colour
+  // (it barely touches the arena itself)
+  scene.fog = new THREE.Fog(SKY_HORIZON, 28, 280);
 
   // --- Lights ---
   // Sky light comes from the environment map below; the hemisphere light only adds a little
@@ -184,13 +253,13 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
 
   // --- Ground ---
   const sand = sandTexture();
-  sand.repeat.set(70, 70);
-  // The contact shadow texture covers only the arena: scale its UVs (the plane's run 0..1 over 500 m)
+  sand.repeat.set((70 * GROUND) / 500, (70 * GROUND) / 500); // as dense as on the old 500 m ground
+  // The contact shadow texture covers only the arena: scale its UVs (the plane's run 0..1 over GROUND m)
   const ao = groundOcclusion();
-  ao.repeat.set(500 / (2 * AO_EXTENT), 500 / (2 * AO_EXTENT));
-  ao.offset.set(-(250 - AO_EXTENT) / (2 * AO_EXTENT), -(250 - AO_EXTENT) / (2 * AO_EXTENT));
+  ao.repeat.set(GROUND / (2 * AO_EXTENT), GROUND / (2 * AO_EXTENT));
+  ao.offset.set(-(GROUND / 2 - AO_EXTENT) / (2 * AO_EXTENT), -(GROUND / 2 - AO_EXTENT) / (2 * AO_EXTENT));
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(500, 500),
+    new THREE.PlaneGeometry(GROUND, GROUND),
     // Weathered: broad darker patches that don't repeat with the sand texture
     weather(new THREE.MeshStandardMaterial({ map: sand, normalMap: normalFromTexture(sand, 1.6), roughness: 1, aoMap: ao, aoMapIntensity: 1 }), WEATHER.ground, 'ground'),
   );
@@ -299,21 +368,28 @@ function containerDoorBars(b: Box): THREE.BufferGeometry[] {
   return bars;
 }
 
-/** Distant hills and ruined buildings outside the arena, for atmosphere. */
+/** Outside the arena: broken buildings, the town beyond them, and far hills behind it, for atmosphere. */
 function addScenery(scene: THREE.Scene) {
   const hillMat = new THREE.MeshStandardMaterial({ color: 0xa48c64, roughness: 1, flatShading: true });
   let seed = 42;
   const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const hills: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2 + r() * 0.2;
-    const dist = 120 + r() * 70;
-    const rad = 25 + r() * 35;
-    const hill = new THREE.ConeGeometry(rad, 10 + r() * 22, 7, 1);
+  // Behind the town: broad, low ridges, pale with the haze in front of them
+  for (let i = 0; i < 30; i++) {
+    const a = (i / 30) * Math.PI * 2 + r() * 0.2;
+    const dist = 215 + r() * 60;
+    const rad = 45 + r() * 50;
+    const hill = new THREE.ConeGeometry(rad, 22 + r() * 38, 7, 1);
     const turn = r() * Math.PI;
-    hill.scale(1, 1, 0.6 + r() * 0.8).rotateY(turn).translate(Math.cos(a) * dist, 0, Math.sin(a) * dist);
+    hill.scale(1, 1, 0.5 + r() * 0.6).rotateY(turn).translate(Math.cos(a) * dist, 0, Math.sin(a) * dist);
     hills.push(hill);
   }
   scene.add(merged(hills, hillMat));
   addRuins(scene, tiledBox); // broken buildings (clutter.ts)
+  addTown(scene, ruinSites(ruinLayout()), POWER_LINES); // the town (skyline.ts)
+}
+
+/** Moves the clouds on (`time`: seconds on any steady clock). */
+export function tickSky(sky: THREE.Mesh, time: number) {
+  (sky.material as THREE.ShaderMaterial).uniforms.time.value = time;
 }
