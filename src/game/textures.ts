@@ -278,7 +278,7 @@ export function crateTexture() {
     g.textAlign = 'center';
     g.fillText('SUPPLY', s / 2, s * 0.3);
     g.font = 'bold 16px monospace';
-    g.fillText('5.56 · 1200', s / 2, s * 0.78);
+    g.fillText('7.62 · 800', s / 2, s * 0.78);
     speckle(g, s, r, 2500, ['#8f7e64', '#5b4b37', '#a39276'], 1, 2, 0.35);
     runoff(g, s, r, 8, '50,40,28', 0.25, 0.2, 0.6);
     blotches(g, s, r, 6, '#3a2f22', 0.2, 40);

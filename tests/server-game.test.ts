@@ -230,8 +230,9 @@ describe('shooting', () => {
     shoot(shooter, up(DROP, 1.2));
     expect(target.hp).toBe(MAX_HP - RIFLE.damage);
     expect(hits().at(-1)).toMatchObject({ victim: target.id, damage: RIFLE.damage, head: false, cause: RIFLE.caliber });
+    target.hp = MAX_HP; // (a body shot and a headshot together kill with the 7.62 rifle)
     shoot(shooter, up(DROP, 1.6));
-    expect(target.hp).toBe(MAX_HP - RIFLE.damage - RIFLE.damage * RIFLE.headshotMultiplier);
+    expect(target.hp).toBe(MAX_HP - RIFLE.damage * RIFLE.headshotMultiplier);
     expect(hits().at(-1)).toMatchObject({ head: true });
   });
 
