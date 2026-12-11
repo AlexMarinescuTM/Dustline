@@ -155,7 +155,7 @@ export type HitCause = CaliberId | 'frag';
 const FRAG_IMPACT = 2.8;
 
 /**
- * How hard a hit shoves a body (CaliberStats.impact, 1 = a rifle round). A blast shoves harder the
+ * How hard a hit shoves a body (CaliberStats.impact, 1 = a 5.56 mm round). A blast shoves harder the
  * more damage it did (`damage`), which is the closer it was. 1 for a cause this build doesn't know,
  * as a message from an older or newer server may carry.
  */
