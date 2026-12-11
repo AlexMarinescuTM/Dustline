@@ -6,8 +6,10 @@
 // - Leads its aim, stands still while firing a burst (moving widens the spread) and strafes
 //   between bursts, backs off to cover when it is losing (sprinting when it can't shoot) and
 //   ambushes whoever follows. A pre-aimed angle means a faster, steadier first shot.
-// - Weapons (server/bot.ts, manageWeapons): draws the pistol when the rifle runs dry in a fight
-//   or it is shot while reloading, and reloads the rifle only in the clear (or in cover).
+// - Weapons (server/bot.ts, manageWeapons): carries the sniper rifle (only Hard bots do), and holds
+//   each shot on target a moment before firing. Draws the pistol when the rifle runs dry in a fight,
+//   when it is shot while reloading or when an enemy gets close, and reloads the rifle only in the
+//   clear (or in cover).
 // - Crouches (server/bot.ts, postureFor): fights from behind low cover with only its head
 //   showing, ducks there to reload (early, before the rifle runs dry), kneels for long fights in
 //   the open, retreats to low cover when that is much closer than full cover, and holds spots
@@ -20,7 +22,7 @@
 // - Learns through the shared BotBrain (server/brain.ts): the map, each human's habits, and
 //   which fighting style wins.
 // It is still free-for-all: Hard bots hunt and fight each other too.
-import { CROUCH_HEAD_CENTER_Y, EYE_HEIGHT, HEAD_CENTER_Y, RIFLE, chestHeight } from '../shared/constants';
+import { CROUCH_HEAD_CENTER_Y, EYE_HEIGHT, HEAD_CENTER_Y, WEAPONS, chestHeight, type PrimaryId } from '../shared/constants';
 import { angleDiff, dist3, yawTowards, type Vec3 } from '../shared/math';
 import { bodyPoint, lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
@@ -37,7 +39,13 @@ const GRUDGE_TIME = 60; // s: how long it hunts the player who killed it
 const OVERLOOK = 20; // m: stops this close to a searched spot once it can see it, and holds the angle
 const VANTAGE_TRIES = 16; // candidate spots tried when looking for one that overlooks likely places
 const SPRINT_MIN = 12; // m: sprints along a path at least this long, when nothing was seen or heard lately
-const EARLY_RELOAD = 10; // rounds: crouched behind low cover in a fight, it reloads the rifle below this
+/** Rounds: crouched behind low cover in a fight, it reloads its primary below this */
+const EARLY_RELOAD: Record<PrimaryId, number> = { rifle: 10, sniper: 3 };
+/** Rounds: this few left in the primary and the enemy not close, it backs off to cover to reload */
+const LOW_AMMO: Record<PrimaryId, number> = { rifle: 4, sniper: 1 };
+/** m: with the sniper rifle, it draws the pistol for an enemy closer than this, and goes back to the rifle past PISTOL_UNTIL */
+const PISTOL_WITHIN = 8;
+const PISTOL_UNTIL = 14;
 const WATCH_DISTANCE = 15; // m: holding an angle, it takes cover from an enemy this far along it
 
 interface Contact {
@@ -49,6 +57,7 @@ interface Contact {
 type Mode = 'move' | 'hold' | 'retreat';
 
 export class HardBot extends Bot {
+  readonly primary: PrimaryId = 'sniper';
   private contacts = new Map<string, Contact>();
   private heardUpTo = 0; // number (seq) of the newest gunshot already processed
   private grudge: { id: string; until: number } | null = null;
@@ -124,6 +133,7 @@ export class HardBot extends Bot {
   // ---- Every tick -------------------------------------------------------------------
   update(me: Player, game: Game, dt: number) {
     const now = game.time;
+    me.scoped = false; // until it aims the sniper rifle this tick (aimAndShoot)
     if (!me.alive || game.phase !== 'playing') {
       me.body.vel[0] = me.body.vel[2] = 0;
       return;
@@ -150,7 +160,8 @@ export class HardBot extends Bot {
     const inCombat = fighting || now - this.lastHurtAt < COMBAT_MEMORY;
     const inCover = now < this.coverUntil;
     const quiet = !inCombat && (inCover || !this.freshContact(game, now, 2));
-    this.manageWeapons(now, inCombat, quiet, inCover ? RIFLE.magSize : RIFLE.magSize / 2);
+    const mag = WEAPONS[this.primary].magSize;
+    this.manageWeapons(now, inCombat, quiet, inCover ? mag : Math.ceil(mag / 2));
   }
 
   /** Remembers where an enemy is, and estimates how it is moving from the previous sighting. */
@@ -264,6 +275,14 @@ export class HardBot extends Bot {
       return;
     }
 
+    // The sniper rifle is no gun for close quarters: the pistol for an enemy who gets close, and back
+    // to the rifle once they are far enough again
+    const range = Math.hypot(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]);
+    if (this.primary === 'sniper' && now >= this.switchUntil) {
+      if (this.weapon === 'sniper' && range < PISTOL_WITHIN && this.mags.pistol > 0) this.switchTo('pistol', now);
+      else if (this.weapon === 'pistol' && range > PISTOL_UNTIL && this.mags.sniper > 0) this.switchTo('sniper', now);
+    }
+
     // Stand still to shoot (moving widens the spread); strafe while reacting and between bursts
     const onTarget = Math.abs(angleDiff(me.yaw, yawTowards(aim[0] - eye[0], aim[2] - eye[2]))) < 0.12;
     const firing =
@@ -279,8 +298,8 @@ export class HardBot extends Bot {
       if (!this.followPath(me, dt, now, false)) this.arriveInCover(me, now);
       return;
     }
-    // Crouched behind low cover: reload before the rifle runs dry, while only the head shows
-    if (this.inCover && this.weapon === 'rifle' && !this.reloading && this.mags.rifle < EARLY_RELOAD && !firing) {
+    // Crouched behind low cover: reload before the primary runs dry, while only the head shows
+    if (this.inCover && this.weapon === this.primary && !this.reloading && this.mags[this.primary] < EARLY_RELOAD[this.primary] && !firing) {
       this.startReload(now);
     }
     if (firing) return;
@@ -290,8 +309,8 @@ export class HardBot extends Bot {
       return;
     }
     // A player who keeps beating Hard bots is fought from further away
-    const range = this.style.engageRange + (!target.bot && this.brain.respect(target.name) > 0.6 ? 6 : 0);
-    this.fightMove(me, target.pos, now, Math.max(4, range - 7), range + 7);
+    const want = this.style.engageRange + (!target.bot && this.brain.respect(target.name) > 0.6 ? 6 : 0);
+    this.fightMove(me, target.pos, now, Math.max(4, want - 7), want + 7);
   }
 
   /**
@@ -312,7 +331,7 @@ export class HardBot extends Bot {
     // Rifle nearly empty (or empty, pistol in hand) and the enemy isn't close: reload behind cover
     const far = Math.hypot(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]) > 12;
     // (Already crouched behind low cover: it reloads right here instead)
-    return this.mags.rifle <= 4 && !this.reloading && far && !this.inCover;
+    return this.mags[this.primary] <= LOW_AMMO[this.primary] && !this.reloading && far && !this.inCover;
   }
 
   /**

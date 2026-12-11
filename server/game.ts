@@ -3,6 +3,7 @@
 import type { WebSocket } from 'ws';
 import {
   BOT_NAMES,
+  DEFAULT_PRIMARY,
   DEFAULT_RULES,
   GRENADE,
   INTERMISSION,
@@ -15,13 +16,16 @@ import {
   SPAWN_PROTECTION,
   WEAPONS,
   blastDamage,
+  carried,
   chestHeight,
   eyeHeight,
+  isPrimaryId,
   isThrowStyle,
   isWeaponId,
   type BotSkill,
   type HitCause,
   type MatchRules,
+  type PrimaryId,
   type WeaponId,
 } from '../shared/constants';
 import { GRENADE_STEP, blastReach, keepCarry, stepGrenade, throwOrigin, throwVelocity, type GrenadeState } from '../shared/grenade';
@@ -78,6 +82,11 @@ export class Player {
   crouching = false;
   /** -1 .. 1: leaning left .. right (players only; bots stand straight) */
   lean = 0;
+  /** The primary weapon carried this life (with the pistol), and the one the next spawn brings (the loadout) */
+  primary: PrimaryId = DEFAULT_PRIMARY;
+  nextPrimary: PrimaryId = DEFAULT_PRIMARY;
+  /** Looking through a sniper scope (players say so in their input; bots set it themselves) */
+  scoped = false;
   shotBudget = SHOT_BURST * RIFLE.fireInterval; // seconds
   shotBudgetAt = 0;
   spawnSeq = 0;
@@ -149,7 +158,7 @@ export class Game {
    * `bots` and `rules` are the joining player's bot list and match rules (length, kill limit). They
    * only apply when they are the first human (the host); otherwise the lobby keeps its own.
    */
-  addHuman(ws: WebSocket, rawName: string, bots: BotSkill[] | null = null, rules: MatchRules | null = null): Player | null {
+  addHuman(ws: WebSocket, rawName: string, bots: BotSkill[] | null = null, rules: MatchRules | null = null, primary: PrimaryId | null = null): Player | null {
     const humans = this.humans();
     if (humans.length === 0) {
       // Empty server: this player sets up the lobby. (The last human leaving removed every bot.)
@@ -163,6 +172,7 @@ export class Game {
     const name = (rawName || 'Soldier').replace(/[^\w .\-']/g, '').trim().slice(0, 16) || 'Soldier';
     // Make room first: the human takes the last bot's place (and could otherwise get no free color)
     const p = new Player(name, 0, ws, null);
+    p.primary = p.nextPrimary = primary ?? DEFAULT_PRIMARY;
     p.respawnAt = Infinity; // waits outside the match until it asks to join (handleDeploy)
     this.players.set(p.id, p);
     this.syncBots();
@@ -193,6 +203,7 @@ export class Game {
       const controller = skill === 'hard' ? new HardBot(slot, this.brain) : new Bot(skill, slot);
       const b = new Player(BOT_NAMES[slot] ?? `Bot ${slot + 1}`, 0, null, controller);
       b.color = this.freeColor(b);
+      b.primary = b.nextPrimary = controller.primary;
       b.deployed = true;
       b.respawnAt = this.time + 0.5;
       this.players.set(b.id, b);
@@ -210,6 +221,12 @@ export class Game {
     else if (msg.t === 'shoot') this.handleShoot(p, msg);
     else if (msg.t === 'throw') this.handleThrow(p, msg);
     else if (msg.t === 'deploy') this.handleDeploy(p);
+    else if (msg.t === 'loadout') this.handleLoadout(p, msg);
+  }
+
+  /** A new loadout: its primary weapon comes with the player's next spawn (not mid-life). */
+  private handleLoadout(p: Player, msg: Extract<ClientMsg, { t: 'loadout' }>) {
+    if (isPrimaryId(msg.primary)) p.nextPrimary = msg.primary;
   }
 
   /** A human waiting outside the match joins it: they spawn on the next tick (or when the next match starts, between matches). */
@@ -230,6 +247,7 @@ export class Game {
     p.yaw = msg.yaw;
     p.pitch = clamp(msg.pitch, -1.5, 1.5);
     p.crouching = msg.crouch === true;
+    p.scoped = msg.scoped === true && p.primary === 'sniper';
     // The lean, no further than the walls beside the player allow (see leanLimit)
     const lean = typeof msg.lean === 'number' && Number.isFinite(msg.lean) ? clamp(msg.lean, -1, 1) : 0;
     p.lean = lean === 0 ? 0 : Math.sign(lean) * Math.min(Math.abs(lean), leanLimit(p.pos, p.crouching, p.yaw, lean, MAP_BOXES));
@@ -239,6 +257,7 @@ export class Game {
     if (this.phase !== 'playing' || !p.alive || msg.seq !== p.spawnSeq) return;
     const o = msg.origin, d = msg.dir;
     if (!isWeaponId(msg.weapon) || !isVec3(o) || !isVec3(d) || Math.hypot(d[0], d[1], d[2]) < 1e-6) return;
+    if (!carried(p.primary).includes(msg.weapon)) return; // a gun they don't carry this life
     const interval = WEAPONS[msg.weapon].fireInterval;
     const now = wallClock();
     p.shotBudget = Math.min(SHOT_BURST * interval, p.shotBudget + (now - p.shotBudgetAt));
@@ -385,6 +404,7 @@ export class Game {
     }
     if (victim.hp <= 0) {
       victim.alive = false;
+      victim.scoped = false;
       victim.deaths++;
       victim.respawnAt = this.time + RESPAWN_TIME;
       victim.body.vel = [0, 0, 0];
@@ -412,6 +432,8 @@ export class Game {
     p.alive = true;
     p.crouching = false;
     p.lean = 0;
+    p.scoped = false;
+    p.primary = p.nextPrimary; // a loadout changed since the last spawn takes effect now
     p.shieldUntil = this.time + SPAWN_PROTECTION;
     p.grenades = GRENADE.count;
     p.lastThrowAt = -99;
@@ -419,7 +441,7 @@ export class Game {
     p.history.clear(); // no sliding from where they died
     this.record(p);
     if (p.bot) p.bot.onSpawn();
-    else this.send(p, { t: 'spawn', pos: pick.pos, yaw: pick.yaw, seq: p.spawnSeq });
+    else this.send(p, { t: 'spawn', pos: pick.pos, yaw: pick.yaw, seq: p.spawnSeq, primary: p.primary });
   }
 
   // ---- Match flow -----------------------------------------------------------
@@ -509,6 +531,8 @@ export class Game {
       crouching: p.alive && p.crouching,
       lean: p.alive ? round(p.lean) : 0,
       ...(p.deployed ? {} : { waiting: true }),
+      ...(p.primary === DEFAULT_PRIMARY ? {} : { primary: p.primary }),
+      ...(p.alive && p.scoped ? { scoped: true } : {}),
     }));
     const timeLeft = this.phase === 'playing' ? this.matchEndsAt - this.time : this.restartAt - this.time;
     this.broadcast({ t: 'state', time: round(this.time), players, timeLeft: Math.max(0, timeLeft), phase: this.phase });

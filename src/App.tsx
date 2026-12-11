@@ -14,7 +14,7 @@ import { FOV_DEFAULT, parseFov } from './game/fov';
 import { DEFAULT_GRAPHICS, parseGraphics } from './game/graphics';
 import { DEFAULT_HITMARKER, parseHitmarker } from './game/hitmarker';
 import { Network, type Welcome } from './game/Network';
-import { DEFAULT_BOTS, DEFAULT_RULES, parseBotList, parseMatchRules, type BotSkill } from '../shared/constants';
+import { DEFAULT_BOTS, DEFAULT_PRIMARY, DEFAULT_RULES, isPrimaryId, parseBotList, parseMatchRules, type BotSkill } from '../shared/constants';
 
 const STORAGE_KEY = 'dustline-settings';
 const DEFAULTS: Settings = {
@@ -32,6 +32,7 @@ const DEFAULTS: Settings = {
   bindings: { ...DEFAULT_BINDINGS },
   toggles: { ...DEFAULT_TOGGLES },
   graphics: { ...DEFAULT_GRAPHICS },
+  primary: DEFAULT_PRIMARY,
 };
 
 function loadSettings(): Settings {
@@ -52,6 +53,7 @@ function loadSettings(): Settings {
       crosshairSize: parseCrosshairSize(saved?.crosshairSize),
       hitmarker: parseHitmarker(saved?.hitmarker),
       graphics: parseGraphics(saved?.graphics),
+      primary: isPrimaryId(saved?.primary) ? saved.primary : DEFAULT_PRIMARY,
     };
   } catch {
     return DEFAULTS;
@@ -87,7 +89,7 @@ export default function App() {
       // Offline always uses the page's own host; the saved address is only for Play Online.
       // Bot and match choices go with Play Offline only; an online server keeps its own setup.
       const { net, welcome } =
-        m === 'online' ? await Network.connect(s.name, s.server) : await Network.connect(s.name, '', s.bots, s.match);
+        m === 'online' ? await Network.connect(s.name, s.server, undefined, undefined, s.primary) : await Network.connect(s.name, '', s.bots, s.match, s.primary);
       setScreen({ kind: 'game', net, welcome });
     } catch (e) {
       setScreen({ kind: 'menu', error: e instanceof Error ? e.message : String(e) });
@@ -117,7 +119,9 @@ export default function App() {
           toggles: settings.toggles,
           graphics: settings.graphics,
           hitmarker: settings.hitmarker,
+          primary: settings.primary,
         }}
+        onLoadout={(primary) => changeSettings({ ...settings, primary })}
         crosshairType={settings.crosshairType}
         crosshairColor={settings.crosshairColor}
         crosshairSize={settings.crosshairSize}

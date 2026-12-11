@@ -8,6 +8,7 @@ import {
   HEAD_CENTER_Y,
   PISTOL,
   RIFLE,
+  SNIPER,
   SPRINT_SPEED,
   WALK_SPEED,
   WEAPONS,
@@ -17,6 +18,7 @@ import {
   isBotSkill,
   reloadPlan,
   type BotSkill,
+  type PrimaryId,
   type WeaponId,
 } from '../shared/constants';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, dist3, yawTowards, type Vec3 } from '../shared/math';
@@ -145,6 +147,15 @@ const MIN_CROUCH = 0.8;
 const THREAT_MEMORY = 3;
 
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
+/** Full magazines in every gun. */
+const fullMags = (): Record<WeaponId, number> => ({ rifle: RIFLE.magSize, pistol: PISTOL.magSize, sniper: SNIPER.magSize });
+/**
+ * With the sniper rifle: once on target, the bot holds the reticle there this long (s) before it
+ * fires, as a player steadies a scoped shot, and again after every bolt cycle.
+ */
+const SNIPER_SETTLE: [number, number] = [0.45, 0.9];
+/** Its aim through the scope, standing still (radians; moving adds a quarter of the gun's own moveSpread, as for players). */
+const SNIPER_BOT_SPREAD = 0.004;
 /**
  * How quickly a bot's speed follows what it wants (1/s), as a player's does on the ground (14/s,
  * Engine.updateMovement): about a quarter of a second from standing to full speed, or to a stop,
@@ -169,9 +180,13 @@ export class Bot {
   protected nextThink = 0;
   protected nextShot = 0;
   protected burstLeft = 4;
+  /** The bot's primary weapon (Hard bots: the sniper rifle; see HardBot); it carries the pistol too. */
+  readonly primary: PrimaryId = 'rifle';
   /** The gun in hand, and the rounds in each gun's magazine (the reserve is endless). */
   protected weapon: WeaponId = 'rifle';
-  protected mags: Record<WeaponId, number> = { rifle: RIFLE.magSize, pistol: PISTOL.magSize };
+  protected mags: Record<WeaponId, number> = fullMags();
+  /** With the sniper rifle: when the reticle has been held on target long enough to fire (SNIPER_SETTLE) */
+  protected steadyAt = Infinity;
   protected reloading: WeaponId | null = null; // the gun being reloaded (can't fire until done)
   protected reloadUntil = 0;
   protected reloadTo: number = RIFLE.magSize; // rounds in the gun once the reload is done
@@ -209,8 +224,9 @@ export class Bot {
     this.path = [];
     this.targetId = null;
     this.lastSeenPos = null;
-    this.weapon = 'rifle';
-    this.mags = { rifle: RIFLE.magSize, pistol: PISTOL.magSize };
+    this.weapon = this.primary;
+    this.mags = fullMags();
+    this.steadyAt = Infinity;
     this.reloading = null;
     this.reloadUntil = this.switchUntil = 0;
     this.postureAt = 0;
@@ -264,6 +280,7 @@ export class Bot {
   update(me: Player, game: Game, dt: number) {
     const now = game.time;
     const vel = me.body.vel;
+    me.scoped = false; // until it aims the sniper rifle this tick (aimAndShoot)
     if (!me.alive || game.phase !== 'playing') {
       vel[0] = vel[2] = 0;
       return;
@@ -446,38 +463,41 @@ export class Bot {
     if (now < this.switchUntil) return;
     if (this.reloading) {
       const left = this.reloadUntil - now;
-      const sidearm = this.s.sidearm && this.reloading === 'rifle' && this.mags.pistol > 0;
+      const sidearm = this.s.sidearm && this.reloading === this.primary && this.mags.pistol > 0;
       if (inCombat && sidearm && this.underFire(now) && left > WEAPON_SWITCH_TIME + 0.3) this.switchTo('pistol', now);
       return;
     }
     const w = this.weapon;
     if (inCombat) {
       if (this.mags[w] > 0) return;
-      const other: WeaponId = w === 'rifle' ? 'pistol' : 'rifle';
+      const other: WeaponId = w === this.primary ? 'pistol' : this.primary;
       if (this.s.sidearm && this.mags[other] > 0) this.switchTo(other, now);
       else this.startReload(now);
       return;
     }
-    const rifleWanted = this.mags.rifle === 0 || (quiet && this.mags.rifle < topUpBelow);
+    const primary = this.primary;
+    const primaryWanted = this.mags[primary] === 0 || (quiet && this.mags[primary] < topUpBelow);
     if (w === 'pistol') {
-      // The rifle first; the pistol is topped up once the rifle is loaded and it is still quiet
-      if (!rifleWanted && quiet && this.mags.pistol < PISTOL.magSize / 2) this.startReload(now);
-      else this.switchTo('rifle', now);
-    } else if (rifleWanted) {
+      // The primary first; the pistol is topped up once the primary is loaded and it is still quiet
+      if (!primaryWanted && quiet && this.mags.pistol < PISTOL.magSize / 2) this.startReload(now);
+      else this.switchTo(primary, now);
+    } else if (primaryWanted) {
       this.startReload(now);
     } else if (quiet && this.s.sidearm && this.mags.pistol < PISTOL.magSize / 2) {
-      this.switchTo('pistol', now); // to top it up, then back to the rifle
+      this.switchTo('pistol', now); // to top it up, then back to the primary
     }
   }
 
-  /** Shots in the next burst: the skill's for the rifle; two to four aimed shots with the pistol. */
+  /** Shots in the next burst: the skill's for the rifle; two to four aimed shots with the pistol; one with the sniper rifle. */
   protected newBurst() {
+    if (this.weapon === 'sniper') return 1;
     const [lo, hi] = this.weapon === 'rifle' ? this.s.burst : [2, 5];
     return Math.floor(rand(lo, hi));
   }
 
-  /** The longest wait between two shots of one burst: the rifle's rate, or the pace of clicking the pistol. */
+  /** The longest wait between two shots of one burst: the rifle's rate, the pace of clicking the pistol, or working the sniper's bolt. */
   protected shotGap() {
+    if (this.weapon === 'sniper') return SNIPER.fireInterval;
     return this.weapon === 'rifle' ? RIFLE.fireInterval : PISTOL.fireInterval + 0.12;
   }
 
@@ -549,15 +569,29 @@ export class Bot {
 
     // Shooting, in bursts (reloads and weapon swaps: manageWeapons)
     const aimed = Math.abs(angleDiff(me.yaw, wantYaw)) < 0.07;
-    if (aimed && now >= this.reactAt && now >= this.nextShot && this.canFire(now)) {
+    // The sniper rifle: scoped while on target (its lens glints), and fired only once the reticle
+    // has been held there a moment
+    const sniper = this.weapon === 'sniper';
+    if (sniper) {
+      me.scoped = aimed && !this.reloading;
+      if (!aimed || this.reloading) this.steadyAt = Infinity;
+      else if (this.steadyAt === Infinity) this.steadyAt = now + rand(SNIPER_SETTLE[0], SNIPER_SETTLE[1]);
+    }
+    const steady = !sniper || now >= this.steadyAt;
+    if (aimed && steady && now >= this.reactAt && now >= this.nextShot && this.canFire(now)) {
       // Moving: still moving, if it has only just decided to stop (step)
       const moving = Math.max(this.speedNow(), Math.hypot(me.body.vel[0], me.body.vel[2])) > 0.5;
       // Crouched, the aim is steadier, as it is for players
-      const spread = (this.s.spread + (moving ? 0.015 : 0)) * (me.crouching ? CROUCH_SPREAD : 1);
+      const base = sniper ? SNIPER_BOT_SPREAD + (moving ? SNIPER.moveSpread / 4 : 0) : this.s.spread + (moving ? 0.015 : 0);
+      const spread = base * (me.crouching ? CROUCH_SPREAD : 1);
       const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), spread);
       game.fire(me, eye, dir, this.weapon);
       this.mags[this.weapon]--;
-      if (--this.burstLeft <= 0) {
+      if (sniper) {
+        // The bolt is worked, then the reticle settles on target again
+        this.steadyAt = Infinity;
+        this.nextShot = now + SNIPER.fireInterval + rand(0, 0.25);
+      } else if (--this.burstLeft <= 0) {
         this.burstLeft = this.newBurst();
         this.nextShot = now + rand(this.s.pause[0], this.s.pause[1]);
       } else {

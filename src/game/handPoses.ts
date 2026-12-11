@@ -8,6 +8,8 @@ import { bootGeometry, primeBootGeometry, type BootGeometry } from './boot';
 import {
   HANDGUARD, PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W,
   RIFLE_CHARGER, RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE, RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
+  SNIPER_BOLT, SNIPER_BORE, SNIPER_FORE, SNIPER_FORE_SHAPE, SNIPER_GRIP, SNIPER_GRIP_W, SNIPER_GUARD, SNIPER_GUARD_HOLE, SNIPER_GUARD_W, SNIPER_MAG,
+  SNIPER_STOCK, SNIPER_STOCK_W, SNIPER_THUMBHOLE, SNIPER_TRIGGER, SNIPER_TRIGGER_W,
 } from './gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, handScene, hookPoint, seat, skeleton, type HandDetail, type HandGeometry, type HandPose } from './hand';
 import { profileX, RoundBox, union, type Sdf, type V3 } from './sdfMesh';
@@ -221,6 +223,76 @@ const POSES = {
     curlThumb(p, held, { abduct: [0, 0.7], aim: [-PISTOL_SLIDE.halfWidth - 0.008, -0.03, PISTOL_SLIDE.rear + PISTOL_SLIDE.lock - 0.004] });
     return p;
   },
+  /**
+   * The sniper rifle (gun space, sniperModel.ts): the right hand round the grip of the thumbhole
+   * stock, the index finger forward on the trigger, the thumb through the thumbhole and round the
+   * grip's left side. Placed as on the battle rifle's grip, moved to this one.
+   */
+  sniperRight: () => {
+    const grip = sniperGripSdf();
+    const p = handPose(1, [0.029, SNIPER_BORE - 0.119, 0.242], [0.091, 0.182, -0.979], [0.986, 0.03, 0.162]);
+    p.cup = 0.6;
+    seat(p, grip, 0.0006);
+    for (const i of [1, 2, 3]) curlFinger(p, i, grip);
+    triggerFinger(p, union(grip, SNIPER_LOWER_SDF), SNIPER_TRIGGER_SDF, [-0.004, SNIPER_BORE - 0.081, 0.088], -0.3);
+    curlThumb(p, grip, { aim: [-0.026, SNIPER_BORE - 0.063, 0.165] });
+    return p;
+  },
+  /** ...the left hand under the fore-end, the fingers up its right side, the thumb up its left. */
+  sniperLeft: () => {
+    const fore = sniperForeSdf();
+    const p = handPose(-1, [-0.034, SNIPER_BORE - 0.07, -0.25], [0.55, 0.12, -0.83], [0.1, -0.98, 0.04]);
+    seat(p, fore, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, fore, { spread: [-0.07, 0, 0.04, 0.08][i] });
+    curlThumb(p, fore);
+    return p;
+  },
+  /** ...the same left hand open (letting go of the fore-end to reload), its wrist where the gripping hand's is. */
+  sniperOpen: (): HandPose => ({
+    ...pose('sniperLeft'),
+    fingers: [
+      { mcp: 0.2, pip: 0.25, dip: 0.1, spread: 0.08 },
+      { mcp: 0.15, pip: 0.25, dip: 0.1 },
+      { mcp: 0.2, pip: 0.3, dip: 0.15, spread: -0.06 },
+      { mcp: 0.25, pip: 0.35, dip: 0.2, spread: -0.12 },
+    ],
+    thumb: { abduct: 0.5, flex: 0.1, mcp: 0.15, ip: 0.1 },
+    cup: 0.15,
+  }),
+  /**
+   * ...the left hand holding a magazine (posed round it seated in the gun; Weapon.ts carries it to
+   * the pouch and back): the floor plate in the palm, the fingers up its right side, the thumb up its left.
+   */
+  sniperMag: () => {
+    const mag = sniperMagSdf();
+    const { z, depth } = SNIPER_MAG;
+    const foot: V3 = [0, SNIPER_BORE - 0.016 - depth - 0.006, z];
+    const fwd = norm3([0.3, 0.75, -0.25]);
+    const p = handPose(-1, add3(foot, add3(scale3(fwd, -0.06), [-0.01, -0.02, 0.01])), fwd, norm3([-0.2, -0.45, -0.85]));
+    p.cup = 0.45;
+    seat(p, mag, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, mag, { spread: [-0.05, 0, 0.03, 0.07][i] });
+    curlThumb(p, mag);
+    return p;
+  },
+  /**
+   * ...the right hand on the bolt knob, the bolt closed (it turns and slides with the bolt): from
+   * behind and to the right, the palm over the knob, the fingers round its front and the thumb under it.
+   */
+  sniperBolt: () => {
+    const held = sniperKnobSdf();
+    const { knob } = SNIPER_BOLT.handle;
+    const k: V3 = [knob[0], knob[1] + SNIPER_BORE, knob[2]];
+    const fwd = norm3([-0.22, 0.12, -0.97]);
+    let back = norm3([0.62, 0.78, 0.05]);
+    back = norm3(add3(back, scale3(fwd, -(back[0] * fwd[0] + back[1] * fwd[1] + back[2] * fwd[2]))));
+    const p = handPose(1, add3(add3(k, scale3(fwd, -0.088)), scale3(back, 0.03)), fwd, back);
+    p.cup = 0.55;
+    seat(p, held, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, held, { spread: [-0.04, 0, 0.03, 0.06][i] });
+    curlThumb(p, held, { aim: [k[0] + 0.006, k[1] - 0.014, k[2] + 0.01] });
+    return p;
+  },
   /** The grenade (its centre at the origin): the palm over the lever, the fingers round the far side, the thumb across the front. */
   grenadeRight: () => {
     const p = grenadeHold();
@@ -311,6 +383,42 @@ function chargerSdf(): Sdf {
   return (px, py, pz) => Math.min(lever.d(px, py, pz), stub.d(px, py, pz), receiver.d(px, py, pz));
 }
 
+/** The sniper rifle's grip for the right hand: its panels, and the stock round them with the thumbhole cut through it. */
+function sniperGripSdf(): Sdf {
+  return union(profileX(SNIPER_GRIP, SNIPER_GRIP_W / 2), cut(profileX(SNIPER_STOCK, SNIPER_STOCK_W / 2), profileX(SNIPER_THUMBHOLE, 1)));
+}
+
+/** Its fore-end, and the barrel over it, for the left hand. */
+function sniperForeSdf(): Sdf {
+  const fore = profileX(SNIPER_FORE_SHAPE, SNIPER_FORE.halfW);
+  const barrel: Sdf = (x, y, z) => Math.max(Math.hypot(x, y - SNIPER_BORE) - 0.0145, SNIPER_FORE.z0 - z, z - SNIPER_FORE.z1);
+  return union(fore, barrel);
+}
+
+/** Its magazine where it sits in the gun, for the left hand that changes it. */
+function sniperMagSdf(): Sdf {
+  const { z, len, depth, halfW } = SNIPER_MAG;
+  const box = new RoundBox([0, SNIPER_BORE - 0.016 - depth / 2, z], [X, Y, Z], [halfW + 0.002, depth / 2 + 0.004, len / 2 + 0.003], 0.003);
+  return (x, y, zz) => box.d(x, y, zz);
+}
+
+/** Its bolt knob and handle, closed, and the receiver beside them, for the right hand that works the bolt. */
+function sniperKnobSdf(): Sdf {
+  const { handle: H } = SNIPER_BOLT;
+  const B = SNIPER_BORE;
+  const k: V3 = [H.knob[0], H.knob[1] + B, H.knob[2]];
+  const root: V3 = [0.012, B, H.z];
+  const knob: Sdf = (x, y, z) => Math.hypot(x - k[0], y - k[1], z - k[2]) - H.r;
+  const arm: Sdf = (x, y, z) => {
+    // a capsule from the handle's root to the knob
+    const ax = k[0] - root[0], ay = k[1] - root[1], az = k[2] - root[2];
+    const t = Math.min(1, Math.max(0, ((x - root[0]) * ax + (y - root[1]) * ay + (z - root[2]) * az) / (ax * ax + ay * ay + az * az)));
+    return Math.hypot(x - root[0] - ax * t, y - root[1] - ay * t, z - root[2] - az * t) - 0.005;
+  };
+  const receiver: Sdf = (x, y, z) => Math.max(Math.hypot(x, y - B) - 0.0185, -0.118 - z, z - 0.135);
+  return union(knob, arm, receiver);
+}
+
 /** The pistol's grip: its panels, and the frame behind the trigger guard (the guard is solid in the outline, so it is left out). */
 function pistolGrip(): Sdf {
   const frame = profileX(PISTOL_FRAME, 0.014);
@@ -325,6 +433,8 @@ const cut = (solid: Sdf, hole: Sdf): Sdf => (x, y, z) => Math.max(solid(x, y, z)
 const RIFLE_TRIGGER_SDF = profileX(RIFLE_TRIGGER, RIFLE_TRIGGER_W / 2);
 const RIFLE_LOWER_SDF = union(profileX(RIFLE_LOWER, RIFLE_LOWER_W / 2), cut(profileX(RIFLE_GUARD, RIFLE_GUARD_W / 2), profileX(RIFLE_GUARD_HOLE, 1)));
 const PISTOL_TRIGGER_SDF = profileX(PISTOL_TRIGGER, PISTOL_TRIGGER_W / 2);
+const SNIPER_TRIGGER_SDF = profileX(SNIPER_TRIGGER, SNIPER_TRIGGER_W / 2);
+const SNIPER_LOWER_SDF = cut(profileX(SNIPER_GUARD, SNIPER_GUARD_W / 2), profileX(SNIPER_GUARD_HOLE, 1));
 const PISTOL_FRAME_SDF = cut(profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2), profileX(PISTOL_GUARD, 1));
 /** ...and with the trigger guard filled in, for the other hand's fingers to wrap round and stay out of. */
 const PISTOL_FRAME_FILLED = profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2);

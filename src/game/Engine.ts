@@ -17,16 +17,22 @@ import {
   PISTOL,
   RESPAWN_TIME,
   RIFLE,
+  SCOPE_ZOOMS,
+  SNIPER,
   SPRINT_SPEED,
   WALK_SPEED,
   WEAPON_SWITCH_TIME,
   WEAPONS,
+  carried,
+  DEFAULT_PRIMARY,
   impactOf,
   reloadPlan,
   rightOf,
+  type PrimaryId,
   type ThrowStyle,
   type WeaponId,
 } from '../../shared/constants';
+import { BOLT_DELAY, BOLT_EJECT, BOLT_TIME, RELOAD_BOLT } from './boltCycle';
 import { keepCarry, throwOrigin, throwVelocity } from '../../shared/grenade';
 import { ARENA, MAP_BOXES, type BoxKind } from '../../shared/map';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, lerp, yawTowards, type Vec3 } from '../../shared/math';
@@ -78,6 +84,15 @@ const BLOOD_NEAR = 1.5;
  */
 const OWN_BODY_BACK = 0.06;
 const OWN_BODY_TIP = 0.28;
+/**
+ * The sniper scope's sway: the reticle drifts in a slow figure of your breathing and pulse, this
+ * much (radians) standing still; less crouched, much more moving or out of breath. Holding your
+ * breath (the sprint key, while scoped) all but stills it for up to BREATH_HOLD seconds; after that
+ * you gasp (it sways harder) until your breath is back (BREATH_BACK seconds to refill).
+ */
+const SWAY = 0.0035;
+const BREATH_HOLD = 4;
+const BREATH_BACK = 5;
 /** A grenade taken out for a quick throw comes up faster than a weapon switch (s). */
 const QUICK_DRAW = 0.25;
 /** What a grenade bouncing off each thing sounds like it hit. */
@@ -100,6 +115,7 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
 const WALL_REACH: Record<WeaponId, { reach: number; raised: number }> = {
   rifle: { reach: 1.0, raised: 0.45 }, // the battle rifle's muzzle, 1.09 m long
   pistol: { reach: 0.62, raised: 0.38 },
+  sniper: { reach: 1.25, raised: 0.5 }, // the sniper rifle's brake, 1.15 m out
 };
 /** Raised this far (0..1) or more, the gun can't fire or aim down sights. */
 const WALL_BLOCKED = 0.75;
@@ -111,7 +127,9 @@ interface GunAmmo {
 const fullLoadout = (): Record<WeaponId, GunAmmo> => ({
   rifle: { ammo: RIFLE.magSize, reserve: RIFLE.reserveAmmo },
   pistol: { ammo: PISTOL.magSize, reserve: PISTOL.reserveAmmo },
+  sniper: { ammo: SNIPER.magSize, reserve: SNIPER.reserveAmmo },
 });
+const coldBarrels = (): Record<WeaponId, BarrelHeat> => ({ rifle: new BarrelHeat(), pistol: new BarrelHeat(), sniper: new BarrelHeat() });
 
 export interface EngineOptions {
   sensitivity: number;
@@ -125,6 +143,8 @@ export interface EngineOptions {
   graphics: GraphicsSettings;
   /** Hitmarker options (src/game/hitmarker.ts): the engine plays the tick, the HUD draws the X. */
   hitmarker: HitmarkerSettings;
+  /** The loadout's primary weapon (the menu's Loadout screen): what you spawn with. */
+  primary?: PrimaryId;
 }
 
 export class Engine {
@@ -171,8 +191,27 @@ export class Engine {
   private shielded = false;
   private spawnSeq = 0;
   private weaponId: WeaponId = 'rifle';
+  /** The primary weapon you carry this life (the server's word at the spawn), and the loadout's for the next one. */
+  private primary: PrimaryId = DEFAULT_PRIMARY;
+  private loadout: PrimaryId = DEFAULT_PRIMARY;
+  // The sniper rifle: the scope wanted (each press of aim steps hip → 4× → 8× → hip) and its zoom;
+  // the bolt worked after a shot (when that shot was fired; the case flies out once the bolt is
+  // back); a reload asked for meanwhile waits for it. `spentCase`: the last round's case is still
+  // in the chamber (from empty there is no bolt cycle: the reload's bolt throws it out)
+  private scopeWanted = false;
+  private zoomIdx = 0;
+  private boltAt = -99;
+  private boltEjected = true;
+  private reloadQueued = false;
+  private spentCase = false;
+  // The scope's sway, and your breath held to still it (seconds of it left; out of breath: gasping)
+  private breath = BREATH_HOLD;
+  private gasping = false;
+  private swayAmp = SWAY;
+  private swayYaw = 0;
+  private swayPitch = 0;
   /** Your guns' barrel heat (barrelHeat.ts): each cools while put away; the one in hand smokes. */
-  private barrels: Record<WeaponId, BarrelHeat> = { rifle: new BarrelHeat(), pistol: new BarrelHeat() };
+  private barrels: Record<WeaponId, BarrelHeat> = coldBarrels();
   /** Other soldiers' barrel heat, and the gun they last fired. */
   private remoteBarrels = new Map<string, { heat: BarrelHeat; weapon: WeaponId }>();
   private guns = fullLoadout();
@@ -281,6 +320,7 @@ export class Engine {
       if (code) this.actionFor.set(code, action);
     }
 
+    this.loadout = opts.primary ?? DEFAULT_PRIMARY;
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera, this.ownRig);
     const world = buildWorld(this.scene, this.renderer);
@@ -343,6 +383,16 @@ export class Engine {
     }
   }
 
+  /**
+   * A new loadout (the join screen, the pause screen): its primary weapon comes with your next
+   * spawn. Before you have spawned (on the join screen) that is the one you deploy with.
+   */
+  setLoadout(primary: PrimaryId) {
+    this.loadout = primary;
+    this.net.send({ t: 'loadout', primary });
+    this.emitHud();
+  }
+
   /** The join screen's button: into the match. The server spawns you on its next tick; the mouse is grabbed now (it needs this click). */
   deploy() {
     if (this.deployed) return;
@@ -400,7 +450,9 @@ export class Engine {
     const dy = clamp(e.movementY, -250, 250);
     // Hip-fire turning speed doesn't depend on the FOV setting; aiming down sights slows it
     // down as much as the view zooms in
-    const sens = MOUSE_BASE * this.opts.sensitivity * (this.camera.fov / this.baseFov);
+    // ...and looking through the sniper's scope, as much as it magnifies
+    const zoom = 1 + (SCOPE_ZOOMS[this.zoomIdx] - 1) * this.weapon.scoped;
+    const sens = (MOUSE_BASE * this.opts.sensitivity * (this.camera.fov / this.baseFov)) / zoom;
     this.yaw -= dx * sens;
     this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
     this.pitch = clamp(this.pitch - dy * sens, -1.45, 1.45);
@@ -431,6 +483,13 @@ export class Engine {
       this.holdThrow(action, action === 'fire' ? 'far' : 'near');
       return;
     }
+    // The sniper rifle's aim button steps through the scope's zooms, whatever the aim setting; the
+    // sprint key holds your breath while you look through the scope (it doesn't toggle a sprint)
+    if (action === 'aim' && this.weaponId === 'sniper') {
+      this.cycleScope();
+      return;
+    }
+    if (action === 'sprint' && this.weaponId === 'sniper' && this.adsHeld) return;
     if (isToggleAction(action) && this.opts.toggles[action] && !this.toggled.delete(action)) this.toggled.add(action);
     switch (action) {
       case 'aim':
@@ -449,15 +508,15 @@ export class Engine {
       case 'reload':
         this.startReload();
         break;
-      case 'rifle':
-        this.switchWeapon('rifle');
+      case 'rifle': // the primary weapon's key (its id predates the loadout)
+        this.switchWeapon(this.primary);
         break;
       case 'pistol':
         this.switchWeapon('pistol');
         break;
       case 'switchWeapon':
         // From the grenade, back to the gun you had
-        this.switchWeapon(this.nadeOut ? this.weaponId : this.weaponId === 'rifle' ? 'pistol' : 'rifle');
+        this.switchWeapon(this.nadeOut ? this.weaponId : this.weaponId === this.primary ? 'pistol' : this.primary);
         break;
       case 'grenade':
         this.selectGrenade(false);
@@ -496,7 +555,33 @@ export class Engine {
   }
   /** Aiming down sights is wanted (it still waits out sprinting, reloads and weapon switches). */
   private get adsHeld() {
+    if (this.weaponId === 'sniper') return !this.aimNeedsPress && this.scopeWanted;
     return !this.aimNeedsPress && this.isOn('aim');
+  }
+
+  /** The sniper rifle's aim button: up to the scope at its lowest zoom, then the next zoom, then back to the hip. */
+  private cycleScope() {
+    if (this.aimNeedsPress) {
+      this.aimNeedsPress = false; // a new press after a switch: up to the scope
+      this.scopeWanted = false;
+    }
+    if (!this.scopeWanted) {
+      this.scopeWanted = true;
+      this.zoomIdx = 0;
+    } else if (this.zoomIdx < SCOPE_ZOOMS.length - 1) this.zoomIdx++;
+    else this.scopeWanted = false;
+    if (this.alive) this.audio.scopeClick();
+    this.emitHud();
+  }
+
+  /** The sniper rifle's bolt is being worked: how far through (0..1), else null. */
+  private get boltProgress(): number | null {
+    const u = (this.now - this.boltAt - BOLT_DELAY) / BOLT_TIME;
+    return u >= 0 && u <= 1 ? u : null;
+  }
+  /** From the shot until the bolt is closed again. */
+  private get boltCycling() {
+    return this.now - this.boltAt < BOLT_DELAY + BOLT_TIME;
   }
   /** Sprint, crouch or aim is on: its key is held, or it was toggled on. */
   private isOn(a: ToggleAction) {
@@ -600,9 +685,11 @@ export class Engine {
       grenade: this.nadeOut ? { stage: this.nadeStage, t: this.nadeProgress, style: this.nadeStyle } : null,
       wall: this.wallBlock,
       lean: this.lean,
+      bolt: this.weaponId === 'sniper' && !this.nadeOut ? this.boltProgress : null,
     });
     this.lookDX = this.lookDY = 0;
     this.updateBarrelSmoke(dt);
+    for (const s of this.soldiers.values()) s.viewer = this.camera.position; // their scopes glint towards you
     const dropped = this.weapon.takeMagDrop();
     if (dropped) this.dropMagazine(dropped);
     if (this.alive) this.updateSunlight(dt);
@@ -619,6 +706,7 @@ export class Engine {
         pitch: this.pitch + this.recoilPitch,
         crouch: this.crouching,
         lean: Math.round(this.lean * 1000) / 1000,
+        ...(this.weapon.scoped > 0.5 ? { scoped: true } : {}),
         seq: this.spawnSeq,
       });
     }
@@ -628,6 +716,8 @@ export class Engine {
     tickSky(this.sky, now); // the clouds drift
     this.shadowCascade?.update(this.camera);
     const post = this.post;
+    // The sniper scope's magnified picture, for its lens (Weapon.renderScope), before the frame
+    if (this.alive && this.weapon.scoped > 0) this.weapon.renderScope(this.renderer, this.scene, this.camera, this.baseFov, SCOPE_ZOOMS[this.zoomIdx]);
     if (post) post.begin(); // into the off-screen picture (postFx.ts)
     else this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
@@ -795,10 +885,13 @@ export class Engine {
       this.nadeOut = false;
     } else if (id === this.weaponId) return;
     this.weaponId = id;
-    if (this.reloading) {
-      this.reloading = false; // putting a gun away cancels its reload
+    if (this.reloading || this.boltCycling) {
+      this.reloading = false; // putting a gun away cancels its reload (or the bolt's working: it is closed when it comes back)
       this.audio.cancelReload();
     }
+    this.boltAt = -99;
+    this.reloadQueued = false;
+    this.scopeWanted = false;
     this.switchedAt = this.now;
     this.drawTime = WEAPON_SWITCH_TIME;
     // The aim ends with the gun that was aimed: the new gun comes up at the hip. A held aim key
@@ -964,6 +1057,25 @@ export class Engine {
       gun.reserve -= take;
       this.reloading = false;
     }
+    if (this.weaponId === 'sniper') {
+      // The bolt drawn back throws the spent case out: after a shot, or in a reload from empty
+      // (the last round's case stayed in the chamber)
+      const u = this.boltProgress;
+      if (!this.boltEjected && u !== null && u >= BOLT_EJECT) {
+        this.boltEjected = true;
+        this.ejectCasing();
+      }
+      const r = this.reloading && !this.reloadJob.tactical ? (now - this.reloadStart) / this.reloadJob.time : null;
+      if (this.spentCase && r !== null && r >= RELOAD_BOLT[0] + BOLT_EJECT * (RELOAD_BOLT[1] - RELOAD_BOLT[0])) {
+        this.spentCase = false;
+        this.ejectCasing();
+      }
+      // A reload asked for while the bolt was being worked starts once it is closed
+      if (this.reloadQueued && !this.boltCycling) {
+        this.reloadQueued = false;
+        this.startReload();
+      }
+    }
     const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading && !this.switching && !this.nadeOut && !this.wallBlocked;
     // Firing ends a sprint, and the first shot waits until the gun is up out of the sprint carry
     // (about 0.11 s): a shot never leaves the gun while it is still turned for running. A click
@@ -987,7 +1099,9 @@ export class Engine {
       this.recoilYaw *= d;
     }
     this.bloom *= Math.exp(-dt * 4);
-    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting && !this.switching && !this.nadeOut && !this.wallBlocked ? 1 : 0;
+    // (the sniper rifle comes off the eye while its bolt is worked, and back up to the scope after)
+    const boltOff = this.weaponId === 'sniper' && this.boltCycling;
+    const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting && !this.switching && !this.nadeOut && !this.wallBlocked && !boltOff ? 1 : 0;
     this.adsT += (adsTarget - this.adsT) * (1 - Math.exp(-dt * 14));
   }
 
@@ -996,6 +1110,10 @@ export class Engine {
     const plan = reloadPlan(this.stats, gun.ammo);
     // A full magazine plus the chambered round can't take more
     if (!this.alive || this.nadeOut || this.reloading || this.switching || gun.ammo >= plan.capacity || gun.reserve <= 0) return;
+    if (this.weaponId === 'sniper' && this.boltCycling) {
+      this.reloadQueued = true; // once the bolt is closed
+      return;
+    }
     this.reloading = true;
     this.reloadStart = this.now;
     this.reloadJob = plan;
@@ -1018,7 +1136,7 @@ export class Engine {
    * when aiming, so it doesn't hide the target) and from other soldiers' within 45 m.
    */
   private updateBarrelSmoke(dt: number) {
-    for (const w of ['rifle', 'pistol'] as const) this.barrels[w].cool(dt, w);
+    for (const w of ['rifle', 'pistol', 'sniper'] as const) this.barrels[w].cool(dt, w);
     const own = this.barrels[this.weaponId];
     const n = own.wisps(dt);
     // Only with the gun up: not while a grenade is out or the gun is still being drawn
@@ -1051,7 +1169,7 @@ export class Engine {
   private ejectCasing() {
     this.camera.updateMatrixWorld();
     const e = this.weapon.getEjection(this.camera);
-    const speed = this.weaponId === 'rifle' ? 3 + Math.random() * 1.2 : 2.4 + Math.random() * 1;
+    const speed = this.weaponId === 'pistol' ? 2.4 + Math.random() * 1 : this.weaponId === 'sniper' ? 2.2 + Math.random() * 0.8 : 3 + Math.random() * 1.2;
     const vel = e.dir.multiplyScalar(speed).add(new THREE.Vector3(this.body.vel[0], this.body.vel[1], this.body.vel[2]));
     this.effects.debris.spawn(this.weaponId, e.pos, vel, e.quat);
   }
@@ -1066,14 +1184,14 @@ export class Engine {
     const vel = new THREE.Vector3(this.body.vel[0], Math.min(0, this.body.vel[1]) - 0.4, this.body.vel[2]).addScaledVector(fwd, 0.3);
     const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, yaw, 0.2, 'YXZ'));
     const spin = new THREE.Vector3((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 6);
-    this.effects.debris.spawn(id === 'rifle' ? 'rifleMag' : 'pistolMag', pos, vel, quat, spin);
+    this.effects.debris.spawn(id === 'pistol' ? 'pistolMag' : id === 'sniper' ? 'sniperMag' : 'rifleMag', pos, vel, quat, spin);
   }
 
   /** Clinks and thuds of casings, magazines and grenade levers landing, by what they land on. */
   private onDebrisImpact = (kind: DebrisKind, at: THREE.Vector3) => {
     const p: Vec3 = [at.x, at.y, at.z];
     const surface = surfaceAt(p, [0, 1, 0]);
-    if (kind === 'rifleMag' || kind === 'pistolMag') this.audio.magDrop(p);
+    if (kind === 'rifleMag' || kind === 'pistolMag' || kind === 'sniperMag') this.audio.magDrop(p);
     else if (kind === 'spoon') this.audio.spoonLand(p, surface);
     else this.audio.casing(p, kind, surface);
   };
@@ -1092,7 +1210,8 @@ export class Engine {
     this.firedWith = this.weaponId;
     this.gun.ammo--;
 
-    const aim = dirFromYawPitch(this.viewYaw, this.pitch + this.recoilPitch);
+    // (through the sniper's scope, where its sway has the reticle)
+    const aim = dirFromYawPitch(this.viewYaw + this.swayYaw, this.pitch + this.recoilPitch + this.swayPitch);
     const dir = applySpread(aim, this.currentSpread());
     const origin = this.eyePos(); // the bullet leaves from your eyes, out to the side when leaning
     // `view`: the moment you were seeing the others at, which the server checks the shot against
@@ -1128,7 +1247,15 @@ export class Engine {
     this.effects.muzzleSmoke(muzzle, fireDir, true, barrel.heat);
     barrel.shot(this.weaponId);
     this.weapon.fire();
-    this.ejectCasing();
+    if (this.weaponId === 'sniper') {
+      // The bolt is worked by hand: the case comes out with it (or, after the last round, with the
+      // reload's bolt)
+      if (this.gun.ammo > 0) {
+        this.boltAt = now;
+        this.boltEjected = false;
+        this.audio.boltCycle(BOLT_TIME, BOLT_DELAY);
+      } else this.spentCase = true;
+    } else this.ejectCasing();
     this.audio.shot(this.weaponId, null);
 
     const ads = this.adsT > 0.5 ? 0.6 : 1;
@@ -1139,7 +1266,9 @@ export class Engine {
   }
 
   private updateCamera(dt: number) {
-    const fov = lerp(this.baseFov, this.adsFov, this.adsT);
+    // The sniper's scope magnifies on its lens only: the view round it stays as wide as at the hip
+    const fov = lerp(this.baseFov, this.weaponId === 'sniper' ? this.baseFov : this.adsFov, this.adsT);
+    this.updateSway(dt);
     if (Math.abs(fov - this.camera.fov) > 0.01) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
@@ -1159,7 +1288,7 @@ export class Engine {
       // Leaning moves the eyes out to the side and tilts the view a little that way
       const eye = this.eyePos();
       this.camera.position.set(eye[0] + sx * 0.03, eye[1] + bob + sy * 0.03, eye[2]);
-      this.camera.rotation.set(this.pitch + this.recoilPitch + sy * 0.025, this.viewYaw + sx * 0.025, -this.lean * LEAN_ROLL + sx * 0.02);
+      this.camera.rotation.set(this.pitch + this.recoilPitch + this.swayPitch + sy * 0.025, this.viewYaw + this.swayYaw + sx * 0.025, -this.lean * LEAN_ROLL + sx * 0.02);
     } else if (!this.spawnedOnce) {
       // On the join screen (or about to spawn for the first time): circling slowly high over the
       // arena, looking down into the middle of it
@@ -1182,6 +1311,31 @@ export class Engine {
     }
   }
 
+  /**
+   * The sniper scope's sway (SWAY), and your breath: while you look through the scope, holding the
+   * sprint key holds your breath and stills the reticle, until your breath runs out and you gasp.
+   * Moving, or crouched, it sways more or less. It fades in with the scope, so the hip view never sways.
+   */
+  private updateSway(dt: number) {
+    const scoped = this.alive && this.weaponId === 'sniper' ? this.weapon.scoped : 0;
+    const holding = scoped > 0.5 && this.held.has('sprint') && !this.gasping && this.breath > 0;
+    if (holding) {
+      this.breath = Math.max(0, this.breath - dt);
+      if (this.breath === 0) this.gasping = true;
+    } else {
+      this.breath = Math.min(BREATH_HOLD, this.breath + (dt * BREATH_HOLD) / BREATH_BACK);
+      if (this.gasping && this.breath >= BREATH_HOLD * 0.6) this.gasping = false;
+    }
+    const b = this.body;
+    const moving = Math.min(1, Math.hypot(b.vel[0], b.vel[2]) / WALK_SPEED);
+    const want = SWAY * lerp(1, 0.55, this.crouchT) * (1 + 2.5 * moving) * (holding ? 0.1 : this.gasping ? 2.2 : 1);
+    this.swayAmp += (want - this.swayAmp) * (1 - Math.exp(-dt * (holding ? 6 : 2)));
+    const t = this.now;
+    const a = this.swayAmp * scoped;
+    this.swayYaw = a * (0.7 * Math.sin(t * 0.83) + 0.3 * Math.sin(t * 1.9 + 1.3));
+    this.swayPitch = a * 0.8 * (0.6 * Math.sin(t * 1.27 + 0.5) + 0.4 * Math.sin(t * 0.55 + 2.1));
+  }
+
   // ---- Server messages -------------------------------------------------------
   private onMessage(m: ServerMsg) {
     switch (m.t) {
@@ -1198,9 +1352,19 @@ export class Engine {
         this.spawnedOnce = true;
         this.hp = MAX_HP;
         this.guns = fullLoadout();
-        this.barrels = { rifle: new BarrelHeat(), pistol: new BarrelHeat() }; // fresh guns, cold barrels
-        this.weaponId = 'rifle';
-        this.weapon.setGun('rifle');
+        this.barrels = coldBarrels(); // fresh guns, cold barrels
+        this.primary = m.primary ?? DEFAULT_PRIMARY;
+        this.weaponId = this.primary;
+        this.weapon.setGun(this.primary);
+        this.scopeWanted = false;
+        this.zoomIdx = 0;
+        this.boltAt = -99;
+        this.boltEjected = true;
+        this.reloadQueued = false;
+        this.spentCase = false;
+        this.breath = BREATH_HOLD;
+        this.gasping = false;
+        this.swayYaw = this.swayPitch = 0;
         this.switchedAt = -99;
         this.crouching = false;
         this.crouchT = 0;
@@ -1359,7 +1523,7 @@ export class Engine {
       rb.heat.shot(m.weapon);
       if (from.distanceTo(this.camera.position) < 30) {
         const e = s.getEjection();
-        const speed = m.weapon === 'rifle' ? 3 + Math.random() * 1.2 : 2.4 + Math.random() * 1;
+        const speed = m.weapon === 'pistol' ? 2.4 + Math.random() * 1 : m.weapon === 'sniper' ? 2.2 + Math.random() * 0.8 : 3 + Math.random() * 1.2;
         this.effects.debris.spawn(m.weapon, e.pos, e.dir.multiplyScalar(speed), e.quat);
       }
       // The flash lights up the area around the shooter, unless your own shot has the light
@@ -1432,7 +1596,7 @@ export class Engine {
       this.killPopupUntil = this.now + 1.8;
       // Scavenge ammo: one magazine for each gun, but never more spare rounds than you spawn with
       // (rifle 120, pistol 48)
-      for (const id of Object.keys(this.guns) as WeaponId[]) {
+      for (const id of carried(this.primary)) {
         const g = this.guns[id];
         const w = WEAPONS[id];
         g.reserve = Math.min(g.reserve + w.magSize, w.reserveAmmo);
@@ -1516,6 +1680,9 @@ export class Engine {
         : null,
       locked: this.locked,
       deployed: this.deployed,
+      loadout: this.loadout,
+      scopeZoom: this.alive && this.weapon.scoped > 0.5 ? SCOPE_ZOOMS[this.zoomIdx] : null,
+      breath: this.alive && this.weapon.scoped > 0.5 ? { left: this.breath / BREATH_HOLD, gasping: this.gasping } : null,
       showScores: this.showScores,
       frames: this.frameStats.report,
     });

@@ -98,12 +98,14 @@ Default keys:
 | C           | Crouch           |
 | Q / E       | Lean left / right |
 | R           | Reload           |
-| 1 / 2       | Rifle / Pistol   |
+| 1 / 2       | Primary weapon / Pistol |
 | 3           | Grenade          |
 | G           | Quick throw grenade |
 | X           | Switch weapon    |
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
+
+With the sniper rifle, **right click cycles the scope**: up to 4×, then 8×, then back to the hip. While you look through it, **hold Left Shift to hold your breath** and steady the reticle.
 
 With the grenade in hand (3), **left click throws it far** (overhand) and **right click lobs it close** (underhand): press to pull the pin, hold to keep it ready (for a far throw your free hand reaches out towards where you aim), let go to throw. **G** throws one far straight from your gun and brings the gun back.
 
@@ -114,7 +116,9 @@ Switch weapon used to be on Q. If you saved your keys before leaning was added, 
 ## Gameplay
 
 - **The join screen:** when a match loads you aren't in it yet. The match carries on below you, seen from above, with the number of soldiers fighting, the kill limit and the time left. Nobody can shoot you until you click **Join match** (or press Enter); then you spawn with spawn protection as usual. **Leave match** takes you back to the menu.
-- Two weapons, and you spawn with the rifle:
+- **Loadout:** pick your primary weapon in **Loadout** on the main menu, on the join screen or on the pause screen: the BR-7 battle rifle or the AWM sniper rifle. You always carry the pistol and two grenades as well. A change on the join screen applies when you join; during a match it comes with your next spawn.
+- **AWM sniper rifle** (1, if picked) with a 4×/8× scope that magnifies the world inside its lens. Bolt action (about 1.35 s between shots while you work the bolt), 5-round magazine, chambered in .338 Lapua Magnum: **100 damage to the head** (a kill from full health) and **75 to the body**. From the hip it is wildly inaccurate; scoped and standing still it puts the round on the red dot. The reticle sways while you look through the scope, less crouched and more on the move, and holding your breath steadies it for up to 4 s (then it sways harder until your breath is back). Its scope glints at the soldiers it points at, so a sniper can be spotted. Reload 2.7 s with rounds left (5 + 1), 3.6 s from empty, when you work the bolt to chamber a round.
+- Your weapons:
   - **M4 carbine** (1) with a red-dot sight. Full auto, 30-round magazine, 600 rpm, 30 damage per body hit, 60 per headshot (100 HP).
   - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 25 damage per body hit, 50 per headshot.
 - **Health comes back when it's low:** at 30 or under, it climbs 5 a second until it reaches 50, even if you're hit again on the way up. Above 30 it doesn't come back on its own. This applies to bots too.
@@ -131,7 +135,7 @@ Switch weapon used to be on Q. If you saved your keys before leaning was added, 
 - Bots fight everyone, each other included. They sprint when they have far to go (and don't shoot while sprinting, like you). They duck behind low cover such as sandbags to reload, and Medium and Hard bots also shoot over it crouched and may kneel in a long fight in the open. Difficulty is set per bot:
   - **Easy** isn't meant to be a challenge: poor aim, slow reactions, and it doesn't dodge or chase you.
   - **Medium** is a fair fight. When its rifle runs dry in a fight, or you catch it reloading, it draws its pistol, and it reloads the rifle only once it's in the clear.
-  - **Hard** aims fast and well, handles its pistol like Medium, and fights with tactics: it hears gunfire, goes after whoever killed it or whoever is leading, flanks, backs off to cover when it is losing and waits for whoever follows. It also learns between matches: where players tend to be (each player by name), where fights are won and lost, and which fighting style works best. Learning is new, so expect it to be tuned after real games.
+  - **Hard** carries the AWM sniper rifle (the only bots that do): it steadies on you for about half a second to a second before each shot, works the bolt between shots and draws its pistol for anyone within 8 m. It aims fast and well, handles its pistol like Medium, and fights with tactics: it hears gunfire, goes after whoever killed it or whoever is leading, flanks, backs off to cover when it is losing and waits for whoever follows. It also learns between matches: where players tend to be (each player by name), where fights are won and lost, and which fighting style works best. Learning is new, so expect it to be tuned after real games.
 - The lobby holds the number of bots + 1. Each friend who joins takes a bot's place, and the bot comes back when they leave.
 - The guns are recorded: an AR-15 and a Walther PPQ, your own shots from behind the gun and other players' from close, mid and far, with every reload step, the dry fire and the trigger resetting as you let go. Everything else is synthesized. Sounds come from where they happen: panned around your head, quieter and duller with distance, late by the speed of sound, muffled behind cover, echoing off the walls, containers and crates around them. Footsteps, bullet impacts and grenade bounces sound like the surface they hit, you can hear other players' footsteps, and a grenade going off close leaves your ears ringing.
 - The map is symmetric: shipping containers, sandbags, jersey barriers and crates, with a walled compound in the middle. Crate "stairs" next to the middle containers let you climb on top of them.
@@ -154,7 +158,7 @@ server/
   nav.ts           grid path finding (A*), cover and free spots for bots
 src/
   App.tsx          menu <-> game screens, saved settings
-  components/      MainMenu (with MenuDust, its drifting dust), GameView, Hud, Scoreboard (.tsx)
+  components/      MainMenu (with MenuDust, its drifting dust), Loadout (the primary weapon picker), GameView, Hud, Scoreboard (.tsx)
   game/
     Engine.ts      renderer, input, movement, shooting, net handling
     controls.ts    actions, default keys, remapping, hold/toggle (sprint, crouch, aim), key names
@@ -167,7 +171,9 @@ src/
     Soldier.ts     other players' models (camouflage, gear), their walk, run and sprint, and how hits shove them; also your own body, seen when you look down
     soldierHead.ts the soldiers' sculpted heads and faces, helmets and headsets, each soldier's look from their name
     ragdoll.ts     dead bodies: ragdoll physics against the level
-    Weapon.ts      first-person rifle, pistol and grenade
+    Weapon.ts      first-person rifle, sniper rifle (and its scope's picture), pistol and grenade
+    sniperModel.ts the AWM-style sniper rifle model and its scope
+    boltCycle.ts   the sniper rifle's bolt cycle: when the bolt lifts, comes back, goes home and turns down
     viewParts.ts   materials, hands and forearms shared by the first-person views
     sdfMesh.ts     builds smooth organic models (hands, boots) from blended shapes
     hand.ts        the gloved hand: its shape, and fingers posed round what they hold

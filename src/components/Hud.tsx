@@ -4,7 +4,9 @@ import { crosshairParts, crosshairStyle, type CrosshairType } from '../game/cros
 import type { GraphicsSettings } from '../game/graphics';
 import type { HitmarkerSettings } from '../game/hitmarker';
 import type { HudState } from '../game/hud';
+import type { PrimaryId } from '../../shared/constants';
 import { hex } from './util';
+import { LoadoutPicker } from './Loadout';
 import { Scoreboard } from './Scoreboard';
 
 const fmtTime = (s: number) => {
@@ -27,9 +29,11 @@ interface Props {
   onLeave: () => void;
   /** The join screen's button: into the match. */
   onJoin: () => void;
+  /** A new loadout picked on the join or pause screen (it comes with the next spawn). */
+  onLoadout: (primary: PrimaryId) => void;
 }
 
-export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType, crosshairColor, crosshairSize, onLeave, onJoin }: Props) {
+export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType, crosshairColor, crosshairSize, onLeave, onJoin, onLoadout }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
@@ -84,6 +88,19 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
       {/* Crosshair + hit markers */}
       {hud.alive && !hud.ads && (
         <Crosshair type={crosshairType} color={crosshairColor} size={crosshairSize} spreadGap={hud.crosshairGap} />
+      )}
+      {hud.scopeZoom !== null && (
+        <div className="scope-info">
+          <span>{hud.scopeZoom}×</span>
+          {hud.breath && (
+            <>
+              <span className={`scope-breath${hud.breath.gasping ? ' gasping' : ''}`}>
+                <span style={{ width: `${Math.round(hud.breath.left * 100)}%` }} />
+              </span>
+              <small>{hud.breath.gasping ? 'Out of breath' : `Hold ${keyLabel(bindings.sprint)} to steady`}</small>
+            </>
+          )}
+        </div>
       )}
       {hitmarker.show && hud.hitMarker && (
         <div
@@ -208,6 +225,7 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
                 <>Next match in {fmtTime(hud.timeLeft)}</>
               )}
             </div>
+            <LoadoutPicker value={hud.loadout} onChange={onLoadout} compact />
             <button className="btn join-btn" autoFocus onClick={join}>
               Join match
             </button>
@@ -223,6 +241,8 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
         <div className="overlay pause">
           <div className="panel">
             <h2>{hud.alive ? 'CLICK TO PLAY' : 'CLICK TO RESUME'}</h2>
+            <LoadoutPicker value={hud.loadout} onChange={onLoadout} compact />
+            <p className="loadout-note">A new loadout comes with your next spawn.</p>
             <Controls bindings={bindings} toggles={toggles} />
             <button className="btn ghost" onClick={leave}>
               Leave match

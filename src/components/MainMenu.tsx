@@ -21,6 +21,7 @@ import {
   parseMatchRules,
   type BotSkill,
   type MatchRules,
+  type PrimaryId,
 } from '../../shared/constants';
 import {
   ACTIONS,
@@ -55,6 +56,7 @@ import type { HitmarkerSettings } from '../game/hitmarker';
 import { playMenuSound, sleepMenuSound } from '../game/menuSound';
 import { Crosshair } from './Hud';
 import { MenuDust } from './MenuDust';
+import { LoadoutPicker } from './Loadout';
 
 export interface Settings {
   name: string;
@@ -79,6 +81,8 @@ export interface Settings {
   toggles: Toggles;
   /** VSync and the FPS / frame time counters. */
   graphics: GraphicsSettings;
+  /** The loadout's primary weapon (the Loadout screen). */
+  primary: PrimaryId;
 }
 
 const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
@@ -90,7 +94,7 @@ const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium',
 export type PlayMode = 'offline' | 'online';
 
 type OptionView = 'controls' | 'sensitivity' | 'fov' | 'crosshair' | 'graphics' | 'volume';
-type View = PlayMode | OptionView | 'exit';
+type View = PlayMode | 'loadout' | OptionView | 'exit';
 
 const OPTIONS: { view: OptionView; label: string }[] = [
   { view: 'controls', label: 'Controls' },
@@ -646,6 +650,18 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         </form>
       );
       break;
+    case 'loadout':
+      panel = (
+        <div className="panel menu-panel">
+          <h2>Loadout</h2>
+          <p className="lead">
+            Choose your primary weapon. Changes are saved automatically; in a match, the join and pause screens can
+            change it too, from your next spawn.
+          </p>
+          <LoadoutPicker value={settings.primary} onChange={(primary) => set({ primary })} />
+        </div>
+      );
+      break;
     case 'controls':
       panel = (
         <div className="panel menu-panel">
@@ -821,6 +837,9 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             </button>
             <button type="button" className={itemClass('online')} onClick={() => setView('online')}>
               Play Online
+            </button>
+            <button type="button" className={itemClass('loadout')} onClick={() => setView('loadout')}>
+              Loadout
             </button>
             <button
               type="button"

@@ -138,7 +138,7 @@ export const INTERMISSION = 10; // seconds between matches
 // Ammunition. How hard a hit shoves a body comes from the round (its caliber), not from the gun
 // that fires it. Damage is still set per weapon for now; it is meant to move here later
 // (caliber-based damage), so that the bullet, not the gun, decides what a hit does.
-export type CaliberId = '7.62x51' | '9x19';
+export type CaliberId = '7.62x51' | '9x19' | '.338LM';
 
 export interface CaliberStats {
   readonly name: string;
@@ -152,6 +152,7 @@ export interface CaliberStats {
 export const CALIBERS: Record<CaliberId, CaliberStats> = {
   '7.62x51': { name: '7.62×51mm NATO', impact: 1.25 }, // a full-power rifle round shoves harder
   '9x19': { name: '9×19mm Parabellum', impact: 0.7 }, // a pistol round hits a little lighter
+  '.338LM': { name: '.338 Lapua Magnum', impact: 2 }, // a magnum sniper round: it knocks a body over
 };
 
 /** What wounded someone: a round (its caliber), or a grenade's blast and fragments ('frag'). */
@@ -170,9 +171,16 @@ export function impactOf(cause: HitCause, damage = 0): number {
   return Object.hasOwn(CALIBERS, cause) ? CALIBERS[cause].impact : 1;
 }
 
-// Weapons. Every player carries both. Medium and Hard bots draw the pistol when the rifle runs
-// dry in a fight (server/bot.ts, manageWeapons); Easy bots only use the rifle.
-export type WeaponId = 'rifle' | 'pistol';
+// Weapons. Every player carries a primary (their loadout's: the battle rifle or the sniper rifle)
+// and the pistol. Medium and Hard bots draw the pistol when the primary runs dry in a fight
+// (server/bot.ts, manageWeapons), and Hard bots carry the sniper rifle; Easy bots only use the rifle.
+export type WeaponId = 'rifle' | 'pistol' | 'sniper';
+/** The weapons a loadout can take as its primary (the pistol is always carried as well). */
+export type PrimaryId = 'rifle' | 'sniper';
+export const PRIMARIES: readonly PrimaryId[] = ['rifle', 'sniper'];
+export const DEFAULT_PRIMARY: PrimaryId = 'rifle';
+/** True only for a weapon a loadout can take as its primary. */
+export const isPrimaryId = (v: unknown): v is PrimaryId => v === 'rifle' || v === 'sniper';
 
 export interface WeaponStats {
   readonly name: string;
@@ -242,7 +250,38 @@ export const PISTOL = {
   bloom: 0.006,
 } as const satisfies WeaponStats;
 
-export const WEAPONS: Record<WeaponId, WeaponStats> = { rifle: RIFLE, pistol: PISTOL };
+/**
+ * The sniper rifle, after the Accuracy International AWM in .338 Lapua Magnum: bolt action, a
+ * 5-round magazine and a 4×/8× scope. A headshot kills outright (100) and a body shot nearly does
+ * (75). Fired from the hip it is wild; scoped and standing still, it goes where the reticle is.
+ * Working the bolt between shots (fireInterval) takes the eye off the scope.
+ */
+export const SNIPER = {
+  name: 'AWM Sniper Rifle',
+  caliber: '.338LM',
+  auto: false,
+  damage: 75,
+  headshotMultiplier: 4 / 3, // 100: a headshot kills from full health
+  fireInterval: 1.35, // the bolt worked between shots
+  magSize: 5,
+  reserveAmmo: 20,
+  reloadTime: 2.7,
+  emptyReloadTime: 3.6, // and the bolt worked to chamber a round
+  range: 300,
+  hipSpread: 0.09, // about 5°: from the hip it might hit anything
+  adsSpread: 0.0003,
+  moveSpread: 0.07, // still a quarter of this scoped (moving spoils the shot)
+  airSpread: 0.12,
+  recoil: 0.06,
+  recoilRandom: 0.015,
+  bloom: 0,
+} as const satisfies WeaponStats;
+/** The sniper rifle's scope: what each press of the aim button steps through (×, from the hip view). */
+export const SCOPE_ZOOMS = [4, 8] as const;
+
+export const WEAPONS: Record<WeaponId, WeaponStats> = { rifle: RIFLE, pistol: PISTOL, sniper: SNIPER };
+/** The weapons a player with `primary` carries: that primary and the pistol. */
+export const carried = (primary: PrimaryId): readonly WeaponId[] => [primary, 'pistol'];
 export const WEAPON_SWITCH_TIME = 0.35; // seconds to raise the other weapon (no firing meanwhile)
 
 /**

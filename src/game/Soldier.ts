@@ -12,7 +12,7 @@
 // you see your torso, legs and boots when you look down, and the whole body casts your shadow.
 import * as THREE from 'three';
 import type { PlayerSnapshot } from '../../shared/protocol';
-import { LEAN_ROLL, rightOf } from '../../shared/constants';
+import { LEAN_ROLL, rightOf, type PrimaryId } from '../../shared/constants';
 import { MAP_BOXES } from '../../shared/map';
 import { angleDiff, dirFromYawPitch, type Vec3 } from '../../shared/math';
 import { raycastWorld } from '../../shared/physics';
@@ -28,6 +28,8 @@ import { bootGeometry } from './boot';
 import { Footwork, spring, type FootOut, type FootXZ } from './footwork';
 import { posedHand, SOLDIER_RIFLE } from './handPoses';
 import { RIFLE_BODY_Y, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleGeometry, rifleMaterials } from './rifleModel';
+import { SCOPE, SNIPER_EJECT, SNIPER_MUZZLE, sniperGeometry, sniperMaterials } from './sniperModel';
+import { markUntoned } from './postFx';
 import { SHADOW_ONLY_LAYER } from './World';
 
 // Proportions (metres). The head centre stays at 1.6 m standing and 1.1 m crouched, where the
@@ -49,6 +51,42 @@ const L_SHOULDER: V3 = [-0.215, -0.03, 0.01], L_ELBOW: V3 = [-0.142, -0.196, -0.
 const GUN_X = SOLDIER_RIFLE[0];
 /** A point in the rifle's body space (rifleModel.ts), where the soldier holds it. */
 const onRifle = (p: V3): V3 => [p[0] + SOLDIER_RIFLE[0], p[1] + SOLDIER_RIFLE[1], p[2] + SOLDIER_RIFLE[2]];
+/**
+ * The sniper rifle (sniperModel.ts, gun space) where the soldier holds it: in the same hands, posed
+ * for the battle rifle, its grip moved to where the rifle's grip is (10 cm back and 1.5 cm up from
+ * the rifle's place), so the left hand is under the back of its fore-end.
+ */
+const SOLDIER_SNIPER: V3 = [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] + 0.023, SOLDIER_RIFLE[2] - 0.1];
+const onSniper = (p: V3): V3 => [p[0] + SOLDIER_SNIPER[0], p[1] + SOLDIER_SNIPER[1], p[2] + SOLDIER_SNIPER[2]];
+/** How wide a scope's glint shows (a share of the screen's height), at its brightest. */
+const GLINT_SIZE = 0.09;
+
+let glintTexture: THREE.Texture | null = null;
+/** The glint's picture: a hot white core, a soft glow and four thin rays. Made once and shared. */
+function glintMap(): THREE.Texture {
+  if (glintTexture) return glintTexture;
+  const n = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d')!;
+  const glow = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+  glow.addColorStop(0, 'rgba(255,255,255,1)');
+  glow.addColorStop(0.08, 'rgba(255,250,235,0.95)');
+  glow.addColorStop(0.25, 'rgba(255,230,190,0.35)');
+  glow.addColorStop(1, 'rgba(255,220,170,0)');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, n, n);
+  for (const [w, h] of [[n, 3], [3, n]]) {
+    const ray = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+    ray.addColorStop(0, 'rgba(255,255,255,0.9)');
+    ray.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = ray;
+    g.fillRect((n - w) / 2, (n - h) / 2, w, h);
+  }
+  glintTexture = new THREE.CanvasTexture(c);
+  glintTexture.colorSpace = THREE.SRGBColorSpace;
+  return glintTexture;
+}
 /** A soldier's gloved hand round his rifle, and where the forearm's sleeve ends (over the glove's cuff). */
 function soldierHand(id: 'soldierRight' | 'soldierLeft') {
   const h = posedHand(id);
@@ -190,6 +228,15 @@ export class Soldier {
   // Ragdoll: the body parts it moves (and where they normally hang), the last hit, and whether
   // the body was already lying there when first seen
   private ragdoll: Ragdoll | null = null;
+  /** The primary weapon he carries (the snapshot's), and each one's meshes: only that one shows. */
+  private gunKind: PrimaryId = 'rifle';
+  private br7 = new THREE.Group();
+  private awm = new THREE.Group();
+  /** The sniper scope's lens catching the sun towards whoever it points at, while he looks through it. */
+  private glint: THREE.Sprite;
+  private scoped = false;
+  /** Where the camera is, set by the engine each frame: a scope glints only towards it. */
+  viewer: THREE.Vector3 | null = null;
   private ragdollParts = new THREE.Group(); // the parts' parent while the ragdoll moves them
   private home: { obj: THREE.Object3D; parent: THREE.Object3D; pos: THREE.Vector3; quat: THREE.Quaternion }[] = [];
   // The last hit: `dir` the bullet's way (from the shooter's eyes to where it struck), `at` where it
@@ -388,16 +435,36 @@ export class Soldier {
       mesh.castShadow = k === 'metal' || k === 'polymer' || k === 'dark';
       mesh.receiveShadow = true;
       mesh.userData.shared = true; // dispose() leaves the shapes alone
-      this.rifle.add(mesh);
+      this.br7.add(mesh);
     }
     const rb = new PartBuilder(true);
     rb.add(new THREE.BoxGeometry(0.03, 0.023, 0.002), lens, onRifle([0, -RIFLE_BODY_Y, RIFLE_SIGHT_Z - 0.02])); // the holographic sight's window
-    rb.build(this.rifle, false);
-    this.muzzle.position.set(...onRifle(RIFLE_MUZZLE));
+    rb.build(this.br7, false);
+    // The sniper rifle, for a soldier whose loadout has it (hidden until a snapshot says so)
+    const sniperMats = sniperMaterials();
+    this.mats.push(...Object.values(sniperMats));
+    for (const [k, geo] of sniperGeometry()) {
+      const mesh = new THREE.Mesh(geo, sniperMats[k]);
+      mesh.position.set(...SOLDIER_SNIPER);
+      mesh.castShadow = k === 'metal' || k === 'polymer' || k === 'dark';
+      mesh.receiveShadow = true;
+      mesh.userData.shared = true;
+      this.awm.add(mesh);
+    }
+    this.glint = new THREE.Sprite(
+      markUntoned(new THREE.SpriteMaterial({ map: glintMap(), color: new THREE.Color(4, 3.7, 3.2), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, sizeAttenuation: false, toneMapped: false })),
+    );
+    this.glint.position.set(...onSniper([0, 0, SCOPE.objectiveZ - 0.004]));
+    this.glint.visible = false;
+    this.glint.renderOrder = 3;
+    this.glint.userData.sharedMap = true; // every soldier's glint uses the one picture
+    this.awm.add(this.glint);
+    this.awm.visible = false;
+    this.rifle.add(this.br7, this.awm);
     this.rifle.add(this.muzzle);
-    this.eject.position.set(...onRifle(RIFLE_EJECT));
     this.eject.rotation.x = -Math.PI / 2;
     this.rifle.add(this.eject);
+    this.carry('rifle');
     this.hold.add(...this.arms, this.rifle);
     this.upper.add(this.head, this.hold);
 
@@ -459,6 +526,43 @@ export class Soldier {
     this.targetCrouch = p.alive && p.crouching ? 1 : 0;
     this.targetLean = p.alive ? (p.lean ?? 0) : 0;
     this.shield.visible = p.alive && p.shielded;
+    this.carry(p.primary ?? 'rifle');
+    this.scoped = p.alive && !!p.scoped;
+  }
+
+  /** Shows the primary weapon he carries, and moves the muzzle and ejection port to it. */
+  private carry(kind: PrimaryId) {
+    if (kind === this.gunKind && this.muzzle.position.lengthSq() > 0) return;
+    this.gunKind = kind;
+    const sniper = kind === 'sniper';
+    this.br7.visible = !sniper;
+    this.awm.visible = sniper;
+    this.muzzle.position.set(...(sniper ? onSniper(SNIPER_MUZZLE) : onRifle(RIFLE_MUZZLE)));
+    this.eject.position.set(...(sniper ? onSniper(SNIPER_EJECT) : onRifle(RIFLE_EJECT)));
+  }
+
+  /**
+   * The scope's glint: while he looks through it, its lens flashes towards the camera when it points
+   * nearly at it (brightest dead on, gone past about 20° off), the same size on screen however far.
+   */
+  private updateGlint() {
+    const g = this.glint;
+    const viewer = this.viewer;
+    if (!this.scoped || !this.alive || this.gunKind !== 'sniper' || !viewer) {
+      g.visible = false;
+      return;
+    }
+    this.rifle.updateWorldMatrix(true, false);
+    const at = g.getWorldPosition(this.tmp);
+    const fwd = new THREE.Vector3(0, 0, -1).transformDirection(this.rifle.matrixWorld);
+    const to = viewer.clone().sub(at);
+    const d = to.length();
+    const facing = fwd.dot(to.divideScalar(Math.max(d, 1e-6)));
+    const k = THREE.MathUtils.smoothstep(facing, 0.94, 0.997);
+    g.visible = k > 0.02 && d > 2;
+    if (!g.visible) return;
+    g.material.opacity = k;
+    g.scale.setScalar(GLINT_SIZE * (0.35 + 0.65 * k) * (0.9 + 0.1 * Math.sin(this.time * 23)));
   }
 
   /**
@@ -549,6 +653,7 @@ export class Soldier {
   update(dt: number) {
     dt = Math.min(dt, 0.1);
     this.time += dt;
+    this.updateGlint();
     if (this.alive && this.renderTime !== null && this.track.sample(this.renderTime, this.pose)) {
       // Where it was at renderTime, between the snapshots either side: an even pace
       const q = this.pose;
@@ -963,7 +1068,7 @@ export class Soldier {
       if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
         if (o instanceof THREE.Mesh && !o.userData.shared) o.geometry.dispose(); // sprites share one geometry, and the rifles theirs
         const m = o.material as THREE.Material & { map?: THREE.Texture | null };
-        m.map?.dispose(); // the name tag, and this soldier's copies of the cloth maps (their images are shared: the renderer keeps one while any copy is in use)
+        if (!o.userData.sharedMap) m.map?.dispose(); // the name tag, and this soldier's copies of the cloth maps (their images are shared: the renderer keeps one while any copy is in use)
         m.dispose();
       }
     });
