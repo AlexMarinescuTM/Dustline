@@ -485,7 +485,10 @@ function buildRifle(mats: Materials): GunModel {
       { t: 1, ...REST },
     ],
     slam: 0.875, // the bolt slams forward
-    shapes: [[0.02, 0.2, 1], [0.69, 0.77, 1], [0.77, 0.86, 2], [0.86, 0.94, 1]], // open as it lets go, hooked on the knob
+    // Open as it lets go of the magazine; then it shapes the hook on its way up to the knob (not
+    // open flat beside the gun, its fingers fading through the top as it hooked on), keeps it
+    // loosely as it lets go and drops away, and takes the handguard again
+    shapes: [[0.02, 0.2, 1], [0.69, 0.715, 1], [0.715, 0.93, 2]],
     heft: {
       freq: 3.2,
       damping: 0.55,
