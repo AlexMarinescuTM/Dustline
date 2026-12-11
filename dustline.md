@@ -210,7 +210,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 | Weapons | spawn with the rifle · switching (1, 2 or X) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off; taking out a grenade does the same) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 80, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
 | M67 Frag grenade (key 3, or G) | 2 per life, refilled at every spawn (kills don't give grenades) · **left click (fire) throws far** (overhand: 19 m/s, 0.14 rad, about 8°, above the aim; about 17 m aiming level, 38 m aiming 30° up) · **right click (aim) lobs close** (underhand: 7 m/s, 0.42 rad, about 24°, above the aim; about 6 m aiming level, 3.5 m aiming 30° down) · pressing pulls the pin (0.5 s), holding keeps it ready, letting go throws (0.45 s, the grenade leaves the hand 42% of the way through); a tap throws as soon as the pin is out · **fuse 3 s from the throw** (the lever flies off then; holding it ready doesn't burn the fuse) · it keeps the thrower's velocity (capped at sprint and jump speed) · after a throw the next grenade comes up in 0.35 s · **G** quick throw: up in 0.25 s, pin, thrown far on release, then back to the gun · no switching while the pin is out; no firing, aiming down sights or reloading with the grenade in hand · server: at least 0.8 s between throws |
 | Grenade flight (`shared/grenade.ts`) | fixed 1/120 s steps · real gravity 9.81 m/s² · drag 15% of the speed per second · 32 mm radius · per surface, the speed kept into / along it and the rolling friction: sand 0.22 / 0.55 / 6 m/s² · sandbags 0.12 / 0.4 / 7 · crates 0.3 / 0.72 / 2.5 · containers 0.42 / 0.78 / 1.6 · concrete, barriers and walls about 0.35 / 0.75 / 2 |
-| Grenade blast | damage = 180 × (1 − distance / 9 m)^1.4 × exposure: kills (100+) out to about 3 m, wounds out to 8 m, nothing past 9 m · exposure: the share of the legs, chest and head in line of sight of the blast (cover blocks it), and the distance is to the nearest part in the open · your own grenade hurts and can kill you (a death, no kill) · a protected player takes no damage · the hit shoves the body with impact 2.8 (2.8 rifle rounds) at full damage, scaled with the damage down to a quarter of that (`FRAG_IMPACT`, `impactOf`) · camera shake within 30 m · deafened and ringing ears within 14 m |
+| Grenade blast | damage = 180 × (1 − distance / 9 m)^1.4 × exposure: kills (100+) out to about 3 m, wounds out to 8 m, nothing past 9 m · exposure: the share of the legs, chest and head in line of sight of the blast (cover blocks it), and the distance is to the nearest part in the open · your own grenade hurts and can kill you (a death, no kill) · a protected player takes no damage · the hit shoves the body with impact 2.8 (2.8 of the 5.56 mm round's; about 2.2 of the battle rifle's 7.62 mm) at full damage, scaled with the damage down to a quarter of that (`FRAG_IMPACT`, `impactOf`) · camera shake within 30 m · deafened and ringing ears within 14 m |
 | Colors | Red, Blue, Green, Yellow, Orange, Purple, Cyan, Pink, White (one per player slot) |
 
 **Map (`shared/map.ts`):** a 60 × 60 m arena (−30 to 30 on X and Z) made only of axis-aligned boxes. One quadrant (containers, crate stairs, compound wall, sandbags, a barrier, crates, a cover wall) is rotated 4 times around the centre so the map is fair from every side. A walled compound sits in the middle. There are 12 spawn points around the edge (corners, edge middles, and one between them on each side), each facing the centre.
@@ -374,6 +374,19 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-11 · `fix/rifle-review-comments`
+**Status:** committed; PR to `dev` open.
+
+The owner ran a code review of PR #77 (the battle rifle) and asked to fix two of its findings. Both are comments only; nothing the game does changes.
+- **A doc comment on the wrong function** (`handPoses.ts`): `chargerSdf` had been put between `pistolGrip`'s doc comment and `pistolGrip`, so `pistolGrip` lost its comment and the pistol grip's comment read as `chargerSdf`'s. `chargerSdf` now comes before it.
+- **"1 = a rifle round"** (`impactOf` in `shared/constants.ts`, `Soldier.hit` in `Soldier.ts`, the grenade row in §5): the rifle's round is now the 7.62 mm at 1.25, so these say 1 = a 5.56 mm round, as `CaliberStats.impact` already did.
+
+Left for later, also from the review: the recorded rifle gunshots (`public/sounds`, used whenever they load) are still cut from 5.56 mm recordings, so in a normal game the battle rifle sounds like the old gun; the heavier synthesized shot only plays until they load.
+
+*Checked:* `npm test` and `npx tsc --noEmit` pass.
+
+Files: `src/game/handPoses.ts`, `shared/constants.ts`, `src/game/Soldier.ts`, `dustline.md` (§5 grenade row, this entry).
 
 ### 2026-12-11 · `feat/shadows`
 **Status:** merged into `dev` (PR #78), after the required Test Run check passed.

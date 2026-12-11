@@ -292,7 +292,6 @@ const POSES = {
 export type HandId = keyof typeof POSES;
 const DETAIL: Partial<Record<HandId, HandDetail>> = { soldierRight: BODY, soldierLeft: BODY };
 
-/** The pistol's grip: its panels, and the frame behind the trigger guard (the guard is solid in the outline, so it is left out). */
 /** The rifle's charging handle with its knob swung out, and the receiver behind it (body space), for the hand that pulls it. */
 function chargerSdf(): Sdf {
   const { y, z, hingeX, knob: k } = RIFLE_CHARGER;
@@ -302,6 +301,7 @@ function chargerSdf(): Sdf {
   return (px, py, pz) => Math.min(lever.d(px, py, pz), stub.d(px, py, pz), receiver.d(px, py, pz));
 }
 
+/** The pistol's grip: its panels, and the frame behind the trigger guard (the guard is solid in the outline, so it is left out). */
 function pistolGrip(): Sdf {
   const frame = profileX(PISTOL_FRAME, 0.014);
   return union(profileX(PISTOL_PANELS, PISTOL_PANELS_W / 2), (x, y, z) => (z < 0.0035 ? 1 : frame(x, y, z)));

@@ -493,7 +493,7 @@ export class Soldier {
 
   /**
    * A hit: a red flash, and a shove that depends on which way the bullet was going (`from` the
-   * shooter's eyes to `at`, where it struck) and how hard its round hits (`impact`, 1 = a rifle
+   * shooter's eyes to `at`, where it struck) and how hard its round hits (`impact`, 1 = a 5.56 mm
    * round). A hit from the front tips the torso back, one from the side tips it over, one off the
    * middle twists it; a headshot snaps the head back; a hit in the legs makes the knees give; the
    * whole body staggers a little. If the hit kills, it also aims the ragdoll's fall.
