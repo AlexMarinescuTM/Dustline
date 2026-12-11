@@ -373,7 +373,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-11 · `feat/battle-rifle`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #77), after the required Test Run check passed.
 
 The owner asked whether the rifle could be replaced completely with a well-known 7.62 mm battle rifle. After a write-up of what that takes, they chose: the standard version with the fixed stock, the holographic sight kept, and that rifle's stats too, and asked not to use the real rifle's name anywhere. In the game it is the **BR-7 Battle Rifle**; the code and this file call it a battle rifle.
 
