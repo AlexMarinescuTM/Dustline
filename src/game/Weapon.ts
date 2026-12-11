@@ -551,6 +551,24 @@ function buildPistol(mats: Materials): GunModel {
   const portX: P2[] = [[-SW, -0.0335, 0.0006], [SW, -0.0335, 0.0006], [SW, -0.0235], [SW - 0.0025, -0.0235], [SW - 0.0025, -0.031], [-SW + 0.0025, -0.031], [-SW + 0.0025, -0.0155], [-0.0062, -0.0101], [0.0005, -0.0101], [0.0005, -0.0075], [-0.0072, -0.0075, 0.0025], [-SW, -0.0155, 0.002]];
   sl.add(along(portX, PORT0, PORT1, { bevel: 0, crease: crisp }), slideMetal, ORIGIN);
   sl.add(box(2 * SW - 0.005, 0.0105, PORT1 - PORT0), dark, [0, -0.0258, (PORT0 + PORT1) / 2]);
+  // The port's four corners are rounded: a filler in each (a square with a quarter circle taken out
+  // of it) fills the square corner out to the round. Two in the right wall, at the bottom of the
+  // port, front and back; two in the top, where the cut stops short of the middle
+  const PORT_R = 0.004;
+  const wallT = 0.0025, topY0 = -0.0101, topY1 = -0.0075; // the right wall's thickness; the top's underside and top
+  const corner = (u0: number, du: number, v0: number, dv: number): P2[] => {
+    const pts: P2[] = [[u0, v0]];
+    for (let i = 0; i <= 6; i++) {
+      const a = -Math.PI / 2 - (i / 6) * (Math.PI / 2); // round the circle about the far corner
+      pts.push([u0 + du * PORT_R * (1 + Math.cos(a)), v0 + dv * PORT_R * (1 + Math.sin(a))]);
+    }
+    return pts;
+  };
+  for (const [z0, dz] of [[PORT0, 1], [PORT1, -1]]) {
+    sl.add(side(corner(z0, dz, -0.0235, 1), wallT, { bevel: 0 }), slideMetal, [SW - wallT / 2, 0, 0]);
+    const topT = topY1 - topY0; // drawn [x, z], then laid flat
+    sl.add(along(corner(0.0005, 1, z0, dz), -topT / 2, topT / 2, { bevel: 0 }).rotateX(Math.PI / 2), slideMetal, [0, (topY0 + topY1) / 2, 0]);
+  }
   for (let i = 0; i < 8; i++) sl.add(rbox(2 * SW + 0.0008, 0.016, 0.0022, 0.0005), dark, [0, -0.0245, 0.0215 + i * 0.0045]);
   sl.add(rbox(0.0012, 0.0026, 0.016, 0.0005), steel, [SW + 0.0004, -0.0155, 0.0005]); // extractor
   sl.add(cylX(0.0007, 0.001, 8), dark, [SW + 0.0009, -0.0155, 0.0055]); // ... its pin
@@ -560,13 +578,15 @@ function buildPistol(mats: Materials): GunModel {
   sl.add(new THREE.CircleGeometry(0.0013, 12), dark, [0, BARREL_Y, PISTOL_REAR + 0.0001]); // firing pin
   sl.add(rbox(0.0045, 0.0035, 0.0015, 0.0005), dark, [-SW - 0.0001, -0.0315, -0.012]); // the slide stop's notch
   // Iron sights: the tops of the rear notch and the front post sit on the sight line (y = 0).
-  // White dots either side of the notch frame the bright front post.
+  // Three green dots: one either side of the notch, and one on the back of the front post (black
+  // like the frame), which sits in the notch between them when the sights line up.
   sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), slideMetal, [-0.0072, -0.00425, 0.051]);
   sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), slideMetal, [0.0072, -0.00425, 0.051]);
   sl.add(rbox(0.024, 0.003, 0.022, 0.0008), slideMetal, [0, -0.0075, 0.0445]); // its long base
   sl.add(new THREE.CircleGeometry(0.0011, 12), sightDotMat, [-0.0072, -0.0034, 0.0546]);
   sl.add(new THREE.CircleGeometry(0.0011, 12), sightDotMat, [0.0072, -0.0034, 0.0546]);
-  sl.add(box(0.0035, 0.0085, 0.006), frontPostMat, [0, -0.00425, PISTOL_NOSE + 0.005]); // bright so it is easy to find
+  sl.add(rbox(0.0035, 0.0085, 0.006, 0.0004), mats.pistolFrame, [0, -0.00425, PISTOL_NOSE + 0.005]);
+  sl.add(new THREE.CircleGeometry(0.0011, 14), sightDotMat, [0, -0.003, PISTOL_NOSE + 0.0081]); // ... its dot, as high as the rear ones
   sl.add(rbox(0.0062, 0.0018, 0.009, 0.0004), slideMetal, [0, -0.0066, PISTOL_NOSE + 0.005]); // ... on its dovetail
   bake(sl, slide);
   g.add(slide);
@@ -589,6 +609,13 @@ function buildPistol(mats: Materials): GunModel {
   // back, the grip with stippled sides, pyramid checkering down the back strap and a notch either
   // side of its foot showing the magazine, the trigger, the pins and the levers
   b.add(side(PISTOL_FRAME, PISTOL_FRAME_W, { bevel: 0.002, holes: [PISTOL_GUARD] }), mats.pistolFrame, ORIGIN);
+  // The guard's hole winds the same way as the frame's outline, which three.js leaves as it is, so
+  // the walls inside the guard face into the frame and weren't drawn: from the trigger (or from
+  // below) you saw through the guard. Turned the right way round, the bevel pushes the hole out by
+  // 2 mm at the faces, into the frame's outline at the guard's top (0.8 mm away), and the faces
+  // fail to fill. So the frame is drawn from both sides instead, which shows those walls (three.js
+  // turns a back face's normal round, so they are lit the right way)
+  mats.pistolFrame.side = THREE.DoubleSide;
   b.add(rbox(0.0278, 0.0015, 0.052, 0.0005), mats.gripDark, [0, -0.0405, -0.086]); // side grooves
   for (let i = 0; i < 4; i++) b.add(rbox(0.0278, 0.0032, 0.0042, 0.0006), mats.gripDark, [0, -0.0458, -0.1047 + i * 0.0087]); // cross slots
   b.add(side(PISTOL_PANELS, PISTOL_PANELS_W, { bevel: 0.0025, segments: 4 }), mats.gripDark, ORIGIN);
@@ -830,8 +857,7 @@ function buildPistol(mats: Materials): GunModel {
   });
 }
 
-const frontPostMat = new THREE.MeshBasicMaterial({ color: 0xff8a1a, toneMapped: false });
-const sightDotMat = new THREE.MeshBasicMaterial({ color: 0xe6e6dc }); // the rear sight's white dots
+const sightDotMat = new THREE.MeshBasicMaterial({ color: 0x3dff6a, toneMapped: false }); // the sights' three green dots, bright in any light
 const indicatorMat = new THREE.MeshBasicMaterial({ color: 0xc8231e }); // the pistol's red ready-to-fire dot
 
 /**
