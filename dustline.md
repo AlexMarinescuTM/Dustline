@@ -373,7 +373,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-11 · `feat/rifle-fal-holo`
-**Status:** staged (not committed).
+**Status:** merged into `dev` (PR #76), after the required Test Run check passed.
 
 The owner asked, for the rifle: "The shell ejector needs to be directly up from where the magazine locks", "Remove the ACOG style sight that it holographic has and add holographic", "Add a handguard to it under the barrel (you can check the FAL Rifle Design for this)", "Make the rifle barrel 50% longer". Asked which handguard was meant, the owner chose to replace the tan tube with a FAL-style one.
 
