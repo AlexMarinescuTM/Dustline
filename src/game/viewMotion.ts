@@ -28,6 +28,16 @@ function damp(s: { x: number; v: number }, target: number, halflife: number, dt:
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+/** The sprint carry's springs (half-lives, s): the gun comes up out of it quicker than it goes down */
+const SPRINT_IN = 0.07;
+const SPRINT_OUT = 0.045;
+/**
+ * The gun fires only once the sprint carry is below this, so a shot never leaves a gun still
+ * turned for running. Out of a full sprint that is about 0.11 s after the sprint ends: the
+ * sprint-to-fire time.
+ */
+export const SPRINT_FIRE_READY = 0.15;
+
 /** The sway's spring: a little under-damped, so the gun swings back past centre once, like a weight */
 const SWAY_FREQ = 11; // rad/s
 const SWAY_DAMPING = 0.72;
@@ -59,7 +69,7 @@ export class ViewMotion {
   private wasGround = true;
 
   step(dt: number, f: MotionInput) {
-    damp(this.sprintS, f.sprinting ? 1 : 0, 0.07, dt);
+    damp(this.sprintS, f.sprinting ? 1 : 0, f.sprinting ? SPRINT_IN : SPRINT_OUT, dt);
     this.sprint = clamp(this.sprintS.x, 0, 1);
 
     if (f.onGround && !this.wasGround) this.dipV += LAND_KICK;
