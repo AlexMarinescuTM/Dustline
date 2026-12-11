@@ -22,8 +22,9 @@ interface KindInfo {
 }
 
 const KINDS: Record<DebrisKind, KindInfo> = {
-  rifle: { cap: 80, life: 20, rest: 0.0048, shadows: false },
-  pistol: { cap: 60, life: 20, rest: 0.0049, shadows: false },
+  // Casings cast shadows too: only the sun's fine map round the player is sharp enough to show them
+  rifle: { cap: 80, life: 20, rest: 0.0048, shadows: true },
+  pistol: { cap: 60, life: 20, rest: 0.0049, shadows: true },
   rifleMag: { cap: 8, life: 30, rest: 0.014, shadows: true },
   pistolMag: { cap: 8, life: 30, rest: 0.013, shadows: true },
   spoon: { cap: 6, life: 30, rest: 0.006, shadows: true },

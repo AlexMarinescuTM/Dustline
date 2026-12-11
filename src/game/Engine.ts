@@ -51,6 +51,7 @@ import { reflections } from './reflections';
 import { surfaceAt, type Surface } from './surfaces';
 import { SIGHTS_UP, Weapon } from './Weapon';
 import { buildWorld, SUN_DIR } from './World';
+import type { ShadowCascade } from './shadowCascade';
 import { FilmOverlay, useGrade } from './grade';
 import type { DamageIndicator, HudState, KillFeedItem } from './hud';
 
@@ -128,6 +129,7 @@ export class Engine {
   private baseFov: number;
   private adsFov: number;
   private sky: THREE.Mesh;
+  private shadowCascade: ShadowCascade | null; // the sun's fine shadow map, which follows you
   private weapon: Weapon;
   private effects: Effects;
   private audio: GameAudio;
@@ -262,6 +264,7 @@ export class Engine {
     this.scene.add(this.camera, this.ownRig);
     const world = buildWorld(this.scene, this.renderer);
     this.sky = world.sky;
+    this.shadowCascade = world.cascade;
     this.muzzleLight = new MuzzleLight(this.scene);
     this.baseFov = verticalFov(parseFov(opts.fov));
     this.adsFov = zoomedFov(this.baseFov, ADS_ZOOM);
@@ -585,6 +588,7 @@ export class Engine {
     if (now - this.lastHud > 0.05) this.emitHud();
 
     this.sky.position.copy(this.camera.position);
+    this.shadowCascade?.update(this.camera);
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
     if (this.alive) {
