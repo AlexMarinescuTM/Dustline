@@ -6,15 +6,19 @@ export interface GraphicsSettings {
   showFps: boolean;
   /** Average and slowest frame time in milliseconds, in the top-left corner during a match. */
   showFrameTime: boolean;
+  /** Ambient occlusion: creases, corners and the foot of walls darken (postFx.ts). */
+  ambientOcclusion: boolean;
+  /** Bloom: a soft glow round muzzle flashes, blasts and the sun (postFx.ts). */
+  bloom: boolean;
 }
 
-export const DEFAULT_GRAPHICS: GraphicsSettings = { vsync: true, showFps: false, showFrameTime: false };
+export const DEFAULT_GRAPHICS: GraphicsSettings = { vsync: true, showFps: false, showFrameTime: false, ambientOcclusion: true, bloom: true };
 
 /** Saved graphics settings, with anything missing or not a true/false value set to its default. */
 export function parseGraphics(saved: unknown): GraphicsSettings {
   const s = saved && typeof saved === 'object' ? (saved as Record<string, unknown>) : {};
   const flag = (k: keyof GraphicsSettings) => (typeof s[k] === 'boolean' ? (s[k] as boolean) : DEFAULT_GRAPHICS[k]);
-  return { vsync: flag('vsync'), showFps: flag('showFps'), showFrameTime: flag('showFrameTime') };
+  return { vsync: flag('vsync'), showFps: flag('showFps'), showFrameTime: flag('showFrameTime'), ambientOcclusion: flag('ambientOcclusion'), bloom: flag('bloom') };
 }
 
 const IN_FLIGHT = 4; // uncapped: frames that may wait for the graphics card at once

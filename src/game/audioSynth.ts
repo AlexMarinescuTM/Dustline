@@ -260,18 +260,18 @@ type Gun = 'rifle' | 'pistol';
 
 /**
  * A gunshot as heard close by: the muzzle blast's pressure front, its crack, the bark of the
- * escaping gas, the low boom, all pushing the "microphone" into saturation. The 5.56 rifle is
+ * escaping gas, the low boom, all pushing the "microphone" into saturation. The 7.62 rifle is
  * bigger and lower; the 9 mm pistol sharper and shorter. (The echoes come from the reverb.)
  */
 function gunshot(s: Synth, gun: Gun): Mono {
   const rifle = gun === 'rifle';
-  const x = s.buf(rifle ? 0.7 : 0.55);
+  const x = s.buf(rifle ? 0.8 : 0.55);
   s.nwave(x, 0, rifle ? 0.0022 : 0.0016, 1);
   s.burst(x, 0, 'lowpass', rifle ? 9000 : 11000, 0.7, 0.9, 0.0002, rifle ? 0.005 : 0.0035);
   s.burst(x, 0, 'highpass', 2500, 0.7, 0.35, 0.0001, 0.0018);
-  s.burst(x, 0.0005, 'bandpass', [rifle ? 1400 : 1900, 700], 0.8, 0.8, 0.001, rifle ? 0.022 : 0.016);
-  s.burst(x, 0, 'lowpass', [rifle ? 900 : 1300, 150], 0.7, 1, 0.0015, rifle ? 0.06 : 0.04);
-  s.thump(x, 0, rifle ? s.rand(110, 130) : s.rand(160, 180), rifle ? 45 : 60, rifle ? 0.9 : 0.6, rifle ? 0.07 : 0.045);
+  s.burst(x, 0.0005, 'bandpass', [rifle ? 1250 : 1900, 650], 0.8, 0.85, 0.001, rifle ? 0.026 : 0.016);
+  s.burst(x, 0, 'lowpass', [rifle ? 800 : 1300, 140], 0.7, 1, 0.0015, rifle ? 0.075 : 0.04);
+  s.thump(x, 0, rifle ? s.rand(92, 108) : s.rand(160, 180), rifle ? 40 : 60, rifle ? 1 : 0.6, rifle ? 0.09 : 0.045);
   s.burst(x, 0.002, 'highpass', 5000, 0.7, 0.12, 0.002, 0.03);
   s.saturate(x, 2.2);
   s.fadeOut(x, 0.1);

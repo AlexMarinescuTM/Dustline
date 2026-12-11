@@ -132,19 +132,19 @@ export const INTERMISSION = 10; // seconds between matches
 // Ammunition. How hard a hit shoves a body comes from the round (its caliber), not from the gun
 // that fires it. Damage is still set per weapon for now; it is meant to move here later
 // (caliber-based damage), so that the bullet, not the gun, decides what a hit does.
-export type CaliberId = '5.56x45' | '9x19';
+export type CaliberId = '7.62x51' | '9x19';
 
 export interface CaliberStats {
   readonly name: string;
   /**
-   * How hard a hit shoves the body, 1 = a rifle round: scales the flinch and stagger of a soldier
+   * How hard a hit shoves the body, 1 = an intermediate rifle round (5.56 mm, which the rifle fired before): scales the flinch and stagger of a soldier
    * that is hit, the view kick when you are hit, and the push that throws a dead body.
    */
   readonly impact: number;
 }
 
 export const CALIBERS: Record<CaliberId, CaliberStats> = {
-  '5.56x45': { name: '5.56×45mm NATO', impact: 1 },
+  '7.62x51': { name: '7.62×51mm NATO', impact: 1.25 }, // a full-power rifle round shoves harder
   '9x19': { name: '9×19mm Parabellum', impact: 0.7 }, // a pistol round hits a little lighter
 };
 
@@ -155,7 +155,7 @@ export type HitCause = CaliberId | 'frag';
 const FRAG_IMPACT = 2.8;
 
 /**
- * How hard a hit shoves a body (CaliberStats.impact, 1 = a rifle round). A blast shoves harder the
+ * How hard a hit shoves a body (CaliberStats.impact, 1 = a 5.56 mm round). A blast shoves harder the
  * more damage it did (`damage`), which is the closer it was. 1 for a cause this build doesn't know,
  * as a message from an older or newer server may carry.
  */
@@ -193,24 +193,24 @@ export interface WeaponStats {
 }
 
 export const RIFLE = {
-  name: 'M4 Carbine',
-  caliber: '5.56x45',
+  name: 'BR-7 Battle Rifle',
+  caliber: '7.62x51',
   auto: true,
-  damage: 30, // 4 body hits or 2 headshots kill (100 HP)
+  damage: 40, // 3 body hits or 2 headshots kill (100 HP)
   headshotMultiplier: 2,
-  fireInterval: 0.1, // 600 rpm
-  magSize: 30,
-  reserveAmmo: 120,
-  reloadTime: 1.9,
-  emptyReloadTime: 2.6,
-  range: 200,
-  hipSpread: 0.014,
+  fireInterval: 0.09, // about 670 rpm
+  magSize: 20,
+  reserveAmmo: 80,
+  reloadTime: 2.1, // a longer, heavier magazine, rocked in
+  emptyReloadTime: 2.8,
+  range: 250,
+  hipSpread: 0.016,
   adsSpread: 0.003,
-  moveSpread: 0.022,
-  airSpread: 0.05,
-  recoil: 0.011,
-  recoilRandom: 0.006,
-  bloom: 0.004,
+  moveSpread: 0.025,
+  airSpread: 0.055,
+  recoil: 0.017, // a full-power round: it kicks about half as hard again
+  recoilRandom: 0.009,
+  bloom: 0.006,
 } as const satisfies WeaponStats;
 
 // Sidearm: semi-automatic, one shot per click. Kills in 4 body shots (or 2 headshots).

@@ -10,6 +10,11 @@
 //     filter over it. A light's `shadow.radius` is its penumbra scale (see `penumbraScale`).
 //   - getPointShadow (the muzzle flash): soft PCF with the same sample pattern three's PCF uses, so
 //     point-light shadows keep their soft edges in this mode. `shadow.radius` is in texels, as before.
+// It also patches `lights_fragment_begin` for the sun's two shadow cascades (shadowCascade.ts): in a
+// scene with exactly two shadow-casting directional lights, the first is the sun with its wide map
+// and the second only carries a fine map round the player. The sun's shadow is then read from the
+// fine map where it covers the point, blended into the wide one at its edges, and the second light
+// adds no light of its own.
 //
 // The patch is made once, when this module loads (before any material compiles). If the chunk
 // doesn't look the way this code expects (a three.js update), nothing is patched, SOFT_SHADOWS is
@@ -32,8 +37,11 @@ const HELPERS = /* glsl */ `
 		#define DL_POINT_SAMPLES 8
 		#define DL_MIN_TEXELS 1.5
 		#define DL_MAX_TEXELS 12.0
-		// Blockers are searched as far out as the widest soft edge reaches, so its lit side isn't cut off
-		#define DL_SEARCH_TEXELS DL_MAX_TEXELS
+		// The fine cascade's texels are about a third the size, so its widest soft edge may span more
+		// of them (24 texels there is still about as wide in metres as 12 in the wide map)
+		#define DL_NEAR_MAX_TEXELS 24.0
+		// The share of the fine cascade, at each edge, over which it fades into the wide one
+		#define DL_CASCADE_FADE 0.12
 
 		// The same noise and disk pattern as three's PCF path (only compiled there)
 		float dlNoise( vec2 position ) {
@@ -62,14 +70,11 @@ const HELPERS = /* glsl */ `
 
 		}
 
-	#endif
-
-`;
-
-const PCSS_GET_SHADOW = /* glsl */ `float getShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+		float dlPcss( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord, float maxTexels ) {
 
 			// Contact-hardening soft shadow (Dustline PCSS). shadowRadius: penumbra width in texels
-			// per unit of shadow-map depth between the blocker and this point.
+			// per unit of shadow-map depth between the blocker and this point; maxTexels: the widest
+			// it may get (blockers are searched as far out, so its lit side isn't cut off).
 			float shadow = 1.0;
 
 			shadowCoord.xyz /= shadowCoord.w;
@@ -102,7 +107,7 @@ const PCSS_GET_SHADOW = /* glsl */ `float getShadow( sampler2D shadowMap, vec2 s
 
 				for ( int i = 0; i < DL_SEARCH_SAMPLES; i ++ ) {
 
-					vec2 offset = dlVogel( i, DL_SEARCH_SAMPLES, phi ) * DL_SEARCH_TEXELS * texelSize;
+					vec2 offset = dlVogel( i, DL_SEARCH_SAMPLES, phi ) * maxTexels * texelSize;
 					float depth = dlDepth( texture2D( shadowMap, shadowCoord.xy + offset ).r );
 
 					if ( depth < receiver ) {
@@ -119,7 +124,7 @@ const PCSS_GET_SHADOW = /* glsl */ `float getShadow( sampler2D shadowMap, vec2 s
 					blockerDepth /= blockers;
 
 					// 2. The penumbra widens with the distance from the blocker to this point
-					float penumbra = clamp( ( receiver - blockerDepth ) * shadowRadius, DL_MIN_TEXELS, DL_MAX_TEXELS );
+					float penumbra = clamp( ( receiver - blockerDepth ) * shadowRadius, DL_MIN_TEXELS, maxTexels );
 
 					// 3. How much of the light gets past, over the penumbra
 					float lit = 0.0;
@@ -138,6 +143,16 @@ const PCSS_GET_SHADOW = /* glsl */ `float getShadow( sampler2D shadowMap, vec2 s
 			}
 
 			return mix( 1.0, shadow, shadowIntensity );
+
+		}
+
+	#endif
+
+`;
+
+const PCSS_GET_SHADOW = /* glsl */ `float getShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+
+			return dlPcss( shadowMap, shadowMapSize, shadowIntensity, shadowBias, shadowRadius, shadowCoord, DL_MAX_TEXELS );
 
 		}`;
 
@@ -199,6 +214,42 @@ const SOFT_POINT_SHADOW = /* glsl */ `float getPointShadow( samplerCube shadowMa
 
 	}`;
 
+// The sun's shadow from its two cascades: the fine map where it covers the point, fading into the
+// wide map over its outer edge. Appended to shadowmap_pars_fragment (after the shadow uniforms).
+const CASCADE_SHADOW = /* glsl */ `
+#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_BASIC ) && NUM_DIR_LIGHT_SHADOWS == 2
+
+	// Dustline shadow cascades (src/game/shadowCascade.ts)
+	float dlCascadeShadow( sampler2D wideMap, DirectionalLightShadow wide, vec4 wideCoord, sampler2D fineMap, DirectionalLightShadow fine, vec4 fineCoord ) {
+
+		vec3 c = fineCoord.xyz / fineCoord.w;
+		float edge = min( min( c.x, 1.0 - c.x ), min( c.y, 1.0 - c.y ) );
+		float w = smoothstep( 0.0, DL_CASCADE_FADE, edge ) * step( c.z, 1.0 );
+		float lit = 1.0;
+		if ( w > 0.0 ) lit = dlPcss( fineMap, fine.shadowMapSize, fine.shadowIntensity, fine.shadowBias, fine.shadowRadius, fineCoord, DL_NEAR_MAX_TEXELS );
+		if ( w < 1.0 ) lit = mix( dlPcss( wideMap, wide.shadowMapSize, wide.shadowIntensity, wide.shadowBias, wide.shadowRadius, wideCoord, DL_MAX_TEXELS ), lit, w );
+		return lit;
+
+	}
+
+#endif
+`;
+
+// three's shadow line for each directional light, inside its (unrolled) light loop
+const DIR_SHADOW_LINE =
+  'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;';
+// With the two cascades, light 0 (the sun) takes its shadow from both maps, and light 1 (the fine
+// cascade's carrier) adds nothing. UNROLLED_LOOP_INDEX is a number once three unrolls the loop.
+const CASCADE_LINE = `#if defined( SHADOWMAP_TYPE_BASIC ) && NUM_DIR_LIGHT_SHADOWS == 2
+		#if UNROLLED_LOOP_INDEX == 0
+		directLight.color *= ( directLight.visible && receiveShadow ) ? dlCascadeShadow( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ], vDirectionalShadowCoord[ 0 ], directionalShadowMap[ 1 ], directionalLightShadows[ 1 ], vDirectionalShadowCoord[ 1 ] ) : 1.0;
+		#else
+		directLight.color = vec3( 0.0 );
+		#endif
+		#else
+		${DIR_SHADOW_LINE}
+		#endif`;
+
 /** The `{ ... }` body that starts at or after `from`: returns the index just past its closing brace. */
 function blockEnd(src: string, from: number): number {
   let i = src.indexOf('{', from);
@@ -239,9 +290,14 @@ function patchShadowChunk(): boolean {
   if (!withPcss) return false;
   const withPoint = replaceFunction(withPcss, 'float getPointShadow( samplerCube shadowMap,', 0, SOFT_POINT_SHADOW);
   if (!withPoint) return false;
-  src = withPoint;
+  src = withPoint + CASCADE_SHADOW;
+
+  // The lights loop (cascades): only if its shadow line is exactly where expected
+  const lights = THREE.ShaderChunk.lights_fragment_begin;
+  if (lights.split(DIR_SHADOW_LINE).length !== 2) return false;
 
   THREE.ShaderChunk.shadowmap_pars_fragment = src;
+  THREE.ShaderChunk.lights_fragment_begin = lights.replace(DIR_SHADOW_LINE, CASCADE_LINE);
   return true;
 }
 

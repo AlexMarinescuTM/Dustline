@@ -7,29 +7,29 @@ import { GRENADE } from '../../shared/constants';
 import { bootGeometry, primeBootGeometry, type BootGeometry } from './boot';
 import {
   HANDGUARD, PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W,
-  RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE, RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
+  RIFLE_CHARGER, RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE, RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
 } from './gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, handScene, hookPoint, seat, skeleton, type HandDetail, type HandGeometry, type HandPose } from './hand';
 import { profileX, RoundBox, union, type Sdf, type V3 } from './sdfMesh';
 
 // ---- What the hands hold ------------------------------------------------------------------
 
-/** The rifle's handguard for the hand to grip: an eight-sided tube along z (Inigo Quilez's octagon). */
-function handguardSdf(): Sdf {
-  const { y: y0, apothem, z0, z1 } = HANDGUARD;
-  const kx = -0.9238795325, ky = 0.3826834323, kz = 0.4142135623;
-  return (x, y, z) => {
-    let px = Math.abs(x), py = Math.abs(y - y0);
-    let d = 2 * Math.min(kx * px + ky * py, 0);
-    px -= d * kx; py -= d * ky;
-    d = 2 * Math.min(-kx * px + ky * py, 0);
-    px += d * kx; py -= d * ky;
-    px -= Math.min(Math.max(px, -kz * apothem), kz * apothem);
-    py -= apothem;
-    const across = Math.hypot(px, py) * Math.sign(py);
-    const along = Math.max(z0 - z, z - z1);
-    return Math.min(Math.max(across, along), 0) + Math.hypot(Math.max(across, 0), Math.max(along, 0));
+/** The rifle's handguard for the hand to grip (gunShapes.ts): its rounded rectangle along z, and the bare barrel over it. */
+export function handguardSdf(): Sdf {
+  const { y: axis, z0, z1, lower } = HANDGUARD;
+  const half = (h: { halfW: number; y0: number; y1: number; r: number }): Sdf => {
+    const cy = axis + (h.y0 + h.y1) / 2, hy = (h.y1 - h.y0) / 2;
+    return (x, y, z) => {
+      // a rounded rectangle across (x, y)...
+      const qx = Math.abs(x) - h.halfW + h.r, qy = Math.abs(y - cy) - hy + h.r;
+      const across = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - h.r;
+      // ...from z0 to z1
+      const along = Math.max(z0 - z, z - z1);
+      return Math.min(Math.max(across, along), 0) + Math.hypot(Math.max(across, 0), Math.max(along, 0));
+    };
   };
+  const barrel: Sdf = (x, y, z) => Math.max(Math.hypot(x, y - axis) - 0.0125, z0 - z, z - z1);
+  return union(half(lower), barrel);
 }
 
 const R = GRENADE.radius;
@@ -76,7 +76,7 @@ const POSES = {
   /** ...the left hand under the handguard, the fingers side by side up its right side, the thumb up its left. */
   rifleLeft: () => {
     const guard = handguardSdf();
-    const p = handPose(-1, [-0.022, -0.115, -0.235], [0.55, 0.12, -0.83], [0.1, -0.98, 0.04]);
+    const p = handPose(-1, [-0.022, -0.104, -0.235], [0.55, 0.12, -0.83], [0.1, -0.98, 0.04]);
     seat(p, guard, 0.0006);
     const together = [-0.07, 0, 0.04, 0.08]; // not fanned out
     for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: together[i] });
@@ -99,6 +99,32 @@ const POSES = {
     thumb: { abduct: 0.5, flex: 0.1, mcp: 0.15, ip: 0.1 },
     cup: 0.15,
   }),
+  /**
+   * ...the left hand on the charging handle (its knob swung out, the handle home): right behind the
+   * knob, the palm forward and the knuckles a little below and behind it, the index and middle
+   * fingers hooked over it and down its front, the others curled in under it, the thumb tucked in
+   * against them. Pulling back drags the handle with the hook. (The hand used to sit well below the
+   * knob, so only the index finger reached it, stretched straight up.)
+   */
+  rifleCharge: () => {
+    const held = chargerSdf();
+    const { y, z, hingeX, knob: k } = RIFLE_CHARGER;
+    // The wrist placed so the index and middle knuckles sit about 30 mm below the knob and 28 mm
+    // behind it, clear of the receiver's side: the fingers then reach up over the knob and curl down
+    const p = handPose(-1, [-0.063, y - 0.12, z + 0.026], [0.05, 1, 0], [-0.1, 0, 1]);
+    const front = z - k.thick / 2 - 0.004; // the fingertips, down the knob's front
+    const hook = { mcp: [0.2, 1.1] as [number, number], aimWeight: 1.5 }; // up and over: never bent back, never flat over the receiver
+    curlFinger(p, 0, held, { ...hook, spread: -0.06, aim: [hingeX - 0.01, y - 0.004, front] });
+    curlFinger(p, 1, held, { ...hook, spread: -0.06, aim: [hingeX - k.length + 0.006, y - 0.004, front] });
+    p.fingers[2] = { mcp: 1.45, pip: 1.6, dip: 0.9, spread: -0.04 };
+    p.fingers[3] = { mcp: 1.5, pip: 1.6, dip: 0.9, spread: -0.09 };
+    p.cup = 0.5;
+    // The thumb tucked in against the curled ring finger, below the knob, out of the way
+    const ring = skeleton(p).fingers[2].joints[1];
+    const tuck: V3 = [ring[0] + 0.004, ring[1] - 0.022, ring[2] + 0.006];
+    curlThumb(p, (px, py, pz) => Math.hypot(px - tuck[0], py - tuck[1], pz - tuck[2]) - 0.006, { aim: tuck, aimWeight: 3 });
+    return p;
+  },
   /** The pistol: the right hand round the grip, the index finger on the trigger, the thumb forward along the frame's left side. */
   pistolRight: () => {
     const grip = pistolGrip();
@@ -109,7 +135,9 @@ const POSES = {
     seat(p, grip, 0.0006);
     for (const i of [1, 2, 3]) curlFinger(p, i, grip);
     const gun = union(grip, PISTOL_FRAME_SDF);
-    triggerFinger(p, gun, PISTOL_TRIGGER_SDF, [-0.005, -0.062, -0.03], -0.15);
+    // Aimed a little further forward and to the right than for the longer fingers (it was
+    // [-0.005, -0.062, -0.03]): the shorter finger, aimed there, pressed its middle bone into the guard's top
+    triggerFinger(p, gun, PISTOL_TRIGGER_SDF, [0.003, -0.062, -0.026], -0.15);
     curlThumb(p, gun, { aim: [-0.03, -0.05, 0.035], aimWeight: 10, roll: 0.6 });
     return p;
   },
@@ -264,7 +292,7 @@ const POSES = {
   /** ...and his left hand under the handguard, the fingers up its right side, the thumb up its left. */
   soldierLeft: () => {
     const guard = onSoldier(handguardSdf());
-    const p = handPose(-1, [0.062, -0.142, -0.52], [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
+    const p = handPose(-1, [0.062, -0.131, -0.52], [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
     seat(p, guard, 0.0008);
     for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: [-0.07, 0, 0.04, 0.08][i] });
     curlThumb(p, guard);
@@ -273,6 +301,15 @@ const POSES = {
 } satisfies Record<string, () => HandPose>;
 export type HandId = keyof typeof POSES;
 const DETAIL: Partial<Record<HandId, HandDetail>> = { soldierRight: BODY, soldierLeft: BODY };
+
+/** The rifle's charging handle with its knob swung out, and the receiver behind it (body space), for the hand that pulls it. */
+function chargerSdf(): Sdf {
+  const { y, z, hingeX, knob: k } = RIFLE_CHARGER;
+  const lever = new RoundBox([hingeX - k.length / 2, y, z], [X, Y, Z], [k.length / 2, k.height / 2, k.thick / 2], 0.002);
+  const stub = new RoundBox([-0.022, y, z], [X, Y, Z], [0.004, 0.0035, 0.006], 0.0015);
+  const receiver = new RoundBox([0, -0.054, 0], [X, Y, Z], [0.018, 0.024, 0.14], 0.002);
+  return (px, py, pz) => Math.min(lever.d(px, py, pz), stub.d(px, py, pz), receiver.d(px, py, pz));
+}
 
 /** The pistol's grip: its panels, and the frame behind the trigger guard (the guard is solid in the outline, so it is left out). */
 function pistolGrip(): Sdf {

@@ -8,10 +8,11 @@ import { along, lathe, rbox, side, withSurface, type P2 } from './gunParts';
 import { withUniform } from './clothTextures';
 import { penumbraScale } from './softShadows';
 import { aimHand, armMesh, bake, box, CUFF, cylX, cylZ, forearm, gloveHand, handGroup, ORIGIN, type Arm, type Materials } from './viewParts';
-import { PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W } from './gunShapes';
+import { RIFLE_CHARGER, PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W } from './gunShapes';
 import { posedHand, type HandId, type PosedHand } from './handPoses';
 import { GRENADE_HIP, GrenadeView, type GrenadeFrame } from './grenadeView';
 import { handShapeAt, ViewMotion } from './viewMotion';
+import { markLayer, markUntoned } from './postFx';
 
 export const SIGHTS_UP = 0.6;
 const SPRINT_ROT = new THREE.Euler(-0.25, 0.75, 0.35);
@@ -67,8 +68,9 @@ interface ReloadPlan {
   thrown: V3 | null; // ... or it is flicked out of the gun and flies free at this speed (view space, m/s)
   fall?: number; // ... falling this fast (m/s², in view space; 6 if not given)
   newMag: [number, number]; // the hand brings the new magazine, seated at the end
-  pull: { key: number; span: [number, number]; max: number } | null; // the hand takes hold of the
-  // slide at `key`, pulls it back up to `max` metres over `span`, then lets it fly forward
+  pull: { key: number; span: [number, number]; max: number; fold?: [number, number, number, number] } | null; // the hand takes hold of the
+  // slide at `key`, pulls it back up to `max` metres over `span`, then lets it fly forward (fold:
+  // the charging handle's knob swings out over the first two times and folds back over the last two)
   gunKeys: (Pose & { t: number })[]; // the whole gun's offset from where it's held, through the reload
   slam: number | null; // the bolt or slide slams home here (a jolt), if it is worked at all
   shapes: [number, number, number][]; // [from, to, shape]: the left hand takes another shape (GunModel.handShapes) over these spans
@@ -206,6 +208,7 @@ interface GunModel {
   wrist: THREE.Vector3; // the wrist, in the hand's space
   forearm: THREE.Vector3; // from the wrist to the elbow at rest (off screen); it turns with the hand
   puller: THREE.Object3D; // what the hand pulls to chamber a round: the pistol's slide, the rifle's charging handle
+  knob: THREE.Object3D | null; // the charging handle's folding knob (turned about y: RIFLE_CHARGER.folded folded, 0 out)
   bolt: BoltView | null; // the rifle's bolt carrier, seen through the ejection port (the pistol's moves with its slide)
   cycle: number; // how far the slide or bolt goes back with each shot
   action: SlideAction | null; // the pistol's slide action, timed; else the bolt follows the kick
@@ -335,10 +338,10 @@ function facing(muzzle: V3, top: V3): V3 {
   return [e.x, e.y, e.z];
 }
 
-/** M4-style carbine with a tube red-dot sight. */
+/** The 7.62 mm battle rifle, with a holographic sight on its top cover's rail. */
 function buildRifle(mats: Materials): GunModel {
   // The rifle (rifleModel.ts, the soldiers carry the same one), with the hands added here
-  const { gun: g, body, bolt: boltPart, puller, mag } = buildRifleParts(mats);
+  const { gun: g, body, bolt: boltPart, puller, knob, mag } = buildRifleParts(mats, mats);
   const b = new PartBuilder();
 
   // Right hand round the grip, the index finger on the trigger and the thumb round the far side
@@ -347,7 +350,7 @@ function buildRifle(mats: Materials): GunModel {
 
   // Left hand under the handguard, fingers round its right side and the thumb up its left. It
   // lets go to reload, and opens as it lets go.
-  const HAND: V3 = [-0.014, -0.098, -0.3];
+  const HAND: V3 = [-0.014, -0.087, -0.3];
   const elbow: V3 = [-0.42, -0.42, 0.0];
   const left = posedHand('rifleLeft');
   const lh = new PartBuilder();
@@ -361,11 +364,13 @@ function buildRifle(mats: Materials): GunModel {
   handGrip.position.set(0, 0, 0);
   handOpen.position.set(0, 0, 0);
   handOpen.visible = false;
-  hand.add(handGrip, handOpen);
+  const handCharge = handShape(mats, 'rifleCharge', left, HAND); // hooked over the charging handle's knob
+  hand.add(handGrip, handOpen, handCharge);
   const arm = armMesh(mats);
   body.add(hand, arm.group);
 
   const dropMag = mag.clone();
+  const dropRound = dropMag.getObjectByName('round') ?? null; // its rounds: none if it was dropped empty
   dropMag.visible = false;
   body.add(dropMag);
 
@@ -374,21 +379,23 @@ function buildRifle(mats: Materials): GunModel {
   eject.rotation.x = -Math.PI / 2; // the case's bullet end faces forward
   body.add(eject);
 
+  // The holographic sight's window glass, and its reticle: a ring with a dot in the middle
   const sz = RIFLE_SIGHT_Z;
   const lens = new THREE.Mesh(
-    new THREE.CircleGeometry(0.0185, 28),
-    new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.1, depthWrite: false }),
+    new THREE.PlaneGeometry(0.03, 0.023),
+    markLayer(new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide }), 0.03),
   );
-  lens.position.set(0, 0, sz - 0.024);
+  lens.position.set(0, 0, sz - 0.02);
   lens.renderOrder = 1;
-  // Depth-tested, so the sight's housing hides the dot whenever you aren't looking through the tube
-  // (with depthTest off it was drawn on top of everything, floating over the sight at the hip)
-  const dot = new THREE.Mesh(
-    new THREE.CircleGeometry(0.0012, 16),
-    new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false }),
-  );
-  dot.position.set(0, 0, sz - 0.0244);
-  dot.renderOrder = 2;
+  // Depth-tested, so the sight's hood hides the reticle whenever you aren't looking through the
+  // window (with depthTest off it was drawn on top of everything, floating over the sight at the hip)
+  const red = markUntoned(new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false })); // never tone mapped (postFx.ts)
+  const dot = new THREE.Group();
+  const centre = new THREE.Mesh(new THREE.CircleGeometry(0.0006, 12), red);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.0052, 0.0058, 40), red);
+  dot.add(centre, ring);
+  for (const m of [centre, ring]) m.renderOrder = 2;
+  dot.position.set(0, 0, sz - 0.0204);
   g.add(lens, dot);
 
   const muzzle = new THREE.Object3D();
@@ -400,28 +407,41 @@ function buildRifle(mats: Materials): GunModel {
   // Reload: the gun turns in the right hand at the wrist. The left hand lets go and the wrist rolls
   // the gun, muzzle up and left, while the trigger finger presses the magazine release, then flicks
   // it to the right, throwing the old magazine out. The gun stays turned, muzzle up and the well
-  // towards the hand, while the hand fetches a new magazine from the vest and pushes it up the well
-  // until it seats. From empty the wrist then rolls the gun the other way, the back of the receiver
-  // in view, and the hand reaches over to the charging handle, hooks its latch, pulls it all the way
-  // back (picking up the locked-back bolt) and lets go, so the bolt slams forward and chambers a
+  // towards the hand, while the hand fetches a new magazine from the vest and rocks it in: its front
+  // into the well first, then swung back until it locks. From empty the wrist then turns the gun the other way, the receiver's left side
+  // in view, and the hand comes up to the charging handle on that side, hooks its knob, pulls it all
+  // the way back (picking up the locked-back bolt) and lets go, so the bolt slams forward and chambers a
   // round. The gun has weight: it overshoots and settles after each turn, and jolts as the magazine
   // seats and as the bolt slams home.
   const leftSk = left.geo.skeleton;
   const palm: V3 = [-leftSk.Z[0], -leftSk.Z[1], -leftSk.Z[2]], fore: V3 = [elbow[0] - wrist[0], elbow[1] - wrist[1], elbow[2] - wrist[2]];
-  const MAG_GRIP: V3 = [0, -0.282, -0.095]; // palm under the magazine's base plate, which stays in view
+  const MAG_GRIP: V3 = [0, -0.268, -0.099]; // palm under the magazine's floor plate, which stays in view
   const gripRot = aimHand(palm, fore, [0, 0.95, 0.31], [-0.4, -0.5, 0.75]);
+  // The new magazine is rocked in: tipped nose up (its foot forward), its front goes into the well
+  // first, then it swings back about the well's front bottom edge until it locks. `rocked`: the
+  // hand, holding the magazine seated, tipped back `angle` about that edge and moved by `by`
+  const seatedGrip: Pose = { p: MAG_GRIP, r: gripRot };
+  const WELL_EDGE = new THREE.Vector3(0, -0.118, -0.117);
+  const rocked = (angle: number, by: V3): Pose => {
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(...seatedGrip.p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...seatedGrip.r)), new THREE.Vector3(1, 1, 1));
+    const about = new THREE.Matrix4().makeTranslation(WELL_EDGE.x, WELL_EDGE.y, WELL_EDGE.z).multiply(new THREE.Matrix4().makeRotationX(angle)).multiply(new THREE.Matrix4().makeTranslation(-WELL_EDGE.x, -WELL_EDGE.y, -WELL_EDGE.z));
+    m.premultiply(about).premultiply(new THREE.Matrix4().makeTranslation(...by));
+    const p = new THREE.Vector3(), q = new THREE.Quaternion();
+    m.decompose(p, q, new THREE.Vector3());
+    const e = new THREE.Euler().setFromQuaternion(q);
+    return { p: [p.x, p.y, p.z], r: [e.x, e.y, e.z] };
+  };
   const pouchRot = aimHand(palm, fore, [-0.3, 0.3, -0.9], [-0.3, -0.8, 0.5]);
-  // Over the charging handle, fingers down in front of it and hooked back under it (aimHand turns
-  // the fingers here, which point along +x at rest); the forearm runs down to the elbow
-  const CHARGE: V3 = [0, 0.014, 0.152];
-  const chargeRot = aimHand(palm, leftSk.Y, [0, 0, 1], [0, -1, 0]);
+  // On the charging handle on the left of the receiver (handPoses' rifleCharge): behind its knob,
+  // the index finger hooked over it; moved by `by`. The forearm runs down to the elbow
+  const charge = (by?: V3) => heldAs('rifleCharge', left, HAND, by);
   const CHARGE_PULL = 0.065; // the charging handle's travel
   const restRot: V3 = [0, 0, 0];
   // The wrist: the gun turns about it (the right hand's wrist, in the gun's space)
   const pivot = new THREE.Vector3(...posedHand('rifleRight').geo.skeleton.at(0, 0, 0)).add(body.position);
   const magPose: Pose = { p: [0.01, 0.09, -0.12], r: [1.381, 0.647, -0.816] }; // muzzle up, the well turned to the left towards the hand
-  const rackPose: Pose = { p: [-0.06, 0.15, -0.3], r: [0.35, 0.6, 0.5] }; // rolled the other way: the back of the receiver in view
-  const chargeFore = fromView(rackPose, [-0.3, -0.85, 0.45]);
+  const rackPose: Pose = { p: [0.02, 0.13, -0.06], r: [0.2, 0.45, -0.35] }; // turned the other way: the receiver's left side in view
+  const chargeFore = fromView(rackPose, [-0.2, -0.96, 0.18]);
   const POUCH = fromViewPoint(turnedAbout(magPose, pivot), [-0.42, -0.42, 0.12], body.position.y); // on the vest, below the view
   const plan: ReloadPlan = {
     keys: [
@@ -430,17 +450,17 @@ function buildRifle(mats: Materials): GunModel {
       { t: 0.13, p: [-0.18, -0.38, -0.05], r: pouchRot }, // down out of view
       { t: 0.25, p: POUCH, r: pouchRot },
       { t: 0.33, p: POUCH, r: pouchRot }, // a new magazine from the vest
-      { t: 0.46, p: add3(MAG_GRIP, [-0.02, -0.18, 0.02]), r: gripRot },
-      { t: 0.53, p: add3(MAG_GRIP, [0, -0.07, -0.008]), r: gripRot }, // lined up under the well
-      { t: 0.585, p: add3(MAG_GRIP, [0, -0.03, -0.004]), r: gripRot },
-      { t: 0.625, p: add3(MAG_GRIP, [0, 0.005, 0]), r: gripRot }, // pushed home
-      { t: 0.645, p: MAG_GRIP, r: gripRot }, // seated
-      { t: 0.69, p: MAG_GRIP, r: gripRot },
-      { t: 0.755, p: add3(CHARGE, [-0.02, 0.03, -0.03]), r: chargeRot, f: chargeFore }, // over the top
-      { t: 0.78, p: CHARGE, r: chargeRot, f: chargeFore }, // hooked
-      { t: 0.835, p: add3(CHARGE, [0, 0, CHARGE_PULL]), r: chargeRot, f: chargeFore }, // pulled back
-      { t: 0.86, p: add3(CHARGE, [-0.004, 0.006, CHARGE_PULL + 0.006]), r: chargeRot, f: chargeFore }, // let go
-      { t: 0.9, p: add3(CHARGE, [-0.06, -0.04, 0.03]), r: chargeRot, f: chargeFore },
+      { t: 0.46, ...rocked(0.32, [-0.02, -0.17, 0]) },
+      { t: 0.53, ...rocked(0.26, [0, -0.05, -0.006]) }, // under the well, tipped nose up
+      { t: 0.585, ...rocked(0.22, [0, -0.004, 0]) }, // its front in
+      { t: 0.625, ...rocked(0.04, [0, 0.003, 0]) }, // rocked back, pushed home
+      { t: 0.645, ...seatedGrip }, // locked
+      { t: 0.69, ...seatedGrip },
+      { t: 0.755, ...charge([-0.03, -0.035, -0.02]), f: chargeFore }, // up from below, open
+      { t: 0.78, ...charge(), f: chargeFore }, // hooked over the knob
+      { t: 0.835, ...charge([0, 0, CHARGE_PULL]), f: chargeFore }, // pulled back
+      { t: 0.86, ...charge([-0.008, -0.006, CHARGE_PULL + 0.004]), f: chargeFore }, // let go
+      { t: 0.9, ...charge([-0.06, -0.07, 0.03]), f: chargeFore },
       { t: 0.95, p: add3(HAND, [-0.025, -0.01, 0.07]), r: restRot }, // along the handguard
       { t: 1, p: HAND, r: restRot },
     ],
@@ -451,7 +471,7 @@ function buildRifle(mats: Materials): GunModel {
     dropVel: [0, 0, 0],
     thrown: [-3, 0.6, 0.2],
     newMag: [0.33, 0.645],
-    pull: { key: 12, span: [0.78, 0.86], max: CHARGE_PULL },
+    pull: { key: 12, span: [0.78, 0.86], max: CHARGE_PULL, fold: [0.745, 0.775, 0.88, 0.93] },
     gunKeys: [
       { t: 0, ...REST },
       { t: 0.08, p: [-0.02, 0, 0.01], r: [0.5, 0.55, -0.5] }, // muzzle up and left, its right side to you: the magazine release
@@ -462,11 +482,14 @@ function buildRifle(mats: Materials): GunModel {
       { t: 0.665, p: [-0.06, 0.112, -0.065], r: [0.86, 0.35, -0.88] },
       { t: 0.735, ...rackPose },
       { t: 0.86, ...rackPose },
-      { t: 0.9, p: [-0.05, 0.13, -0.26], r: [0.3, 0.55, 0.45] },
+      { t: 0.9, p: [0.01, 0.08, -0.04], r: [0.14, 0.32, -0.25] },
       { t: 1, ...REST },
     ],
     slam: 0.875, // the bolt slams forward
-    shapes: [[0.02, 0.2, 1], [0.86, 0.94, 1]], // open as it lets go
+    // Open as it lets go of the magazine; then it shapes the hook on its way up to the knob (not
+    // open flat beside the gun, its fingers fading through the top as it hooked on), keeps it
+    // loosely as it lets go and drops away, and takes the handguard again
+    shapes: [[0.02, 0.2, 1], [0.69, 0.715, 1], [0.715, 0.93, 2]],
     heft: {
       freq: 3.2,
       damping: 0.55,
@@ -486,13 +509,14 @@ function buildRifle(mats: Materials): GunModel {
     ads: new THREE.Vector3(0, 0, -0.26),
     mag,
     dropMag,
-    dropRound: null,
+    dropRound,
     hand,
-    handShapes: [handGrip, handOpen],
+    handShapes: [handGrip, handOpen, handCharge],
     arm,
     wrist: new THREE.Vector3(...wrist).sub(new THREE.Vector3(...HAND)),
     forearm: new THREE.Vector3(...fore),
     puller,
+    knob,
     bolt: { part: boltPart, front: BOLT.front, rear: BOLT.rear },
     cycle: 0.07,
     action: null,
@@ -548,6 +572,24 @@ function buildPistol(mats: Materials): GunModel {
   const portX: P2[] = [[-SW, -0.0335, 0.0006], [SW, -0.0335, 0.0006], [SW, -0.0235], [SW - 0.0025, -0.0235], [SW - 0.0025, -0.031], [-SW + 0.0025, -0.031], [-SW + 0.0025, -0.0155], [-0.0062, -0.0101], [0.0005, -0.0101], [0.0005, -0.0075], [-0.0072, -0.0075, 0.0025], [-SW, -0.0155, 0.002]];
   sl.add(along(portX, PORT0, PORT1, { bevel: 0, crease: crisp }), slideMetal, ORIGIN);
   sl.add(box(2 * SW - 0.005, 0.0105, PORT1 - PORT0), dark, [0, -0.0258, (PORT0 + PORT1) / 2]);
+  // The port's four corners are rounded: a filler in each (a square with a quarter circle taken out
+  // of it) fills the square corner out to the round. Two in the right wall, at the bottom of the
+  // port, front and back; two in the top, where the cut stops short of the middle
+  const PORT_R = 0.004;
+  const wallT = 0.0025, topY0 = -0.0101, topY1 = -0.0075; // the right wall's thickness; the top's underside and top
+  const corner = (u0: number, du: number, v0: number, dv: number): P2[] => {
+    const pts: P2[] = [[u0, v0]];
+    for (let i = 0; i <= 6; i++) {
+      const a = -Math.PI / 2 - (i / 6) * (Math.PI / 2); // round the circle about the far corner
+      pts.push([u0 + du * PORT_R * (1 + Math.cos(a)), v0 + dv * PORT_R * (1 + Math.sin(a))]);
+    }
+    return pts;
+  };
+  for (const [z0, dz] of [[PORT0, 1], [PORT1, -1]]) {
+    sl.add(side(corner(z0, dz, -0.0235, 1), wallT, { bevel: 0 }), slideMetal, [SW - wallT / 2, 0, 0]);
+    const topT = topY1 - topY0; // drawn [x, z], then laid flat
+    sl.add(along(corner(0.0005, 1, z0, dz), -topT / 2, topT / 2, { bevel: 0 }).rotateX(Math.PI / 2), slideMetal, [0, (topY0 + topY1) / 2, 0]);
+  }
   for (let i = 0; i < 8; i++) sl.add(rbox(2 * SW + 0.0008, 0.016, 0.0022, 0.0005), dark, [0, -0.0245, 0.0215 + i * 0.0045]);
   sl.add(rbox(0.0012, 0.0026, 0.016, 0.0005), steel, [SW + 0.0004, -0.0155, 0.0005]); // extractor
   sl.add(cylX(0.0007, 0.001, 8), dark, [SW + 0.0009, -0.0155, 0.0055]); // ... its pin
@@ -557,13 +599,15 @@ function buildPistol(mats: Materials): GunModel {
   sl.add(new THREE.CircleGeometry(0.0013, 12), dark, [0, BARREL_Y, PISTOL_REAR + 0.0001]); // firing pin
   sl.add(rbox(0.0045, 0.0035, 0.0015, 0.0005), dark, [-SW - 0.0001, -0.0315, -0.012]); // the slide stop's notch
   // Iron sights: the tops of the rear notch and the front post sit on the sight line (y = 0).
-  // White dots either side of the notch frame the bright front post.
+  // Three green dots: one either side of the notch, and one on the back of the front post (black
+  // like the frame), which sits in the notch between them when the sights line up.
   sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), slideMetal, [-0.0072, -0.00425, 0.051]);
   sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), slideMetal, [0.0072, -0.00425, 0.051]);
   sl.add(rbox(0.024, 0.003, 0.022, 0.0008), slideMetal, [0, -0.0075, 0.0445]); // its long base
   sl.add(new THREE.CircleGeometry(0.0011, 12), sightDotMat, [-0.0072, -0.0034, 0.0546]);
   sl.add(new THREE.CircleGeometry(0.0011, 12), sightDotMat, [0.0072, -0.0034, 0.0546]);
-  sl.add(box(0.0035, 0.0085, 0.006), frontPostMat, [0, -0.00425, PISTOL_NOSE + 0.005]); // bright so it is easy to find
+  sl.add(rbox(0.0035, 0.0085, 0.006, 0.0004), mats.pistolFrame, [0, -0.00425, PISTOL_NOSE + 0.005]);
+  sl.add(new THREE.CircleGeometry(0.0011, 14), sightDotMat, [0, -0.003, PISTOL_NOSE + 0.0081]); // ... its dot, as high as the rear ones
   sl.add(rbox(0.0062, 0.0018, 0.009, 0.0004), slideMetal, [0, -0.0066, PISTOL_NOSE + 0.005]); // ... on its dovetail
   bake(sl, slide);
   g.add(slide);
@@ -586,6 +630,13 @@ function buildPistol(mats: Materials): GunModel {
   // back, the grip with stippled sides, pyramid checkering down the back strap and a notch either
   // side of its foot showing the magazine, the trigger, the pins and the levers
   b.add(side(PISTOL_FRAME, PISTOL_FRAME_W, { bevel: 0.002, holes: [PISTOL_GUARD] }), mats.pistolFrame, ORIGIN);
+  // The guard's hole winds the same way as the frame's outline, which three.js leaves as it is, so
+  // the walls inside the guard face into the frame and weren't drawn: from the trigger (or from
+  // below) you saw through the guard. Turned the right way round, the bevel pushes the hole out by
+  // 2 mm at the faces, into the frame's outline at the guard's top (0.8 mm away), and the faces
+  // fail to fill. So the frame is drawn from both sides instead, which shows those walls (three.js
+  // turns a back face's normal round, so they are lit the right way)
+  mats.pistolFrame.side = THREE.DoubleSide;
   b.add(rbox(0.0278, 0.0015, 0.052, 0.0005), mats.gripDark, [0, -0.0405, -0.086]); // side grooves
   for (let i = 0; i < 4; i++) b.add(rbox(0.0278, 0.0032, 0.0042, 0.0006), mats.gripDark, [0, -0.0458, -0.1047 + i * 0.0087]); // cross slots
   b.add(side(PISTOL_PANELS, PISTOL_PANELS_W, { bevel: 0.0025, segments: 4 }), mats.gripDark, ORIGIN);
@@ -806,6 +857,7 @@ function buildPistol(mats: Materials): GunModel {
     wrist: new THREE.Vector3(...wrist).sub(new THREE.Vector3(...HAND)),
     forearm: new THREE.Vector3(...fore),
     puller: slide,
+    knob: null,
     bolt: null,
     cycle: PISTOL_TRAVEL,
     action: { time: 0.09, barrel, stop, hammer },
@@ -827,8 +879,7 @@ function buildPistol(mats: Materials): GunModel {
   });
 }
 
-const frontPostMat = new THREE.MeshBasicMaterial({ color: 0xff8a1a, toneMapped: false });
-const sightDotMat = new THREE.MeshBasicMaterial({ color: 0xe6e6dc }); // the rear sight's white dots
+const sightDotMat = markUntoned(new THREE.MeshBasicMaterial({ color: 0x3dff6a, toneMapped: false })); // the sights' three green dots, bright in any light
 const indicatorMat = new THREE.MeshBasicMaterial({ color: 0xc8231e }); // the pistol's red ready-to-fire dot
 
 /**
@@ -1271,6 +1322,12 @@ export class Weapon {
       act.barrel.rotation.x = 0.035 * smooth((back - 0.003) / 0.006);
       act.stop.rotation.x = locked > 0 && back >= locked - 1e-4 ? -0.09 : 0;
       act.hammer.rotation.x = 1.4 * smooth(back / 0.018); // pushed back, then ridden over
+    }
+    if (gun.knob) {
+      // the knob swings out as the hand reaches it, and folds back once it has let go
+      const f = pull?.fold;
+      const out = f && r !== null ? smooth((r - f[0]) / (f[1] - f[0])) * (1 - smooth((r - f[2]) / (f[3] - f[2]))) : 0;
+      gun.knob.rotation.y = RIFLE_CHARGER.folded * (1 - out);
     }
     if (gun.bolt) {
       gun.puller.position.z = pulled; // the charging handle stays home when the bolt cycles or locks

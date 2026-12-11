@@ -87,16 +87,23 @@ interface FingerShape {
   len: [number, number, number]; // knuckle → middle joint → end joint → the centre of the tip
   rad: [number, number, number, number]; // the half-width at each of those four points
 }
+/**
+ * The fingers' bones are 20% shorter than first built (the thumb's 10%), and the palm is unchanged:
+ * the owner found them too long, then still too long at 10%. The wrist joint to the middle
+ * fingertip is now about 17.8 cm (it was 19.7, then 18.7).
+ */
+const FINGER_LENGTH = 0.8, THUMB_LENGTH = 0.9;
+const fingerBones = (a: number, b: number, c: number): [number, number, number] => [a * FINGER_LENGTH, b * FINGER_LENGTH, c * FINGER_LENGTH];
 const FINGERS: FingerShape[] = [
-  { mcp: [0.027, 0.091, 0.0], carpal: [0.013, 0.024, -0.001], splay: 0.07, len: [0.042, 0.025, 0.018], rad: [0.0102, 0.0092, 0.0083, 0.0075] },
-  { mcp: [0.0075, 0.095, 0.001], carpal: [0.004, 0.024, 0.0], splay: 0.0, len: [0.046, 0.029, 0.019], rad: [0.0105, 0.0095, 0.0085, 0.0077] },
-  { mcp: [-0.0115, 0.091, 0.0], carpal: [-0.006, 0.024, -0.001], splay: -0.06, len: [0.043, 0.028, 0.019], rad: [0.01, 0.009, 0.0081, 0.0073] },
-  { mcp: [-0.0295, 0.082, -0.002], carpal: [-0.016, 0.026, -0.002], splay: -0.14, len: [0.034, 0.02, 0.016], rad: [0.0089, 0.008, 0.0072, 0.0066] },
+  { mcp: [0.027, 0.091, 0.0], carpal: [0.013, 0.024, -0.001], splay: 0.07, len: fingerBones(0.042, 0.025, 0.018), rad: [0.0102, 0.0092, 0.0083, 0.0075] },
+  { mcp: [0.0075, 0.095, 0.001], carpal: [0.004, 0.024, 0.0], splay: 0.0, len: fingerBones(0.046, 0.029, 0.019), rad: [0.0105, 0.0095, 0.0085, 0.0077] },
+  { mcp: [-0.0115, 0.091, 0.0], carpal: [-0.006, 0.024, -0.001], splay: -0.06, len: fingerBones(0.043, 0.028, 0.019), rad: [0.01, 0.009, 0.0081, 0.0073] },
+  { mcp: [-0.0295, 0.082, -0.002], carpal: [-0.016, 0.026, -0.002], splay: -0.14, len: fingerBones(0.034, 0.02, 0.016), rad: [0.0089, 0.008, 0.0072, 0.0066] },
 ];
 const THUMB = {
   cmc: [0.021, 0.018, -0.011] as V3, // the joint at the base of the palm
   rest: [0.62, 0.74, -0.26] as V3, // the way its palm bone points at rest
-  len: [0.044, 0.031, 0.021],
+  len: [0.044, 0.031, 0.021].map((l) => l * THUMB_LENGTH),
   rad: [0.0136, 0.0118, 0.0105, 0.0091],
 };
 const FLAT = 0.86; // a finger's thickness across, front to back, as a share of its width

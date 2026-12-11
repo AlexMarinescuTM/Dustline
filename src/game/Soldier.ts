@@ -44,7 +44,7 @@ const HEAD_Y = 0.2; // head centre above the shoulder pivot (0.9 + 0.5 + 0.2 = 1
 // Arm joints and the rifle, relative to the shoulder pivot: right hand on the grip, left hand on
 // the handguard
 const R_SHOULDER: V3 = [0.215, -0.03, 0.01], R_ELBOW: V3 = [0.24, -0.259, -0.095], R_HAND: V3 = [0.106, -0.148, -0.224];
-const L_SHOULDER: V3 = [-0.215, -0.03, 0.01], L_ELBOW: V3 = [-0.142, -0.196, -0.263], L_HAND: V3 = [0.07, -0.115, -0.54];
+const L_SHOULDER: V3 = [-0.215, -0.03, 0.01], L_ELBOW: V3 = [-0.142, -0.196, -0.263], L_HAND: V3 = [0.07, -0.104, -0.54];
 const GUN_X = SOLDIER_RIFLE[0];
 /** A point in the rifle's body space (rifleModel.ts), where the soldier holds it. */
 const onRifle = (p: V3): V3 => [p[0] + SOLDIER_RIFLE[0], p[1] + SOLDIER_RIFLE[1], p[2] + SOLDIER_RIFLE[2]];
@@ -389,7 +389,7 @@ export class Soldier {
       this.rifle.add(mesh);
     }
     const rb = new PartBuilder(true);
-    rb.add(new THREE.CylinderGeometry(0.0185, 0.0185, 0.002, 16), lens, onRifle([0, -RIFLE_BODY_Y, RIFLE_SIGHT_Z - 0.024]), [Math.PI / 2, 0, 0]); // the red dot's lens
+    rb.add(new THREE.BoxGeometry(0.03, 0.023, 0.002), lens, onRifle([0, -RIFLE_BODY_Y, RIFLE_SIGHT_Z - 0.02])); // the holographic sight's window
     rb.build(this.rifle, false);
     this.muzzle.position.set(...onRifle(RIFLE_MUZZLE));
     this.rifle.add(this.muzzle);
@@ -493,7 +493,7 @@ export class Soldier {
 
   /**
    * A hit: a red flash, and a shove that depends on which way the bullet was going (`from` the
-   * shooter's eyes to `at`, where it struck) and how hard its round hits (`impact`, 1 = a rifle
+   * shooter's eyes to `at`, where it struck) and how hard its round hits (`impact`, 1 = a 5.56 mm
    * round). A hit from the front tips the torso back, one from the side tips it over, one off the
    * middle twists it; a headshot snaps the head back; a hit in the legs makes the knees give; the
    * whole body staggers a little. If the hit kills, it also aims the ragdoll's fall.

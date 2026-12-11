@@ -11,8 +11,8 @@ export const RIFLE_GRIP: P[] = [
 ];
 export const RIFLE_GRIP_W = 0.032;
 
-/** The rifle's lower receiver side on (body space) and its width. */
-export const RIFLE_LOWER: P[] = [[-0.096, -0.0675], [0.132, -0.0675], [0.132, -0.084, 0.004], [0.118, -0.1, 0.006], [0.07, -0.112], [-0.096, -0.112, 0.003]];
+/** The rifle's trigger frame side on (body space, under the receiver's back, behind the magazine well) and its width. */
+export const RIFLE_LOWER: P[] = [[-0.031, -0.0675], [0.135, -0.0675], [0.135, -0.088, 0.004], [0.118, -0.1, 0.006], [0.07, -0.112], [-0.031, -0.112, 0.003]];
 export const RIFLE_LOWER_W = 0.032;
 /** Its trigger guard, the opening through it, and its width. */
 export const RIFLE_GUARD: P[] = [[-0.022, -0.108], [0.074, -0.108], [0.074, -0.124, 0.004], [0.066, -0.1375, 0.005], [-0.022, -0.1375, 0.003]];
@@ -22,8 +22,31 @@ export const RIFLE_GUARD_W = 0.012;
 export const RIFLE_TRIGGER: P[] = [[0.028, -0.108], [0.037, -0.108], [0.0365, -0.119, 0.005], [0.03, -0.1285, 0.003], [0.0265, -0.128], [0.0305, -0.119, 0.005]];
 export const RIFLE_TRIGGER_W = 0.005;
 
-/** The rifle's handguard: an eight-sided tube along z, flat on top (body space). */
-export const HANDGUARD = { y: -0.058, apothem: 0.0245, z0: -0.41, z1: -0.156 };
+/**
+ * The rifle's charging handle, on the left of the receiver at the front of its slot (body space): a
+ * stub out of the slot to a hinge, and the knob on it, a lever that folds forward flat against the
+ * receiver and swings out square to it to be grabbed (`length` out from the hinge, `height`,
+ * `thick` along the gun, the end rounded to `end`'s radius).
+ */
+export const RIFLE_CHARGER = {
+  y: -0.044,
+  z: -0.108, // far enough back that the folded knob clears the handguard
+  hingeX: -0.025,
+  knob: { length: 0.022, height: 0.009, thick: 0.007, end: 0.0052 },
+  folded: -Math.PI / 2, // the knob's turn about the vertical when folded forward (0: out, square to the receiver)
+};
+
+/**
+ * The rifle's handguard: a deep half under the barrel from `z0` to `z1` (body space), the barrel
+ * bare above it. Its cross-section is a rounded rectangle: half its width, its bottom and top (y,
+ * from the barrel's axis at `y`) and the radius of its corners.
+ */
+export const HANDGUARD = {
+  y: -0.047, // the barrel's axis: a third of the way down the upper receiver
+  z0: -0.43,
+  z1: -0.14, // up to the receiver's front
+  lower: { halfW: 0.026, y0: -0.044, y1: 0, r: 0.012 }, // its top at the barrel's axis: the barrel's upper half shows
+};
 
 /**
  * The pistol's frame (traced from a side view of the UDP Compact): a deep dust cover under the
