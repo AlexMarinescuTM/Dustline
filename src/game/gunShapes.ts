@@ -85,3 +85,45 @@ export const PISTOL_MAG = {
   body: [[-0.017, 0.04], [0.017, 0.04], [0.017, -0.0559], [-0.017, -0.0461]] as P[],
   halfWidth: 0.012,
 };
+
+/** The sniper rifle's bore height (gun space: the scope's axis is y = 0, 70 mm above the bore). */
+export const SNIPER_BORE = -0.07;
+/**
+ * The sniper rifle's grip, inside the thumbhole stock, side on (stippled panels on both sides): raked
+ * a little, between the trigger guard and the thumbhole, and its width across the panels.
+ */
+export const SNIPER_GRIP: P[] = [
+  [0.145, SNIPER_BORE - 0.074, 0.01], [0.199, SNIPER_BORE - 0.046, 0.012], [0.213, SNIPER_BORE - 0.125, 0.008],
+  [0.222, SNIPER_BORE - 0.158, 0.008], [0.176, SNIPER_BORE - 0.164, 0.008],
+];
+export const SNIPER_GRIP_W = 0.042;
+const SB = SNIPER_BORE;
+/**
+ * The stock's full outline side on (the fore-end, the butt and the cheek piece are laid over it), its
+ * width, and the thumbhole cut through it behind the grip. Behind the action its top dips below the
+ * bolt, which slides back over it when opened, and rises to the comb behind the bolt's reach.
+ */
+export const SNIPER_STOCK: P[] = [
+  [-0.445, SB + 0.004, 0.006], [-0.12, SB + 0.004], [-0.114, SB - 0.004], [0.104, SB - 0.004], [0.116, SB - 0.018, 0.004], [0.255, SB - 0.018, 0.008],
+  [0.274, SB + 0.004, 0.008], [0.462, SB + 0.004, 0.006], [0.462, SB - 0.142, 0.008], [0.3, SB - 0.137, 0.035], [0.226, SB - 0.162, 0.012], [0.172, SB - 0.17, 0.01],
+  [0.138, SB - 0.07, 0.016], [0.06, SB - 0.062, 0.004], [-0.07, SB - 0.062, 0.004], [-0.125, SB - 0.057, 0.012], [-0.445, SB - 0.05, 0.008],
+];
+export const SNIPER_STOCK_W = 0.036;
+export const SNIPER_THUMBHOLE: P[] = [[0.207, SB - 0.036, 0.012], [0.268, SB - 0.036, 0.018], [0.286, SB - 0.108, 0.02], [0.218, SB - 0.128, 0.012]];
+/** The trigger guard (its outline and the opening through it) and its width; the trigger and its width. */
+export const SNIPER_GUARD: P[] = [[0.042, SB - 0.058, 0.004], [0.142, SB - 0.064, 0.006], [0.138, SB - 0.106, 0.016], [0.06, SB - 0.11, 0.018], [0.044, SB - 0.09, 0.012]];
+export const SNIPER_GUARD_HOLE: P[] = [[0.058, SB - 0.066, 0.006], [0.128, SB - 0.069, 0.008], [0.124, SB - 0.097, 0.012], [0.068, SB - 0.1, 0.012], [0.058, SB - 0.088, 0.006]];
+export const SNIPER_GUARD_W = 0.016;
+// (the trigger hangs from its pivot at the top and curls forward, towards the muzzle, at its tip)
+export const SNIPER_TRIGGER: P[] = [[0.104, SB - 0.076, 0.004], [0.09, SB - 0.095, 0.002], [0.086, SB - 0.092, 0.004], [0.098, SB - 0.074, 0.003], [0.096, SB - 0.064], [0.11, SB - 0.064]];
+export const SNIPER_TRIGGER_W = 0.006;
+/** Its fore-end: from its front (z0) back to the action (z1), and half its width; and its outline side on. */
+export const SNIPER_FORE = { z0: -0.445, z1: -0.12, halfW: 0.03 };
+export const SNIPER_FORE_SHAPE: P[] = [[SNIPER_FORE.z0, SB + 0.004, 0.006], [SNIPER_FORE.z1, SB + 0.004, 0.004], [SNIPER_FORE.z1, SB - 0.058, 0.01], [SNIPER_FORE.z0, SB - 0.05, 0.012]];
+/** Its magazine: the middle of its length (z), its length, how far it reaches down from its top, half its width. */
+export const SNIPER_MAG = { z: -0.005, len: 0.095, depth: 0.075, halfW: 0.0115 };
+/**
+ * Its bolt: the handle's root (z, at the back of the bolt), its knob's centre and radius (bolt space:
+ * the bore is the origin), how far it lifts (radians about the bore) and how far back it slides.
+ */
+export const SNIPER_BOLT = { handle: { z: 0.078, knob: [0.047, -0.021, 0.09] as [number, number, number], r: 0.0105 }, lift: Math.PI / 3, travel: 0.115 };

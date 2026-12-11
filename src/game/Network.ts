@@ -1,5 +1,5 @@
 // Thin WebSocket wrapper. Messages that arrive before the game view attaches are queued.
-import type { BotSkill, MatchRules } from '../../shared/constants';
+import type { BotSkill, MatchRules, PrimaryId } from '../../shared/constants';
 import type { ClientMsg, ServerMsg } from '../../shared/protocol';
 
 export interface Welcome {
@@ -54,6 +54,7 @@ export class Network {
     server?: string,
     bots?: BotSkill[],
     rules?: MatchRules,
+    primary?: PrimaryId,
   ): Promise<{ net: Network; welcome: Welcome }> {
     const secure = location.protocol === 'https:';
     let url: string;
@@ -83,7 +84,7 @@ export class Network {
         reject(new Error(`Could not connect to ${url}. Make sure the server is running ("npm run dev").`));
       };
       ws.addEventListener('error', onError);
-      ws.addEventListener('open', () => ws.send(JSON.stringify({ t: 'join', name, bots, rules } satisfies ClientMsg)));
+      ws.addEventListener('open', () => ws.send(JSON.stringify({ t: 'join', name, bots, rules, primary } satisfies ClientMsg)));
       net.handler = (m) => {
         if (m.t === 'welcome') {
           clearTimeout(timer);

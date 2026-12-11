@@ -1735,3 +1735,154 @@ kbd {
   color: var(--muted);
   letter-spacing: 0.1em;
 }
+
+/* Loadout (src/components/Loadout.tsx): a card for each primary weapon, the chosen one lit */
+.loadout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.loadout-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.loadout-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.loadout-card:hover {
+  border-color: var(--sand-dim);
+}
+
+.loadout-card.on {
+  border-color: var(--sand);
+  background: rgba(232, 195, 106, 0.14);
+  box-shadow: inset 0 0 0 1px var(--sand);
+}
+
+.loadout-icon {
+  width: 100%;
+  height: 34px;
+  margin-bottom: 4px;
+  fill: var(--muted);
+}
+
+.loadout-card.on .loadout-icon {
+  fill: var(--sand);
+}
+
+.loadout-name {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.loadout-role {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.loadout-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.loadout-stat {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.loadout-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.loadout-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--sand);
+}
+
+.loadout-also {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.loadout.compact {
+  margin: 4px 0 2px;
+}
+
+.loadout.compact .loadout-card {
+  padding: 9px 11px;
+}
+
+.loadout.compact .loadout-icon {
+  height: 26px;
+}
+
+.loadout-note {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0;
+}
+
+/* The sniper scope: its zoom, and the breath you can hold to steady it */
+.scope-info {
+  position: absolute;
+  left: 50%;
+  bottom: 18%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+.scope-breath {
+  width: 90px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+}
+
+.scope-breath > span {
+  display: block;
+  height: 100%;
+  background: var(--sand);
+}
+
+.scope-breath.gasping > span {
+  background: var(--red);
+}

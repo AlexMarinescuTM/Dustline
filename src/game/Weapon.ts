@@ -13,6 +13,9 @@ import { posedHand, type HandId, type PosedHand } from './handPoses';
 import { GRENADE_HIP, GrenadeView, type GrenadeFrame } from './grenadeView';
 import { handShapeAt, ViewMotion } from './viewMotion';
 import { markLayer, markUntoned } from './postFx';
+import { buildSniperParts, SCOPE, SNIPER_EJECT, SNIPER_MUZZLE, sniperMaterials, type SniperMaterials } from './sniperModel';
+import { BOLT_PHASES, boltAt, handOnBolt, RELOAD_BOLT } from './boltCycle';
+import { SNIPER_BOLT, SNIPER_BORE } from './gunShapes';
 
 export const SIGHTS_UP = 0.6;
 const SPRINT_ROT = new THREE.Euler(-0.25, 0.75, 0.35);
@@ -45,6 +48,7 @@ export interface WeaponFrame {
   grenade: GrenadeFrame | null; // a grenade is in hand instead of the gun (draw still raises it)
   wall: number; // 0..1: how far a wall in front pushes the gun back and up (1: fully raised)
   lean: number; // -1 (left) .. 1 (right): the gun cants a little with a lean
+  bolt: number | null; // the sniper rifle's bolt being worked after a shot: how far through (0..1; boltCycle.ts)
 }
 
 /** A pose of the gun or of the left hand: position and rotation (Euler XYZ). */
@@ -222,6 +226,7 @@ interface GunModel {
   pivot: THREE.Vector3 | null; // the reload turns the gun about this point (the right wrist, gun space); else about the gun's origin
   rightArm: RightArm | null; // a right forearm the wrist turns the gun against; else it is part of the gun
   plan: ReloadPlan; // the reload from empty
+  sniper?: SniperRig; // the sniper rifle's bolt, the right hand that works it, and the scope's lens
   // Worked out from the plan
   keyPos: THREE.Vector3[];
   keyQuat: THREE.Quaternion[];
@@ -231,6 +236,28 @@ interface GunModel {
   tactical: Reload; // the reload with rounds left
   magRest: THREE.Matrix4;
   magHold: THREE.Matrix4; // the magazine relative to the hand while held
+}
+
+/**
+ * The sniper rifle's moving parts: the bolt (turned about the bore and slid back), and the right
+ * hand that works it, its own group off the grip with two shapes sharing the wrist (round the grip,
+ * and on the knob), with its forearm. `knobPos`/`knobQuat`: the hand group on the knob with the bolt
+ * closed (it then moves with the bolt). `lens`: the scope's rear lens (renderScope).
+ */
+interface SniperRig {
+  bolt: THREE.Object3D;
+  boltHome: THREE.Vector3;
+  hand: THREE.Group;
+  shapes: [THREE.Object3D, THREE.Object3D];
+  arm: Arm;
+  wrist: THREE.Vector3; // in the hand group's space
+  wristRest: THREE.Vector3; // gun space, on the grip
+  elbow: THREE.Vector3; // gun space, with the hand on the grip; it follows the wrist part of the way
+  restPos: THREE.Vector3;
+  restQuat: THREE.Quaternion;
+  knobPos: THREE.Vector3;
+  knobQuat: THREE.Quaternion;
+  lens: THREE.ShaderMaterial;
 }
 
 /** Fills in the parts of a GunModel that are worked out from its reload plan. */
@@ -879,6 +906,228 @@ function buildPistol(mats: Materials): GunModel {
   });
 }
 
+/** How far the eye sits behind the scope's rear lens when aiming (m): the scope's eye relief. */
+const EYE_RELIEF = 0.075;
+
+/**
+ * The scope's rear lens: dark coated glass at the hip; looking through it, the magnified picture
+ * (Weapon.renderScope draws the world into `map` from the eye along the view, at the zoom) with
+ * the reticle over it. A duplex reticle: a fine cross with mil dots along it, thick posts from
+ * the edge (left, right and bottom) and a small lit red dot in the middle. The picture darkens
+ * towards the lens's rim, and more on one side when the eye is off the scope's axis (`uOff`, the
+ * eye box), as when the gun bobs or kicks.
+ */
+function scopeLensMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { map: { value: null }, uOn: { value: 0 }, uOff: { value: new THREE.Vector2() } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D map;
+      uniform float uOn;
+      uniform vec2 uOff;
+      varying vec2 vUv;
+      // 1 within half-width w of a line at distance d from it, smoothed over a pixel
+      float stroke(float d, float w) {
+        float f = max(fwidth(d), 1e-4); // smoothstep needs edge0 < edge1
+        return 1.0 - smoothstep(w - f, w + f, d);
+      }
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0; // -1..1 across the lens
+        float r = length(p);
+        vec3 pic = uOn > 0.0 ? texture2D(map, vUv).rgb : vec3(0.0);
+        float ax = abs(p.x), ay = abs(p.y);
+        float ret = max(stroke(ax, 0.0035), stroke(ay, 0.0035));
+        ret = max(ret, max(stroke(ax, 0.02) * step(0.45, -p.y), stroke(ay, 0.02) * step(0.45, ax)));
+        for (int i = 1; i <= 4; i++) {
+          float s = float(i) * 0.09;
+          ret = max(ret, stroke(length(vec2(ax - s, p.y)), 0.009));
+          ret = max(ret, stroke(length(vec2(p.x, ay - s)), 0.009));
+        }
+        pic *= 1.0 - ret;
+        pic = mix(pic, vec3(4.0, 0.12, 0.06), stroke(r, 0.007));
+        // The rim, and the eye box's shadow when the eye is off the axis
+        // (1 - smoothstep(lo, hi, x) for a falling edge: smoothstep with edge0 >= edge1 is undefined
+        // in GLSL, and some GPUs return 0 for it)
+        pic *= (1.0 - smoothstep(0.8, 1.0, r)) * (1.0 - smoothstep(0.7, 1.05, length(p + uOff)));
+        // Dark coated glass with a faint sheen, when not looking through it
+        vec3 glass = vec3(0.01, 0.016, 0.024) + vec3(0.02, 0.03, 0.045) * (1.0 - smoothstep(0.0, 0.9, length(p - vec2(-0.35, 0.4))));
+        gl_FragColor = vec4(mix(glass, pic, uOn), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+
+/**
+ * The sniper rifle (sniperModel.ts) with the hands: the right round the thumbhole grip, the left
+ * under the fore-end. The right hand works the bolt after every shot (SniperRig, boltCycle.ts); a
+ * reload is the magazine pulled out and changed by the left hand, and from empty the bolt worked
+ * to chamber a round. The scope's rear lens shows the magnified picture when aiming (renderScope).
+ */
+function buildSniper(mats: Materials, smats: SniperMaterials): GunModel {
+  const g = new THREE.Group();
+  const { gun: body, bolt, mag, eyepiece } = buildSniperParts(smats, mats);
+  g.add(body);
+  const lensMat = scopeLensMaterial();
+  (eyepiece as THREE.Mesh).material = lensMat;
+
+  // The right hand round the grip; it leaves it for the bolt knob (its own group, with both shapes
+  // sharing the wrist) and its forearm follows it
+  const RH: V3 = [0.03, SNIPER_BORE - 0.108, 0.2];
+  const right = posedHand('sniperRight');
+  const rb = new PartBuilder();
+  const rWrist = gloveHand(rb, mats, right);
+  const rGrip = handGroup(rb, RH);
+  rGrip.position.set(0, 0, 0);
+  const rBolt = handShape(mats, 'sniperBolt', right, RH);
+  const rhand = new THREE.Group();
+  rhand.position.set(...RH);
+  rhand.add(rGrip, rBolt);
+  const rArm = armMesh(mats);
+  body.add(rhand, rArm.group);
+  const knobKey = heldAs('sniperBolt', right, RH);
+  const elbow = new THREE.Vector3(rWrist[0] + 0.125, rWrist[1] - 0.16, rWrist[2] + 0.365);
+
+  // The left hand under the fore-end; it lets go to change the magazine
+  const HAND: V3 = [-0.03, SNIPER_BORE - 0.063, -0.25];
+  const left = posedHand('sniperLeft');
+  const lh = new PartBuilder();
+  const wrist = gloveHand(lh, mats, left);
+  const handGrip = handGroup(lh, HAND);
+  const lo = new PartBuilder();
+  gloveHand(lo, mats, posedHand('sniperOpen'));
+  const handOpen = handGroup(lo, HAND);
+  const hand = new THREE.Group();
+  hand.position.set(...HAND);
+  handGrip.position.set(0, 0, 0);
+  handOpen.position.set(0, 0, 0);
+  handOpen.visible = false;
+  const handMag = handShape(mats, 'sniperMag', left, HAND); // round the magazine's foot
+  hand.add(handGrip, handOpen, handMag);
+  const arm = armMesh(mats);
+  body.add(hand, arm.group);
+
+  const dropMag = mag.clone();
+  const dropRound = dropMag.getObjectByName('round') ?? null;
+  dropMag.visible = false;
+  body.add(dropMag);
+
+  const eject = new THREE.Object3D();
+  eject.position.set(...SNIPER_EJECT);
+  eject.rotation.x = -Math.PI / 2;
+  body.add(eject);
+  const muzzle = new THREE.Object3D();
+  muzzle.position.set(...SNIPER_MUZZLE);
+  body.add(muzzle);
+  const flash = new MuzzleFlash(0.6);
+  muzzle.add(flash.group);
+
+  // Reload: the gun rolls a little to the right, the well towards the left hand, which lets go of
+  // the fore-end, takes the magazine by its foot and pulls it out, lets it fall, fetches a new one
+  // from the vest and pushes it up into the well until it latches, then goes back under the
+  // fore-end. From empty the right hand then works the bolt (RELOAD_BOLT), the gun rolled a
+  // little the other way. The gun is heavy: it settles after each turn and jolts as the magazine seats.
+  const leftSk = left.geo.skeleton;
+  const palm: V3 = [-leftSk.Z[0], -leftSk.Z[1], -leftSk.Z[2]];
+  const fore: V3 = [-0.42 - wrist[0], -0.42 - wrist[1], 0.05 - wrist[2]];
+  const pivot = new THREE.Vector3(...right.geo.skeleton.at(0, 0, 0));
+  const magKey = (by?: V3) => heldAs('sniperMag', left, HAND, by);
+  const restRot: V3 = [0, 0, 0];
+  const pouchRot = aimHand(palm, fore, [-0.3, 0.3, -0.9], [-0.3, -0.8, 0.5]);
+  const magPose: Pose = { p: [-0.01, 0.02, 0.02], r: [0.14, 0.1, -0.36] }; // rolled right, muzzle up a little: the well towards the hand
+  const POUCH = fromViewPoint(turnedAbout(magPose, pivot), [-0.4, -0.42, 0.1], 0); // on the vest, below the view
+  const plan: ReloadPlan = {
+    keys: [
+      { t: 0, p: HAND, r: restRot },
+      { t: 0.04, p: add3(HAND, [-0.02, -0.05, 0.03]), r: restRot }, // lets go
+      { t: 0.1, ...magKey([0, -0.014, 0.004]) }, // to the magazine's foot
+      { t: 0.13, ...magKey() }, // takes it
+      { t: 0.2, ...magKey([0, -0.095, 0.012]) }, // pulls it out
+      { t: 0.27, p: POUCH, r: pouchRot }, // down out of view
+      { t: 0.35, p: POUCH, r: pouchRot }, // a new magazine from the vest
+      { t: 0.44, ...magKey([0, -0.085, 0.01]) }, // under the well
+      { t: 0.5, ...magKey([0, -0.005, 0]) }, // up into it
+      { t: 0.52, ...magKey() }, // latched
+      { t: 0.56, ...magKey() },
+      { t: 0.62, p: add3(HAND, [-0.02, -0.04, 0.03]), r: restRot },
+      { t: 0.68, p: HAND, r: restRot }, // back under the fore-end
+      { t: 1, p: HAND, r: restRot },
+    ],
+    holdKey: 9,
+    seated: 0.56,
+    oldMag: [0.13, 0.21],
+    drop: 0.21,
+    dropVel: [0, -0.4, 0.05],
+    thrown: null,
+    newMag: [0.35, 0.52],
+    pull: null,
+    gunKeys: [
+      { t: 0, ...REST },
+      { t: 0.08, ...magPose },
+      { t: 0.5, p: [-0.01, 0.022, 0.02], r: [0.15, 0.11, -0.38] },
+      { t: 0.56, p: [-0.01, 0.018, 0.02], r: [0.11, 0.07, -0.31] },
+      { t: 0.63, p: [0, 0.01, 0.01], r: [0.04, 0.02, -0.12] }, // the bolt worked (from empty)
+      { t: 0.95, p: [0, 0.01, 0.01], r: [0.04, 0.02, -0.12] },
+      { t: 1, ...REST },
+    ],
+    slam: null,
+    // Open as it reaches for the magazine, round its foot while it holds one, open on its way back
+    shapes: [[0.03, 0.1, 1], [0.1, 0.56, 2], [0.56, 0.66, 1]],
+    heft: { freq: 3, damping: 0.6, hits: [{ t: 0.52, p: [0.15, 0.06, 0], r: [0.45, 0, -0.3] }] },
+  };
+
+  return finish({
+    id: 'sniper',
+    group: g,
+    body,
+    hip: new THREE.Vector3(0.15, -0.1, -0.33),
+    ads: new THREE.Vector3(0, 0, -(SCOPE.eyeZ + EYE_RELIEF)), // the eye behind the scope
+    mag,
+    dropMag,
+    dropRound,
+    hand,
+    handShapes: [handGrip, handOpen, handMag],
+    arm,
+    wrist: new THREE.Vector3(...wrist).sub(new THREE.Vector3(...HAND)),
+    forearm: new THREE.Vector3(...fore),
+    puller: new THREE.Object3D(), // the bolt is worked by the right hand instead (SniperRig)
+    knob: null,
+    bolt: null,
+    cycle: 0,
+    action: null,
+    lockBack: 0,
+    eject,
+    ejectDir: new THREE.Vector3(1, 0.45, 0.15).normalize(),
+    muzzle,
+    flash,
+    reticle: null,
+    kick: 2.2, // a magnum round: it flips the gun hard
+    pivot,
+    rightArm: null,
+    plan,
+    sniper: {
+      bolt,
+      boltHome: bolt.position.clone(),
+      hand: rhand,
+      shapes: [rGrip, rBolt],
+      arm: rArm,
+      wrist: new THREE.Vector3(...rWrist).sub(new THREE.Vector3(...RH)),
+      wristRest: new THREE.Vector3(...rWrist),
+      elbow,
+      restPos: new THREE.Vector3(...RH),
+      restQuat: new THREE.Quaternion(),
+      knobPos: new THREE.Vector3(...knobKey.p),
+      knobQuat: new THREE.Quaternion().setFromEuler(new THREE.Euler(...knobKey.r)),
+      lens: lensMat,
+    },
+  });
+}
+
 const sightDotMat = markUntoned(new THREE.MeshBasicMaterial({ color: 0x3dff6a, toneMapped: false })); // the sights' three green dots, bright in any light
 const indicatorMat = new THREE.MeshBasicMaterial({ color: 0xc8231e }); // the pistol's red ready-to-fire dot
 
@@ -1025,6 +1274,10 @@ export class Weapon {
   private m = new THREE.Matrix4();
   private m2 = new THREE.Matrix4();
   private one = new THREE.Vector3(1, 1, 1);
+  /** The sniper scope's picture (renderScope): the world drawn from your eye at the scope's zoom. Made when first wanted. */
+  private scopeTarget: THREE.WebGLRenderTarget | null = null;
+  private scopeCam = new THREE.PerspectiveCamera(5, 1, 0.1, 1200);
+  private scopeOn = 0; // how far the lens shows the picture (0: dark glass)
 
   constructor(fov: number, aspect: number) {
     this.camera = new THREE.PerspectiveCamera(fov, aspect, 0.01, 10);
@@ -1063,11 +1316,11 @@ export class Weapon {
       gloveTrim: withSurface(std({ color: 0x4a3f31, roughness: 0.97 }), 'fabric', 0.9),
       sleeve: withUniform(std({ color: 0xffffff, roughness: 0.92 }), 0, 0.9), // the uniform's desert camo, as on your own body (Soldier.ts)
     };
-    this.guns = { rifle: buildRifle(materials), pistol: buildPistol(materials) };
+    this.guns = { rifle: buildRifle(materials), pistol: buildPistol(materials), sniper: buildSniper(materials, sniperMaterials()) };
     for (const g of Object.values(this.guns)) {
       // Each hand shape gets its own materials, dithered (alphaHash), so one can dissolve into the
       // next (see pose). They are dithered from the start, so warmUp compiles them as they'll be drawn.
-      for (const shape of g.handShapes)
+      for (const shape of [...g.handShapes, ...(g.sniper?.shapes ?? [])])
         shape.traverse((o) => {
           if (!(o instanceof THREE.Mesh)) return;
           const m = (o.material as THREE.Material).clone();
@@ -1106,6 +1359,84 @@ export class Weapon {
 
   set visible(v: boolean) {
     this.root.visible = v;
+  }
+
+  /**
+   * How far the scope's picture shows (0..1): looking through the sniper rifle's scope. The engine
+   * draws the picture (renderScope) only while it does.
+   */
+  get scoped(): number {
+    return this.gun.sniper ? this.scopeOn : 0;
+  }
+
+  /**
+   * Draws the sniper scope's picture: `scene` from `cam` (the world camera: the eye), magnified
+   * `zoom` times over the hip view (vertical FOV `baseFov`, degrees). The rear lens shows the part
+   * of the world that it covers on screen at that zoom: its half-height on screen (the lens's size
+   * over the eye relief, through this view's FOV) is that much narrower in the world.
+   */
+  renderScope(renderer: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.PerspectiveCamera, baseFov: number, zoom: number) {
+    const s = this.gun.sniper;
+    if (!s) return;
+    if (!this.scopeTarget) {
+      this.scopeTarget = new THREE.WebGLRenderTarget(768, 768, { type: THREE.HalfFloatType, samples: 4 });
+      s.lens.uniforms.map.value = this.scopeTarget.texture;
+    }
+    const rad = THREE.MathUtils.degToRad;
+    const onScreen = SCOPE.lensR / EYE_RELIEF / Math.tan(rad(this.camera.fov) / 2); // the lens's half-height, a share of the screen's
+    const sc = this.scopeCam;
+    sc.fov = THREE.MathUtils.radToDeg(2 * Math.atan((onScreen * Math.tan(rad(baseFov) / 2)) / zoom));
+    sc.near = cam.near;
+    sc.far = cam.far;
+    sc.layers.mask = cam.layers.mask;
+    sc.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    cam.matrixWorld.decompose(sc.position, sc.quaternion, sc.scale);
+    sc.updateMatrixWorld();
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.scopeTarget);
+    renderer.clear();
+    renderer.render(scene, sc);
+    renderer.setRenderTarget(before);
+  }
+
+  /**
+   * Poses the sniper rifle's bolt and the right hand for bolt cycle progress `u` (null: closed, the
+   * hand on the grip; boltCycle.ts). On the knob the hand moves with the bolt; on its way there and
+   * back it lifts a little over the stock, and one shape dissolves into the other. Returns how far
+   * the hand is towards the knob (0..1), which rolls the gun a little.
+   */
+  private poseSniper(s: SniperRig, u: number | null): number {
+    const { lift, back } = u === null ? { lift: 0, back: 0 } : boltAt(u);
+    s.bolt.position.set(s.boltHome.x, s.boltHome.y, s.boltHome.z + back * SNIPER_BOLT.travel);
+    s.bolt.rotation.set(0, 0, lift * SNIPER_BOLT.lift);
+    const k = u === null ? 0 : handOnBolt(u);
+    // The hand on the knob: its key with the bolt closed, turned and slid as the bolt is
+    const turn = this.m.makeTranslation(s.boltHome.x, s.boltHome.y, s.boltHome.z + back * SNIPER_BOLT.travel);
+    turn.multiply(this.m2.makeRotationZ(lift * SNIPER_BOLT.lift)).multiply(this.m3.makeTranslation(-s.boltHome.x, -s.boltHome.y, -s.boltHome.z));
+    const onKnob = this.m3.compose(s.knobPos, s.knobQuat, this.one).premultiply(turn);
+    onKnob.decompose(this.v, this.q, this.v2);
+    s.hand.position.lerpVectors(s.restPos, this.v, k);
+    s.hand.position.y += 0.025 * Math.sin(Math.PI * k);
+    s.hand.quaternion.slerpQuaternions(s.restQuat, this.q, k);
+    // Round the grip, or on the knob: the one showing stays whole, the other dissolves in over it
+    const w = smooth((k - 0.35) / 0.3);
+    const [grip, knob] = s.shapes;
+    const show = (o: THREE.Object3D, opacity: number) => {
+      o.visible = opacity > 0.01;
+      if (o.visible) o.traverse((c) => { if (c instanceof THREE.Mesh) (c.material as THREE.Material).opacity = opacity; });
+    };
+    show(grip, w < 0.5 ? 1 : 2 * (1 - w));
+    show(knob, w < 0.5 ? 2 * w : 1);
+    // The forearm, from the wrist to an elbow that follows the wrist most of the way
+    const wristAt = this.v.copy(s.wrist).applyQuaternion(s.hand.quaternion).add(s.hand.position);
+    const elbow = this.v2.copy(wristAt).sub(s.wristRest).multiplyScalar(0.7).add(s.elbow);
+    const dir = elbow.sub(wristAt);
+    const len = dir.length();
+    s.arm.group.position.copy(wristAt);
+    s.arm.group.quaternion.setFromUnitVectors(Y_AXIS, dir.divideScalar(len));
+    s.arm.sleeve.scale.set(1, Math.max(0.01, len - CUFF), 1);
+    return k;
   }
 
   /** Show another gun. The caller animates the switch through WeaponFrame.draw. */
@@ -1457,6 +1788,22 @@ export class Weapon {
     if (gun.rightArm) this.placeRightArm(gun.rightArm, reload.rot);
     this.throwMag(gun, rl.plan, dropped, dt, reload);
 
+    // The sniper rifle: the bolt worked after a shot, or at the end of a reload from empty; the gun
+    // turns its right side to the eye while the hand is on it. Looking through the scope, its lens shows
+    // the picture, darker on one side when the eye is off the scope's axis
+    let boltRoll = 0;
+    if (gun.sniper) {
+      const span = RELOAD_BOLT[1] - RELOAD_BOLT[0];
+      const fromReload = r !== null && f.reloadEmpty && r >= RELOAD_BOLT[0] && r <= RELOAD_BOLT[1] ? (r - RELOAD_BOLT[0]) / span : null;
+      const u = f.bolt ?? fromReload;
+      const k = this.poseSniper(gun.sniper, u);
+      if (f.bolt !== null) boltRoll = k;
+      // a jolt as the bolt is pushed home
+      if (u !== null) boltRoll += 0.25 * bump(u, BOLT_PHASES.forward[1], 0.05);
+      this.scopeOn = smooth((f.ads - 0.75) / 0.22) * (1 - Math.min(1, this.kick * 1.5));
+      gun.sniper.lens.uniforms.uOn.value = this.scopeOn;
+    }
+
     // Against a wall the gun comes back towards the chest with the muzzle up and in, so the barrel
     // never pokes into it (eased in and out: smoothstep on the engine's 0..1)
     const w = f.wall * f.wall * (3 - 2 * f.wall);
@@ -1464,12 +1811,21 @@ export class Weapon {
     pos.x += bx + sway.x + sprintT * -0.05 + WALL_POSE.p[0] * w;
     pos.y += by + sway.y - landDip * 0.03 - sprintT * 0.04 - lower * 0.25 + WALL_POSE.p[1] * w;
     pos.z += this.kick * (0.045 - f.ads * 0.02) + WALL_POSE.p[2] * w;
+    // working the bolt, the gun comes in towards the middle and turns its right side (the bolt
+    // handle's) to the eye: the muzzle a little right, the right side rolled up
+    pos.x -= 0.03 * boltRoll;
+    pos.y += 0.01 * boltRoll;
     this.root.position.copy(pos);
+    if (gun.sniper) {
+      // The eye box: how far the scope is off the eye, in lens radii (each way)
+      const off = gun.sniper.lens.uniforms.uOff.value as THREE.Vector2;
+      off.set((pos.x - gun.ads.x) / SCOPE.lensR, (pos.y - gun.ads.y) / SCOPE.lensR).multiplyScalar(0.35);
+    }
 
     this.root.rotation.set(
       this.kick * gun.kick * 0.07 * (1 - f.ads * 0.6) + reload.rot.x + SPRINT_ROT.x * sprintT - lower * 0.6 + WALL_POSE.r[0] * w,
-      this.kick * this.kickSide * 0.015 + reload.rot.y + SPRINT_ROT.y * sprintT + sway.x * 1.5 + WALL_POSE.r[1] * w,
-      reload.rot.z + SPRINT_ROT.z * sprintT + WALL_POSE.r[2] * w - f.lean * LEAN_CANT + roll * (1 - f.ads * 0.7),
+      this.kick * this.kickSide * 0.015 + reload.rot.y + SPRINT_ROT.y * sprintT + sway.x * 1.5 + WALL_POSE.r[1] * w - 0.07 * boltRoll,
+      reload.rot.z + SPRINT_ROT.z * sprintT + WALL_POSE.r[2] * w - f.lean * LEAN_CANT + roll * (1 - f.ads * 0.7) + 0.35 * boltRoll,
     );
   }
 

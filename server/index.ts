@@ -10,6 +10,7 @@ import {
   MAX_BOTS,
   MIN_BOTS,
   TICK_RATE,
+  isPrimaryId,
   parseBotList,
   parseMatchRules,
   type BotSkill,
@@ -142,7 +143,7 @@ wss.on('connection', (ws) => {
     try {
       if (!player) {
         if (msg.t !== 'join') return;
-        player = game.addHuman(ws, String(msg.name ?? ''), parseBotList(msg.bots), parseMatchRules(msg.rules));
+        player = game.addHuman(ws, String(msg.name ?? ''), parseBotList(msg.bots), parseMatchRules(msg.rules), isPrimaryId(msg.primary) ? msg.primary : null);
         if (!player) {
           const full: ServerMsg = { t: 'full', max: game.capacity };
           ws.send(JSON.stringify(full));

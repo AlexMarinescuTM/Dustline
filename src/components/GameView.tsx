@@ -3,6 +3,7 @@ import { Engine, type EngineOptions } from '../game/Engine';
 import type { HudState } from '../game/hud';
 import type { Network, Welcome } from '../game/Network';
 import type { CrosshairType } from '../game/crosshair';
+import type { PrimaryId } from '../../shared/constants';
 import { Hud } from './Hud';
 
 interface Props {
@@ -14,9 +15,11 @@ interface Props {
   crosshairColor: string;
   crosshairSize: number;
   onExit: (error?: string) => void;
+  /** A new loadout picked in the match (saved with the settings). */
+  onLoadout: (primary: PrimaryId) => void;
 }
 
-export function GameView({ net, welcome, options, crosshairType, crosshairColor, crosshairSize, onExit }: Props) {
+export function GameView({ net, welcome, options, crosshairType, crosshairColor, crosshairSize, onExit, onLoadout }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine | null>(null);
   const exitRef = useRef(onExit);
@@ -51,6 +54,10 @@ export function GameView({ net, welcome, options, crosshairType, crosshairColor,
           crosshairSize={crosshairSize}
           onLeave={() => exitRef.current()}
           onJoin={() => engineRef.current?.deploy()}
+          onLoadout={(primary) => {
+            engineRef.current?.setLoadout(primary);
+            onLoadout(primary);
+          }}
         />
       )}
     </div>

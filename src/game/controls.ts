@@ -35,7 +35,7 @@ export const ACTIONS: { id: Action; label: string }[] = [
   { id: 'fire', label: 'Fire' },
   { id: 'aim', label: 'Aim down sights' },
   { id: 'reload', label: 'Reload' },
-  { id: 'rifle', label: 'Rifle' },
+  { id: 'rifle', label: 'Primary weapon' }, // (its id is still 'rifle', so saved bindings keep working)
   { id: 'pistol', label: 'Pistol' },
   { id: 'grenade', label: 'Grenade' },
   { id: 'throwGrenade', label: 'Quick throw grenade' },

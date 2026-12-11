@@ -1,3 +1,4 @@
+import type { PrimaryId } from '../../shared/constants';
 import type { Phase, PlayerSnapshot, Standing } from '../../shared/protocol';
 import type { FrameReport } from './graphics';
 
@@ -49,6 +50,12 @@ export interface HudState {
   locked: boolean;
   /** You have joined the match (the join screen's button); until then the join screen shows. */
   deployed: boolean;
+  /** The loadout's primary weapon: what your next spawn brings (the join and pause screens can change it). */
+  loadout: PrimaryId;
+  /** Looking through the sniper's scope: its zoom (×), else null. */
+  scopeZoom: number | null;
+  /** While scoped: your breath left to hold (0..1), and whether you are out of it (gasping). */
+  breath: { left: number; gasping: boolean } | null;
   showScores: boolean;
   /** Frame rate and frame times, for the counters (null until the first half second is measured). */
   frames: FrameReport | null;

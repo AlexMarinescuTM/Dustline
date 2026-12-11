@@ -18,8 +18,12 @@ import {
   MAX_PLAYERS,
   BOT_NAMES,
   RIFLE,
+  SCOPE_ZOOMS,
+  SNIPER,
   WEAPONS,
   blastDamage,
+  carried,
+  isPrimaryId,
   impactOf,
   isThrowStyle,
   isWeaponId,
@@ -167,6 +171,30 @@ describe('leaning', () => {
   it('moves a higher point further', () => {
     expect(leanShift(1, 1.4, false)).toBeLessThan(leanShift(1, 1.6, false));
   });
+});
+
+describe('the sniper rifle and the loadout', () => {
+  it('a body shot does 75, a headshot 100: it kills outright from full health', () => {
+    expect(SNIPER.damage).toBe(75);
+    expect(SNIPER.damage * SNIPER.headshotMultiplier).toBe(MAX_HP);
+    expect(SNIPER.caliber).toBe('.338LM');
+    expect(SNIPER.magSize).toBe(5);
+    expect(SNIPER.auto).toBe(false);
+  });
+  it('is wild from the hip and pin-point through the scope, which steps 4× then 8×', () => {
+    expect(SNIPER.hipSpread).toBeGreaterThan(RIFLE.hipSpread * 4);
+    expect(SNIPER.adsSpread).toBeLessThan(RIFLE.adsSpread / 5);
+    expect([...SCOPE_ZOOMS]).toEqual([4, 8]);
+  });
+  it('a loadout carries its primary and the pistol', () => {
+    expect(carried('rifle')).toEqual(['rifle', 'pistol']);
+    expect(carried('sniper')).toEqual(['sniper', 'pistol']);
+  });
+  it.each([['rifle', true], ['sniper', true], ['pistol', false], ['constructor', false], ['', false], [null, false], [1, false]])(
+    'isPrimaryId(%j) is %s',
+    (v, ok) => expect(isPrimaryId(v)).toBe(ok),
+  );
+  it('isWeaponId accepts the sniper rifle', () => expect(isWeaponId('sniper')).toBe(true));
 });
 
 describe('tables stay consistent', () => {

@@ -8,7 +8,7 @@ import { raycastWorld } from '../../shared/physics';
 import type { Vec3 } from '../../shared/math';
 import { grenadeMats, spoonGeometry } from './grenadeModel';
 
-export type DebrisKind = 'rifle' | 'pistol' | 'rifleMag' | 'pistolMag' | 'spoon';
+export type DebrisKind = 'rifle' | 'pistol' | 'sniper' | 'rifleMag' | 'pistolMag' | 'sniperMag' | 'spoon';
 
 const GRAVITY = 9.8;
 const RESTITUTION = 0.35; // how much of the speed into a surface comes back out
@@ -25,8 +25,10 @@ const KINDS: Record<DebrisKind, KindInfo> = {
   // Casings cast shadows too: only the sun's fine map round the player is sharp enough to show them
   rifle: { cap: 80, life: 20, rest: 0.0048, shadows: true },
   pistol: { cap: 60, life: 20, rest: 0.0049, shadows: true },
+  sniper: { cap: 30, life: 20, rest: 0.0075, shadows: true },
   rifleMag: { cap: 8, life: 30, rest: 0.014, shadows: true },
   pistolMag: { cap: 8, life: 30, rest: 0.013, shadows: true },
+  sniperMag: { cap: 6, life: 30, rest: 0.0115, shadows: true },
   spoon: { cap: 6, life: 30, rest: 0.006, shadows: true },
 };
 
@@ -48,6 +50,19 @@ function geometry(kind: DebrisKind): THREE.BufferGeometry {
       // 7.62 mm case: body, shoulder, neck
       const pts = [[0, 0], [0.006, 0], [0.006, 0.002], [0.0058, 0.039], [0.0044, 0.0435], [0.0044, 0.0512], [0, 0.0512]];
       return new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 10).translate(0, -0.0256, 0);
+    }
+    case 'sniper': {
+      // .338 Lapua Magnum case: long and fat, a sharp shoulder and a short neck
+      const pts = [[0, 0], [0.0075, 0], [0.0075, 0.0015], [0.0071, 0.002], [0.0073, 0.0026], [0.0071, 0.0595], [0.0049, 0.0645], [0.0049, 0.0693], [0, 0.0693]];
+      return new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 12).translate(0, -0.0346, 0);
+    }
+    case 'sniperMag': {
+      // the sniper rifle's (sniperModel.ts): a short, deep steel box with a floor plate
+      const a = new THREE.BoxGeometry(0.023, 0.075, 0.095);
+      const b = new THREE.BoxGeometry(0.026, 0.005, 0.099).translate(0, -0.039, 0);
+      const g = mergeGeometries([a, b]);
+      a.dispose(); b.dispose();
+      return g;
     }
     case 'pistol': {
       const pts = [[0, 0], [0.0049, 0], [0.0049, 0.019], [0, 0.019]];
@@ -110,8 +125,10 @@ export class Debris {
     this.pools = {
       rifle: new Pool('rifle', brass),
       pistol: new Pool('pistol', brass),
+      sniper: new Pool('sniper', brass),
       rifleMag: new Pool('rifleMag', mag),
       pistolMag: new Pool('pistolMag', mag),
+      sniperMag: new Pool('sniperMag', mag),
       spoon: new Pool('spoon', grenadeMats().paint),
     };
     for (const p of Object.values(this.pools)) scene.add(p.mesh);
