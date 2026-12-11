@@ -127,7 +127,9 @@ const POSES = {
     seat(p, grip, 0.0006);
     for (const i of [1, 2, 3]) curlFinger(p, i, grip);
     const gun = union(grip, PISTOL_FRAME_SDF);
-    triggerFinger(p, gun, PISTOL_TRIGGER_SDF, [-0.005, -0.062, -0.03], -0.15);
+    // Aimed a little further forward and to the right than for the longer fingers (it was
+    // [-0.005, -0.062, -0.03]): the shorter finger, aimed there, pressed its middle bone into the guard's top
+    triggerFinger(p, gun, PISTOL_TRIGGER_SDF, [0.003, -0.062, -0.026], -0.15);
     curlThumb(p, gun, { aim: [-0.03, -0.05, 0.035], aimWeight: 10, roll: 0.6 });
     return p;
   },

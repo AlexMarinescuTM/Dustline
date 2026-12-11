@@ -368,13 +368,37 @@ src/
 | 42 | Leftovers from `feat/fp-motion`: the hand-shape dissolve is dithered (alphaHash), so for its 0.06 s the outgoing shape shows as a speckled ghost (clear in a still frame, a few frames in motion; `HAND_FADE = 0` in `Weapon.ts` turns it off); the hand shapes now have their own copies of the glove materials (a few more materials, the same look at rest: renders at rest are identical); the gun's sway swings back past centre once (by about 4%) when the mouse stops, which some players may not like; not play-tested by hand. | Open |
 | 43 | Leftovers from `feat/pistol-guard-port-sight`: the rifle's trigger guard (`RIFLE_GUARD` with its hole `RIFLE_GUARD_HOLE` in `gunShapes.ts`, both clockwise) had the same see-through walls the pistol's had; **done:** fixed in `feat/rifle-fal-holo`, which merged second (the hole passed reversed in `rifleModel.ts`, which has room for it; its walls now face into the opening, 34 of 34); the pistol's frame is now drawn from both sides, a little more drawing work for one small mesh; the black front post is harder to find against dark ground than the orange one was, with only its green dot to catch the eye; checked in renders only, not in the game's first-person view or play-tested by hand. | Open |
 | 44 | Leftovers from `feat/shadows`: the fine shadow map is a second 4096 map (2048 on smaller GPUs), about 64 MB more video memory, and a second shadow pass every frame (about +0.4–0.8 ms a frame at 1440×860 on one Mac in headless Chrome, not measured on a weaker GPU; item 18); points in its outer 3 m read both maps; beyond about 12 m (outside the fine map) pebbles and casings cast no shadow, as the wide map's texels and offsets are about as big as they are; a pebble's or casing's shadow is small (a few millimetres to a few centimetres); the paper scraps cast none; the first-person gun's shade (sunlight.ts) still comes from the level's boxes only (item 13); there is no screen-space contact-shadow pass (looked at, not added). Checked in renders of the game's own level and in a real offline match in headless Chrome, not play-tested by hand. | Open |
-| 45 | Leftovers from `feat/hands-shorter-fingers`: the soldiers' hands (third person) use the same hand, so their fingers are 10% shorter too; that was checked by the tests (fingers round the grip, on the trigger, through nothing), not in renders; where the wrist bends sharply (the rifle's left hand under the handguard), the sleeve's rim is square to the forearm, so on the back of the wrist a little more glove shows than on the palm side; the rifle's left hand is hidden behind its own forearm at the hip (as before); the shapes of the palm and the knuckle guard are unchanged. Checked in renders of the game's first-person view and the 3D viewer, not play-tested by hand. | Open |
+| 45 | Leftovers from `feat/hands-shorter-fingers` and `feat/hands-fingers-shorter-2`: the soldiers' hands (third person) use the same hand, so their fingers are 20% shorter too (the thumb 10%); that was checked by the tests (fingers round the grip, on the trigger, through nothing), not in renders; where the wrist bends sharply (the rifle's left hand under the handguard), the sleeve's rim is square to the forearm, so on the back of the wrist a little more glove shows than on the palm side; the rifle's left hand is hidden behind its own forearm at the hip (as before); the shapes of the palm and the knuckle guard are unchanged. Checked in renders of the game's first-person view and the 3D viewer, not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-11 · `feat/hands-fingers-shorter-2`
+**Status:** committed, pushed, PR open into `dev`.
+
+The owner asked, for the hands:
+
+> 1. The fingers are way too long. Make them a bit shorter.
+
+**What changed**
+- **Shorter fingers again (`src/game/hand.ts`):** the four fingers' bones are now 20% shorter than first built (they were 10% shorter after PR #80), and the thumb's 10% (was 5%). The palm, the knuckles' places and the fingers' thickness are unchanged.
+  - The wrist joint to the middle fingertip is now about 17.8 cm (18.7 cm after PR #80, 19.7 cm at first).
+  - The grips re-fit by themselves as before; the soldiers' hands share the model, so theirs are shorter too.
+- **The pistol's trigger finger re-aimed (`src/game/handPoses.ts`):** its tip aim moved from `[-0.005, -0.062, -0.03]` to `[0.003, -0.062, -0.026]` (the spread is unchanged).
+  - With the old aim, the shorter finger pressed its middle bone 2.2 mm into the trigger guard's top, and the test that the finger stays outside the frame failed.
+  - A smaller spread also passed, but it hooked the finger out away from the frame, so it was not used. With this aim, the finger lies along the frame with its pad on the trigger.
+  - The rifle's trigger aim is unchanged: it still passes at the new length.
+
+*Checked:*
+- The 3D viewer of both guns with the hands (dustline.md §1 rule 9), with the `dev` (PR #80) hands shown below for comparison, a close-up of the pistol's trigger finger, and its first-person view.
+- `tests/hands.test.ts` and `tests/soldier-rifle.test.ts` pass unchanged (only a comment on the hand's length was updated): a real hand's size; fingers round the grip, touching it and not through it; each trigger finger's tip on its trigger; one finger in the pistol's guard; the slide racked overhand; the soldiers' fingers on their rifle.
+- `npx tsc --noEmit`, `npm test` (313) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/hand.ts`, `src/game/handPoses.ts`, `tests/hands.test.ts` (comment), `dustline.md` (§7 item 45, this entry).
 
 ### 2026-12-11 · `feat/hands-shorter-fingers`
 **Status:** merged into `dev` (PR #80), after the required Test Run check passed.
