@@ -308,7 +308,7 @@ src/
     grenades.ts       grenades in the world: flown with the shared steps from the server's message (your own shown at once from your numbers, then lined up with the server's), tumbling as they fly; reports bounces for their sound; a hidden one in the scene so the load-time compile covers its shaders
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs and a choice of which edges stay crisp, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness, including a painted steel one for the grenade, a nitrided slide and a grip's stippled dots)
     debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level; all cast shadows
-    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); grenade blasts (flash, fireball, fragments, dust ring, smoke, grit, a scorch mark that fades after 45 s; the light is MuzzleLight's); particle pools that do nothing while none are alive; owns the debris
+    Effects.ts        tracers, particles (discs, soft glows, and ragged smoke puffs from a noise atlas), impacts by material (sparks, chips, dust puffs), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); grenade blasts (flash, fireball, fragments, dust ring, smoke, grit, a scorch mark that fades after 45 s; the light is MuzzleLight's); particle pools that do nothing while none are alive; owns the debris
     barrelHeat.ts     BarrelHeat: a gun's barrel heat (each shot adds a share of what is left to 1; it cools exponentially) and the smoke it gives off (BARREL_HEAT per gun, WISPS: from what heat wisps rise, how many and for how long)
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
     Audio.ts          the sound mix: places each sound in the world (HRTF panning close by, up to 24 at once, equal power for echoes and far sounds; distance loss of 6 dB per doubling (bullet impacts at full loudness within 3 m and heard to 60 m, as `fix/performance-findings` tuned them), air absorption, the speed-of-sound delay, muffling behind cover, reverb) and plays it; gunshots from close, mid and far recordings crossfaded by distance (distanceMix), and gunshots and blasts echoing off the level (reflections.ts; 3 echoes for another soldier's shot, none added past 48 playing); swaps in the recorded sounds as they decode (soundFiles.ts), their gain trims applied as they play; keeps the synthesized and decoded sounds for the next match; wind; deafening and ringing ears after a close blast, muffled while dead; a limiter and a soft clip on the output
@@ -382,6 +382,34 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-11 · `feat/realistic-impact-smoke`
+**Status:** merged into `dev` (PR #88), after the required Test Run check passed.
+
+The owner asked: "The smoke resulting from the bullet impacts on diferent objects look very round. Make it look more realistic."
+
+**Why it looked round:** every puff was a point sprite drawn as a disc with a soft rim. Each hit was a few opaque discs of the same size from one spot, so it read as a white ball; a burst into one spot stacked them into a solid white blob.
+
+**What changed (`src/game/Effects.ts`)**
+- **A smoke atlas:** four ragged puffs, worked out once per pixel from fractal noise warped by more noise, so each has a wispy, uneven outline with tendrils and a patchy inside. It fades out well before the edge of its cell, so a turned puff shows no corner (`smokeAtlasAlpha`, made into a texture once by `smokeAtlas`).
+- **A new particle look, `puff`** (`Particles` takes a `ParticleLook`: `disc`, `soft` or `puff`):
+  - each puff picks one of the four shapes, at its own random turn, and keeps turning slowly;
+  - it is lighter on top than underneath;
+  - it fades in quickly and thins out slowly, and billows out fast at first, then slows.
+- **Impact dust** now uses a new pool of 500 puffs:
+  - the first puffs jet out fast, mostly straight out of the surface; the later ones are slower, wider and bigger, a loose cloud that drifts, rises a little and thins out (sand still falls back);
+  - each is thin (opacity about 0.13–0.34, was fully opaque) and a little darker than before, so a burst into one spot builds up a haze instead of a white ball;
+  - chips, splinters and grit stay small discs in their own pool.
+  - metal throws no dust, only sparks (`fix/metal-impact-sparks`, PR #87, merged in before this branch's PR).
+- **The same puffs** are used for a grenade's smoke cloud, other soldiers' muzzle puffs and the barrel wisps, so they no longer read as round discs either. Puffs are drawn 1.5 times bigger than the discs were, because the atlas leaves a margin round each shape. Blood mist stays a soft round glow.
+
+*Checked:*
+- **Renders:** before (`dev`) and after, in the game's view: eight hits on wood, metal, stone and sand across the level, and a burst of five into a masonry wall from 3 m (0.12, 0.35 and 0.8 s after), and a grenade (0.25, 1 and 2.5 s after).
+- **Tests:** new `tests/impact-smoke.test.ts` (4): the atlas is see-through at the edge of each cell; each puff's outline is ragged (how far it reaches varies by more than 30% with direction, where a disc would not vary at all); it is patchy inside; the four shapes differ.
+- `npx tsc --noEmit`, `npm test` (331, after updating from `dev` with the metal sparks) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/Effects.ts`, `tests/impact-smoke.test.ts` (new), `dustline.md` (§6 file map, this entry).
 
 ### 2026-12-11 · `fix/metal-impact-sparks`
 **Status:** merged into `dev` (PR #87), after the required Test Run check passed.
