@@ -128,7 +128,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name, bots?, rules?}` · `input {pos, yaw, pitch, crouch, lean?, seq}` · `shoot {weapon, origin, dir, seq, view?}` · `throw {style, origin, dir, carry, seq}` |
+| Client → Server | `join {name, bots?, rules?}` · `deploy` (into the match, from the join screen) · `input {pos, yaw, pitch, crouch, lean?, seq}` · `shoot {weapon, origin, dir, seq, view?}` · `throw {style, origin, dir, carry, seq}` |
 | Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {time, players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit {attacker, victim, damage, head, from, at, cause}` · `kill {killer, victim, head, grenade?}` · `grenade {id, owner, pos, vel, fuse, style}` · `explode {id, pos}` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
 Each player in a `state` snapshot carries `crouching` (false while dead) and `lean` (−1 left .. 1 right, 0 while dead), so other clients can show the pose and predict hits on the moved hitbox. The server clamps a client's `lean` to −1..1 and to the walls beside it (`leanLimit`); a client that sends no `lean` never leans. A `hit`'s `cause` is the round (`'5.56x45'`, `'9x19'`) or `'frag'` for a grenade, and sets how hard the hit shoves the body (`impactOf`). For a grenade, `from` is where it went off.
@@ -136,6 +136,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 ### Match flow (`server/game.ts`)
 
 - The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`) and the match rules (`{minutes, killLimit}`, 1–30 and 5–100, checked with `parseMatchRules`), and it resets the match. Anyone else's bot list and rules are ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`); without rules, 5 minutes and 20 kills. `welcome` sends the lobby's kill limit.
+- **The join screen:** a human who joins the lobby waits outside the match, watching from above, until their client sends `deploy` (the join screen's button). Then they spawn on the next tick, or when the next match starts. Until then they aren't alive, nothing they send counts, a new match doesn't spawn them, and snapshots mark them `waiting` (clients draw no soldier for them).
 - **Lobby size = bot count + 1** (4 humans with `BOTS=off`). Each bot has a fixed slot (its name and difficulty). Each human who joins takes the place of the highest-numbered bot, and that bot comes back when they leave. A human who would go over the lobby size gets `full {max}`. When the last human leaves, every bot is removed, so the next host's list applies cleanly.
 - Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires or throws a grenade. A protected player still stops bullets, but takes no damage (from grenades either) and shows no blood. Every spawn comes with 2 grenades.
 - The match ends at the lobby's kill limit (default 20) or when its time runs out (default 5 minutes). If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
@@ -377,6 +378,7 @@ src/
 | 46 | Leftovers from `feat/post-effects`: the effects cost about +2.3 ms a frame at 1440×860 on one Mac in headless Chrome (ambient occlusion about +1.3 ms), not measured on a weaker GPU (item 18), and both are on by default; with either on, the frame has no MSAA on the screen itself (the level is drawn with 4× MSAA off-screen, the final pass is not); the ambient occlusion is at half resolution and taken from depth only, so thin things (wire, grass blades) get little of it; the muzzle flash's glow is a little wider and redder with the effects on (it is blended in linear light); the haze changes the far side of the arena only a little (`DUST` in `haze.ts`); the effects apply from the next match (item 16). Checked in renders of the game's own level in headless Chrome, not in a real match or play-tested by hand. | Open |
 | 47 | Leftovers from `feat/background-sky`: the town is scenery only: it can't be reached, has no collision and casts no shadows (it is outside the sun's shadow maps), and its buildings have no interiors behind the windows; the sun's disc is drawn about 4.5 times its real size; the clouds drift but don't change shape, cast no shadows on the ground, and are not in the sky lighting (the environment map is the cloudless sky, so reflections show no clouds); the fog now reaches full strength at 280 m (was 210 m), which changes the arena itself by under 1%; checked in renders of the game's own level in headless Chrome (about +0.1–0.2 ms a frame), not in a real match or play-tested by hand. | Open |
 | 48 | Leftovers from `feat/barrel-smoke`: the smoke is unlit (the same pale colour in sun and shade), so it shows most against dark things in shade and barely against the sky; the wisps rise straight up (no wind); other soldiers' heat is kept on your side from the shots you see, so it can differ from theirs; you can't cool a barrel faster (no overheating or other effect on how the gun shoots); checked in renders of the game's first-person view (one shot, a 10-round burst, a full magazine, moving, aiming), other soldiers' smoke only in the tests and code, not play-tested by hand. | Open |
+| 49 | Leftovers from `feat/join-match`: a player on the join screen still takes a place in the lobby (a bot's), and stays on the scoreboard with no kills; there is no limit on how long they can wait; the join screen's camera circles the middle of the arena on a fixed path, so it can look through a tall wall at times; the overview camera and joining were checked in a render of the HUD and by the server tests, not in a running game. Not play-tested by hand. | Open |
 
 ---
 
@@ -384,8 +386,29 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-11 · `feat/health-regen`
+### 2026-12-11 · `feat/join-match`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked for a join match option when the game starts, "because you can get killed quick if you are not careful".
+
+**Before:** a human spawned on the server's next tick after connecting, while their screen still showed the "CLICK TO PLAY" overlay. The bots could shoot them before they had clicked in (spawn protection lasts only 1.5 s).
+
+**Now:**
+- **The server** (`server/game.ts`): a human who joins the lobby waits outside the match (`Player.deployed` false, never respawned) until their client sends the new `deploy` message. Then they spawn on the next tick, with spawn protection, or, between matches, when the next match starts. A second `deploy` is ignored. A new match respawns only the players in it, and bots are always in. While they wait they aren't alive, so shots, blasts, bots and the spawn picks ignore them, and anything else they send (input, shots, throws) is ignored too. Each `state` snapshot marks them `waiting: true`.
+- **The protocol** (`shared/protocol.ts`): `deploy` (client → server) and `PlayerSnapshot.waiting`.
+- **The client:**
+  - *The join screen* (`Hud.tsx`, `styles.css`): it opens when the match loads, showing FREE FOR ALL, JOIN MATCH, the soldiers fighting, the kill limit and the time left (or the time to the next match), a **Join match** button, the controls, and **Leave match**. The button has focus, so Enter joins too. The screen is lighter than the pause screen, so the match shows through.
+  - *Joining* (`Engine.deploy`): it sends `deploy` and grabs the mouse with the same click. Clicking elsewhere doesn't join or grab the mouse, and the "DEPLOYING…" and "CLICK TO PLAY" overlays stay hidden until you have joined.
+  - *Behind it*, the camera circles the arena slowly (16 m up, 0.05 rad/s, looking into the middle). The sky and the sun's shadows follow the camera, as always.
+  - *Other players:* clients draw no soldier for a waiting player. One first seen dead would otherwise lie at the middle of the map. Waiting players still appear on the scoreboard.
+  - After a match ends, a player who hasn't joined sees the match-over screen, then the join screen again.
+
+Files: `server/game.ts`, `shared/protocol.ts`, `src/game/Engine.ts`, `src/game/hud.ts`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/styles.css`, `tests/server-game.test.ts` (the `join` helper joins the match unless told not to; 3 new tests: waiting outside the match and not on the map, joining spawns on the next tick and once only, a new match spawns only those in it and one who joins between matches spawns as the next starts), `tests/net-smoothing.test.ts` and `tests/bot-motion.test.ts` (their human joins the match, as before), `README.md` (Gameplay), `dustline.md` (§4 protocol and match flow, §7 item 49, this entry; the `feat/health-regen` entry marked merged).
+
+*Verification:* `npm run build` (type-check and production build) passes, and the unit tests (`npm test`) pass: 338 of 338 in 27 files. The join screen was rendered in headless Chrome from the real `Hud` component. The overview camera and joining were not tried in a running game. Not play-tested by hand.
+
+### 2026-12-11 · `feat/health-regen`
+**Status:** merged into `dev` (PR #89).
 
 The owner asked for a new health mechanic: "Once the players health is <=30 we will gain 5 health / Second untill he reaches 50".
 

@@ -113,6 +113,7 @@ Switch weapon used to be on Q. If you saved your keys before leaning was added, 
 
 ## Gameplay
 
+- **The join screen:** when a match loads you aren't in it yet. The match carries on below you, seen from above, with the number of soldiers fighting, the kill limit and the time left. Nobody can shoot you until you click **Join match** (or press Enter); then you spawn with spawn protection as usual. **Leave match** takes you back to the menu.
 - Two weapons, and you spawn with the rifle:
   - **M4 carbine** (1) with a red-dot sight. Full auto, 30-round magazine, 600 rpm, 30 damage per body hit, 60 per headshot (100 HP).
   - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 25 damage per body hit, 50 per headshot.

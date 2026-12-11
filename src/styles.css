@@ -1706,6 +1706,23 @@ kbd {
   text-align: left;
 }
 
+/* The join screen: the match carries on behind it (seen from above), so it is lighter and doesn't grab the mouse */
+.overlay.join {
+  background: rgba(8, 9, 5, 0.35);
+  cursor: default;
+}
+
+.join-info {
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  margin: -8px 0 18px;
+}
+
+.btn.join-btn {
+  width: 100%;
+  margin-bottom: 18px;
+}
+
 .eyebrow {
   font-size: 12px;
   letter-spacing: 0.4em;

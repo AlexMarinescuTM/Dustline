@@ -86,7 +86,8 @@ describe('bots in a match', () => {
   it('hardly ever start, stop or change direction sharply within one tick (only when they bump into something)', () => {
     const game = new Game(['medium', 'hard', 'easy', 'medium']);
     const ws = { readyState: 1, send() {} };
-    game.addHuman(ws as unknown as WebSocket, 'Watcher', null, null);
+    const watcher = game.addHuman(ws as unknown as WebSocket, 'Watcher', null, null)!;
+    game.handleMessage(watcher, { t: 'deploy' }); // in the match, as before the join screen
     const prev = new Map<string, { x: number; z: number; vx: number; vz: number }>();
     let moving = 0, sharp = 0, ticks = 0;
     for (let i = 0; i < 30 * 40; i++) {

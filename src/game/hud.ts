@@ -47,6 +47,8 @@ export interface HudState {
   killedBy: { name: string; color: number } | null;
   matchEnd: { winner: string | null; standings: Standing[]; restartIn: number } | null;
   locked: boolean;
+  /** You have joined the match (the join screen's button); until then the join screen shows. */
+  deployed: boolean;
   showScores: boolean;
   /** Frame rate and frame times, for the counters (null until the first half second is measured). */
   frames: FrameReport | null;
