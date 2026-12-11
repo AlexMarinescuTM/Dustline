@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { skeleton } from '../src/game/hand';
 import { HANDGUARD, RIFLE_GRIP, RIFLE_GRIP_W } from '../src/game/gunShapes';
-import { posedHand, SOLDIER_RIFLE } from '../src/game/handPoses';
+import { handguardSdf, posedHand, SOLDIER_RIFLE } from '../src/game/handPoses';
 import { buildRifleParts, RIFLE_MUZZLE, rifleGeometry, rifleMaterials } from '../src/game/rifleModel';
 import { profileX, type V3 } from '../src/game/sdfMesh';
 
@@ -45,14 +45,15 @@ describe("the soldiers' rifle", () => {
     expect(rifleGeometry()).toBe(merged);
   });
 
-  it("is an M4's length, with the muzzle where its shots leave it", () => {
+  it("is an M4 with a 17.4-inch barrel, with the muzzle where its shots leave it", () => {
     const box = new THREE.Box3();
     for (const g of rifleGeometry().values()) {
       g.computeBoundingBox();
       box.union(g.boundingBox!);
     }
-    expect(box.max.z - box.min.z).toBeGreaterThan(0.85); // a real M4: 0.76 m with the stock closed, 0.84 m open
-    expect(box.max.z - box.min.z).toBeLessThan(0.95);
+    // a real M4 is 0.84 m with the stock open; this barrel is 74 mm longer (17.4", a fifth longer than 14.5")
+    expect(box.max.z - box.min.z).toBeGreaterThan(0.95);
+    expect(box.max.z - box.min.z).toBeLessThan(1.0);
     expect(box.min.z).toBeCloseTo(RIFLE_MUZZLE[2], 2);
   });
 
@@ -66,14 +67,14 @@ describe("the soldiers' rifle", () => {
   }, SLOW);
 
   it('is held under the handguard by the left hand, its fingers up the side and not through it', () => {
-    const { y, apothem, z0, z1 } = HANDGUARD;
-    const corner = apothem / Math.cos(Math.PI / 8); // the octagon's corners
+    const { z0, z1 } = HANDGUARD;
+    const guard = handguardSdf();
     for (const { p, r } of boneMiddles('soldierLeft', [0, 1, 2, 3])) {
       expect(p[2]).toBeGreaterThan(z0);
       expect(p[2]).toBeLessThan(z1);
-      const fromAxis = Math.hypot(p[0], p[1] - y) - r;
-      expect(fromAxis).toBeGreaterThan(apothem - 0.003);
-      expect(fromAxis).toBeLessThan(corner + 0.012);
+      const gap = guard(...p) - r;
+      expect(gap).toBeGreaterThan(-0.003);
+      expect(gap).toBeLessThan(0.012);
     }
   }, SLOW);
 });
