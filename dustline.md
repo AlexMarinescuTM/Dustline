@@ -275,12 +275,13 @@ src/
     graphics.ts       graphics settings (VSync, FPS and frame time counters, ambient occlusion, bloom) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
     Engine.ts         renderer (compiles every shader while the match loads, the first-person view by drawing it once (Weapon.warmUp), and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, lean (updateLean), the gun's pull-back near walls (updateWallBlock), shooting, recoil, grenades (draw, pin, throw, quick throw, blasts and camera shake), network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
-    World.ts          level meshes (merged into one mesh per material: the level never moves; worn textures with relief, weathered in the shader by weathering.ts), lights (sun with contact-hardening soft shadows from a wide map over the arena plus a fine one that follows the player, shadowCascade.ts; sky environment map), a hazy, dusty sky and fog lit by the sun (haze.ts), ground contact shadows, distant hills; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
+    World.ts          level meshes (merged into one mesh per material: the level never moves; worn textures with relief, weathered in the shader by weathering.ts), lights (sun with contact-hardening soft shadows from a wide map over the arena plus a fine one that follows the player, shadowCascade.ts; sky environment map), the sky dome (a hazy, dusty sky with the sun's disc and drifting clouds; tickSky; CLOUDS) and fog lit by the sun (haze.ts), ground contact shadows, the scenery outside (broken buildings, the town from skyline.ts, far hills); SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     grade.ts          the picture's look: a dusty colour grade folded into the tone mapping (useGrade, CustomToneMapping) and a film grain and vignette over the finished frame (FilmOverlay; the same FILM_GLSL in postFx.ts's last pass)
     postFx.ts         PostFx: the off-screen pipeline when ambient occlusion or bloom is on (the level drawn into a half-float MSAA picture, GTAO ambient occlusion multiplied onto it, the gun drawn over, then a Jimenez bloom chain and one last pass that tone maps, grades and adds grain and vignette); postFxSupported; marks for what was drawn after tone mapping before (markUntoned: the sight's reticle; markLayer: the sight's glass; markBright: the muzzle flash's core); AO, BLOOM
     haze.ts           installHaze: patches three's fog once so it glows towards the sun and adds a low dust layer over the ground, mixed as three's fog is on screen either way; SUN_GLOW_GLSL (the sky's glow round the sun, World.ts); DUST
     weathering.ts     weather: grime, run-off streaks, dust on top faces and at the foot, and the contact shade, worked out in a material's shader from the world position (instanced meshes too); normalFromTexture: a normal map from a drawn texture
-    clutter.ts        set dressing, none of it solid: stones, broken concrete, dry grass and litter on the ground (clutterLayout, a fixed seed; instanced; all but the litter cast shadows), barbed wire on the perimeter walls, power poles and wires outside, broken concrete ruins (addRuins)
+    clutter.ts        set dressing, none of it solid: stones, broken concrete, dry grass and litter on the ground (clutterLayout, a fixed seed; instanced; all but the litter cast shadows), barbed wire on the perimeter walls, power poles and wires outside (POWER_LINES), broken concrete ruins (ruinLayout, a fixed seed; addRuins)
+    skyline.ts        the town round the arena: townLayout (a fixed seed: 254 buildings on a 15 m street grid 62–180 m out, taller further out so they show over the walls, clear of the ruins and power lines), flat-roofed blocks with rooftop tanks, AC units and dishes, unfinished tops with bare columns, damaged tops, tower blocks, and landmarks (LANDMARKS: a water tower, a crane over an unfinished tower block, a radio mast, a factory); all merged into 4 meshes, no shadows
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; also patches the lights loop to blend the sun's two shadow cascades; penumbraScale
     shadowCascade.ts  ShadowCascade: the sun's fine shadow map (24 m across), carried by a second light that adds no light, following the player a little ahead of where they look, moved in whole texels so edges don't shimmer; cascadeCentre, lightAxes
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
@@ -315,7 +316,7 @@ src/
     reflections.ts    the echoes of a sound off the level's upright faces (image-source method): where each is heard from, its path, and how much and how brightly each kind of box sends it back; ranked first, then checked for visibility strongest first until enough are found
     soundFiles.ts     written by tools/sounds/build.ts: which sounds have recordings and how many, their gain trims, and where a magazine's seating click or a bolt's or slide's slam falls in them
     menuSound.ts      the main menu's synthesized click (buttons, sliders) and the heavier clack for Deploy and Connect; suspended during a match
-    textures.ts       canvas-drawn textures (the level's worn, rusty, cracked and stained surfaces, the ruins' windows, dry grass, 4 blood splatter shapes, a blood drip, the soldiers' desert camouflage with grime, fading and dust, and the blast scorch mark)
+    textures.ts       canvas-drawn textures (the level's worn, rusty, cracked and stained surfaces, the ruins' windows, the town's plaster walls with rows of windows (townTexture), dry grass, 4 blood splatter shapes, a blood drip, the soldiers' desert camouflage with grime, fading and dust, and the blast scorch mark)
     hud.ts            HudState types
   styles.css
 ```
@@ -372,12 +373,50 @@ src/
 | 44 | Leftovers from `feat/shadows`: the fine shadow map is a second 4096 map (2048 on smaller GPUs), about 64 MB more video memory, and a second shadow pass every frame (about +0.4–0.8 ms a frame at 1440×860 on one Mac in headless Chrome, not measured on a weaker GPU; item 18); points in its outer 3 m read both maps; beyond about 12 m (outside the fine map) pebbles and casings cast no shadow, as the wide map's texels and offsets are about as big as they are; a pebble's or casing's shadow is small (a few millimetres to a few centimetres); the paper scraps cast none; the first-person gun's shade (sunlight.ts) still comes from the level's boxes only (item 13); there is no screen-space contact-shadow pass (looked at, not added). Checked in renders of the game's own level and in a real offline match in headless Chrome, not play-tested by hand. | Open |
 | 45 | Leftovers from `feat/hands-shorter-fingers` and `feat/hands-fingers-shorter-2`: the soldiers' hands (third person) use the same hand, so their fingers are 20% shorter too (the thumb 10%); that was checked by the tests (fingers round the grip, on the trigger, through nothing), not in renders; where the wrist bends sharply (the rifle's left hand under the handguard), the sleeve's rim is square to the forearm, so on the back of the wrist a little more glove shows than on the palm side; the rifle's left hand is hidden behind its own forearm at the hip (as before); the shapes of the palm and the knuckle guard are unchanged. Checked in renders of the game's first-person view and the 3D viewer, not play-tested by hand. | Open |
 | 46 | Leftovers from `feat/post-effects`: the effects cost about +2.3 ms a frame at 1440×860 on one Mac in headless Chrome (ambient occlusion about +1.3 ms), not measured on a weaker GPU (item 18), and both are on by default; with either on, the frame has no MSAA on the screen itself (the level is drawn with 4× MSAA off-screen, the final pass is not); the ambient occlusion is at half resolution and taken from depth only, so thin things (wire, grass blades) get little of it; the muzzle flash's glow is a little wider and redder with the effects on (it is blended in linear light); the haze changes the far side of the arena only a little (`DUST` in `haze.ts`); the effects apply from the next match (item 16). Checked in renders of the game's own level in headless Chrome, not in a real match or play-tested by hand. | Open |
+| 47 | Leftovers from `feat/background-sky`: the town is scenery only: it can't be reached, has no collision and casts no shadows (it is outside the sun's shadow maps), and its buildings have no interiors behind the windows; the sun's disc is drawn about 4.5 times its real size; the clouds drift but don't change shape, cast no shadows on the ground, and are not in the sky lighting (the environment map is the cloudless sky, so reflections show no clouds); the fog now reaches full strength at 280 m (was 210 m), which changes the arena itself by under 1%; checked in renders of the game's own level in headless Chrome (about +0.1–0.2 ms a frame), not in a real match or play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-11 · `feat/background-sky`
+**Status:** committed; PR to `dev` open.
+
+The owner asked:
+
+> 1. Add more stuff in the background , especially buildings.
+> 2. please add also a skybox, add also a sun and some clouds.
+
+**1. A town round the arena (`src/game/skyline.ts`, new; `World.ts`; `clutter.ts`; `textures.ts`)**
+- **Before:** past the walls there were only 14 broken buildings, 48–88 m out and mostly hidden by the 5 m walls, and hills 120–190 m out, almost lost in the fog.
+- **The town:** 254 buildings on a street grid of 15 m plots, in a square ring 62–180 m from the centre. About 4 plots in 10 are left empty, as streets and yards.
+  - **Height:** buildings rise from 2–4 storeys near the arena to 6–8 further out, plus tower blocks of 10–14 storeys in the outer part, so from inside the arena the town shows over the walls on every side.
+  - **Look:** flat-roofed concrete blocks in faded, dusty plaster, each tinted a little differently. The walls carry rows of windows (new `townTexture`, 3 m storeys): glass, roller shutters, boarded and blown-out windows, AC units, floor slabs and grime streaks.
+  - **On the roofs:** a parapet, a stair hut, water tanks, AC units and dishes.
+  - **Variants:** some buildings are unfinished (bare columns with rebar on the top slab), some damaged (the top floors partly gone).
+- **Landmarks:** placed so they show over the walls: a water tower, a tower crane over an unfinished 11-storey block, a red-and-white radio mast with a red light, and a factory with a saw-tooth roof, two chimneys and three silos.
+- **Clear ground:** the town leaves room round the broken buildings and the power lines. The ruins' random layout is now its own function (`ruinLayout`; the same numbers, so the ruins are unchanged), and the power lines' routes are shared (`POWER_LINES`).
+- **Far hills:** moved out to 215–275 m and made broader and taller, a pale ridge line behind the town.
+- **Haze:** the fog now reaches full strength at 280 m (was 210 m), so the town fades into the dust with distance instead of disappearing. The arena itself changes by under 1%.
+- **Ground:** the ground plane is now 800 m across (was 500 m), so its edge stays inside the fog. The sand is the same density.
+- **Cost:** the town is merged into 4 meshes (4 draw calls), casts no shadows and has no collision (hits still come from the map's boxes).
+
+**2. The sky (`World.ts`, `Engine.ts`)**
+The sky dome (a procedural skybox, drawn in its shader with no image files) now has:
+- **The sun:** a crisp disc, a little darker at its rim, about 4.5 times the real sun's size so it reads as the sun. It has a tight, faint corona, so the sky round it stays below white and the disc's edge shows. The old soft blob is gone. It is in the sun's real direction (`SUN_DIR`), so it matches the shadows.
+- **Clouds:** fair-weather cumulus lit from the sun's side, shining where they are thin near the sun, plus faint high wisps. They drift slowly (`tickSky`, every frame) and thin into the haze towards the horizon. The amount and drift are in `CLOUDS`.
+- **Lighting:** the sky lighting (the environment map) is the same cloudless sky as before, so the level's lighting doesn't change.
+
+*Checked:*
+- **Renders:** of the game's own level in headless Chrome, before (`dev`) and after, from the middle of the arena in four directions, from a corner across the arena, towards the crane, towards the sun and straight up, with the effects on. The sun's disc with the effects off and on.
+- **Cost:** about +0.1–0.2 ms a frame at 1440×860 on one Mac in headless Chrome (from about 4.9 ms to 5.0–5.1 ms, median of 120 frames). Not measured on a weaker GPU.
+- **Tests:** new `tests/skyline.test.ts` (4): the town and the ruins are the same every time; over 150 buildings, some of them tower blocks; every building is well outside the arena and clear of the ruins, the power lines and the landmarks; over 40 of them show over the walls from the middle, on every side.
+- `npx tsc --noEmit`, `npm test` (321) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/skyline.ts` (new), `src/game/World.ts`, `src/game/Engine.ts`, `src/game/clutter.ts`, `src/game/textures.ts`, `tests/skyline.test.ts` (new), `dustline.md` (§6 file map, §7 item 47, this entry).
 
 ### 2026-12-11 · `feat/post-effects`
 **Status:** merged into `dev` (PR #83), after the required Test Run check passed.

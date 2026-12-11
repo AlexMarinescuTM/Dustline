@@ -50,7 +50,7 @@ import { sunVisibility } from './sunlight';
 import { reflections } from './reflections';
 import { surfaceAt, type Surface } from './surfaces';
 import { SIGHTS_UP, Weapon } from './Weapon';
-import { buildWorld, SUN_DIR } from './World';
+import { buildWorld, SUN_DIR, tickSky } from './World';
 import type { ShadowCascade } from './shadowCascade';
 import { FilmOverlay, useGrade } from './grade';
 import { PostFx, postFxSupported } from './postFx';
@@ -600,6 +600,7 @@ export class Engine {
     if (now - this.lastHud > 0.05) this.emitHud();
 
     this.sky.position.copy(this.camera.position);
+    tickSky(this.sky, now); // the clouds drift
     this.shadowCascade?.update(this.camera);
     const post = this.post;
     if (post) post.begin(); // into the off-screen picture (postFx.ts)
