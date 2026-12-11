@@ -395,10 +395,23 @@ The owner asked, for the hands:
 *Checked:*
 - The 3D viewer of both guns with the hands (dustline.md §1 rule 9), with the `dev` (PR #80) hands shown below for comparison, a close-up of the pistol's trigger finger, and its first-person view.
 - `tests/hands.test.ts` and `tests/soldier-rifle.test.ts` pass unchanged (only a comment on the hand's length was updated): a real hand's size; fingers round the grip, touching it and not through it; each trigger finger's tip on its trigger; one finger in the pistol's guard; the slide racked overhand; the soldiers' fingers on their rifle.
+- After merging `dev` (PR #81, the hand on the charging handle): that hand re-fits by itself too. Its index and middle fingers still hook over the knob, touching it as closely as at the PR #80 length (within 1 mm), their tips just behind its front. That was measured, not rendered.
 - `npx tsc --noEmit`, `npm test` (313) and `npm run build` pass.
 - Not play-tested by hand.
 
 Files: `src/game/hand.ts`, `src/game/handPoses.ts`, `tests/hands.test.ts` (comment), `dustline.md` (§7 item 45, this entry).
+
+### 2026-12-11 · `fix/rifle-charge-hand`
+**Status:** merged into `dev` (PR #81), after the required Test Run check passed.
+
+The owner said: "When you pull back on the charging handle, the hand animation looks a bit weird." Frame by frame, three things were wrong:
+- **The hand on the knob** (`rifleCharge` in `handPoses.ts`) sat about 15 cm below the knob, so only the index finger reached it, stretched straight up like a raised finger, with the rest of the hand hanging under the gun. It is refitted: the knuckles sit a little below and behind the knob, the index and middle fingers hook over it and down its front (`curlFinger` with the knuckle kept from bending back, and the fingertips drawn to the knob's front), the ring and little fingers are curled in, and the thumb is tucked in against them. It used to lie over the receiver's top or stick forward under the handguard.
+- **The hand reached for the knob open flat**, fingers spread straight up, as if waving, and opened flat again after letting go. The open shape faded into the hook as the hand reached the knob, so for a moment the open fingers showed speckled through the top of the gun.
+- Now the hand takes the hook on its way up from the magazine, before it reaches the gun (`shapes` in the rifle's reload plan, `Weapon.ts`). It keeps the hook loosely after letting go and drops away, then takes the handguard again. The reload keys are placed relative to the hand shape, so the path and the 65 mm pull are as they were.
+
+*Checked:* the hand on the knob from four sides, and the reload from empty frame by frame in the first-person view (reaching, hooking, pulling, letting go, back on the handguard); after merging `dev` with the shorter fingers (PR #80), the hand on the knob again (it still hooks over the knob). `npm test`, `npx tsc --noEmit` and `npm run build` pass. The gun model is unchanged, so there is no new 3D viewer (rule 9). Not play-tested by hand.
+
+Files: `src/game/handPoses.ts`, `src/game/Weapon.ts`, `dustline.md` (this entry).
 
 ### 2026-12-11 · `feat/hands-shorter-fingers`
 **Status:** merged into `dev` (PR #80), after the required Test Run check passed.
