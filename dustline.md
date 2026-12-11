@@ -237,6 +237,7 @@ tests/                unit tests (Vitest, npm test)
   audio-synth.test.ts every synthesized sound: real numbers, no clipping, not silent, the same every time
   sdf-mesh.test.ts    the shape modeller (sdfMesh.ts): closed, outward-facing meshes on the true surface, volume, blends, the round cone
   hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, each trigger finger's pad on its trigger and the finger outside the frame, only the right index finger in the pistol's trigger guard, posed hands build, the boot's size and triangle budget, the hand worker's messages (one per hand, first-person first, the boot last, each with its own buffers)
+  shadows.test.ts     the sun's shadow cascades: the shader patches in place (and three's light loop still unrolls), the fine map snapped to whole texels in the frame three aims its camera in, a little ahead of you, adding no light
   reflections.test.ts the echoes off the level: reflection point and delay, nothing from behind a face, past its edge or round a box, soft faces quieter, the strongest in sight kept, fewer is the start of the full list, on the real map
   muzzle-light.test.ts MuzzleLight as the shots' and the blasts' one light: a blast's set-up and fade, back to a shot's, both lit at once, warm-ups
   particles.test.ts   the effects' particles: idle with none alive, only the slots in use sent, colours only after an emit, the step itself
@@ -274,11 +275,12 @@ src/
     graphics.ts       graphics settings (VSync, FPS and frame time counters) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
     Engine.ts         renderer (compiles every shader while the match loads, the first-person view by drawing it once (Weapon.warmUp), and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, lean (updateLean), the gun's pull-back near walls (updateWallBlock), shooting, recoil, grenades (draw, pin, throw, quick throw, blasts and camera shake), network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
-    World.ts          level meshes (merged into one mesh per material: the level never moves; worn textures with relief, weathered in the shader by weathering.ts), lights (sun with contact-hardening soft shadows, sky environment map), a hazy, dusty sky and fog, ground contact shadows, distant hills; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
+    World.ts          level meshes (merged into one mesh per material: the level never moves; worn textures with relief, weathered in the shader by weathering.ts), lights (sun with contact-hardening soft shadows from a wide map over the arena plus a fine one that follows the player, shadowCascade.ts; sky environment map), a hazy, dusty sky and fog, ground contact shadows, distant hills; SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     grade.ts          the picture's look: a dusty colour grade folded into the tone mapping (useGrade, CustomToneMapping) and a film grain and vignette over the finished frame (FilmOverlay)
     weathering.ts     weather: grime, run-off streaks, dust on top faces and at the foot, and the contact shade, worked out in a material's shader from the world position (instanced meshes too); normalFromTexture: a normal map from a drawn texture
-    clutter.ts        set dressing, none of it solid: stones, broken concrete, dry grass and litter on the ground (clutterLayout, a fixed seed; instanced), barbed wire on the perimeter walls, power poles and wires outside, broken concrete ruins (addRuins)
-    softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; penumbraScale
+    clutter.ts        set dressing, none of it solid: stones, broken concrete, dry grass and litter on the ground (clutterLayout, a fixed seed; instanced; all but the litter cast shadows), barbed wire on the perimeter walls, power poles and wires outside, broken concrete ruins (addRuins)
+    softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; also patches the lights loop to blend the sun's two shadow cascades; penumbraScale
+    shadowCascade.ts  ShadowCascade: the sun's fine shadow map (24 m across), carried by a second light that adds no light, following the player a little ahead of where they look, moved in whole texels so edges don't shimmer; cascadeCentre, lightAxes
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
     Soldier.ts        models for the other players (a bulky build in worn desert camo ripstop, a plate carrier with MOLLE webbing, pouches, a radio and a drag handle, a pack, a war belt, a drop-leg holster, knee and elbow pads; cloth from clothTextures.ts, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, and the player's own rifle (rifleModel.ts, one shared shape per material, the soldier's own materials so a hit's flash tints it)): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean (crouch, gait, run and sprint blends on springs), feet planted while standing that step to catch up when the body turns (footwork.ts), the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
     soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
@@ -302,7 +304,7 @@ src/
     grenadeView.ts    the grenade in your hands: keyframed poses for the hold (the left hand resting), the pin pull (the left hand hooks the ring and draws it), holding ready (for the far throw: cocked high on the right, the open left hand reaching out), and the overhand (far) and underhand (near) throws, with the hand opening on release; a throw blends in from wherever the hands are
     grenades.ts       grenades in the world: flown with the shared steps from the server's message (your own shown at once from your numbers, then lined up with the server's), tumbling as they fly; reports bounces for their sound; a hidden one in the scene so the load-time compile covers its shaders
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs and a choice of which edges stay crisp, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness, including a painted steel one for the grenade, a nitrided slide and a grip's stippled dots)
-    debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level
+    debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level; all cast shadows
     Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); grenade blasts (flash, fireball, fragments, dust ring, smoke, grit, a scorch mark that fades after 45 s; the light is MuzzleLight's); particle pools that do nothing while none are alive; owns the debris
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
     Audio.ts          the sound mix: places each sound in the world (HRTF panning close by, up to 24 at once, equal power for echoes and far sounds; distance loss of 6 dB per doubling (bullet impacts at full loudness within 3 m and heard to 60 m, as `fix/performance-findings` tuned them), air absorption, the speed-of-sound delay, muffling behind cover, reverb) and plays it; gunshots from close, mid and far recordings crossfaded by distance (distanceMix), and gunshots and blasts echoing off the level (reflections.ts; 3 echoes for another soldier's shot, none added past 48 playing); swaps in the recorded sounds as they decode (soundFiles.ts), their gain trims applied as they play; keeps the synthesized and decoded sounds for the next match; wind; deafening and ringing ears after a close blast, muffled while dead; a limiter and a soft clip on the output
@@ -365,12 +367,53 @@ src/
 | 41 | Leftovers from `feat/soldier-footwork`: a very quick turn on the spot (180° in under a second) still slides the boots a little (13 cm over the turn), as a leg turns at most 57° and trails at most 30 cm before its foot is dragged along; the hips don't turn ahead of the shoulders when turning on the spot; your own body's feet are planted too, which shows only when you look down; checked in renders and numbers from the real `Soldier`, not play-tested by hand. | Open |
 | 42 | Leftovers from `feat/fp-motion`: the hand-shape dissolve is dithered (alphaHash), so for its 0.06 s the outgoing shape shows as a speckled ghost (clear in a still frame, a few frames in motion; `HAND_FADE = 0` in `Weapon.ts` turns it off); the hand shapes now have their own copies of the glove materials (a few more materials, the same look at rest: renders at rest are identical); the gun's sway swings back past centre once (by about 4%) when the mouse stops, which some players may not like; not play-tested by hand. | Open |
 | 43 | Leftovers from `feat/pistol-guard-port-sight`: the rifle's trigger guard (`RIFLE_GUARD` with its hole `RIFLE_GUARD_HOLE` in `gunShapes.ts`, both clockwise) had the same see-through walls the pistol's had; **done:** fixed in `feat/rifle-fal-holo`, which merged second (the hole passed reversed in `rifleModel.ts`, which has room for it; its walls now face into the opening, 34 of 34); the pistol's frame is now drawn from both sides, a little more drawing work for one small mesh; the black front post is harder to find against dark ground than the orange one was, with only its green dot to catch the eye; checked in renders only, not in the game's first-person view or play-tested by hand. | Open |
+| 44 | Leftovers from `feat/shadows`: the fine shadow map is a second 4096 map (2048 on smaller GPUs), about 64 MB more video memory, and a second shadow pass every frame (about +0.4–0.8 ms a frame at 1440×860 on one Mac in headless Chrome, not measured on a weaker GPU; item 18); points in its outer 3 m read both maps; beyond about 12 m (outside the fine map) pebbles and casings cast no shadow, as the wide map's texels and offsets are about as big as they are; a pebble's or casing's shadow is small (a few millimetres to a few centimetres); the paper scraps cast none; the first-person gun's shade (sunlight.ts) still comes from the level's boxes only (item 13); there is no screen-space contact-shadow pass (looked at, not added). Checked in renders of the game's own level and in a real offline match in headless Chrome, not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-11 · `feat/shadows`
+**Status:** merged into `dev` (PR #78), after the required Test Run check passed.
+
+The owner asked:
+
+> 1. Notced that the small debris on the ground don't have shadows.
+> 2. Do a little research and regarding shadows and please upgrade the shadows in the game.
+
+**Why the debris had no shadows:**
+- **Not switched on:** of the ground clutter, only the broken concrete cast shadows. The stones, the grass tufts and the spent casings didn't.
+- **Too small for the map:** even switched on, most of them couldn't show up. The sun had one shadow map over the whole 80 m around the arena, about 2 cm a texel (4 cm on smaller GPUs). Its offsets against shadow acne lift the ground's lookups about 2.5 cm, and most pebbles are under 1.5 cm tall, so the ground never saw them as blockers.
+
+**Research:**
+- The usual fix in games is cascaded shadow maps: a fine map close to the camera and coarser ones further out. Each map moves in whole texels, so shadow edges don't crawl as the camera moves.
+- Engines (Unity HDRP, Unreal) add screen-space contact shadows for detail too small for any shadow map.
+- three.js has a cascade add-on (`three/addons/csm`), but it doesn't fit here. It takes over every material's `onBeforeCompile`, which the game already uses for weathering and surface detail, and it replaces three's lighting chunks with its own. So the cascades were built on the game's own soft-shadow patch instead.
+
+**What changed**
+- **Two shadow cascades (`src/game/shadowCascade.ts`, new; `softShadows.ts`; `World.ts`; `Engine.ts`):**
+  - **Wide map:** the sun's map over the arena stays as it was.
+  - **Fine map:** a second one, 24 m across, about 6 mm a texel with a 4096 map (1.2 cm with 2048), follows the player. Its centre sits 6 m ahead of where you look and moves only in whole texels in the light's frame, so its edges don't shimmer as you move. Its offsets are scaled to its own texels (about 3 mm and 6 mm), so pebbles and casings now cast onto the ground.
+  - **How the two combine:** the fine map belongs to a second directional light that adds no light. The shader patch reads the sun's shadow from the fine map where it covers a point, and fades into the wide map over its outer 12% (about 3 m). In any other scene, such as the first-person gun with its one key light, three's own shadow line is kept.
+  - **Soft edges:** the contact-hardening filter is now one function with a width limit. The fine map allows 24 texels, about as wide in metres as the wide map's 12.
+  - **Fallback:** if three.js's shader text ever doesn't match, nothing is patched and the game keeps three's standard shadows with the one map, as before.
+- **Debris casts shadows (`clutter.ts`, `debris.ts`, `World.ts`):** the stones, the grass tufts and the spent casings. three cuts each tuft's shadow out with its texture's alpha test, so it is blade by blade. The container doors' bars also cast and receive shadows. The paper scraps lie flat, so they still cast none.
+- **Side effect:** the thin band of light that leaked under the foot of containers and walls (the wide map's large offsets) is much narrower near you.
+
+*Checked:*
+- Before and after renders of the game's own level (`buildWorld`, with the game's renderer settings) in headless Chrome:
+  - grass tufts, stones and casings now cast shadows near you;
+  - less light leaks under a container's foot;
+  - no seam where the two maps meet.
+- A real offline match with bots (built game, its own server) loads and plays with no errors or shader warnings.
+- **Cost:** about +0.4–0.8 ms a frame at 1440×860 on one Mac in headless Chrome (from about 1.6–1.9 ms to 2.0–2.8 ms), timed with a GPU read-back each frame. Not measured on a weaker GPU.
+- New `tests/shadows.test.ts` (3): the shader patches are in place and three's light loop still unrolls; the fine map is snapped to whole texels in the frame three aims its camera in, and adds no light; it moves only in whole texels and stays a little ahead of you.
+- `npx tsc --noEmit`, `npm test` (313) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/shadowCascade.ts` (new), `src/game/softShadows.ts`, `src/game/World.ts`, `src/game/Engine.ts`, `src/game/clutter.ts`, `src/game/debris.ts`, `tests/shadows.test.ts` (new), `dustline.md` (§6 file map, §7 item 44, this entry).
 
 ### 2026-12-11 · `feat/battle-rifle`
 **Status:** merged into `dev` (PR #77), after the required Test Run check passed.

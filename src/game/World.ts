@@ -11,7 +11,8 @@ import {
   sandTexture,
   sandbagTexture,
 } from './textures';
-import { penumbraScale } from './softShadows';
+import { penumbraScale, SOFT_SHADOWS } from './softShadows';
+import { ShadowCascade } from './shadowCascade';
 import { normalFromTexture, WEATHER, weather } from './weathering';
 import { addClutter, addRuins } from './clutter';
 
@@ -158,6 +159,10 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   sc.layers.enable(SHADOW_ONLY_LAYER); // the sun draws what the camera doesn't: your own head, arms and rifle
   scene.add(sun);
   scene.add(sun.target);
+  // A second, fine shadow map round the player (shadowCascade.ts), added after the sun as the
+  // shader expects. It needs the soft-shadow shader, which blends the two maps.
+  const cascade = SOFT_SHADOWS ? new ShadowCascade(SUN_DIR, size, sc.layers) : null;
+  if (cascade) scene.add(cascade.light);
 
   // Image-based sky light: every material picks up the sky's colour and the sand's bounce,
   // and metal (containers, guns) reflects it
@@ -237,11 +242,13 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
     if (b.kind === 'container') doorBars.push(...containerDoorBars(b));
   }
   boxes.build(scene, true);
-  scene.add(merged(doorBars, new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.5, metalness: 0.6 })));
+  const bars = merged(doorBars, new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.5, metalness: 0.6 }));
+  bars.castShadow = bars.receiveShadow = true;
+  scene.add(bars);
 
   addScenery(scene);
   addClutter(scene);
-  return { sky, sun, environment };
+  return { sky, sun, cascade, environment };
 }
 
 /** Geometries collected per material, then merged into one mesh each. */

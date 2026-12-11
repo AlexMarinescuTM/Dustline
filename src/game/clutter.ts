@@ -135,18 +135,23 @@ function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, pieces: Piece
 /** Everything above, added to `scene`. */
 export function addClutter(scene: THREE.Scene) {
   const layout = clutterLayout();
-  scene.add(instanced(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }), layout.stones));
+  // Stones, rubble and grass cast the sun's shadow too: the pebbles and tufts only in the fine
+  // shadow map round the player (shadowCascade.ts), as the wide one's texels are about as big as
+  // they are. The paper scraps lie flat, so they cast none.
+  const stones = instanced(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }), layout.stones);
+  stones.castShadow = true;
+  scene.add(stones);
   const rubble = instanced(new THREE.BoxGeometry(1, 1, 1), weather(new THREE.MeshStandardMaterial({ roughness: 0.95 }), WEATHER.concrete, 'rubble'), layout.rubble);
   rubble.castShadow = true;
   scene.add(rubble);
   const card = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
-  scene.add(
-    instanced(
-      mergeGeometries([card.clone(), card.clone().rotateY(Math.PI / 2)]),
-      new THREE.MeshStandardMaterial({ map: grassTexture(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 1 }),
-      layout.grass,
-    ),
+  const grass = instanced(
+    mergeGeometries([card.clone(), card.clone().rotateY(Math.PI / 2)]),
+    new THREE.MeshStandardMaterial({ map: grassTexture(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 1 }),
+    layout.grass,
   );
+  grass.castShadow = true; // three cuts its shadow out with the same texture and alpha test, blade by blade
+  scene.add(grass);
   scene.add(instanced(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), layout.litter));
   addBarbedWire(scene);
   addPowerLines(scene, rng(7));
