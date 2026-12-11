@@ -6,6 +6,7 @@ import { raycastWorld } from '../../shared/physics';
 import { bloodDripTexture, bloodSplatTexture, bulletHoleTexture, scorchTexture } from './textures';
 import { boxAt, type Surface } from './surfaces';
 import { Debris } from './debris';
+import { WISPS } from './barrelHeat';
 
 const TRACER_SPEED = 380;
 const TRACER_LENGTH = 4;
@@ -270,6 +271,8 @@ export class Effects {
   private sparks = new Particles(400, true);
   private dust = new Particles(500, false);
   private smoke = new Particles(300, false, 0, true); // a blast's cloud: soft, so the big puffs blend
+  /** Your own gun's smoke and the wisps from hot barrels (barrelHeat.ts): soft, and its own pool, so heavy fire can't take impact dust's slots. */
+  private wisps = new Particles(400, false, 0, true);
   private scorches: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; born: number }[] = [];
   private scorchIndex = 0;
   private scorchGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -291,6 +294,7 @@ export class Effects {
   private axisY = new THREE.Vector3();
   private time = 0;
   private vel = new THREE.Vector3();
+  private wispAt = new THREE.Vector3();
   /** Bullet holes: all of them in one draw call (instances), filled in order and then reused. */
   private decals = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(0.11, 0.11),
@@ -311,7 +315,7 @@ export class Effects {
   private tmpColor = new THREE.Color();
 
   constructor(private scene: THREE.Scene) {
-    scene.add(this.sparks.points, this.dust.points, this.smoke.points, this.gore.points, this.goreMist.points);
+    scene.add(this.sparks.points, this.dust.points, this.smoke.points, this.wisps.points, this.gore.points, this.goreMist.points);
     this.decals.count = 0;
     this.decals.renderOrder = HOLE_ORDER;
     this.decals.frustumCulled = false; // holes are spread over the whole level; the bounds would go stale
@@ -335,6 +339,7 @@ export class Effects {
     this.sparks.material.uniforms.uScale.value = scale;
     this.dust.material.uniforms.uScale.value = scale;
     this.smoke.material.uniforms.uScale.value = scale;
+    this.wisps.material.uniforms.uScale.value = scale;
     this.gore.material.uniforms.uScale.value = scale;
     this.goreMist.material.uniforms.uScale.value = scale;
   }
@@ -491,10 +496,17 @@ export class Effects {
 
   /**
    * Gun smoke drifting from a muzzle, and a few sparks of burning powder. `own`: your own gun,
-   * close to the camera, so less of it to keep the view clear.
+   * close to the camera, so less of it to keep the view clear. `heat`: the barrel's heat before
+   * the shot (barrelHeat.ts, 0 to 1): a cold barrel's puff is small and faint and soon gone; a hot
+   * one's is more, thicker and hangs longer.
    */
-  muzzleSmoke(at: THREE.Vector3, dir: THREE.Vector3, own: boolean) {
-    const smoke = own ? 2 : 3;
+  muzzleSmoke(at: THREE.Vector3, dir: THREE.Vector3, own: boolean, heat = 0) {
+    // Your own: one soft puff, two from a hot barrel (soft, so a burst's puffs blend instead of
+    // stacking up as discs right in front of you); another soldier's: two or three
+    const smoke = (own ? 1 : 2) + (heat > 0.4 ? 1 : 0);
+    const opacity = own ? 0.1 + 0.08 * heat : 0.25 + 0.12 * heat;
+    const linger = 1 + 0.8 * heat;
+    const pool = own ? this.wisps : this.dust;
     for (let i = 0; i < smoke; i++) {
       const v = this.tmp.copy(dir).multiplyScalar(0.6 + Math.random() * 1.2);
       v.x += (Math.random() - 0.5) * 0.3;
@@ -502,7 +514,7 @@ export class Effects {
       v.z += (Math.random() - 0.5) * 0.3;
       const shade = 0.62 + Math.random() * 0.12;
       const p = at.clone().addScaledVector(dir, own ? 0.25 : 0.05);
-      this.dust.emit(p, v, this.tmpColor.setRGB(shade, shade * 0.97, shade * 0.92), 0.7 + Math.random() * 0.5, own ? 0.05 : 0.1, 4, -0.25, own ? 0.22 : 0.35);
+      pool.emit(p, v, this.tmpColor.setRGB(shade, shade * 0.97, shade * 0.92), (0.7 + Math.random() * 0.5) * linger, own ? 0.06 : 0.1, 4, -0.25, opacity);
     }
     for (let i = 0; i < 3; i++) {
       const v = this.tmp.copy(dir).multiplyScalar(8 + Math.random() * 8);
@@ -511,6 +523,24 @@ export class Effects {
       v.z += (Math.random() - 0.5) * 3;
       this.sparks.emit(at, v, this.tmpColor.setRGB(1, 0.7, 0.3), 0.05 + Math.random() * 0.06, 0.012, 0, 4);
     }
+  }
+
+  /**
+   * One wisp of smoke rising from a hot barrel at `at` (barrelHeat.ts). `strength`: how hot above
+   * the point where it starts smoking (0 to 1): a hotter barrel's wisps are thicker and last longer.
+   * Thin and pale bluish grey, as burning oil is; it rises slowly and spreads as it goes. `own`: your
+   * own gun (a smaller wisp, close to the camera); `fade`: scales its opacity (fainter when aiming).
+   */
+  barrelWisp(at: THREE.Vector3, strength: number, own: boolean, fade = 1) {
+    const [l0, l1] = WISPS.life, [o0, o1] = WISPS.opacity;
+    const v = this.tmp.set((Math.random() - 0.5) * 0.06, 0.08 + Math.random() * 0.1, (Math.random() - 0.5) * 0.06);
+    const p = this.wispAt.copy(at);
+    p.x += (Math.random() - 0.5) * 0.015;
+    p.z += (Math.random() - 0.5) * 0.015;
+    const shade = 0.78 + Math.random() * 0.08;
+    const life = (l0 + (l1 - l0) * strength) * (0.8 + Math.random() * 0.4);
+    const opacity = (o0 + (o1 - o0) * strength) * fade;
+    this.wisps.emit(p, v, this.tmpColor.setRGB(shade * 0.96, shade * 0.98, shade), life, own ? 0.025 : 0.05, 6 + 5 * strength, -0.05, opacity);
   }
 
   /**
@@ -800,6 +830,7 @@ export class Effects {
     }
     this.sparks.update(dt);
     this.dust.update(dt);
+    this.wisps.update(dt);
     this.smoke.update(dt);
     this.gore.update(dt);
     this.goreMist.update(dt);

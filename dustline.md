@@ -309,6 +309,7 @@ src/
     gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs and a choice of which edges stay crisp, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness, including a painted steel one for the grenade, a nitrided slide and a grip's stippled dots)
     debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level; all cast shadows
     Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); grenade blasts (flash, fireball, fragments, dust ring, smoke, grit, a scorch mark that fades after 45 s; the light is MuzzleLight's); particle pools that do nothing while none are alive; owns the debris
+    barrelHeat.ts     BarrelHeat: a gun's barrel heat (each shot adds a share of what is left to 1; it cools exponentially) and the smoke it gives off (BARREL_HEAT per gun, WISPS: from what heat wisps rise, how many and for how long)
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
     Audio.ts          the sound mix: places each sound in the world (HRTF panning close by, up to 24 at once, equal power for echoes and far sounds; distance loss of 6 dB per doubling (bullet impacts at full loudness within 3 m and heard to 60 m, as `fix/performance-findings` tuned them), air absorption, the speed-of-sound delay, muffling behind cover, reverb) and plays it; gunshots from close, mid and far recordings crossfaded by distance (distanceMix), and gunshots and blasts echoing off the level (reflections.ts; 3 echoes for another soldier's shot, none added past 48 playing); swaps in the recorded sounds as they decode (soundFiles.ts), their gain trims applied as they play; keeps the synthesized and decoded sounds for the next match; wind; deafening and ringing ears after a close blast, muffled while dead; a limiter and a soft clip on the output
     audioSynth.ts     every sound synthesized sample by sample, standing in for the recorded ones until they load and for good for the rest (gunshots near and far, bullet cracks, ricochets, impacts and footsteps per material, body hits, reload parts, casings, grenade pin, lever, swish, bounces and blasts, wind, the reverb's echo), in several variants each
@@ -374,12 +375,48 @@ src/
 | 45 | Leftovers from `feat/hands-shorter-fingers` and `feat/hands-fingers-shorter-2`: the soldiers' hands (third person) use the same hand, so their fingers are 20% shorter too (the thumb 10%); that was checked by the tests (fingers round the grip, on the trigger, through nothing), not in renders; where the wrist bends sharply (the rifle's left hand under the handguard), the sleeve's rim is square to the forearm, so on the back of the wrist a little more glove shows than on the palm side; the rifle's left hand is hidden behind its own forearm at the hip (as before); the shapes of the palm and the knuckle guard are unchanged. Checked in renders of the game's first-person view and the 3D viewer, not play-tested by hand. | Open |
 | 46 | Leftovers from `feat/post-effects`: the effects cost about +2.3 ms a frame at 1440×860 on one Mac in headless Chrome (ambient occlusion about +1.3 ms), not measured on a weaker GPU (item 18), and both are on by default; with either on, the frame has no MSAA on the screen itself (the level is drawn with 4× MSAA off-screen, the final pass is not); the ambient occlusion is at half resolution and taken from depth only, so thin things (wire, grass blades) get little of it; the muzzle flash's glow is a little wider and redder with the effects on (it is blended in linear light); the haze changes the far side of the arena only a little (`DUST` in `haze.ts`); the effects apply from the next match (item 16). Checked in renders of the game's own level in headless Chrome, not in a real match or play-tested by hand. | Open |
 | 47 | Leftovers from `feat/background-sky`: the town is scenery only: it can't be reached, has no collision and casts no shadows (it is outside the sun's shadow maps), and its buildings have no interiors behind the windows; the sun's disc is drawn about 4.5 times its real size; the clouds drift but don't change shape, cast no shadows on the ground, and are not in the sky lighting (the environment map is the cloudless sky, so reflections show no clouds); the fog now reaches full strength at 280 m (was 210 m), which changes the arena itself by under 1%; checked in renders of the game's own level in headless Chrome (about +0.1–0.2 ms a frame), not in a real match or play-tested by hand. | Open |
+| 48 | Leftovers from `feat/barrel-smoke`: the smoke is unlit (the same pale colour in sun and shade), so it shows most against dark things in shade and barely against the sky; the wisps rise straight up (no wind); other soldiers' heat is kept on your side from the shots you see, so it can differ from theirs; you can't cool a barrel faster (no overheating or other effect on how the gun shoots); checked in renders of the game's first-person view (one shot, a 10-round burst, a full magazine, moving, aiming), other soldiers' smoke only in the tests and code, not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-11 · `feat/barrel-smoke`
+**Status:** committed; PR to `dev` open.
+
+The owner asked: "Smoke exits the barrel the more you shoot. I would like for it to be discreet and not over the top. The more you shoot the more smoke appears and the longer it stays. Please research a bit about this before starting."
+
+**Research**
+- **Real guns:** barrel smoke after sustained fire is mostly oil and fouling burning off the hot barrel. It follows the barrel's heat, not each shot: a cold barrel barely smokes, and a hot one keeps smoking in thin wisps after the shooting stops, until it cools.
+- **Games and mods:** they keep a heat value that every shot raises and that falls off over time, and let it set how dense the smoke is and how long it lasts.
+- **What players complain about:** in Call of Duty: Vanguard and Warzone 2, barrel smoke hides the target when aiming. So the smoke here stays faint, and your own is fainter still when aiming.
+- **The look players like:** a thin trail that follows the muzzle as it moves (Insurgency is the usual example).
+
+**What changed (`src/game/barrelHeat.ts`, new; `Effects.ts`; `Engine.ts`)**
+- **Barrel heat:** each gun has a heat from 0 (cold) towards 1. Each shot adds a share of what is left (rifle 5%, pistol 6%), so the first shots heat it most and a long burst levels off. It cools exponentially (rifle over about 8 s, pistol about 6 s), also while the gun is put away. A respawn gives cold barrels.
+- **Each shot's puff** grows with the heat:
+  - on a cold barrel, your own puff is fainter than before (one soft puff, opacity 0.1, was two at 0.22);
+  - on a hot barrel there are two, a little thicker, hanging up to 1.8 times as long.
+  - Your own puffs are now soft (fading from the centre), so a burst's puffs blend instead of stacking up as discs in front of you.
+- **Wisps after firing:** above 20% heat, thin, pale bluish-grey smoke rises from the muzzle all the time. It is many faint wisps that blend into a thin trail, following the muzzle as it moves. They grow in number (up to 30 a second at full heat), opacity (0.03 to 0.08) and lifetime (1.2 to 4 s) with the heat.
+- **How long it stays:**
+  - single shots, aimed shots a few seconds apart, and taps of up to about 5 rounds leave no wisps;
+  - a 10-round burst from the rifle leaves wisps for about 5 s;
+  - a full magazine about 10 s;
+  - two magazines about 11 s, thicker.
+- **Aiming:** your own wisps are 65% fainter while aiming down the sight, so they don't hide the target. None rise while a grenade is out or a gun is still being drawn.
+- **Other soldiers:** their guns heat the same way from the shots you see. Their puffs grow with it, and wisps rise from their muzzles within 45 m.
+- **Particles:** the smoke has its own pool of 400 soft particles, so heavy fire can't take the impact dust's slots.
+
+*Checked:*
+- **Renders:** the game's first-person view (the game's own `Weapon`, `Effects` and `BarrelHeat`, over the level, facing a dark container in shade, where smoke shows most), after one shot, a 10-round burst, and a full magazine (0.6 s, 3 s while moving the gun, and 7 s after), and a full magazine fired while aiming.
+- **Tests:** new `tests/barrel-heat.test.ts` (4): single shots and short taps leave no wisps; longer firing gives more smoke for longer (10 rounds 3–8 s, a magazine 8–14 s, two magazines longer still); the heat never reaches 1 and the wisps stay at about 20 a second at most; a barrel cools while put away, the pistol's a little faster.
+- `npx tsc --noEmit`, `npm test` (325) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/barrelHeat.ts` (new), `src/game/Effects.ts`, `src/game/Engine.ts`, `tests/barrel-heat.test.ts` (new), `dustline.md` (§6 file map, §7 item 48, this entry).
 
 ### 2026-12-11 · `feat/background-sky`
 **Status:** merged into `dev` (PR #84), after the required Test Run check passed.

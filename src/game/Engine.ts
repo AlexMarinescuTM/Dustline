@@ -51,6 +51,7 @@ import { reflections } from './reflections';
 import { surfaceAt, type Surface } from './surfaces';
 import { SIGHTS_UP, Weapon } from './Weapon';
 import { buildWorld, SUN_DIR, tickSky } from './World';
+import { BarrelHeat } from './barrelHeat';
 import type { ShadowCascade } from './shadowCascade';
 import { FilmOverlay, useGrade } from './grade';
 import { PostFx, postFxSupported } from './postFx';
@@ -160,6 +161,10 @@ export class Engine {
   private shielded = false;
   private spawnSeq = 0;
   private weaponId: WeaponId = 'rifle';
+  /** Your guns' barrel heat (barrelHeat.ts): each cools while put away; the one in hand smokes. */
+  private barrels: Record<WeaponId, BarrelHeat> = { rifle: new BarrelHeat(), pistol: new BarrelHeat() };
+  /** Other soldiers' barrel heat, and the gun they last fired. */
+  private remoteBarrels = new Map<string, { heat: BarrelHeat; weapon: WeaponId }>();
   private guns = fullLoadout();
   private switchedAt = -99; // when the current weapon was drawn
   private reloading = false;
@@ -578,6 +583,7 @@ export class Engine {
       lean: this.lean,
     });
     this.lookDX = this.lookDY = 0;
+    this.updateBarrelSmoke(dt);
     const dropped = this.weapon.takeMagDrop();
     if (dropped) this.dropMagazine(dropped);
     if (this.alive) this.updateSunlight(dt);
@@ -984,6 +990,35 @@ export class Engine {
     return s * lerp(1, CROUCH_SPREAD, this.crouchT);
   }
 
+  /**
+   * Hot barrels cool, and smoke rises from them (barrelHeat.ts): from your gun in hand (fainter
+   * when aiming, so it doesn't hide the target) and from other soldiers' within 45 m.
+   */
+  private updateBarrelSmoke(dt: number) {
+    for (const w of ['rifle', 'pistol'] as const) this.barrels[w].cool(dt, w);
+    const own = this.barrels[this.weaponId];
+    const n = own.wisps(dt);
+    // Only with the gun up: not while a grenade is out or the gun is still being drawn
+    if (n && this.alive && !this.nadeOut && this.now - this.switchedAt >= this.drawTime) {
+      const at = this.muzzleWorld();
+      const fade = 1 - 0.65 * this.adsT;
+      for (let i = 0; i < n; i++) this.effects.barrelWisp(at, own.smoke, true, fade);
+    }
+    for (const [id, rb] of this.remoteBarrels) {
+      rb.heat.cool(dt, rb.weapon);
+      const s = this.soldiers.get(id);
+      if (!s || rb.heat.heat === 0) {
+        if (rb.heat.heat === 0) this.remoteBarrels.delete(id);
+        continue;
+      }
+      const k = rb.heat.wisps(dt);
+      if (!k) continue;
+      const at = s.getMuzzleWorld();
+      if (at.distanceTo(this.camera.position) > 45) continue;
+      for (let i = 0; i < k; i++) this.effects.barrelWisp(at, rb.heat.smoke, false);
+    }
+  }
+
   private muzzleWorld() {
     this.camera.updateMatrixWorld();
     return this.weapon.getMuzzleWorld(this.camera);
@@ -1066,7 +1101,9 @@ export class Engine {
     const fireDir = new THREE.Vector3(...dir);
     this.muzzleLight.flash(muzzle, fireDir);
     this.ownFlashUntil = this.now + 0.06;
-    this.effects.muzzleSmoke(muzzle, fireDir, true);
+    const barrel = this.barrels[this.weaponId];
+    this.effects.muzzleSmoke(muzzle, fireDir, true, barrel.heat);
+    barrel.shot(this.weaponId);
     this.weapon.fire();
     this.ejectCasing();
     this.audio.shot(this.weaponId, null);
@@ -1130,6 +1167,7 @@ export class Engine {
         this.alive = true;
         this.hp = MAX_HP;
         this.guns = fullLoadout();
+        this.barrels = { rifle: new BarrelHeat(), pistol: new BarrelHeat() }; // fresh guns, cold barrels
         this.weaponId = 'rifle';
         this.weapon.setGun('rifle');
         this.switchedAt = -99;
@@ -1279,7 +1317,11 @@ export class Engine {
     if (s) {
       s.flash();
       const dir = end.clone().sub(from).normalize();
-      this.effects.muzzleSmoke(from, dir, false);
+      let rb = this.remoteBarrels.get(m.from);
+      if (!rb) this.remoteBarrels.set(m.from, (rb = { heat: new BarrelHeat(), weapon: m.weapon }));
+      rb.weapon = m.weapon;
+      this.effects.muzzleSmoke(from, dir, false, rb.heat.heat);
+      rb.heat.shot(m.weapon);
       if (from.distanceTo(this.camera.position) < 30) {
         const e = s.getEjection();
         const speed = m.weapon === 'rifle' ? 3 + Math.random() * 1.2 : 2.4 + Math.random() * 1;
@@ -1365,6 +1407,7 @@ export class Engine {
     if (m.victim === this.myId) this.die(m.killer);
     else {
       const fallen = this.soldiers.get(m.victim);
+      this.remoteBarrels.delete(m.victim); // a new gun when they come back
       if (fallen) this.audio.bodyFall(fallen.position);
     }
     this.emitHud();
