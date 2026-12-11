@@ -17,6 +17,22 @@ For how to install, run and play the game, see [README.md](README.md).
 7. Every change is recorded in this file (`dustline.md`) so it can be traced.
 8. A pull request into `dev` or `main` can be merged only after the **Test Run** check passes, on a branch that is up to date with its base. Test Run is a GitHub Actions workflow (`.github/workflows/test.yml`) that runs the type check, the production build and the unit tests (`npm test`). The GitHub ruleset `require-test-run` enforces this, with no bypass. When another PR lands first, update the branch from its base (GitHub's "Update branch" button, or a merge of `dev`) and let Test Run pass again. Run `npm test` before staging.
 
+9. **Every change to a weapon's model comes with a 3D viewer of it.** This covers the rifle, the pistol, the grenade and any new gun. When the change is done, build the viewer and give the owner a link to it, with before and after pictures of what changed. The owner asked for this on 2026-12-11 and set the design: the rifle's viewer for `feat/rifle-fal-holo` (`rifle-3d.html`). Each viewer is built the same way:
+   - **One self-contained HTML file** that opens from disk with no server. A small Vite project imports the game's own model code from the branch's worktree (for example `new Weapon(75, 1)`, then `guns.rifle` or `guns.pistol`), so the viewer shows exactly what the game builds. The script is inlined into the page after the build. The project is kept in the session's scratchpad, not in the repo.
+   - **Left panel:**
+     - the title, the branch and the code it comes from, and the gun's measured size in mm;
+     - a short list of what changed;
+     - view buttons: Right ¾, Left ¾, Right, Left, Top, Front, Back, Under, and "Through the sight(s)" (the eye on the sight line, as when aiming);
+     - toggles: Numbers, Hands, "Old … below", the gun's moving parts (for example bolt locked back, charging handle pulled, slide locked back, magazine out) and a centimetre grid;
+     - a clicked-part readout: which moving part was clicked, and the point in mm;
+     - a numbered parts list, where hovering a row lights up its number on the model.
+   - **Model:**
+     - numbered tags on the parts, dimmed when the gun hides them; the numbers of new or changed parts are green, the rest amber;
+     - hands hidden by default;
+     - the version before the change (built from `dev`) can be shown below the new one, with a label saying what differs;
+     - a soft shadow on a floor under the gun.
+   - **Look:** a dark theme (background `#16181b`, panel `#1e2125`, amber accent `#e0a24a`, green `#7fc27a` for new parts), ACES tone mapping, a room environment, a warm key light that casts shadows, and a cool fill light.
+
 Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `fix/respawn-timer` or `chore/node-engines`.
 
 ---
@@ -348,12 +364,58 @@ src/
 | 40 | Leftovers from `feat/net-interpolation`: other soldiers are drawn 100 ms behind (plus the network's delay), while shots, hits, kills and footsteps arrive as soon as they happen, so a death or a sound can come a tenth of a second before the body gets there; a victim can be hit up to half a second after reaching cover, if the shooter saw them before it (the usual price of lag compensation, kept short by `MAX_UNLAG`); a client could send an older `view` than it saw (up to 0.5 s back), which is not checked (the game isn't cheat-proof); grenades aren't compensated (they fly on the server). Measured on recorded packets from a local match and in simulation, not over a real internet connection and not play-tested by hand. | Open |
 | 41 | Leftovers from `feat/soldier-footwork`: a very quick turn on the spot (180° in under a second) still slides the boots a little (13 cm over the turn), as a leg turns at most 57° and trails at most 30 cm before its foot is dragged along; the hips don't turn ahead of the shoulders when turning on the spot; your own body's feet are planted too, which shows only when you look down; checked in renders and numbers from the real `Soldier`, not play-tested by hand. | Open |
 | 42 | Leftovers from `feat/fp-motion`: the hand-shape dissolve is dithered (alphaHash), so for its 0.06 s the outgoing shape shows as a speckled ghost (clear in a still frame, a few frames in motion; `HAND_FADE = 0` in `Weapon.ts` turns it off); the hand shapes now have their own copies of the glove materials (a few more materials, the same look at rest: renders at rest are identical); the gun's sway swings back past centre once (by about 4%) when the mouse stops, which some players may not like; not play-tested by hand. | Open |
+| 43 | Leftovers from `feat/pistol-guard-port-sight`: the rifle's trigger guard (`RIFLE_GUARD` with its hole `RIFLE_GUARD_HOLE` in `gunShapes.ts`, both clockwise) had the same see-through walls the pistol's had; it is fixed in `feat/rifle-fal-holo` (staged there: the hole passed reversed in `rifleModel.ts`, which has room for it), and whichever of the two branches merges second marks this part done; the pistol's frame is now drawn from both sides, a little more drawing work for one small mesh; the black front post is harder to find against dark ground than the orange one was, with only its green dot to catch the eye; checked in renders only, not in the game's first-person view or play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-11 · `feat/pistol-guard-port-sight`
+**Status:** merged into `dev` (PR #75), after the required Test Run check passed.
+
+The owner looked at the pistol in a 3D viewer and asked for three changes:
+
+> 1. The Trigger guard is transparent when viewed form the trigger. Not sure why but please fix this.
+> 2. The ejection port should be rounded
+> 3. Fron sight doesn't really look good in orange, please make it to same as the frame and add a a bit of green on the back if in order to be visible throught the sighs.
+
+After seeing it, they added:
+
+> 1. The rear sights colors should also be green fro the 2 dots.
+
+**What changed (`src/game/Weapon.ts`, `buildPistol`)**
+- **Trigger guard:** from inside the guard, or from below, you could see through it. The cause is how three.js extrudes a shape with a hole. It turns a hole round only when the outline runs anticlockwise. The frame's outline and the guard's hole (`PISTOL_GUARD`) both run clockwise, so the walls inside the guard faced into the frame and were never drawn.
+  - Turning the hole round was tried first. With the bevel, the hole then grows 2 mm at the faces and runs into the frame's outline at the guard's top, which is only 0.8 mm away. The faces then failed to fill.
+  - Instead, the frame's material is now drawn from both sides (`side = DoubleSide`). three.js turns a back face's normal round, so those walls are lit correctly. From the side the frame looks the same as before.
+  - The frame material is used only by the frame and, now, by the front post.
+- **Ejection port:** its four corners are rounded to 4 mm: two at the bottom of the cut in the right wall, front and back, and two on top, where the cut stops short of the middle. Each corner is filled by a small part shaped as a square with a quarter circle taken out of it. The port's size is unchanged.
+- **Front sight:** the post is black, in the frame's material (it was bright orange), with its edges slightly rounded. A green dot, 2.2 mm across, sits on its back at the height of the rear sight's dots. It is unlit and not tone-mapped, as the orange post was, so it stays bright in shade. Looking down the sights, it sits in the rear notch between the rear sight's two dots. The post's size and place are unchanged, so the aim point is the same.
+- **Rear sight:** its two dots are green too (they were white), the same unlit green as the front dot, so the sights show three green dots.
+
+*Checked:*
+- Before and after renders of the game's own `buildPistol`, in the 3D viewer (headless Chrome):
+  - the guard from the side, from the trigger, and from below;
+  - the port from the side and from above;
+  - the front sight close up and down the sights;
+  - the rear sight close up.
+- No new tests. The pistol's model needs a browser canvas for its textures, so it can't be built under `npm test`, and no existing test builds it.
+- `npx tsc --noEmit`, `npm test` (310) and `npm run build` pass.
+- Not play-tested by hand.
+
+**Workflow rule 9 (new):** the owner asked that every change to a weapon's model comes with a 3D viewer of the gun, in the design of the rifle's viewer. The rule and the viewer's design are in §1. This change's pistol viewer was rebuilt in that design: green numbers on the guard, port and both sights, the `dev` pistol below for comparison, a Hands toggle and a view through the sights.
+
+Files: `src/game/Weapon.ts`, `dustline.md` (§1 rule 9, §7 item 43, this entry, and the release entry below).
+
+### 2026-12-10 · `dev` → `main` (release)
+**Status:** merged into `main` (PR #74, merge commit `f78220d`).
+
+After the four animation branches (PRs #69–#72) merged, the owner asked to merge `dev` into `main`, then remove the worktrees and delete the merged branches.
+- **Sync first:** `main` had the release merge commit from PR #52, which `dev` lacked. PR #73 (`chore/sync-main`) merged `main` into `dev` without changing any file, and then PR #74 merged.
+- **Same commit:** `dev` was then fast-forwarded to `main`'s merge commit `f78220d`. The push was refused until Test Run had finished on that commit, then went through. Both branches point at the same commit, so the next release needs no sync PR.
+- **Branches:** the nine merged branches were deleted on GitHub and locally, and their worktrees removed. Only `dev` and `main` remain.
+- This entry was added with the next change, as the release changed no files.
 
 ### 2026-12-10 · `feat/fp-motion`
 **Status:** merged into `dev` (PR #72), after the required Test Run check passed.
