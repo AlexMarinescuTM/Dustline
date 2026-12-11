@@ -44,18 +44,19 @@ interface Piece {
 function geometry(kind: DebrisKind): THREE.BufferGeometry {
   switch (kind) {
     case 'rifle': {
-      // 5.56 mm case: body, shoulder, neck
-      const pts = [[0, 0], [0.0047, 0], [0.0048, 0.002], [0.0048, 0.036], [0.0031, 0.04], [0.0031, 0.045], [0, 0.045]];
-      return new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 10).translate(0, -0.0225, 0);
+      // 7.62 mm case: body, shoulder, neck
+      const pts = [[0, 0], [0.006, 0], [0.006, 0.002], [0.0058, 0.039], [0.0044, 0.0435], [0.0044, 0.0512], [0, 0.0512]];
+      return new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 10).translate(0, -0.0256, 0);
     }
     case 'pistol': {
       const pts = [[0, 0], [0.0049, 0], [0.0049, 0.019], [0, 0.019]];
       return new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 10).translate(0, -0.0095, 0);
     }
     case 'rifleMag': {
-      const a = new THREE.BoxGeometry(0.026, 0.075, 0.068).rotateX(0.1).translate(0, 0.035, 0);
-      const b = new THREE.BoxGeometry(0.026, 0.07, 0.068).rotateX(0.26).translate(0, -0.03, -0.012);
-      const c = new THREE.BoxGeometry(0.032, 0.014, 0.078).rotateX(0.32).translate(0, -0.07, -0.026);
+      // the battle rifle's: long, nearly straight, steel, a floor plate across its foot
+      const a = new THREE.BoxGeometry(0.028, 0.1, 0.08).translate(0, 0.045, 0);
+      const b = new THREE.BoxGeometry(0.028, 0.09, 0.082).rotateX(0.08).translate(0, -0.045, -0.006);
+      const c = new THREE.BoxGeometry(0.031, 0.005, 0.088).rotateX(0.08).translate(0, -0.092, -0.01);
       const g = mergeGeometries([a, b, c]);
       a.dispose(); b.dispose(); c.dispose();
       return g;

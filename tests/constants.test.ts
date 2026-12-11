@@ -64,7 +64,7 @@ describe('blastDamage', () => {
 
 describe('impactOf', () => {
   it('uses the caliber for a bullet', () => {
-    expect(impactOf('5.56x45')).toBe(CALIBERS['5.56x45'].impact);
+    expect(impactOf('7.62x51')).toBe(CALIBERS['7.62x51'].impact);
     expect(impactOf('9x19')).toBe(CALIBERS['9x19'].impact);
   });
   it('gives 1 for a cause this build does not know (an older or newer server)', () => {
