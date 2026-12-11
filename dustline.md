@@ -384,7 +384,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-11 · `fix/metal-impact-sparks`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #87), after the required Test Run check passed.
 
 The owner said: "When a bullet hits something mettalic there should be sparks and not smoke."
 
