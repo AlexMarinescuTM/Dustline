@@ -1055,10 +1055,10 @@ export class Engine {
     else this.audio.casing(p, kind, surface);
   };
 
-  /** A bullet hitting the level: particles and a hole, and the sound of what it hit (surfaces.ts). */
-  private bulletImpact(end: Vec3, normal: Vec3) {
+  /** A bullet hitting the level: particles and a hole, and the sound of what it hit (surfaces.ts). `dir`: the way it was going. */
+  private bulletImpact(end: Vec3, normal: Vec3, dir?: Vec3) {
     const surface = surfaceAt(end, normal);
-    this.effects.impact(end, normal, surface);
+    this.effects.impact(end, normal, surface, dir);
     this.audio.impact(surface, end);
   }
 
@@ -1097,7 +1097,7 @@ export class Engine {
     this.effects.tracer(muzzle, new THREE.Vector3(...end));
     if (hitSoldier) {
       if (!hitShielded) this.effects.blood(end, dir, hitHead, t < BLOOD_NEAR);
-    } else if (world) this.bulletImpact(end, world.normal);
+    } else if (world) this.bulletImpact(end, world.normal, dir);
     const fireDir = new THREE.Vector3(...dir);
     this.muzzleLight.flash(muzzle, fireDir);
     this.ownFlashUntil = this.now + 0.06;
@@ -1330,7 +1330,7 @@ export class Engine {
       // The flash lights up the area around the shooter, unless your own shot has the light
       if (this.now >= this.ownFlashUntil && from.distanceTo(this.camera.position) < 40) this.muzzleLight.flash(from, dir, 0.85);
     }
-    if (m.normal) this.bulletImpact(m.end, m.normal);
+    if (m.normal) this.bulletImpact(m.end, m.normal, [m.end[0] - m.origin[0], m.end[1] - m.origin[1], m.end[2] - m.origin[2]]);
     else if (m.hitPlayer) {
       // Right by the camera means you were hit (or it was point-blank): keep the view clear
       const shotDir: Vec3 = [m.end[0] - m.origin[0], m.end[1] - m.origin[1], m.end[2] - m.origin[2]];

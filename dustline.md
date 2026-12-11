@@ -383,6 +383,31 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-11 · `fix/metal-impact-sparks`
+**Status:** committed; PR to `dev` open.
+
+The owner said: "When a bullet hits something mettalic there should be sparks and not smoke."
+
+**Why it smoked:** a bullet on metal (the shipping containers, the level's only metal) threw 9 small sparks and also 2 grey dust puffs. The puffs drift upwards as they grow, so they read as smoke.
+
+**What changed (`src/game/Effects.ts`, `Engine.ts`)**
+- **No dust on metal:** metal's impact settings have no dust puffs at all (`IMPACT_LOOK`, now exported for the test).
+- **Sparks that glance off (`metalSparks`):**
+  - **Direction:** 14 sparks of burning metal, thrown out mostly the way the bullet glanced off: its direction mirrored in the surface. The engine now passes the bullet's direction for your shots and for other soldiers'.
+  - **Look:** fast (4–12 m/s), short-lived (0.12–0.4 s) and falling. Each is between orange and near white, bright enough to bloom with the post effects on, and larger than before so they read at a distance.
+  - **Streaks:** each spark has a dimmer, slower twin behind it, so as they fly apart they read as short streaks.
+- **The flash:** a short, warm flash where it hit (0.03–0.05 s). It is drawn a little back along the bullet's path, so the surface doesn't hide half of it when seen at a slant.
+- **Paint flakes:** 3 dark flakes of paint and rust fall from the hole. They fall; they don't float like smoke.
+- **The other surfaces** (stone, block walls, wood, sand) are unchanged.
+
+*Checked:*
+- **Renders:** bullets hitting a container's side at a slant from 6 m, before (`dev`) and after, at 0.03, 0.08, 0.16 and 0.35 s, with the effects on and off. Before, a grey puff grew and floated up. Now there is a flash and a spray of sparks along the glance that falls away, and nothing is left by 0.35 s.
+- **Tests:** new `tests/impact.test.ts` (2): metal throws sparks (more than any other surface) and never dust or smoke; wood and sand throw dust and no sparks.
+- `npx tsc --noEmit`, `npm test` (327) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/Effects.ts`, `src/game/Engine.ts`, `tests/impact.test.ts` (new), `dustline.md` (this entry).
+
 ### 2026-12-11 · `feat/barrel-smoke`
 **Status:** merged into `dev` (PR #86), after the required Test Run check passed.
 

@@ -65,8 +65,13 @@ const rand = ([lo, hi]: Range) => lo + Math.random() * (hi - lo);
  * What a bullet throws up from each kind of surface (surfaces.ts): sparks off hard surfaces only,
  * a puff of dust in the surface's colour, and chips or grains that fall (wood splinters, sand).
  */
-const IMPACT_LOOK: Record<Surface, { sparks: number; dust: number; color: [number, number, number]; puff: number; chips: number }> = {
-  metal: { sparks: 9, dust: 2, color: [0.42, 0.4, 0.37], puff: 0.14, chips: 0 },
+/**
+ * What a bullet throws off each surface: sparks, puffs of dust (they drift up, like smoke), and
+ * chips that fall, in the surface's colour. Metal gives no dust at all: a bullet on steel throws
+ * sparks that glance off (Effects.impact), a flash, and a few flakes of paint and rust.
+ */
+export const IMPACT_LOOK: Record<Surface, { sparks: number; dust: number; color: [number, number, number]; puff: number; chips: number }> = {
+  metal: { sparks: 14, dust: 0, color: [0.36, 0.31, 0.27], puff: 0, chips: 3 },
   stone: { sparks: 5, dust: 5, color: [0.62, 0.6, 0.56], puff: 0.18, chips: 3 },
   masonry: { sparks: 3, dust: 6, color: [0.66, 0.61, 0.52], puff: 0.2, chips: 4 },
   wood: { sparks: 0, dust: 3, color: [0.5, 0.37, 0.22], puff: 0.15, chips: 7 },
@@ -363,15 +368,21 @@ export class Effects {
     this.tracers.push({ mesh, start: from.clone(), dir, length, traveled: 1.5 });
   }
 
-  /** Bullet hitting the level: sparks, dust and chips that depend on the `surface`, and a bullet hole. */
-  impact(at: Vec3, normal: Vec3, surface: Surface = 'masonry') {
+  /**
+   * Bullet hitting the level: sparks, dust and chips that depend on the `surface`, and a bullet
+   * hole. `dir`: the way the bullet was going, if known (metal's sparks glance off along it).
+   */
+  impact(at: Vec3, normal: Vec3, surface: Surface = 'masonry', dir?: Vec3) {
     const p = new THREE.Vector3(...at);
     const n = new THREE.Vector3(...normal);
     const look = IMPACT_LOOK[surface];
     const [r, g, b] = look.color;
-    for (let i = 0; i < look.sparks; i++) {
-      const v = this.randomHemi(n).multiplyScalar(3 + Math.random() * 5);
-      this.sparks.emit(p, v, this.tmpColor.setRGB(1, 0.75, 0.35), 0.18 + Math.random() * 0.12, 0.035, 0, 9);
+    if (surface === 'metal') this.metalSparks(p, n, dir);
+    else {
+      for (let i = 0; i < look.sparks; i++) {
+        const v = this.randomHemi(n).multiplyScalar(3 + Math.random() * 5);
+        this.sparks.emit(p, v, this.tmpColor.setRGB(1, 0.75, 0.35), 0.18 + Math.random() * 0.12, 0.035, 0, 9);
+      }
     }
     for (let i = 0; i < look.dust; i++) {
       const v = this.randomHemi(n).multiplyScalar(0.4 + Math.random() * 1.2);
@@ -394,6 +405,37 @@ export class Effects {
     this.decals.instanceMatrix.needsUpdate = true;
     this.decals.count = Math.max(this.decals.count, this.decalIndex + 1);
     this.decalIndex = (this.decalIndex + 1) % DECAL_MAX;
+  }
+
+  /**
+   * A bullet striking steel: a white-hot flash, and sparks of burning metal thrown off mostly the
+   * way the bullet glanced (its direction mirrored in the surface), fast, short-lived and falling.
+   * Each spark has a dimmer, slower twin behind it, so as they fly apart they read as short
+   * streaks. Bright enough to bloom with the post effects on.
+   */
+  private metalSparks(hit: THREE.Vector3, n: THREE.Vector3, dir?: Vec3) {
+    const c = this.tmpColor;
+    // The sparks start just off the surface. A point sprite has one depth, so the flash, which is
+    // wide, is drawn back along the bullet's path (the same spot on screen, in front of the
+    // surface), or a surface seen at a slant would hide half of it
+    const p = hit.clone().addScaledVector(n, 0.03);
+    const flashAt = dir ? hit.clone().addScaledVector(new THREE.Vector3(...dir).normalize(), -0.3) : hit.clone().addScaledVector(n, 0.15);
+    for (let i = 0; i < 2; i++) this.sparks.emit(flashAt, this.tmp.set(0, 0, 0), c.setRGB(1.7, 1.25, 0.7), 0.03 + Math.random() * 0.02, 0.08 + Math.random() * 0.04, 1, 0);
+    // The glance: the bullet's direction mirrored in the surface (straight back out without one)
+    const glance = new THREE.Vector3();
+    if (dir) glance.set(...dir).normalize().reflect(n);
+    else glance.copy(n);
+    const out = new THREE.Vector3();
+    for (let i = 0; i < IMPACT_LOOK.metal.sparks; i++) {
+      out.copy(this.randomHemi(n)).lerp(glance, 0.55).normalize();
+      const speed = 4 + Math.random() * 8;
+      const hot = Math.random();
+      c.setRGB(1.5, 0.9 + 0.45 * hot, 0.4 + 0.45 * hot); // from orange to near white
+      const life = 0.12 + Math.random() * 0.28;
+      this.sparks.emit(p, this.tmp.copy(out).multiplyScalar(speed), c, life, 0.045, 0, 9.8);
+      c.setRGB(1, 0.55, 0.2);
+      this.sparks.emit(p, this.tmp.copy(out).multiplyScalar(speed * 0.9), c, life * 0.85, 0.032, 0, 9.8);
+    }
   }
 
   /**
