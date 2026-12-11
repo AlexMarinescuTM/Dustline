@@ -384,7 +384,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-11 · `feat/barrel-smoke`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #86), after the required Test Run check passed.
 
 The owner asked: "Smoke exits the barrel the more you shoot. I would like for it to be discreet and not over the top. The more you shoot the more smoke appears and the longer it stays. Please research a bit about this before starting."
 
