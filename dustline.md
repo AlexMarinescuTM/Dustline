@@ -384,7 +384,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-11 · `feat/realistic-impact-smoke`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #88), after the required Test Run check passed.
 
 The owner asked: "The smoke resulting from the bullet impacts on diferent objects look very round. Make it look more realistic."
 
