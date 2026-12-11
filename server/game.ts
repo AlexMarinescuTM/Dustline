@@ -6,6 +6,7 @@ import {
   DEFAULT_RULES,
   GRENADE,
   INTERMISSION,
+  HEALTH_REGEN,
   MAX_HP,
   NO_BOTS_LOBBY,
   PLAYER_COLORS,
@@ -61,6 +62,9 @@ export class Player {
   yaw = 0;
   pitch = 0;
   hp = MAX_HP;
+  /** Health is coming back (HEALTH_REGEN): it fell to `below` or under and hasn't reached `upTo` yet. */
+  regenerating = false;
+  regenCarry = 0; // part of a health point gained, not yet added
   alive = false;
   kills = 0;
   deaths = 0;
@@ -460,6 +464,7 @@ export class Game {
       }
       for (const p of this.players.values()) {
         if (!p.alive && this.time >= p.respawnAt) this.respawn(p);
+        this.regenerate(p, dt);
       }
       for (const p of this.players.values()) {
         if (!p.bot) continue;
@@ -491,6 +496,25 @@ export class Game {
     }));
     const timeLeft = this.phase === 'playing' ? this.matchEndsAt - this.time : this.restartAt - this.time;
     this.broadcast({ t: 'state', time: round(this.time), players, timeLeft: Math.max(0, timeLeft), phase: this.phase });
+  }
+
+  /** Brings back health once it is low (HEALTH_REGEN), a whole point at a time, so it stays a whole number. */
+  private regenerate(p: Player, dt: number) {
+    if (!p.alive) {
+      p.regenerating = false;
+      p.regenCarry = 0;
+      return;
+    }
+    if (p.hp <= HEALTH_REGEN.below) p.regenerating = true;
+    if (!p.regenerating) return;
+    p.regenCarry += HEALTH_REGEN.rate * dt;
+    const gained = Math.floor(p.regenCarry + 1e-9); // (6 × 5/30 adds up to a hair under 1)
+    p.regenCarry -= gained;
+    p.hp = Math.min(HEALTH_REGEN.upTo, p.hp + gained);
+    if (p.hp >= HEALTH_REGEN.upTo) {
+      p.regenerating = false;
+      p.regenCarry = 0;
+    }
   }
 
   private record(p: Player) {
