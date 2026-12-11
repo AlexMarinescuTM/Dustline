@@ -100,21 +100,29 @@ const POSES = {
     cup: 0.15,
   }),
   /**
-   * ...the left hand on the charging handle (its knob swung out, the handle home): behind the knob,
-   * the palm forward, the index and middle fingers up its back and hooked over it, the others curled
-   * in, the thumb against the receiver under it. Pulling back drags the handle with the hook.
+   * ...the left hand on the charging handle (its knob swung out, the handle home): right behind the
+   * knob, the palm forward and the knuckles a little below and behind it, the index and middle
+   * fingers hooked over it and down its front, the others curled in under it, the thumb tucked in
+   * against them. Pulling back drags the handle with the hook. (The hand used to sit well below the
+   * knob, so only the index finger reached it, stretched straight up.)
    */
   rifleCharge: () => {
     const held = chargerSdf();
     const { y, z, hingeX, knob: k } = RIFLE_CHARGER;
-    const p = handPose(-1, [-0.068, -0.19, z + 0.009], [0.12, 1, 0.08], [-0.3, 0, 1]);
-    const front = z - k.thick / 2 - 0.006; // the fingertips' middles, in front of the knob
-    curlFinger(p, 0, held, { spread: 0.02, aim: [hingeX - 0.004, y - 0.002, front], aimWeight: 0.8 });
-    curlFinger(p, 1, held, { spread: -0.02, aim: [hingeX - k.length + 0.006, y - 0.002, front], aimWeight: 0.8 });
-    p.fingers[2] = { mcp: 1.25, pip: 1.45, dip: 0.8, spread: -0.03 };
-    p.fingers[3] = { mcp: 1.3, pip: 1.45, dip: 0.8, spread: -0.08 };
-    p.cup = 0.4;
-    curlThumb(p, held, { aim: [-0.024, -0.062, z - 0.004] });
+    // The wrist placed so the index and middle knuckles sit about 30 mm below the knob and 28 mm
+    // behind it, clear of the receiver's side: the fingers then reach up over the knob and curl down
+    const p = handPose(-1, [-0.063, y - 0.12, z + 0.026], [0.05, 1, 0], [-0.1, 0, 1]);
+    const front = z - k.thick / 2 - 0.004; // the fingertips, down the knob's front
+    const hook = { mcp: [0.2, 1.1] as [number, number], aimWeight: 1.5 }; // up and over: never bent back, never flat over the receiver
+    curlFinger(p, 0, held, { ...hook, spread: -0.06, aim: [hingeX - 0.01, y - 0.004, front] });
+    curlFinger(p, 1, held, { ...hook, spread: -0.06, aim: [hingeX - k.length + 0.006, y - 0.004, front] });
+    p.fingers[2] = { mcp: 1.45, pip: 1.6, dip: 0.9, spread: -0.04 };
+    p.fingers[3] = { mcp: 1.5, pip: 1.6, dip: 0.9, spread: -0.09 };
+    p.cup = 0.5;
+    // The thumb tucked in against the curled ring finger, below the knob, out of the way
+    const ring = skeleton(p).fingers[2].joints[1];
+    const tuck: V3 = [ring[0] + 0.004, ring[1] - 0.022, ring[2] + 0.006];
+    curlThumb(p, (px, py, pz) => Math.hypot(px - tuck[0], py - tuck[1], pz - tuck[2]) - 0.006, { aim: tuck, aimWeight: 3 });
     return p;
   },
   /** The pistol: the right hand round the grip, the index finger on the trigger, the thumb forward along the frame's left side. */
