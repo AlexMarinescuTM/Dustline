@@ -376,7 +376,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-11 · `fix/rifle-review-comments`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #79), after the required Test Run check passed.
 
 The owner ran a code review of PR #77 (the battle rifle) and asked to fix two of its findings. Both are comments only; nothing the game does changes.
 - **A doc comment on the wrong function** (`handPoses.ts`): `chargerSdf` had been put between `pistolGrip`'s doc comment and `pistolGrip`, so `pistolGrip` lost its comment and the pistol grip's comment read as `chargerSdf`'s. `chargerSdf` now comes before it.
