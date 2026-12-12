@@ -224,7 +224,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 
 ```
 index.html            Vite entry HTML
-vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001
+vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001; the build puts three.js and React in chunks of their own (`codeSplitting`), with the size warning at 700 kB
 vitest.config.ts      unit tests: tests/**/*.test.ts, in Node (no React plugin, no dev server)
 tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server, tests
 .github/workflows/
@@ -392,8 +392,25 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-12 · `fix/sniper-glint-scroll`
+### 2026-12-12 · `chore/split-vendor-chunks`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner pasted the production build's warning: "Some chunks are larger than 1200 kB after minification."
+
+**Before:** the whole app was one script, 1,214 kB minified (355 kB gzipped): the game's code together with three.js and React. `vite.config.ts` had raised the warning's limit to 1,200 kB for three.js, and the sniper rifle's code took the chunk just past it.
+
+**Now (`vite.config.ts`):**
+- The build puts three.js and React in chunks of their own (`build.rolldownOptions.output.codeSplitting`).
+- The script is now three: the game's code 365 kB (130 kB gzipped), three.js 631 kB (158 kB) and React 218 kB (68 kB). The page loads them in parallel, and the total is the same as before.
+- The libraries change far less often than the game, so after a release a browser that has them cached downloads only the game's chunk again.
+- The warning's limit is now 700 kB. three.js alone is about 630 kB, one library that can't usefully be split, and the warning still catches any chunk that grows past that, the game's own code included.
+
+Files: `vite.config.ts`, `dustline.md` (§6 `vite.config.ts`, this entry; the `fix/sniper-glint-scroll` entry marked merged).
+
+*Verification:* `npm run build` gives no warning, and the type check passes. The production build was served with `vite preview` and opened in headless Chrome: the menu came up, with the three chunks and the hand worker loaded and no errors in the console. A match was not started from it.
+
+### 2026-12-12 · `fix/sniper-glint-scroll`
+**Status:** merged into `dev` (PR #94).
 
 The owner reported two things about the sniper rifle:
 1. "when the bots use the sniper rifle a big bright flash appears in front of them. Easily reproducible with hard bots."
