@@ -7,7 +7,8 @@ import { PartBuilder, type V3 } from './parts';
 import { along, lathe, rbox, side, withSurface, type P2 } from './gunParts';
 import { withUniform } from './clothTextures';
 import { penumbraScale } from './softShadows';
-import { aimHand, armMesh, bake, box, CUFF, cylX, cylZ, forearm, gloveHand, handGroup, ORIGIN, type Arm, type Materials } from './viewParts';
+import { aimHand, bake, box, cylX, cylZ, gloveHand, handGroup, ORIGIN, ViewArm, type Materials } from './viewParts';
+import { palmOf } from './armShape';
 import { RIFLE_CHARGER, PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W } from './gunShapes';
 import { posedHand, type HandId, type PosedHand } from './handPoses';
 import { GRENADE_HIP, GrenadeView, type GrenadeFrame } from './grenadeView';
@@ -26,6 +27,37 @@ const LEAN_CANT = 0.06;
 /** A hand shape dissolves into the next over this long (s) during a reload */
 const HAND_FADE = 0.06; // 0 turns the dissolve off (the shapes swap as before)
 const KEY_INTENSITY = 2.2; // the sun's light on the gun and hands, in full sun
+/**
+ * The right shoulder in the camera's space (the left is its mirror): 30 cm out, 26 cm below the eye
+ * and 12 cm behind it, off screen (a soldier's shoulders, in body armour). The arms' upper arms run
+ * to the shoulders. With a long gun the right shoulder is there with the gun at the hip, and moves
+ * as its butt moves (aiming, the reload's turn, the sprint carry, the bolt), as the butt stays in the
+ * shoulder's pocket: outside and behind the butt, so the upper arm passes beside it, not through it.
+ */
+const SHOULDER_R: V3 = [0.3, -0.26, 0.12];
+
+/**
+ * The middle of a long gun's butt plate (in its group's space): the back of the gun, leaving out its
+ * arms and gloves, averaged over its last 3 cm.
+ */
+function buttOf(group: THREE.Object3D, gloves: Set<THREE.Material>) {
+  group.updateWorldMatrix(true, true);
+  const toGun = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const pts: THREE.Vector3[] = [];
+  const skip = (o: THREE.Object3D | null): boolean => !!o && o !== group && (!!o.userData.viewArm || skip(o.parent));
+  group.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || gloves.has(m.material as THREE.Material) || skip(m)) return;
+    const pos = m.geometry.attributes.position, to = new THREE.Matrix4().multiplyMatrices(toGun, m.matrixWorld);
+    for (let i = 0; i < pos.count; i++) pts.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(to));
+  });
+  let back = -Infinity;
+  for (const p of pts) back = Math.max(back, p.z);
+  const mid = new THREE.Vector3();
+  let n = 0;
+  for (const p of pts) if (p.z > back - 0.03) { mid.add(p); n++; }
+  return mid.divideScalar(Math.max(1, n)).setZ(back);
+}
 const KEY_DISTANCE = 2.5; // how far back towards the sun the key light sits from the gun
 const SKY_INTENSITY = 0.9; // sky and sand light on the gun (hemisphere)
 const ENV_INTENSITY = 0.6; // sky reflections and image lighting on the gun (environment map)
@@ -208,7 +240,7 @@ interface GunModel {
   dropRound: THREE.Object3D | null; // ...its top round, shown only if it had rounds left
   hand: THREE.Object3D; // the left hand, free to let go of the gun
   handShapes: THREE.Object3D[]; // ... its shapes: first how it grips the gun, then the others ReloadPlan.shapes names, the open hand second
-  arm: Arm; // the left forearm, from the wrist to the elbow
+  arm: ViewArm; // the left arm, laid from the wrist
   wrist: THREE.Vector3; // the wrist, in the hand's space
   forearm: THREE.Vector3; // from the wrist to the elbow at rest (off screen); it turns with the hand
   puller: THREE.Object3D; // what the hand pulls to chamber a round: the pistol's slide, the rifle's charging handle
@@ -249,7 +281,7 @@ interface SniperRig {
   boltHome: THREE.Vector3;
   hand: THREE.Group;
   shapes: [THREE.Object3D, THREE.Object3D];
-  arm: Arm;
+  arm: ViewArm;
   wrist: THREE.Vector3; // in the hand group's space
   wristRest: THREE.Vector3; // gun space, on the grip
   elbow: THREE.Vector3; // gun space, with the hand on the grip; it follows the wrist part of the way
@@ -306,7 +338,7 @@ interface SlideAction {
  * and takes only `follow` of the reload's turn.
  */
 interface RightArm {
-  arm: Arm;
+  arm: ViewArm;
   wrist: THREE.Vector3;
   fore: THREE.Vector3;
   follow: number;
@@ -372,8 +404,12 @@ function buildRifle(mats: Materials): GunModel {
   const b = new PartBuilder();
 
   // Right hand round the grip, the index finger on the trigger and the thumb round the far side
-  forearm(b, mats, gloveHand(b, mats, posedHand('rifleRight')), [0.148, -0.32, 0.524]);
+  const right = posedHand('rifleRight');
+  const rightStart = new THREE.Vector3(...gloveHand(b, mats, right));
   bake(b, body);
+  const rightArm = new ViewArm(mats, 1, palmOf(right.geo.skeleton));
+  body.add(rightArm.group);
+  rightArm.lay(rightStart, new THREE.Vector3(0.148, -0.32, 0.524).sub(rightStart)); // it stays put on the gun
 
   // Left hand under the handguard, fingers round its right side and the thumb up its left. It
   // lets go to reload, and opens as it lets go.
@@ -393,7 +429,7 @@ function buildRifle(mats: Materials): GunModel {
   handOpen.visible = false;
   const handCharge = handShape(mats, 'rifleCharge', left, HAND); // hooked over the charging handle's knob
   hand.add(handGrip, handOpen, handCharge);
-  const arm = armMesh(mats);
+  const arm = new ViewArm(mats, -1, palmOf(left.geo.skeleton));
   body.add(hand, arm.group);
 
   const dropMag = mag.clone();
@@ -703,14 +739,13 @@ function buildPistol(mats: Materials): GunModel {
   // Two-handed grip: right hand round the grip, the index finger on the trigger; the left hand
   // wraps over its fingers, both thumbs forward along the left side of the frame
   // (its forearm is apart from the gun, so the reload turns the gun at the wrist)
-  const rightWrist = gloveHand(b, mats, posedHand('pistolRight'));
+  const rightHand = posedHand('pistolRight');
+  const rightWrist = gloveHand(b, mats, rightHand);
   const rightElbow: V3 = [0.09, -0.33, 0.43];
-  const rightArm = armMesh(mats);
+  const rightArm = new ViewArm(mats, 1, palmOf(rightHand.geo.skeleton));
   const rightFore = new THREE.Vector3(...rightElbow).sub(new THREE.Vector3(...rightWrist));
-  rightArm.group.position.set(...rightWrist); // at rest; Weapon.placeRightArm lays it from here on
-  rightArm.group.quaternion.setFromUnitVectors(Y_AXIS, rightFore.clone().normalize());
-  rightArm.sleeve.scale.y = rightFore.length() - CUFF;
   g.add(rightArm.group);
+  rightArm.lay(new THREE.Vector3(...rightWrist), rightFore); // at rest; Weapon.placeRightArm lays it from here on
   bake(b, g);
 
   // The left hand. It lets go to reload and changes its shape as it goes: open, holding the new
@@ -728,7 +763,7 @@ function buildPistol(mats: Materials): GunModel {
   const hand = new THREE.Group();
   hand.position.set(...HAND);
   hand.add(...handShapes);
-  const arm = armMesh(mats);
+  const arm = new ViewArm(mats, -1, palmOf(left.geo.skeleton));
   g.add(hand, arm.group);
 
   const mag = new THREE.Group();
@@ -991,7 +1026,7 @@ function buildSniper(mats: Materials, smats: SniperMaterials): GunModel {
   const rhand = new THREE.Group();
   rhand.position.set(...RH);
   rhand.add(rGrip, rBolt);
-  const rArm = armMesh(mats);
+  const rArm = new ViewArm(mats, 1, palmOf(right.geo.skeleton));
   body.add(rhand, rArm.group);
   const knobKey = heldAs('sniperBolt', right, RH);
   const elbow = new THREE.Vector3(rWrist[0] + 0.125, rWrist[1] - 0.16, rWrist[2] + 0.365);
@@ -1012,7 +1047,7 @@ function buildSniper(mats: Materials, smats: SniperMaterials): GunModel {
   handOpen.visible = false;
   const handMag = handShape(mats, 'sniperMag', left, HAND); // round the magazine's foot
   hand.add(handGrip, handOpen, handMag);
-  const arm = armMesh(mats);
+  const arm = new ViewArm(mats, -1, palmOf(left.geo.skeleton));
   body.add(hand, arm.group);
 
   const dropMag = mag.clone();
@@ -1155,7 +1190,6 @@ function backStrapCheckering(b: PartBuilder, mat: THREE.Material) {
   pyramid.dispose();
 }
 
-const Y_AXIS = new THREE.Vector3(0, 1, 0);
 /** How far back a cycling slide is (0..1) through a shot's cycle `c` (0..1): back fast, home a little slower. */
 function slideCycle(c: number) {
   if (c >= 1) return 0;
@@ -1284,6 +1318,10 @@ export class Weapon {
   private scopeTarget: THREE.WebGLRenderTarget | null = null;
   private scopeCam = new THREE.PerspectiveCamera(5, 1, 0.1, 1200);
   private scopeOn = 0; // how far the lens shows the picture (0: dark glass)
+  private shoulders = [new THREE.Object3D(), new THREE.Object3D()]; // right, left (camera space)
+  private arms = new Map<THREE.Object3D, ViewArm[]>(); // each gun's arms, and the grenade's
+  private butts = new Map<THREE.Object3D, THREE.Vector3>(); // the long guns' butts (the middle of the butt plate, gun space)
+  private buttShoulder = new THREE.Object3D(); // a long gun's right shoulder (camera space): SHOULDER_R, moved as the butt moves
 
   constructor(fov: number, aspect: number) {
     this.camera = new THREE.PerspectiveCamera(fov, aspect, 0.01, 10);
@@ -1340,6 +1378,24 @@ export class Weapon {
     this.nade = new GrenadeView(materials);
     this.nade.group.visible = false;
     this.root.add(this.nade.group);
+    // The shoulders, beside and below the camera: every arm's upper arm runs to its own
+    this.shoulders[0].position.set(...SHOULDER_R);
+    this.shoulders[1].position.set(-SHOULDER_R[0], SHOULDER_R[1], SHOULDER_R[2]);
+    this.camera.add(...this.shoulders);
+    this.camera.add(this.buttShoulder);
+    const gloves = new Set([materials.glove, materials.gloveGuard, materials.gloveTrim]);
+    for (const g of [...Object.values(this.guns), this.nade]) {
+      const long = 'id' in g && g.id !== 'pistol';
+      if (long) this.butts.set(g.group, buttOf(g.group, gloves));
+      const arms: ViewArm[] = [];
+      g.group.traverse((o) => {
+        const arm = o.userData.viewArm as ViewArm | undefined;
+        if (!arm) return;
+        arm.shoulder = arm.side < 0 ? this.shoulders[1] : long ? this.buttShoulder : this.shoulders[0];
+        arms.push(arm);
+      });
+      this.arms.set(g.group, arms);
+    }
     this.gun = this.guns.rifle;
     this.gun.group.visible = true;
     this.gun.muzzle.add(this.flashLight);
@@ -1443,11 +1499,7 @@ export class Weapon {
     // The forearm, from the wrist to an elbow that follows the wrist most of the way
     const wristAt = this.v.copy(s.wrist).applyQuaternion(s.hand.quaternion).add(s.hand.position);
     const elbow = this.v2.copy(wristAt).sub(s.wristRest).multiplyScalar(0.7).add(s.elbow);
-    const dir = elbow.sub(wristAt);
-    const len = dir.length();
-    s.arm.group.position.copy(wristAt);
-    s.arm.group.quaternion.setFromUnitVectors(Y_AXIS, dir.divideScalar(len));
-    s.arm.sleeve.scale.set(1, Math.max(0.01, len - CUFF), 1);
+    s.arm.lay(wristAt, elbow.sub(wristAt), s.hand.quaternion);
     return k;
   }
 
@@ -1580,10 +1632,7 @@ export class Weapon {
   private placeRightArm(ra: RightArm, rot: THREE.Vector3) {
     const back = this.q.setFromEuler(this.e.set(rot.x, rot.y, rot.z)).invert();
     const turn = this.qArm.identity().slerp(back, 1 - ra.follow);
-    const len = ra.fore.length();
-    ra.arm.group.position.copy(ra.wrist);
-    ra.arm.group.quaternion.setFromUnitVectors(Y_AXIS, this.v2.copy(ra.fore).divideScalar(len).applyQuaternion(turn));
-    ra.arm.sleeve.scale.set(1, Math.max(0.01, len - CUFF), 1);
+    ra.arm.lay(ra.wrist, this.v2.copy(ra.fore).applyQuaternion(turn));
   }
 
   /** Puts a magazine where the hand holds it (`hand`: the hand's matrix). */
@@ -1616,10 +1665,7 @@ export class Weapon {
       if (h.visible) h.traverse((o) => { if (o instanceof THREE.Mesh) (o.material as THREE.Material).opacity = opacity; });
     });
     const start = this.v.copy(gun.wrist).applyQuaternion(hand.quaternion).add(hand.position);
-    const len = gun.forearm.length();
-    gun.arm.group.position.copy(start);
-    gun.arm.group.quaternion.setFromUnitVectors(Y_AXIS, fore);
-    gun.arm.sleeve.scale.set(1, Math.max(0.01, len - CUFF), 1);
+    gun.arm.lay(start, fore, hand.quaternion);
 
     // The magazine in the gun or in the hand, and the old one falling away
     gun.magRest.decompose(mag.position, mag.quaternion, mag.scale);
@@ -1736,6 +1782,21 @@ export class Weapon {
     gun.dropMag.visible = true;
   }
 
+  /**
+   * Once the gun is placed: a long gun's right shoulder moves as its butt has moved from where it is
+   * at the hip, and every arm shown follows its shoulder (the arms that stay put on the gun only
+   * move this way; the others were laid as they were posed).
+   */
+  private relayArms(f: WeaponFrame) {
+    const group = f.grenade ? this.nade.group : this.gun.group;
+    const butt = f.grenade ? undefined : this.butts.get(group);
+    if (butt) {
+      this.root.updateMatrix();
+      this.buttShoulder.position.set(...SHOULDER_R).add(this.v.copy(butt).applyMatrix4(this.root.matrix)).sub(butt).sub(this.gun.hip);
+    }
+    for (const arm of this.arms.get(group) ?? []) arm.relay();
+  }
+
   update(dt: number, f: WeaponFrame) {
     const gun = this.gun;
     // The grenade in hand, or the gun
@@ -1775,6 +1836,7 @@ export class Weapon {
         SPRINT_ROT.y * sprintT * 0.4 + sway.x * 1.5,
         SPRINT_ROT.z * sprintT * 0.5 - f.lean * LEAN_CANT + roll,
       );
+      this.relayArms(f);
       return;
     }
 
@@ -1839,6 +1901,7 @@ export class Weapon {
       this.kick * this.kickSide * 0.015 + reload.rot.y + SPRINT_ROT.y * sprintT + sway.x * 1.5 + WALL_POSE.r[1] * w - 0.07 * boltRoll,
       reload.rot.z + SPRINT_ROT.z * sprintT + WALL_POSE.r[2] * w - f.lean * LEAN_CANT + roll * (1 - f.ads * 0.7) + 0.35 * boltRoll,
     );
+    this.relayArms(f);
   }
 
   setFov(fov: number, aspect: number) {
