@@ -93,6 +93,8 @@ const OWN_BODY_TIP = 0.28;
 const SWAY = 0.0035;
 const BREATH_HOLD = 4;
 const BREATH_BACK = 5;
+/** s: the least time between two zoom steps of the mouse wheel (a trackpad sends many events for one swipe). */
+const WHEEL_STEP = 0.15;
 /** A grenade taken out for a quick throw comes up faster than a weapon switch (s). */
 const QUICK_DRAW = 0.25;
 /** What a grenade bouncing off each thing sounds like it hit. */
@@ -200,6 +202,7 @@ export class Engine {
   // in the chamber (from empty there is no bolt cycle: the reload's bolt throws it out)
   private scopeWanted = false;
   private zoomIdx = 0;
+  private zoomedAt = -99; // when the wheel last changed the zoom
   private boltAt = -99;
   private boltEjected = true;
   private reloadQueued = false;
@@ -363,6 +366,7 @@ export class Engine {
     document.addEventListener('mouseup', this.onMouseUp);
     document.addEventListener('pointerlockchange', this.onLockChange);
     document.addEventListener('contextmenu', this.onContextMenu);
+    document.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('resize', this.onResize);
     window.addEventListener('blur', this.onBlur);
 
@@ -412,6 +416,7 @@ export class Engine {
     document.removeEventListener('mouseup', this.onMouseUp);
     document.removeEventListener('pointerlockchange', this.onLockChange);
     document.removeEventListener('contextmenu', this.onContextMenu);
+    document.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('blur', this.onBlur);
     this.net.setHandler(null);
@@ -483,10 +488,11 @@ export class Engine {
       this.holdThrow(action, action === 'fire' ? 'far' : 'near');
       return;
     }
-    // The sniper rifle's aim button steps through the scope's zooms, whatever the aim setting; the
-    // sprint key holds your breath while you look through the scope (it doesn't toggle a sprint)
+    // The sniper rifle's aim button goes up to the scope and back down, whatever the aim setting
+    // (the mouse wheel changes the zoom, onWheel); the sprint key holds your breath while you look
+    // through the scope (it doesn't toggle a sprint)
     if (action === 'aim' && this.weaponId === 'sniper') {
-      this.cycleScope();
+      this.toggleScope();
       return;
     }
     if (action === 'sprint' && this.weaponId === 'sniper' && this.adsHeld) return;
@@ -559,20 +565,29 @@ export class Engine {
     return !this.aimNeedsPress && this.isOn('aim');
   }
 
-  /** The sniper rifle's aim button: up to the scope at its lowest zoom, then the next zoom, then back to the hip. */
-  private cycleScope() {
+  /** The sniper rifle's aim button: up to the scope (at the zoom last picked this life), or back down to the hip. */
+  private toggleScope() {
     if (this.aimNeedsPress) {
       this.aimNeedsPress = false; // a new press after a switch: up to the scope
       this.scopeWanted = false;
     }
-    if (!this.scopeWanted) {
-      this.scopeWanted = true;
-      this.zoomIdx = 0;
-    } else if (this.zoomIdx < SCOPE_ZOOMS.length - 1) this.zoomIdx++;
-    else this.scopeWanted = false;
+    this.scopeWanted = !this.scopeWanted;
     if (this.alive) this.audio.scopeClick();
     this.emitHud();
   }
+
+  /** The mouse wheel while looking through the sniper rifle's scope: up zooms in (to 8×), down zooms out (to 4×). */
+  private onWheel = (e: WheelEvent) => {
+    if (!this.locked || !this.alive || this.weaponId !== 'sniper' || !this.adsHeld) return;
+    e.preventDefault();
+    if (e.deltaY === 0 || this.now - this.zoomedAt < WHEEL_STEP) return;
+    const idx = Math.min(SCOPE_ZOOMS.length - 1, Math.max(0, this.zoomIdx + (e.deltaY < 0 ? 1 : -1)));
+    if (idx === this.zoomIdx) return;
+    this.zoomIdx = idx;
+    this.zoomedAt = this.now;
+    this.audio.scopeClick();
+    this.emitHud();
+  };
 
   /** The sniper rifle's bolt is being worked: how far through (0..1), else null. */
   private get boltProgress(): number | null {

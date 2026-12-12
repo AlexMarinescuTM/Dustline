@@ -91,7 +91,9 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
       )}
       {hud.scopeZoom !== null && (
         <div className="scope-info">
-          <span>{hud.scopeZoom}×</span>
+          <span>
+            {hud.scopeZoom}× <small className="scope-hint">scroll to zoom</small>
+          </span>
           {hud.breath && (
             <>
               <span className={`scope-breath${hud.breath.gasping ? ' gasping' : ''}`}>
