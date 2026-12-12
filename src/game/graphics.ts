@@ -10,15 +10,24 @@ export interface GraphicsSettings {
   ambientOcclusion: boolean;
   /** Bloom: a soft glow round muzzle flashes, blasts and the sun (postFx.ts). */
   bloom: boolean;
+  /** Motion blur: the world smears as you turn and move, as in a camera's exposure (postFx.ts). Off by default: it costs clarity in a fast turn. */
+  motionBlur: boolean;
 }
 
-export const DEFAULT_GRAPHICS: GraphicsSettings = { vsync: true, showFps: false, showFrameTime: false, ambientOcclusion: true, bloom: true };
+export const DEFAULT_GRAPHICS: GraphicsSettings = { vsync: true, showFps: false, showFrameTime: false, ambientOcclusion: true, bloom: true, motionBlur: false };
 
 /** Saved graphics settings, with anything missing or not a true/false value set to its default. */
 export function parseGraphics(saved: unknown): GraphicsSettings {
   const s = saved && typeof saved === 'object' ? (saved as Record<string, unknown>) : {};
   const flag = (k: keyof GraphicsSettings) => (typeof s[k] === 'boolean' ? (s[k] as boolean) : DEFAULT_GRAPHICS[k]);
-  return { vsync: flag('vsync'), showFps: flag('showFps'), showFrameTime: flag('showFrameTime'), ambientOcclusion: flag('ambientOcclusion'), bloom: flag('bloom') };
+  return {
+    vsync: flag('vsync'),
+    showFps: flag('showFps'),
+    showFrameTime: flag('showFrameTime'),
+    ambientOcclusion: flag('ambientOcclusion'),
+    bloom: flag('bloom'),
+    motionBlur: flag('motionBlur'),
+  };
 }
 
 const IN_FLIGHT = 4; // uncapped: frames that may wait for the graphics card at once

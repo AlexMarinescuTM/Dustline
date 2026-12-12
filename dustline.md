@@ -275,12 +275,12 @@ src/
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; color: CROSSHAIR_COLORS (6 presets), any "#rrggbb" as a custom color, parseCrosshairColor, crosshairColorName; size (33–100% of the full size) with limits and parseCrosshairSize (the parsers validate saved values); crosshairStyle (line length, gap and circle radius, dot size, and the fill and outline colors as CSS variables)
     hitmarker.ts      hitmarker settings (Options → Crosshair): show the X, the tick sound, red on headshots; DEFAULT_HITMARKER (all on) and parseHitmarker (validates saved values)
-    graphics.ts       graphics settings (VSync, FPS and frame time counters, ambient occlusion, bloom) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
+    graphics.ts       graphics settings (VSync, FPS and frame time counters, ambient occlusion, bloom, motion blur: off by default) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
     Engine.ts         renderer (compiles every shader while the match loads, the first-person view by drawing it once (Weapon.warmUp), and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, lean (updateLean), the gun's pull-back near walls (updateWallBlock), shooting, recoil, grenades (draw, pin, throw, quick throw, blasts and camera shake), network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes (merged into one mesh per material: the level never moves; worn textures with relief, weathered in the shader by weathering.ts), lights (sun with contact-hardening soft shadows from a wide map over the arena plus a fine one that follows the player, shadowCascade.ts; sky environment map), the sky dome (a hazy, dusty sky with the sun's disc and drifting clouds; tickSky; CLOUDS) and fog lit by the sun (haze.ts), ground contact shadows, the scenery outside (broken buildings, the town from skyline.ts, far hills); SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     grade.ts          the picture's look: a dusty colour grade folded into the tone mapping (useGrade, CustomToneMapping) and a film grain and vignette over the finished frame (FilmOverlay; the same FILM_GLSL in postFx.ts's last pass)
-    postFx.ts         PostFx: the off-screen pipeline when ambient occlusion or bloom is on (the level drawn into a half-float MSAA picture, GTAO ambient occlusion multiplied onto it, while scoped the world round the scope blurred (blurWorld, `SCOPE_BLUR`), the gun drawn over, then a Jimenez bloom chain and one last pass that tone maps, grades and adds grain and vignette); postFxSupported; marks for what was drawn after tone mapping before (markUntoned: the sight's reticle; markLayer: the sight's glass; markBright: the muzzle flash's core); AO, BLOOM, SCOPE_BLUR
+    postFx.ts         PostFx: the off-screen pipeline when ambient occlusion, bloom or motion blur is on (the level drawn into a half-float MSAA picture, GTAO ambient occlusion multiplied onto it, the camera's motion blur (applyMotionBlur, `MOTION_BLUR`: each pixel's world place from the depth, reprojected with the camera of the frame before, blurred along the difference as a 1/120 s exposure, at most 6% of the height), while scoped the world round the scope blurred (blurWorld, `SCOPE_BLUR`), the gun drawn over, then a Jimenez bloom chain and one last pass that tone maps, grades and adds grain and vignette); postFxSupported; marks for what was drawn after tone mapping before (markUntoned: the sight's reticle; markLayer: the sight's glass; markBright: the muzzle flash's core); AO, BLOOM, SCOPE_BLUR
     haze.ts           installHaze: patches three's fog once so it glows towards the sun and adds a low dust layer over the ground, mixed as three's fog is on screen either way; SUN_GLOW_GLSL (the sky's glow round the sun, World.ts); DUST
     weathering.ts     weather: grime, run-off streaks, dust on top faces and at the foot, and the contact shade, worked out in a material's shader from the world position (instanced meshes too); normalFromTexture: a normal map from a drawn texture
     clutter.ts        set dressing, none of it solid: stones, broken concrete, dry grass and litter on the ground (clutterLayout, a fixed seed; instanced; all but the litter cast shadows), barbed wire on the perimeter walls, power poles and wires outside (POWER_LINES), broken concrete ruins (ruinLayout, a fixed seed; addRuins)
@@ -387,6 +387,7 @@ src/
 | 50 | Leftovers from `feat/sniper-rifle`: the sniper uses the rifle's recorded shots, pitched down and louder (no recording of its own yet), and the bolt's sounds are synthesized; the scope draws the scene a second time (a 768² picture with 4× MSAA) while you look through it, the main cost of scoping, not measured on a weak GPU (item 18); what the scope shows has no post effects (ambient occlusion, bloom); the glint is seen by other players but bots don't react to it; only Hard bots carry the sniper (Easy and Medium the rifle); a loadout picked mid-match comes only with the next spawn; in the reload the left hand works low in the view, mostly below the gun; the right hand on the bolt is big in the view, as it comes close to the eye; checked in renders of the first-person view (hip, scoped at 4× and 8×, bolt and reload) and by the server tests, not play-tested by hand. | Open |
 | 51 | Leftovers from `fix/loadout-gun-pictures`: the loadout's gun icons (`src/components/gunIcons.ts`) are traced once from the models, not drawn from them live, so a change to a gun's outline needs a new trace. `tests/gun-icons.test.ts` fails when a model's length or height no longer matches its icon, but not for a change inside the outline. The tracer (a small Vite page that renders each model side on in flat tones and traces the pixels) lives in the session scratchpad, not the repo, like the weapon viewers. A new primary weapon needs its own trace too. |
 | 52 | Leftovers from `feat/realistic-arms`: the first-person shoulders (`SHOULDER_R` in `Weapon.ts`) are not tied to the body you see in shadow, and a long gun's right shoulder follows the butt however far the gun swings (up to about 30 cm in the reload and the sprint carry, further than a real shoulder moves), so the upper arm stays clear of it; in every pose rendered the upper arm and elbow stayed out of view, so the shoulder's place is unchecked by eye; on the sniper the right wrist's last 9 cm of sleeve sits inside the thumbhole stock's frame: the wrist's place comes from the hand's pose on the grip, which this branch doesn't change, and swinging the elbow out doesn't clear it; as before, the soldiers' arms keep the rifle pose (built once and shared), and move only as whole pieces at the shoulder and elbow (hit reactions, the ragdoll); each first-person arm is about 5,000 triangles (only the shown weapon's two are drawn) and is rebuilt (about 2,700 points) in frames where it moves; each soldier's arms are about 2,200 triangles together; checked in renders of the real first-person views and soldiers, not play-tested by hand. | Open |
+| 53 | Leftovers from `feat/motion-blur`: only the camera's motion blurs (no per-object velocities), so other soldiers, grenades and debris moving across a still view stay sharp; a point that comes out from behind something blurs only from what is in front, since the picture has no colour behind it; the recoil's kick of the view blurs a little with each shot; the scope's lens picture (drawn after) is not blurred while the world round it is; off by default, and it applies from the next match (item 16); timed on one laptop's GPU (+0.2 ms a frame), not on a weaker one (item 18); checked in renders of the real level, not in a real match or play-tested by hand. | Open |
 
 ---
 
@@ -394,8 +395,45 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-12 · `feat/scope-blur`
+### 2026-12-12 · `feat/motion-blur`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked: "Please check if it would be possible to add motion blur in the game. Do research on this and let me know the findings. If all is good you can add it as a setting under Option -> Graphics in the main menu."
+
+**Findings:**
+- **The usual technique.** Games blur with velocities: how far each pixel moved on the screen since the last frame.
+  - The full form (Unity HDRP, Unreal; McGuire et al. 2012) draws every moving mesh a second time to get its own velocity. Fast objects then blur even with a still camera.
+  - The cheap form is the camera's motion blur (GPU Gems 3, ch. 27). It works each pixel's velocity out from the depth picture and the camera's last position, in one full-screen pass, and blurs what turning and moving do to the view.
+- **three.js.** The version used here (0.187) has a motion blur only for its WebGPU renderer (`tsl/display/MotionBlur.js`); the game draws with WebGL. The WebGL passes have none (`AfterimagePass` is a fading trail, not a blur).
+- **What fits.** The game already draws the frame into an off-screen picture with its depth (`postFx.ts`) and draws the gun after the world, so the camera's motion blur fits as one more pass before the gun. The full form would draw the whole scene twice each frame, for soldiers moving across a still view: not worth it.
+- **Shooters** usually offer it as an option, often off by default: it costs clarity in a fast turn, and some players get motion sick.
+
+**Now (`postFx.ts`, `graphics.ts`, `Engine.ts`, `MainMenu.tsx`):**
+- **Options → Graphics → Motion blur**, off by default. It applies from the next match, like the other effects. On its own it turns on the off-screen pipeline too.
+- **How it works.** After the world and its ambient occlusion, each pixel's place in the world comes back from the depth. It is projected the way the camera saw it the frame before, and the pixel is blurred along the line between the two: 12 samples, each pixel starting at a different point along the line (interleaved gradient noise), so the steps don't show.
+- **Frame-rate independent.** The blur is as long as a 1/120 s exposure would make it (a film camera's 180° shutter at 60 FPS), at any frame rate. The same 180°/s turn rendered at 30, 60 and 240 FPS gives about the same blur.
+- **Kept in check:**
+  - a fast flick is capped at 6% of the screen's height;
+  - a change of zoom (aiming, the scope) doesn't blur;
+  - a jump of the camera (a respawn) or a pause doesn't blur;
+  - a point behind the camera the frame before doesn't blur (the known failure of this technique in a fast turn).
+- **The gun and hands** are drawn after it, so they stay sharp, as your eyes follow them. The HUD isn't touched.
+- **With the scope blur (`feat/scope-blur`).** It came into `dev` while this was being made. Both blurs are kept: the motion blur first, then the scope's.
+- **Not blurred:** other soldiers moving across a still view, grenades and debris in flight, and anything else that moves on its own. Only the camera's motion blurs.
+
+Files: `src/game/postFx.ts`, `src/game/graphics.ts`, `src/game/Engine.ts`, `src/components/MainMenu.tsx`, `tests/settings.test.ts` (1 new test: motion blur off by default and in settings saved before it existed; two updated), `README.md` (Options → Graphics), `dustline.md` (§6 `postFx.ts` and `graphics.ts`, §7 item 53, this entry; the `feat/scope-blur` entry marked merged).
+
+*Verification:* the type check, tests and build pass. I rendered the real level through the real `PostFx` in headless Chrome, two frames with the camera moved between them:
+- standing still: the same picture as with the blur off;
+- turning at 180°/s, at 30, 60 and 240 FPS: about the same blur each time;
+- a 600°/s flick: capped;
+- strafing at 6 m/s: the near pole blurs more than the far walls;
+- the first-person rifle stays sharp in every case.
+
+*Cost:* timed on the GPU (an RTX 3070 laptop, Direct3D 11 through ANGLE, at 1424×805): about +0.2 ms a frame (2.73 against 2.53 ms). Not measured on a weaker GPU (item 18). Not play-tested by hand.
+
+### 2026-12-12 · `feat/scope-blur`
+**Status:** merged into `dev` (PR #98).
 
 The owner asked: "[Scope Shaders] Add a bit of background blur when the scope is used."
 

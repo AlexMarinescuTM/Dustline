@@ -111,6 +111,7 @@ const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string }[] = [
   { key: 'showFrameTime', label: 'Show frame time' },
   { key: 'ambientOcclusion', label: 'Ambient occlusion' },
   { key: 'bloom', label: 'Bloom' },
+  { key: 'motionBlur', label: 'Motion blur' },
 ];
 
 const HITMARKER_SWITCHES: { key: keyof HitmarkerSettings; label: string }[] = [
