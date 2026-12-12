@@ -355,13 +355,17 @@ export class Particles {
     const n = this.used;
     const damp = Math.exp(-dt * 2);
     let alive = 0;
+    let top = 0; // one past the last slot still alive
     for (let i = 0; i < n; i++) {
       if (this.life[i] <= 0) {
         this.alpha[i] = 0;
         continue;
       }
       this.life[i] -= dt;
-      if (this.life[i] > 0) alive++;
+      if (this.life[i] > 0) {
+        alive++;
+        top = i + 1;
+      }
       const t = 1 - Math.max(0, this.life[i]) / this.maxLife[i];
       this.vel[i * 3 + 1] -= this.gravity[i] * dt;
       this.vel[i * 3] *= damp;
@@ -392,6 +396,10 @@ export class Particles {
     // All gone: this frame sends their zeros, and the frames after skip the work and the draw
     this.awake = alive > 0;
     g.setDrawRange(0, this.awake ? n : 0);
+    // From the next frame only up to the last live slot is stepped, sent and drawn (the dead ones
+    // after it have just been sent their zeros); with none alive the ring starts over at the front
+    this.used = top;
+    if (!this.awake) this.next = 0;
   }
 }
 

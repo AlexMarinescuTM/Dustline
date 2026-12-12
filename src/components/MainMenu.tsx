@@ -823,7 +823,13 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
       <div className="menu-inner">
         <header>
           <div className="logo">
-            <span>DUST</span>LINE
+            <span className="logo-word">
+              <span className="logo-dust">DUST</span>
+              <span className="logo-sheen" aria-hidden="true">
+                <span>DUST</span>
+              </span>
+            </span>
+            LINE
           </div>
           <div className="subtitle">
             FREE FOR ALL · UP TO {MAX_PLAYERS} PLAYERS · FIRST TO {settings.match.killLimit} KILLS OR{' '}

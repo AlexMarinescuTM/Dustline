@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { MAP_BOXES } from '../../shared/map';
 import type { Vec3 } from '../../shared/math';
-import { raycastWorld } from '../../shared/physics';
+import { rayBlocked } from '../../shared/physics';
 import { SUN_ANGLE_DEG } from './softShadows';
 import { SUN_DIR } from './World';
 
@@ -27,13 +27,16 @@ const SUN_RAYS: Vec3[] = (() => {
   return rays;
 })();
 
+const origin: Vec3 = [0, 0, 0]; // reused by every test
+
 /** The share of the sun reaching `points`, averaged: 0 = all in shadow, 1 = all in full sun. */
 export function sunVisibility(points: readonly THREE.Vector3[]): number {
   if (points.length === 0) return 1;
   let lit = 0;
+  const o = origin;
   for (const p of points) {
-    const o: Vec3 = [p.x, p.y, p.z];
-    for (const dir of SUN_RAYS) if (!raycastWorld(o, dir, REACH, MAP_BOXES)) lit++;
+    o[0] = p.x; o[1] = p.y; o[2] = p.z;
+    for (const dir of SUN_RAYS) if (!rayBlocked(o, dir, REACH, MAP_BOXES)) lit++;
   }
   return lit / (points.length * SUN_RAYS.length);
 }

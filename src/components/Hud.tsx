@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { memo, type MouseEvent } from 'react';
 import { ACTIONS, actionName, keyLabel, type Bindings, type Toggles } from '../game/controls';
 import { crosshairParts, crosshairStyle, type CrosshairType } from '../game/crosshair';
 import type { GraphicsSettings } from '../game/graphics';
@@ -312,7 +312,7 @@ export function Crosshair({
 }
 
 /** The current key for every action (read-only; they are changed in Options > Controls). */
-export function Controls({ bindings, toggles }: { bindings: Bindings; toggles: Toggles }) {
+export const Controls = memo(function Controls({ bindings, toggles }: { bindings: Bindings; toggles: Toggles }) {
   const rows: [string, string][] = [
     ['Mouse', 'Look around'],
     ...ACTIONS.map(({ id }): [string, string] => [keyLabel(bindings[id]), actionName(id, toggles)]),
@@ -328,4 +328,4 @@ export function Controls({ bindings, toggles }: { bindings: Bindings; toggles: T
       ))}
     </div>
   );
-}
+});

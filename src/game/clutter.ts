@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ARENA, MAP_BOXES, SPAWN_POINTS, type Box } from '../../shared/map';
+import { FINE_SHADOW_LAYER } from './shadowCascade';
 import { grassTexture, ruinTexture } from './textures';
 import { WEATHER, weather } from './weathering';
 
@@ -132,18 +133,33 @@ function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, pieces: Piece
   return mesh;
 }
 
+/** Pieces smaller than this (metres, their largest scale) cast the sun's shadow only in the fine map. */
+const PEBBLE = 0.06;
+const small = (p: Piece) => Math.max(...p.scale) < PEBBLE;
+
+/** Puts `mesh` on the fine shadow map's layer only (FINE_SHADOW_LAYER): seen, and its shadow cast only there. */
+function fineShadowOnly<T extends THREE.Object3D>(mesh: T): T {
+  mesh.layers.set(FINE_SHADOW_LAYER);
+  return mesh;
+}
+
 /** Everything above, added to `scene`. */
 export function addClutter(scene: THREE.Scene) {
   const layout = clutterLayout();
-  // Stones, rubble and grass cast the sun's shadow too: the pebbles and tufts only in the fine
-  // shadow map round the player (shadowCascade.ts), as the wide one's texels are about as big as
-  // they are. The paper scraps lie flat, so they cast none.
-  const stones = instanced(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }), layout.stones);
-  stones.castShadow = true;
-  scene.add(stones);
-  const rubble = instanced(new THREE.BoxGeometry(1, 1, 1), weather(new THREE.MeshStandardMaterial({ roughness: 0.95 }), WEATHER.concrete, 'rubble'), layout.rubble);
-  rubble.castShadow = true;
-  scene.add(rubble);
+  // Stones, rubble and grass cast the sun's shadow too: the pebbles, small rubble and tufts only in
+  // the fine shadow map round the player (shadowCascade.ts), as the wide one's texels are about as
+  // big as they are (each kind is two meshes: the small pieces on the fine map's layer). The paper
+  // scraps lie flat, so they cast none.
+  const stoneGeo = new THREE.IcosahedronGeometry(1, 0), stoneMat = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
+  const rubbleGeo = new THREE.BoxGeometry(1, 1, 1), rubbleMat = weather(new THREE.MeshStandardMaterial({ roughness: 0.95 }), WEATHER.concrete, 'rubble');
+  for (const fine of [false, true]) {
+    const stones = instanced(stoneGeo, stoneMat, layout.stones.filter((p) => small(p) === fine));
+    const rubble = instanced(rubbleGeo, rubbleMat, layout.rubble.filter((p) => small(p) === fine));
+    for (const m of [stones, rubble]) {
+      m.castShadow = true;
+      scene.add(fine ? fineShadowOnly(m) : m);
+    }
+  }
   const card = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   const grass = instanced(
     mergeGeometries([card.clone(), card.clone().rotateY(Math.PI / 2)]),
@@ -151,7 +167,7 @@ export function addClutter(scene: THREE.Scene) {
     layout.grass,
   );
   grass.castShadow = true; // three cuts its shadow out with the same texture and alpha test, blade by blade
-  scene.add(grass);
+  scene.add(fineShadowOnly(grass));
   scene.add(instanced(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), layout.litter));
   addBarbedWire(scene);
   addPowerLines(scene, rng(7));

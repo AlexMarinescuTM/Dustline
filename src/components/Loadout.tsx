@@ -1,6 +1,7 @@
 // The loadout: which primary weapon you carry. You always have the M9 pistol and two frag grenades
 // as well. Picked in the main menu (Loadout), on the join screen and on the pause screen; a change
 // mid-match comes with your next spawn.
+import { memo } from 'react';
 import { GRENADE, PISTOL, PRIMARIES, WEAPONS, type PrimaryId } from '../../shared/constants';
 import { GUN_ICON_BOX, GUN_ICONS } from './gunIcons';
 
@@ -45,7 +46,7 @@ interface Props {
 }
 
 /** The primary weapon picker: a card for each gun, the chosen one lit. */
-export function LoadoutPicker({ value, onChange, compact = false }: Props) {
+export const LoadoutPicker = memo(function LoadoutPicker({ value, onChange, compact = false }: Props) {
   return (
     <div className={`loadout${compact ? ' compact' : ''}`}>
       <div className="loadout-cards" role="radiogroup" aria-label="Primary weapon">
@@ -89,4 +90,4 @@ export function LoadoutPicker({ value, onChange, compact = false }: Props) {
       </div>
     </div>
   );
-}
+});

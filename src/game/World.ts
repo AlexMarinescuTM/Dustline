@@ -13,7 +13,7 @@ import {
   sandbagTexture,
 } from './textures';
 import { penumbraScale, SOFT_SHADOWS } from './softShadows';
-import { ShadowCascade } from './shadowCascade';
+import { FINE_SHADOW_LAYER, ShadowCascade } from './shadowCascade';
 import { normalFromTexture, WEATHER, weather } from './weathering';
 import { addClutter, addRuins, POWER_LINES, ruinLayout } from './clutter';
 import { addTown, ruinSites } from './skyline';
@@ -235,6 +235,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   // shader expects. It needs the soft-shadow shader, which blends the two maps.
   const cascade = SOFT_SHADOWS ? new ShadowCascade(SUN_DIR, size, sc.layers) : null;
   if (cascade) scene.add(cascade.light);
+  else sc.layers.enable(FINE_SHADOW_LAYER); // no fine map: the wide one draws the small things' shadows as before
 
   // Image-based sky light: every material picks up the sky's colour and the sand's bounce,
   // and metal (containers, guns) reflects it

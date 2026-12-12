@@ -80,6 +80,16 @@ export function MenuDust() {
 
     const draw = (t: number) => {
       ctx.clearRect(0, 0, w, h);
+      // None behind the open menu panel: it no longer blurs what's behind it (a frosted blur redone
+      // every frame as the dust moves), and blurred to 18% they barely showed through it anyway
+      const panel = document.querySelector('.menu-panel')?.getBoundingClientRect();
+      if (panel) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, w, h);
+        ctx.rect(panel.left, panel.top, panel.width, panel.height);
+        ctx.clip('evenodd');
+      }
       for (const s of specks) {
         // Twinkle a little, as the specks turn in the light
         const a = s.alpha * (0.75 + 0.25 * Math.sin(t * 0.0012 * s.sway + s.phase));
@@ -88,6 +98,7 @@ export function MenuDust() {
         ctx.drawImage(sprite, s.x - d / 2, s.y - d / 2, d, d);
       }
       ctx.globalAlpha = 1;
+      if (panel) ctx.restore();
     };
 
     const step = (t: number) => {

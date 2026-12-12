@@ -563,17 +563,36 @@ export class PostFx {
       (u.clipToWorld.value as THREE.Matrix4).multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse);
       (u.prevViewProj.value as THREE.Matrix4).multiplyMatrices(cam.projectionMatrix, this.prevView);
       u.scale.value = MOTION_BLUR.shutter / dt;
-      const r = this.renderer;
-      r.setRenderTarget(this.motionTarget);
-      this.quad.material = this.motionMaterial;
-      this.quad.render(r);
-      r.setRenderTarget(this.target);
-      this.quad.material = this.motionCopy;
-      this.quad.render(r);
+      this.drawMotionBlur();
     }
     this.prevView.copy(cam.matrixWorld).invert();
     this.prevPos.copy(pos);
     this.hasPrev = true;
+  }
+
+  /** The motion blur's two passes: the smeared picture, then copied back over the world. */
+  private drawMotionBlur() {
+    if (!this.motionMaterial || !this.motionCopy || !this.motionTarget) return;
+    const r = this.renderer;
+    r.setRenderTarget(this.motionTarget);
+    this.quad.material = this.motionMaterial;
+    this.quad.render(r);
+    r.setRenderTarget(this.target);
+    this.quad.material = this.motionCopy;
+    this.quad.render(r);
+  }
+
+  /**
+   * Draws every pass once (while the match loads), so their shaders are compiled and their
+   * pictures made now: the first frame, and the first look through the sniper's scope (the scope
+   * blur), would otherwise stall on it. What it draws is cleared by the next frame's begin.
+   */
+  warmUp() {
+    this.begin();
+    this.applyAo();
+    this.drawMotionBlur();
+    this.blurWorld(1);
+    this.end();
   }
 
   /** Finishes the frame: bloom, then tone mapping, grain and vignette onto the screen. */

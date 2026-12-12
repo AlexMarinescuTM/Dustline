@@ -12,7 +12,8 @@ import {
 } from '../shared/constants';
 import type { Box, BoxKind } from '../shared/map';
 import type { Vec3 } from '../shared/math';
-import { bodyPoint, leanLimit, lineOfSight, rayBox, raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
+import { MAP_BOXES } from '../shared/map';
+import { bodyPoint, leanLimit, lineOfSight, rayBlocked, rayBox, raycastWorld, rayHitsBox, rayPlayer, stepBody, type Body } from '../shared/physics';
 
 const box = (min: Vec3, max: Vec3, kind: BoxKind = 'crate'): Box => ({ min, max, kind });
 const body = (pos: Vec3, vel: Vec3 = [0, 0, 0], onGround = true): Body => ({ pos, vel, onGround });
@@ -128,6 +129,26 @@ describe('rays', () => {
     expect(lineOfSight([0, 1, 0], [0, 4, -6], [wall])).toBe(false); // still crosses the wall's top
     expect(lineOfSight([0, 1, 0], [3, 1, -6], [wall])).toBe(true);
     expect(lineOfSight([0, 1, 0], [0, 1, 0], [wall])).toBe(true);
+  });
+  it('rayHitsBox and rayBlocked agree with rayBox and raycastWorld', () => {
+    // A seeded spread of rays through the real level: from inside it, every way, near and far
+    let s = 7;
+    const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    let blocked = 0;
+    for (let i = 0; i < 4000; i++) {
+      const o: Vec3 = [(r() * 2 - 1) * 40, r() * 6, (r() * 2 - 1) * 40];
+      const v: Vec3 = [r() * 2 - 1, r() * 2 - 1, r() * 2 - 1];
+      const len = Math.hypot(...v) || 1;
+      const d: Vec3 = [v[0] / len, v[1] / len, v[2] / len];
+      const maxT = 1 + r() * 150;
+      const want = raycastWorld(o, d, maxT, MAP_BOXES) !== null;
+      expect(rayBlocked(o, d, maxT, MAP_BOXES)).toBe(want);
+      if (want) blocked++;
+      const b = MAP_BOXES[i % MAP_BOXES.length];
+      expect(rayHitsBox(o, d, b.min, b.max, maxT)).toBe(rayBox(o, d, b.min, b.max, maxT) !== null);
+    }
+    expect(blocked).toBeGreaterThan(400); // both answers came up plenty
+    expect(blocked).toBeLessThan(3600);
   });
 });
 
