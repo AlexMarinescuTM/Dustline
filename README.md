@@ -105,7 +105,7 @@ Default keys:
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
 
-With the sniper rifle, **right click cycles the scope**: up to 4×, then 8×, then back to the hip. While you look through it, **hold Left Shift to hold your breath** and steady the reticle.
+With the sniper rifle, **right click goes up to the scope and back down**, and **the mouse wheel switches between 4× and 8×** while you look through it (up zooms in). While you look through it, **hold Left Shift to hold your breath** and steady the reticle.
 
 With the grenade in hand (3), **left click throws it far** (overhand) and **right click lobs it close** (underhand): press to pull the pin, hold to keep it ready (for a far throw your free hand reaches out towards where you aim), let go to throw. **G** throws one far straight from your gun and brings the gun back.
 
@@ -117,7 +117,7 @@ Switch weapon used to be on Q. If you saved your keys before leaning was added, 
 
 - **The join screen:** when a match loads you aren't in it yet. The match carries on below you, seen from above, with the number of soldiers fighting, the kill limit and the time left. Nobody can shoot you until you click **Join match** (or press Enter); then you spawn with spawn protection as usual. **Leave match** takes you back to the menu.
 - **Loadout:** pick your primary weapon in **Loadout** on the main menu, on the join screen or on the pause screen: the BR-7 battle rifle or the AWM sniper rifle. You always carry the pistol and two grenades as well. A change on the join screen applies when you join; during a match it comes with your next spawn.
-- **AWM sniper rifle** (1, if picked) with a 4×/8× scope that magnifies the world inside its lens. Bolt action (about 1.35 s between shots while you work the bolt), 5-round magazine, chambered in .338 Lapua Magnum: **100 damage to the head** (a kill from full health) and **75 to the body**. From the hip it is wildly inaccurate; scoped and standing still it puts the round on the red dot. The reticle sways while you look through the scope, less crouched and more on the move, and holding your breath steadies it for up to 4 s (then it sways harder until your breath is back). Its scope glints at the soldiers it points at, so a sniper can be spotted. Reload 2.7 s with rounds left (5 + 1), 3.6 s from empty, when you work the bolt to chamber a round.
+- **AWM sniper rifle** (1, if picked) with a 4×/8× scope that magnifies the world inside its lens. Bolt action (about 1.35 s between shots while you work the bolt), 5-round magazine, chambered in .338 Lapua Magnum: **100 damage to the head** (a kill from full health) and **75 to the body**. From the hip it is wildly inaccurate; scoped and standing still it puts the round on the red dot. The reticle sways while you look through the scope, less crouched and more on the move, and holding your breath steadies it for up to 4 s (then it sways harder until your breath is back). From 15 m away and further, its scope glints at the soldier it points at, so a sniper can be spotted at range. Reload 2.7 s with rounds left (5 + 1), 3.6 s from empty, when you work the bolt to chamber a round.
 - Your weapons:
   - **M4 carbine** (1) with a red-dot sight. Full auto, 30-round magazine, 600 rpm, 30 damage per body hit, 60 per headshot (100 HP).
   - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 25 damage per body hit, 50 per headshot.

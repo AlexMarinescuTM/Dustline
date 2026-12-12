@@ -1870,6 +1870,12 @@ kbd {
   pointer-events: none;
 }
 
+.scope-hint {
+  margin-left: 6px;
+  font-size: 11px;
+  opacity: 0.6;
+}
+
 .scope-breath {
   width: 90px;
   height: 3px;

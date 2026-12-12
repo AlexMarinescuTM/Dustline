@@ -58,8 +58,13 @@ const onRifle = (p: V3): V3 => [p[0] + SOLDIER_RIFLE[0], p[1] + SOLDIER_RIFLE[1]
  */
 const SOLDIER_SNIPER: V3 = [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] + 0.023, SOLDIER_RIFLE[2] - 0.1];
 const onSniper = (p: V3): V3 => [p[0] + SOLDIER_SNIPER[0], p[1] + SOLDIER_SNIPER[1], p[2] + SOLDIER_SNIPER[2]];
-/** How wide a scope's glint shows (a share of the screen's height), at its brightest. */
-const GLINT_SIZE = 0.09;
+/**
+ * A scope's glint: how wide it shows (a share of the screen's height) at its brightest, and the
+ * range (m) over which it fades in. Up close you see the soldier and his rifle anyway, and a glint
+ * there would read as a flash in front of him, so it is a tell for long range only.
+ */
+const GLINT_SIZE = 0.035;
+const GLINT_RANGE: [number, number] = [15, 30];
 
 let glintTexture: THREE.Texture | null = null;
 /** The glint's picture: a hot white core, a soft glow and four thin rays. Made once and shared. */
@@ -452,7 +457,7 @@ export class Soldier {
       this.awm.add(mesh);
     }
     this.glint = new THREE.Sprite(
-      markUntoned(new THREE.SpriteMaterial({ map: glintMap(), color: new THREE.Color(4, 3.7, 3.2), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, sizeAttenuation: false, toneMapped: false })),
+      markUntoned(new THREE.SpriteMaterial({ map: glintMap(), color: new THREE.Color(1.5, 1.42, 1.28), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, sizeAttenuation: false, toneMapped: false })),
     );
     this.glint.position.set(...onSniper([0, 0, SCOPE.objectiveZ - 0.004]));
     this.glint.visible = false;
@@ -542,8 +547,9 @@ export class Soldier {
   }
 
   /**
-   * The scope's glint: while he looks through it, its lens flashes towards the camera when it points
-   * nearly at it (brightest dead on, gone past about 20° off), the same size on screen however far.
+   * The scope's glint: while he looks through it, its lens catches the light towards the camera when
+   * it points nearly at it (brightest dead on, gone past about 10° off), the same small size on
+   * screen however far; it fades in from 15 m and is full from 30 m (GLINT_RANGE).
    */
   private updateGlint() {
     const g = this.glint;
@@ -558,11 +564,11 @@ export class Soldier {
     const to = viewer.clone().sub(at);
     const d = to.length();
     const facing = fwd.dot(to.divideScalar(Math.max(d, 1e-6)));
-    const k = THREE.MathUtils.smoothstep(facing, 0.94, 0.997);
-    g.visible = k > 0.02 && d > 2;
+    const k = THREE.MathUtils.smoothstep(facing, 0.985, 0.999) * THREE.MathUtils.smoothstep(d, GLINT_RANGE[0], GLINT_RANGE[1]);
+    g.visible = k > 0.02;
     if (!g.visible) return;
     g.material.opacity = k;
-    g.scale.setScalar(GLINT_SIZE * (0.35 + 0.65 * k) * (0.9 + 0.1 * Math.sin(this.time * 23)));
+    g.scale.setScalar(GLINT_SIZE * (0.5 + 0.5 * k) * (0.95 + 0.05 * Math.sin(this.time * 9)));
   }
 
   /**

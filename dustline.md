@@ -198,7 +198,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 | Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² · firing ends a sprint, and the first shot waits until the gun is up out of the sprint carry (about 0.11 s after a full sprint, `SPRINT_FIRE_READY` in `viewMotion.ts`) |
 | Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m |
 | Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
-| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · Q/E lean left/right · left click fire · right click aim (with the sniper rifle: cycles hip → 4× → 8× → hip) · R reload · 1 primary weapon · 2 pistol · Left Shift while scoped: hold breath · 3 grenade · G quick throw grenade · X switch (Q until `feat/lean-wall-pullback`; an old save's Q moves to X if X is free; from the grenade: back to your gun) · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
+| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · Q/E lean left/right · left click fire · right click aim (with the sniper rifle: up to the scope and back down; the mouse wheel switches 4× and 8× while scoped) · R reload · 1 primary weapon · 2 pistol · Left Shift while scoped: hold breath · 3 grenade · G quick throw grenade · X switch (Q until `feat/lean-wall-pullback`; an old save's Q moves to X if X is free; from the grenade: back to your gun) · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
 | Lean | hold Q/E (hold only) · the body tips from the hips (0.9 m, 0.4 m crouched): eyes 0.35 m sideways and 7 cm down at a full lean, head 0.34 m, mid-torso 0.13 m, legs stay · eases in 0.15 s · view tilts 0.14 rad · the last key pressed wins · sprinting, pausing and dying end it · stops 0.22 m short of a wall (`leanLimit`, checked by the server too) · the head sphere and the torso box move with it (`leanShift`, `leanDrop`) |
 | Wall pull-back | rays from the eyes (and the barrel at the hip) along the aim, against the level only · rifle from 1.0 m to fully raised at 0.45 m, pistol 0.62 → 0.38 m · raised 0.75 or more: no firing or aiming down sights · other soldiers' rifles come up from 0.95 m to 0.4 m from their shoulders |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
@@ -206,7 +206,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 | BR-7 Battle Rifle (key 1) | full auto · 40 damage (×2 headshot: 3 body hits or 2 headshots kill) · about 670 rpm · 20-round mag · 80 reserve · reload 2.1 s with rounds left (keeps the chambered round: 20 + 1) or 2.8 s from empty (20) · 250 m range (the M4 Carbine until `feat/battle-rifle`) |
 | BR-7 spread (rad) | hip 0.016 · aiming 0.003 · moving +0.025 · in the air +0.055 · recoil 0.017 + up to 0.009 per shot |
 | AWM Sniper Rifle (key 1, if picked) | bolt action · 75 damage to the body, 100 to the head (×4/3: a headshot kills from full health, two body hits kill) · one shot every 1.35 s (`fireInterval`; the bolt is worked from 0.12 s after the shot for 1.1 s, `boltCycle.ts`) · 5-round mag · 20 reserve · reload 2.7 s with rounds left (5 + 1) or 3.6 s from empty (the bolt worked at the end) · 300 m range · scope 4× and 8× (`SCOPE_ZOOMS`); mouse sensitivity divided by the zoom while scoped |
-| AWM spread and sway | hip 0.09 rad · scoped 0.0003 · moving +0.07 · in the air +0.12 · no bloom · recoil 0.06 + up to 0.015 · scope sway 0.0035 rad (×0.55 crouched, up to ×3.5 moving), on the view and the shot alike; holding breath (sprint key) cuts it to a tenth for up to 4 s, then ×2.2 until 60% of the breath is back (5 s for all of it) · the scope glints at soldiers it points at (within about 20°, brightest straight on) |
+| AWM spread and sway | hip 0.09 rad · scoped 0.0003 · moving +0.07 · in the air +0.12 · no bloom · recoil 0.06 + up to 0.015 · scope sway 0.0035 rad (×0.55 crouched, up to ×3.5 moving), on the view and the shot alike; holding breath (sprint key) cuts it to a tenth for up to 4 s, then ×2.2 until 60% of the breath is back (5 s for all of it) · the scope glints at a soldier it points at (within about 10°, brightest straight on), small (3.5% of the screen's height) and only from 15 m, full from 30 m |
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 25 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
 | Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): BR-7 7.62×51 mm NATO impact 1.25 (1 = the 5.56 mm round the M4 fired) · M9 9×19 mm Parabellum impact 0.7 · AWM .338 Lapua Magnum impact 2 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
@@ -392,8 +392,33 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-12 · `fix/loadout-gun-pictures`
+### 2026-12-12 · `fix/sniper-glint-scroll`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner reported two things about the sniper rifle:
+1. "when the bots use the sniper rifle a big bright flash appears in front of them. Easily reproducible with hard bots."
+2. "Switching between 4x and 8x zoom should be done by the scroll wheel. The right click should just cancel the zoom."
+
+**1. The flash was the scope's glint (`Soldier.ts`).** A soldier looking through the sniper's scope (Hard bots do whenever they aim) shows a glint on the scope towards the camera when it points at it.
+- **The cause:** it was drawn at a fixed share of the screen (9% of its height, whatever the distance), four times brighter than white, untoned and additive, and it showed within 20° of dead on. Up close that is a bright disc in front of the soldier, and with bloom on (the default) it spread into a big flash.
+- **Now:**
+  - It shows only at range: it fades in from 15 m and is full from 30 m (`GLINT_RANGE`). Up close you can see the soldier and his rifle anyway.
+  - It is smaller (at most 3.5% of the screen's height, `GLINT_SIZE`) and about a third as bright (1.5× white).
+  - It shows only within about 10° of dead on (it was 20°), and its shimmer is slower and slighter.
+
+**2. The scope's controls (`Engine.ts`, `Hud.tsx`, `styles.css`).**
+- **Right click** goes up to the scope and back down to the hip (`toggleScope`; it used to step hip → 4× → 8× → hip).
+- **The mouse wheel**, while scoped, changes the zoom: up zooms in to 8×, down out to 4× (`onWheel`). There is at most one step per 0.15 s (`WHEEL_STEP`), because a trackpad sends many events for one swipe. Each step clicks.
+- The zoom you picked is kept when you come off the scope and go back up, until your next spawn (4× then).
+- The wheel does nothing else in the game, and nothing while not scoped.
+- The HUD's zoom readout under the scope now says "scroll to zoom".
+
+Files: `src/game/Soldier.ts`, `src/game/Engine.ts`, `src/components/Hud.tsx`, `src/styles.css`, `README.md` (controls, the AWM), `dustline.md` (§5 controls and the AWM's glint, this entry; the `fix/loadout-gun-pictures` entry marked merged).
+
+*Verification:* the type check, the production build and the unit tests (`npm test`: 360 of 360 in 28 files) pass. The glint was checked in renders of a scoped sniper soldier facing the camera: before the fix there was a white flare in front of him at 7 m; after it there is none at 7 m, a small soft glint at 30 m and a small point at 50 m. These renders have no bloom. The wheel and the right click were checked only by the type check, not in a running game or by hand.
+
+### 2026-12-12 · `fix/loadout-gun-pictures`
+**Status:** merged into `dev` (PR #93).
 
 The owner asked: "The image representation on the rifle and the sniper rifle in the choose load-out when entering a game looks wrong. Please adjust it and make it to resemble the real 3d model of the weapons."
 
