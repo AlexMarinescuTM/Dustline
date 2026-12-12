@@ -2,6 +2,7 @@
 // as well. Picked in the main menu (Loadout), on the join screen and on the pause screen; a change
 // mid-match comes with your next spawn.
 import { GRENADE, PISTOL, PRIMARIES, WEAPONS, type PrimaryId } from '../../shared/constants';
+import { GUN_ICON_BOX, GUN_ICONS } from './gunIcons';
 
 const ROLE: Record<PrimaryId, string> = {
   rifle: 'Automatic · all ranges',
@@ -18,29 +19,20 @@ function ratings(id: PrimaryId) {
   ];
 }
 
-/** Each gun side on, as a small silhouette. */
+/**
+ * Each gun from its right side, traced from its real model (gunIcons.ts): the whole gun, then the
+ * furniture and metal, then the furniture, each lighter than the one under it, so the black parts
+ * show darkest and the stock, grip and handguard lightest.
+ */
 function GunIcon({ id }: { id: PrimaryId }) {
-  if (id === 'sniper') {
-    return (
-      <svg className="loadout-icon" viewBox="0 0 120 30" aria-hidden="true">
-        <rect x="38" y="4" width="34" height="5" rx="2" />
-        <rect x="31" y="3" width="8" height="7" rx="2" />
-        <rect x="47" y="9" width="3" height="4" />
-        <rect x="63" y="9" width="3" height="4" />
-        <rect x="70" y="13" width="44" height="2.6" rx="1" />
-        <rect x="112" y="12.2" width="7" height="4.2" rx="1" />
-        <path d="M6 12 H70 V19 H40 L36 27 H29 L31 20 H22 L18 23 H6 Z" />
-        <rect x="44" y="18" width="7" height="6" rx="1" />
-      </svg>
-    );
-  }
+  const g = GUN_ICONS[id];
   return (
-    <svg className="loadout-icon" viewBox="0 0 120 30" aria-hidden="true">
-      <rect x="44" y="5" width="12" height="5" rx="1.5" />
-      <path d="M10 11 H86 V18 H62 L58 28 H50 L53 18 H34 L30 22 H10 Z" />
-      <rect x="64" y="17" width="9" height="11" rx="1.5" transform="rotate(8 68 22)" />
-      <rect x="86" y="12.5" width="22" height="3" rx="1" />
-      <rect x="106" y="11.5" width="6" height="5" rx="1" />
+    <svg className="loadout-icon" viewBox={`0 0 ${GUN_ICON_BOX.w} ${GUN_ICON_BOX.h}`} aria-hidden="true">
+      <g transform={`translate(${g.x} ${g.y})`} fillRule="evenodd">
+        <path d={g.all} fillOpacity={0.4} />
+        <path d={g.mid} fillOpacity={0.37} />
+        <path d={g.light} />
+      </g>
     </svg>
   );
 }

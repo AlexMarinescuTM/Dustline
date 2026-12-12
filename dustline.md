@@ -269,7 +269,7 @@ data/                 bot-brain.json (Hard bots' learning; created by the server
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines); starts building the hands in the background (prewarmHands)
   App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type, color and size, hitmarker options, and graphics) saved to localStorage ("dustline-settings") on every change
-  components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Loadout / Options with the controls editor, the crosshair type picker, size slider and preview, the hitmarker switches, and the graphics switches (both through one Off / On switch list, `Switches`) / Exit), Loadout (`LoadoutPicker`: the primary weapon cards with icons and stat bars, on the menu's Loadout page and, compact, on the join and pause screens), GameView, Hud (including the crosshair, the scope's zoom and breath readout, also used by the Options preview, the hitmarker as its settings ask, and the FPS and frame time counters), Scoreboard, util
+  components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Loadout / Options with the controls editor, the crosshair type picker, size slider and preview, the hitmarker switches, and the graphics switches (both through one Off / On switch list, `Switches`) / Exit), Loadout (`LoadoutPicker`: the primary weapon cards with icons and stat bars, on the menu's Loadout page and, compact, on the join and pause screens), gunIcons (the cards' gun icons, traced from the real models in three tones), GameView, Hud (including the crosshair, the scope's zoom and breath readout, also used by the Options preview, the hitmarker as its settings ask, and the FPS and frame time counters), Scoreboard, util
   game/
     controls.ts       actions (lean left and right on Q/E), default bindings, parseBindings (validates saved keys; moves an old save's Switch weapon from Q to X), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
@@ -384,6 +384,7 @@ src/
 | 48 | Leftovers from `feat/barrel-smoke`: the smoke is unlit (the same pale colour in sun and shade), so it shows most against dark things in shade and barely against the sky; the wisps rise straight up (no wind); other soldiers' heat is kept on your side from the shots you see, so it can differ from theirs; you can't cool a barrel faster (no overheating or other effect on how the gun shoots); checked in renders of the game's first-person view (one shot, a 10-round burst, a full magazine, moving, aiming), other soldiers' smoke only in the tests and code, not play-tested by hand. | Open |
 | 49 | Leftovers from `feat/join-match`: a player on the join screen still takes a place in the lobby (a bot's), and stays on the scoreboard with no kills; there is no limit on how long they can wait; the join screen's camera circles the middle of the arena on a fixed path, so it can look through a tall wall at times; the overview camera and joining were checked in a render of the HUD and by the server tests, not in a running game. Not play-tested by hand. | Open |
 | 50 | Leftovers from `feat/sniper-rifle`: the sniper uses the rifle's recorded shots, pitched down and louder (no recording of its own yet), and the bolt's sounds are synthesized; the scope draws the scene a second time (a 768² picture with 4× MSAA) while you look through it, the main cost of scoping, not measured on a weak GPU (item 18); what the scope shows has no post effects (ambient occlusion, bloom); the glint is seen by other players but bots don't react to it; only Hard bots carry the sniper (Easy and Medium the rifle); a loadout picked mid-match comes only with the next spawn; in the reload the left hand works low in the view, mostly below the gun; the right hand on the bolt is big in the view, as it comes close to the eye; checked in renders of the first-person view (hip, scoped at 4× and 8×, bolt and reload) and by the server tests, not play-tested by hand. | Open |
+| 51 | Leftovers from `fix/loadout-gun-pictures`: the loadout's gun icons (`src/components/gunIcons.ts`) are traced once from the models, not drawn from them live, so a change to a gun's outline needs a new trace. `tests/gun-icons.test.ts` fails when a model's length or height no longer matches its icon, but not for a change inside the outline. The tracer (a small Vite page that renders each model side on in flat tones and traces the pixels) lives in the session scratchpad, not the repo, like the weapon viewers. A new primary weapon needs its own trace too. |
 
 ---
 
@@ -391,8 +392,24 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-11 · `feat/sniper-rifle`
+### 2026-12-12 · `fix/loadout-gun-pictures`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked: "The image representation on the rifle and the sniper rifle in the choose load-out when entering a game looks wrong. Please adjust it and make it to resemble the real 3d model of the weapons."
+
+**Before:** each loadout card showed a hand-drawn icon, a few rectangles and one outline in `Loadout.tsx`. They looked little like the guns: the rifle had no holographic sight, front sight or real stock, and the sniper had no thumbhole stock or muzzle brake. Both were stretched to the same length.
+
+**Now:**
+- **Traced from the models** (`src/components/gunIcons.ts`, new): each gun's merged geometry (`rifleGeometry()`, `sniperGeometry()`) was rendered from its right side, muzzle to the right, orthographic at 1 mm a pixel, in flat tones. Each tone's outline was then traced along the pixel edges and simplified (Ramer-Douglas-Peucker, 1.6 mm). Loops under 40 mm² were dropped, since they vanish at icon size.
+- **Three tones, as on the real guns:** the whole gun at 40%, the furniture and metal over it, and the furniture (stock, grip, handguard) on top at full strength. So the black rubber and openings show darkest, the metal next, and the tan or olive furniture lightest, all in the card's one colour (muted, sand when chosen).
+- **True scale:** both icons share one view box at 10 mm a unit, so the sniper (1395 mm) shows longer than the rifle (1093 mm). In the main menu the icon fills the card's width (`aspect-ratio`). On the join and pause screens it is at most 34 px tall.
+
+Files: `src/components/gunIcons.ts` (new), `src/components/Loadout.tsx`, `src/styles.css`, `tests/gun-icons.test.ts` (new, 3 tests: every primary has an icon inside the view box; each icon is its model's length and height within 3 mm; the furniture sits inside the gun and the sniper is longer), `dustline.md` (§6 components, §7 item 51, this entry; the `feat/sniper-rifle` entry marked merged).
+
+*Verification:* `npm run build` (type check and production build) passes, and the unit tests (`npm test`) pass: 360 of 360 in 28 files. The real `LoadoutPicker` was rendered with the game's styles in headless Chrome, before and after, in the main menu and the compact join and pause cards. It was compared with a lit side-on render of each model. Not checked in a running game.
+
+### 2026-12-11 · `feat/sniper-rifle`
+**Status:** merged into `dev` (PR #92).
 
 The owner asked for a new gun: "Please introduce the Sniper rifle. Model it after the AWP." After the research they chose: the .338 Lapua Magnum round; 100 damage for a headshot and 75 for a body hit; a shader scope where right click switches the magnification between 4× and 8×; only Hard bots carry it; and a loadout system, "simple and clean like the main menu". They also asked for an HTML viewer of the 3D model, at the quality of the pistol and the rifle.
 
