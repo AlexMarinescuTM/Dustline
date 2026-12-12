@@ -1,35 +1,37 @@
 {
   "sources": {
     "ffsl": {
-      "title": "The Free Firearm Sound Library (AR-15 and Walther PPQ master tracks)",
+      "title": "The Free Firearm Sound Library (AK-47, AR-15, Tikka T3 and Walther PPQ master tracks)",
       "url": "https://github.com/buddingmonkey/FreeFirearmsSFXLibrary (a mirror of the 2014 Kickstarter library, https://www.kickstarter.com/projects/bjjaszcz/the-firearm-sound-library)",
       "author": "Ben Jaszczak, Still North Media",
       "license": "CC0 1.0 Universal (public domain dedication)"
     }
   },
   "trims": {
-    "gunshotOwn.rifle": 10,
-    "gunshotOwn.pistol": 8,
-    "gunshot.rifle": 13,
-    "gunshot.pistol": 13,
-    "gunshotMid.rifle": 11,
-    "gunshotMid.pistol": 11,
-    "gunshotFar.rifle": 5,
-    "gunshotFar.pistol": 5,
+    "gunshot.rifle": 4,
+    "gunshotMid.rifle": 8,
+    "gunshotFar.rifle": 8,
+    "gunshot.pistol": 4,
+    "gunshotMid.pistol": 8,
+    "gunshotFar.pistol": 8,
+    "gunshot.sniper": 4,
+    "gunshotMid.sniper": 8,
+    "gunshotFar.sniper": 8,
     "reload.boltHome": 3,
     "reload.rack": 3,
     "reload.slideHome": 3,
     "reload.pistolMagRelease": 4
   },
   "limits": {
-    "gunshotOwn.rifle": 16,
-    "gunshotOwn.pistol": 16,
-    "gunshot.rifle": 16,
-    "gunshot.pistol": 16,
-    "gunshotMid.rifle": 10,
-    "gunshotMid.pistol": 10,
-    "gunshotFar.rifle": 6,
-    "gunshotFar.pistol": 6,
+    "gunshotOwn.rifle": 4,
+    "gunshotOwn.pistol": 4,
+    "gunshotOwn.sniper": 4,
+    "gunshot.rifle": 3,
+    "gunshot.pistol": 3,
+    "gunshot.sniper": 3,
+    "gunshotMid.rifle": 2,
+    "gunshotMid.pistol": 2,
+    "gunshotMid.sniper": 2,
     "reload.boltHome": 5,
     "reload.rack": 5,
     "reload.chargeHome": 4,
@@ -41,41 +43,56 @@
     "reload.boltHome": 0.012,
     "reload.rack": 0.228,
     "reload.slideHome": 0.012,
-    "reload.pistolMagIn": 0.12
+    "reload.pistolMagIn": 0.12,
+    "reload.boltUp": 0.012,
+    "reload.boltBack": 0.13,
+    "reload.boltForward": 0.12,
+    "reload.sniperMagIn": 0.237
   },
   "slots": {
     "gunshotOwn.rifle": [
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_27.wav",
-        "start": 0.494,
-        "dur": 0.9,
-        "note": "behind the shooter"
+        "file": "ffsl/AK-47/C_39.wav",
+        "start": 0.536,
+        "dur": 1.0,
+        "note": "AK-47 (7.62 mm, the nearest the library has to the BR-7's 7.62x51), heard from behind the shooter: one shot per take, the action's clatter in it"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_27.wav",
-        "start": 4.784,
-        "dur": 0.9
+        "file": "ffsl/AK-47/C_39.wav",
+        "start": 3.765,
+        "dur": 1.0
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_27.wav",
-        "start": 10.154,
-        "dur": 0.9
+        "file": "ffsl/AK-47/C_39.wav",
+        "start": 7.264,
+        "dur": 1.0
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_29.wav",
-        "start": 0.624,
-        "dur": 0.9,
-        "note": "behind the shooter, more of the range in it"
+        "file": "ffsl/AK-47/C_39.wav",
+        "start": 10.976,
+        "dur": 1.0
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_29.wav",
-        "start": 5.574,
-        "dur": 0.9
+        "file": "ffsl/AK-47/C_39.wav",
+        "start": 14.614,
+        "dur": 1.0
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AK-47/C_42.wav",
+        "start": 3.895,
+        "dur": 1.0
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/AK-47/C_42.wav",
+        "start": 9.547,
+        "dur": 1.0
       }
     ],
     "gunshotOwn.pistol": [
@@ -120,76 +137,74 @@
     "gunshot.rifle": [
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_31.wav",
-        "start": 0.494,
+        "file": "ffsl/AK-47/C_25.wav",
+        "start": 0.797,
         "dur": 0.6,
         "channel": "left",
         "note": "near, in front: a spaced pair, so one microphone at a time"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_31.wav",
-        "start": 7.164,
+        "file": "ffsl/AK-47/C_25.wav",
+        "start": 4.024,
         "dur": 0.6,
         "channel": "right"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_31.wav",
-        "start": 12.544,
+        "file": "ffsl/AK-47/C_25.wav",
+        "start": 7.525,
         "dur": 0.6,
         "channel": "left"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_32.wav",
-        "start": 0.694,
+        "file": "ffsl/AK-47/C_25.wav",
+        "start": 11.235,
         "dur": 0.6,
         "channel": "right"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_32.wav",
-        "start": 5.644,
+        "file": "ffsl/AK-47/C_25.wav",
+        "start": 14.875,
         "dur": 0.6,
         "channel": "left"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_28.wav",
-        "start": 0.448,
+        "file": "ffsl/AK-47/C_28.wav",
+        "start": 1.087,
         "dur": 0.6,
-        "limit": 19,
-        "note": "near, right of the shooter: the two channels are the same, so mixed; limited harder, to be as loud as the front takes"
+        "channel": "right"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_28.wav",
-        "start": 5.457,
+        "file": "ffsl/AK-47/C_28.wav",
+        "start": 4.26,
         "dur": 0.6,
-        "limit": 19
+        "channel": "left"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_28.wav",
-        "start": 10.832,
+        "file": "ffsl/AK-47/C_28.wav",
+        "start": 7.146,
         "dur": 0.6,
-        "limit": 19
+        "channel": "right"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_30.wav",
-        "start": 0.494,
+        "file": "ffsl/AK-47/C_28.wav",
+        "start": 9.91,
         "dur": 0.6,
-        "limit": 19,
-        "note": "near, right of the shooter"
+        "channel": "left"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_30.wav",
-        "start": 5.437,
+        "file": "ffsl/AK-47/C_28.wav",
+        "start": 13.047,
         "dur": 0.6,
-        "limit": 19
+        "channel": "right"
       }
     ],
     "gunshot.pistol": [
@@ -240,28 +255,28 @@
     "gunshotMid.rifle": [
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_23.wav",
-        "start": 0.514,
-        "dur": 1.2,
-        "note": "mid distance"
+        "file": "ffsl/AK-47/C_31.wav",
+        "start": 0.353,
+        "dur": 1.6,
+        "note": "mid distance: the shot rolling off the land round the range"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_23.wav",
-        "start": 3.604,
-        "dur": 1.2
+        "file": "ffsl/AK-47/C_31.wav",
+        "start": 4.417,
+        "dur": 1.6
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_24.wav",
-        "start": 0.574,
-        "dur": 1.2
+        "file": "ffsl/AK-47/C_37.wav",
+        "start": 0.661,
+        "dur": 1.6
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_24.wav",
-        "start": 3.934,
-        "dur": 1.2
+        "file": "ffsl/AK-47/C_38.wav",
+        "start": 0.254,
+        "dur": 1.35
       }
     ],
     "gunshotMid.pistol": [
@@ -298,31 +313,28 @@
     "gunshotFar.rifle": [
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_25.wav",
-        "start": 0.734,
-        "dur": 1.2,
-        "channel": "left",
-        "note": "far distance (the left channel clips least)"
+        "file": "ffsl/AK-47/C_17.wav",
+        "start": 0.337,
+        "dur": 1.6,
+        "note": "far distance"
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_25.wav",
-        "start": 4.214,
-        "dur": 1.2,
-        "channel": "left"
+        "file": "ffsl/AK-47/C_17.wav",
+        "start": 4.401,
+        "dur": 1.6
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_26.wav",
-        "start": 0.414,
-        "dur": 1.2,
-        "channel": "left"
+        "file": "ffsl/AK-47/C_23.wav",
+        "start": 1.022,
+        "dur": 1.6
       },
       {
         "src": "ffsl",
-        "file": "ffsl/AR-15/D_26.wav",
-        "start": 3.634,
-        "dur": 1.2,
+        "file": "ffsl/AK-47/C_24.wav",
+        "start": 0.769,
+        "dur": 1.6,
         "channel": "left"
       }
     ],
@@ -355,6 +367,132 @@
         "start": 5.364,
         "dur": 1.0,
         "channel": "right"
+      }
+    ],
+    "gunshotOwn.sniper": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_26.wav",
+        "start": 0.852,
+        "dur": 1.2,
+        "note": "Tikka T3 bolt action (.30-06, the nearest the library has to the AWM's .338), heard from behind the shooter"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_26.wav",
+        "start": 8.939,
+        "dur": 1.2
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_28.wav",
+        "start": 0.724,
+        "dur": 1.2
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_28.wav",
+        "start": 11.68,
+        "dur": 1.2
+      }
+    ],
+    "gunshot.sniper": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_27.wav",
+        "start": 0.743,
+        "dur": 0.9,
+        "channel": "left",
+        "note": "near, in front: a spaced pair, one microphone at a time"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_27.wav",
+        "start": 8.829,
+        "dur": 0.9,
+        "channel": "right"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_29.wav",
+        "start": 0.576,
+        "dur": 0.9,
+        "channel": "right"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_29.wav",
+        "start": 11.53,
+        "dur": 0.9,
+        "channel": "left"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_27.wav",
+        "start": 8.831,
+        "dur": 0.9,
+        "channel": "left"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_29.wav",
+        "start": 0.574,
+        "dur": 0.9,
+        "channel": "left"
+      }
+    ],
+    "gunshotMid.sniper": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_22.wav",
+        "start": 0.683,
+        "dur": 2.0,
+        "note": "mid distance"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_22.wav",
+        "start": 9.579,
+        "dur": 2.0
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_24.wav",
+        "start": 0.752,
+        "dur": 2.0
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_24.wav",
+        "start": 7.405,
+        "dur": 2.0
+      }
+    ],
+    "gunshotFar.sniper": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_23.wav",
+        "start": 0.919,
+        "dur": 2.0,
+        "note": "far distance"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_23.wav",
+        "start": 9.792,
+        "dur": 2.0
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_25.wav",
+        "start": 0.707,
+        "dur": 2.0
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_25.wav",
+        "start": 7.338,
+        "dur": 2.0
       }
     ],
     "reload.magRelease": [
@@ -538,6 +676,75 @@
         "dur": 0.2,
         "highpass": 150,
         "note": "release trigger after firing"
+      }
+    ],
+    "reload.boltUp": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_6.wav",
+        "start": 1.037,
+        "dur": 0.35,
+        "note": "bolt handle turned up (unlocked): each take starts 12 ms before its click"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_6.wav",
+        "start": 4.344,
+        "dur": 0.35
+      }
+    ],
+    "reload.boltBack": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_9.wav",
+        "start": 0.308,
+        "dur": 0.45,
+        "note": "bolt drawn back on a loaded magazine: the bolt reaches its stop 0.13 s in"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_9.wav",
+        "start": 2.08,
+        "dur": 0.45
+      }
+    ],
+    "reload.boltForward": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_12.wav",
+        "start": 0.461,
+        "dur": 0.5,
+        "note": "bolt pushed forward on a loaded magazine and turned down: home 0.12 s in, locked about 0.08 s later"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_12.wav",
+        "start": 2.45,
+        "dur": 0.5
+      }
+    ],
+    "reload.sniperMagRelease": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_3.wav",
+        "start": 0.9,
+        "dur": 0.45,
+        "note": "detach the magazine (empty, then loaded): the release, the magazine out"
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_5.wav",
+        "start": 1.06,
+        "dur": 0.45
+      }
+    ],
+    "reload.sniperMagIn": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_4.wav",
+        "start": 0.98,
+        "dur": 0.55,
+        "note": "insert loaded magazine: seats 0.237 s in"
       }
     ]
   }
