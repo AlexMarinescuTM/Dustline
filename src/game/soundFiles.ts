@@ -8,14 +8,15 @@
  * heard as loud.
  */
 export const SOUND_GAINS: Record<string, number> = {
-  'gunshotOwn.rifle': 10,
-  'gunshotOwn.pistol': 8,
-  'gunshot.rifle': 13,
-  'gunshot.pistol': 13,
-  'gunshotMid.rifle': 11,
-  'gunshotMid.pistol': 11,
-  'gunshotFar.rifle': 5,
-  'gunshotFar.pistol': 5,
+  'gunshot.rifle': 4,
+  'gunshotMid.rifle': 8,
+  'gunshotFar.rifle': 8,
+  'gunshot.pistol': 4,
+  'gunshotMid.pistol': 8,
+  'gunshotFar.pistol': 8,
+  'gunshot.sniper': 4,
+  'gunshotMid.sniper': 8,
+  'gunshotFar.sniper': 8,
   'reload.boltHome': 3,
   'reload.rack': 3,
   'reload.slideHome': 3,
@@ -27,10 +28,14 @@ export const SOUND_LEADS: Record<string, number> = {
   'reload.boltHome': 0.012,
   'reload.rack': 0.228,
   'reload.slideHome': 0.012,
-  'reload.pistolMagIn': 0.12
+  'reload.pistolMagIn': 0.12,
+  'reload.boltUp': 0.012,
+  'reload.boltBack': 0.13,
+  'reload.boltForward': 0.12,
+  'reload.sniperMagIn': 0.237
 };
 export const SOUND_FILES: Record<string, number> = {
-  'gunshotOwn.rifle': 5,
+  'gunshotOwn.rifle': 7,
   'gunshotOwn.pistol': 6,
   'gunshot.rifle': 10,
   'gunshot.pistol': 6,
@@ -38,6 +43,10 @@ export const SOUND_FILES: Record<string, number> = {
   'gunshotMid.pistol': 4,
   'gunshotFar.rifle': 4,
   'gunshotFar.pistol': 4,
+  'gunshotOwn.sniper': 4,
+  'gunshot.sniper': 6,
+  'gunshotMid.sniper': 4,
+  'gunshotFar.sniper': 4,
   'reload.magRelease': 3,
   'reload.magIn': 1,
   'reload.chargeBack': 1,
@@ -51,5 +60,10 @@ export const SOUND_FILES: Record<string, number> = {
   'reload.pistolMagRelease': 1,
   'reload.pistolMagIn': 2,
   'reload.pistolDry': 1,
-  'reload.pistolTriggerReset': 1
+  'reload.pistolTriggerReset': 1,
+  'reload.boltUp': 2,
+  'reload.boltBack': 2,
+  'reload.boltForward': 2,
+  'reload.sniperMagRelease': 2,
+  'reload.sniperMagIn': 1
 };
