@@ -205,7 +205,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 | Match | 100 HP · health comes back at 5 a second once it is 30 or under, up to 50 (`HEALTH_REGEN`) · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills (a Play Offline host can pick 5–100) · 5 min (1–30) · intermission 10 s |
 | BR-7 Battle Rifle (key 1) | full auto · 40 damage (×2 headshot: 3 body hits or 2 headshots kill) · about 670 rpm · 20-round mag · 80 reserve · reload 2.1 s with rounds left (keeps the chambered round: 20 + 1) or 2.8 s from empty (20) · 250 m range (the M4 Carbine until `feat/battle-rifle`) |
 | BR-7 spread (rad) | hip 0.016 · aiming 0.003 · moving +0.025 · in the air +0.055 · recoil 0.017 + up to 0.009 per shot |
-| AWM Sniper Rifle (key 1, if picked) | bolt action · 75 damage to the body, 100 to the head (×4/3: a headshot kills from full health, two body hits kill) · one shot every 1.35 s (`fireInterval`; the bolt is worked from 0.12 s after the shot for 1.1 s, `boltCycle.ts`) · 5-round mag · 20 reserve · reload 2.7 s with rounds left (5 + 1) or 3.6 s from empty (the bolt worked at the end) · 300 m range · scope 4× and 8× (`SCOPE_ZOOMS`); mouse sensitivity divided by the zoom while scoped |
+| AWM Sniper Rifle (key 1, if picked) | bolt action · 75 damage to the body, 100 to the head (×4/3: a headshot kills from full health, two body hits kill) · one shot every 1.35 s (`fireInterval`; the bolt is worked from 0.12 s after the shot for 1.1 s, `boltCycle.ts`) · 5-round mag · 20 reserve · reload 2.7 s with rounds left (5 + 1) or 3.6 s from empty (the bolt worked at the end) · 300 m range · scope 4× and 8× (`SCOPE_ZOOMS`); mouse sensitivity divided by the zoom while scoped; the world round the scope softly blurred while scoped (with the post effects on, `SCOPE_BLUR`) |
 | AWM spread and sway | hip 0.09 rad · scoped 0.0003 · moving +0.07 · in the air +0.12 · no bloom · recoil 0.06 + up to 0.015 · scope sway 0.0035 rad (×0.55 crouched, up to ×3.5 moving), on the view and the shot alike; holding breath (sprint key) cuts it to a tenth for up to 4 s, then ×2.2 until 60% of the breath is back (5 s for all of it) · the scope glints at a soldier it points at (within about 10°, brightest straight on), small (3.5% of the screen's height) and only from 15 m, full from 30 m |
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 25 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
@@ -280,7 +280,7 @@ src/
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes (merged into one mesh per material: the level never moves; worn textures with relief, weathered in the shader by weathering.ts), lights (sun with contact-hardening soft shadows from a wide map over the arena plus a fine one that follows the player, shadowCascade.ts; sky environment map), the sky dome (a hazy, dusty sky with the sun's disc and drifting clouds; tickSky; CLOUDS) and fog lit by the sun (haze.ts), ground contact shadows, the scenery outside (broken buildings, the town from skyline.ts, far hills); SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     grade.ts          the picture's look: a dusty colour grade folded into the tone mapping (useGrade, CustomToneMapping) and a film grain and vignette over the finished frame (FilmOverlay; the same FILM_GLSL in postFx.ts's last pass)
-    postFx.ts         PostFx: the off-screen pipeline when ambient occlusion or bloom is on (the level drawn into a half-float MSAA picture, GTAO ambient occlusion multiplied onto it, the gun drawn over, then a Jimenez bloom chain and one last pass that tone maps, grades and adds grain and vignette); postFxSupported; marks for what was drawn after tone mapping before (markUntoned: the sight's reticle; markLayer: the sight's glass; markBright: the muzzle flash's core); AO, BLOOM
+    postFx.ts         PostFx: the off-screen pipeline when ambient occlusion or bloom is on (the level drawn into a half-float MSAA picture, GTAO ambient occlusion multiplied onto it, while scoped the world round the scope blurred (blurWorld, `SCOPE_BLUR`), the gun drawn over, then a Jimenez bloom chain and one last pass that tone maps, grades and adds grain and vignette); postFxSupported; marks for what was drawn after tone mapping before (markUntoned: the sight's reticle; markLayer: the sight's glass; markBright: the muzzle flash's core); AO, BLOOM, SCOPE_BLUR
     haze.ts           installHaze: patches three's fog once so it glows towards the sun and adds a low dust layer over the ground, mixed as three's fog is on screen either way; SUN_GLOW_GLSL (the sky's glow round the sun, World.ts); DUST
     weathering.ts     weather: grime, run-off streaks, dust on top faces and at the foot, and the contact shade, worked out in a material's shader from the world position (instanced meshes too); normalFromTexture: a normal map from a drawn texture
     clutter.ts        set dressing, none of it solid: stones, broken concrete, dry grass and litter on the ground (clutterLayout, a fixed seed; instanced; all but the litter cast shadows), barbed wire on the perimeter walls, power poles and wires outside (POWER_LINES), broken concrete ruins (ruinLayout, a fixed seed; addRuins)
@@ -394,8 +394,32 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-12 · `feat/realistic-arms`
+### 2026-12-12 · `feat/scope-blur`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner asked: "[Scope Shaders] Add a bit of background blur when the scope is used."
+
+**Now (`postFx.ts`, `Engine.ts`):**
+- While you look through the sniper's scope, the world round the scope is softly blurred, as it is for an eye focused through the scope. The gun, the hands, the scope and the magnified picture in its lens stay sharp.
+- **When:** the blur comes in as far as the scope is up (`Weapon.scoped`), so it fades in and out with the scope instead of switching.
+- **How (`PostFx.blurWorld`):** after the world and its ambient occlusion are drawn, and before the gun:
+  - the picture is halved;
+  - it is blurred across, then down, with a 9-tap Gaussian (`GAUSS`);
+  - it is laid back over the world (`BLEND`), keeping the picture's marks in its alpha.
+- **How much:** the spread is 0.35% of the screen's height (`SCOPE_BLUR.sigma`; about 4 px at 1080p), at full strength when fully scoped (`SCOPE_BLUR.strength`). It is the same at any resolution.
+- **Cost:** it runs only while scoped: three half-size passes and one full-size pass. Their two half-size pictures are made the first time you scope.
+- **No post effects:** the blur is part of the post effects pipeline. With ambient occlusion and bloom both off, there is no off-screen picture to blur, and the world stays sharp.
+
+Files: `src/game/postFx.ts`, `src/game/Engine.ts`, `dustline.md` (§5 the AWM, §6 `postFx.ts`, this entry; the `feat/realistic-arms` entry marked merged).
+
+*Verification:* the type check, the production build and the unit tests (`npm test`: 365 of 365 in 29 files) pass. Rendered scoped at 4× with the game's post effects, with and without the blur:
+- with it, the world round the scope is soft and still easy to read, and the lens's picture, the reticle and the gun are sharp;
+- a first try at twice the spread was too strong for "a bit".
+
+Not play-tested by hand.
+
+### 2026-12-12 · `feat/realistic-arms`
+**Status:** merged into `dev` (PR #96).
 
 The owner didn't like the arms: "They seem like cylinder tubes with hands coming out of them." I researched how real arms are shaped and showed them a 3D viewer of a new arm (`dustline-arms-3d.html`, outside the repo). They approved it: "looks good. please implement it to both the players and the bots."
 

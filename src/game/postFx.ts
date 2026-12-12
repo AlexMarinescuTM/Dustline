@@ -16,7 +16,11 @@
 //    13-tap filter (the first halving weighted so single bright pixels don't flicker), then added
 //    back up with a 3×3 tent filter, and a small share of the result is mixed in. No threshold: every
 //    bright pixel glows in proportion to how bright it is, so it stays subtle except on real light.
-// 3. The final pass tone maps with the same graded curve as the materials do (CustomToneMapping,
+// 3. Scope blur (after the world, before the gun and hands): while looking through the sniper's
+//    scope the eye is focused through it, so the world round the scope is softly blurred: the
+//    picture is halved, blurred across and down (a Gaussian) and mixed back over the world, as far
+//    as the scope is up. The gun and the scope's own picture are drawn after it, sharp.
+// 4. The final pass tone maps with the same graded curve as the materials do (CustomToneMapping,
 //    grade.ts), turns the colour to sRGB and draws the film grain and vignette, onto the screen.
 //
 // A few materials skip tone mapping (the sights' dots). Drawn straight they set `toneMapped: false`;
@@ -46,6 +50,12 @@ export const BLOOM = {
   strength: 0.06, // the share of the glow mixed into the picture
   levels: 6, // how many times the picture is halved
   radius: 0.0055, // the tent filter's reach as a share of the picture's height, when adding back up
+};
+
+/** How the world round the scope is blurred while looking through it. */
+export const SCOPE_BLUR = {
+  sigma: 0.0035, // the Gaussian's spread, as a share of the picture's height
+  strength: 1, // how much of the blurred picture replaces the sharp one, fully scoped
 };
 
 const QUAD_VERTEX = /* glsl */ `
@@ -186,6 +196,33 @@ const UPSAMPLE = /* glsl */ `
     gl_FragColor = vec4(sum / 16.0, 1.0);
   }`;
 
+/** Halves the picture (one bilinear tap between four pixels) for the scope blur. */
+const COPY = /* glsl */ `
+  uniform sampler2D tSource;
+  varying vec2 vUv;
+  void main() { gl_FragColor = vec4(texture2D(tSource, vUv).rgb, 1.0); }`;
+
+/** One direction of the scope blur: 9 taps of a Gaussian (σ = 2 taps), `step` apart. */
+const GAUSS = /* glsl */ `
+  uniform sampler2D tSource;
+  uniform vec2 step; // between taps, in uv
+  varying vec2 vUv;
+  void main() {
+    vec3 sum = texture2D(tSource, vUv).rgb * 0.2042;
+    sum += (texture2D(tSource, vUv + step).rgb + texture2D(tSource, vUv - step).rgb) * 0.1802;
+    sum += (texture2D(tSource, vUv + step * 2.0).rgb + texture2D(tSource, vUv - step * 2.0).rgb) * 0.1238;
+    sum += (texture2D(tSource, vUv + step * 3.0).rgb + texture2D(tSource, vUv - step * 3.0).rgb) * 0.0663;
+    sum += (texture2D(tSource, vUv + step * 4.0).rgb + texture2D(tSource, vUv - step * 4.0).rgb) * 0.0276;
+    gl_FragColor = vec4(sum, 1.0);
+  }`;
+
+/** Lays the blurred picture over the world, `amount` of it (the picture's alpha, its marks, kept). */
+const BLEND = /* glsl */ `
+  uniform sampler2D tSource;
+  uniform float amount;
+  varying vec2 vUv;
+  void main() { gl_FragColor = vec4(texture2D(tSource, vUv).rgb, amount); }`;
+
 /** The final pass: bloom, the graded tone mapping, sRGB, and the film grain and vignette. */
 const FINAL = /* glsl */ `
   uniform sampler2D tScene, tBloom;
@@ -226,6 +263,11 @@ export class PostFx {
   private up: THREE.ShaderMaterial | null = null;
   private mips: THREE.WebGLRenderTarget[] = [];
   private final: THREE.ShaderMaterial;
+  /** The scope blur's two half-size pictures, and its passes (made when first wanted). */
+  private blurTargets: THREE.WebGLRenderTarget[] = [];
+  private blurCopy: THREE.ShaderMaterial | null = null;
+  private blurGauss: THREE.ShaderMaterial | null = null;
+  private blurBlend: THREE.ShaderMaterial | null = null;
   private quad = new FullScreenQuad();
   private width = 1;
   private height = 1;
@@ -333,6 +375,7 @@ export class PostFx {
       this.down[i].uniforms.texel.value.set(1 / src[0], 1 / src[1]);
     });
     this.final.uniforms.aspect.value = this.width / this.height;
+    for (const t of this.blurTargets) t.setSize(Math.ceil(this.width / 2), Math.ceil(this.height / 2));
   }
 
   /** Starts a frame: everything drawn from here goes into the off-screen picture. */
@@ -352,6 +395,56 @@ export class PostFx {
     u.cameraFar.value = this.camera.far;
     r.setRenderTarget(this.target);
     this.quad.material = this.aoMaterial;
+    this.quad.render(r);
+  }
+
+  /**
+   * Blurs the world drawn so far, `amount` (0..1) of the way: the scope blur, while looking
+   * through the sniper's scope (after the world and its AO, before the gun and hands).
+   */
+  blurWorld(amount: number) {
+    if (amount <= 0.001) return;
+    const r = this.renderer;
+    if (!this.blurGauss) {
+      const pass = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, blend?: Partial<THREE.ShaderMaterial>) =>
+        Object.assign(new THREE.ShaderMaterial({ uniforms, vertexShader: QUAD_VERTEX, fragmentShader, depthTest: false, depthWrite: false, blending: THREE.NoBlending }), blend);
+      const w = Math.ceil(this.width / 2), h = Math.ceil(this.height / 2);
+      this.blurTargets = [0, 1].map(() => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }));
+      this.blurCopy = pass(COPY, { tSource: { value: null } });
+      this.blurGauss = pass(GAUSS, { tSource: { value: null }, step: { value: new THREE.Vector2() } });
+      // colour: blurred × amount + world × (1 − amount); alpha: the world's (its marks) kept
+      this.blurBlend = pass(BLEND, { tSource: { value: null }, amount: { value: 0 } }, {
+        blending: THREE.CustomBlending,
+        blendEquation: THREE.AddEquation,
+        blendSrc: THREE.SrcAlphaFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        blendSrcAlpha: THREE.ZeroFactor,
+        blendDstAlpha: THREE.OneFactor,
+      });
+    }
+    const [a, b] = this.blurTargets;
+    // Halve the picture...
+    this.blurCopy!.uniforms.tSource.value = this.target.texture;
+    r.setRenderTarget(a);
+    this.quad.material = this.blurCopy!;
+    this.quad.render(r);
+    // ...blur it across, then down (σ a share of the height, so the same at any resolution)...
+    const g = this.blurGauss.uniforms;
+    const stepUv = SCOPE_BLUR.sigma / 2; // σ is 2 taps
+    this.quad.material = this.blurGauss;
+    g.tSource.value = a.texture;
+    g.step.value.set((stepUv * this.height) / this.width, 0);
+    r.setRenderTarget(b);
+    this.quad.render(r);
+    g.tSource.value = b.texture;
+    g.step.value.set(0, stepUv);
+    r.setRenderTarget(a);
+    this.quad.render(r);
+    // ...and lay it over the world
+    this.blurBlend!.uniforms.tSource.value = a.texture;
+    this.blurBlend!.uniforms.amount.value = Math.min(1, amount) * SCOPE_BLUR.strength;
+    r.setRenderTarget(this.target);
+    this.quad.material = this.blurBlend!;
     this.quad.render(r);
   }
 
@@ -395,6 +488,10 @@ export class PostFx {
     for (const m of this.down) m.dispose();
     this.up?.dispose();
     this.final.dispose();
+    for (const t of this.blurTargets) t.dispose();
+    this.blurCopy?.dispose();
+    this.blurGauss?.dispose();
+    this.blurBlend?.dispose();
     this.quad.dispose();
   }
 }
