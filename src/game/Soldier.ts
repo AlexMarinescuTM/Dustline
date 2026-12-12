@@ -33,7 +33,7 @@ import {
 } from './armShape';
 import { RIFLE_BODY_Y, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleGeometry, rifleMaterials } from './rifleModel';
 import { SCOPE, SNIPER_EJECT, SNIPER_MUZZLE, sniperGeometry, sniperMaterials } from './sniperModel';
-import { markUntoned } from './postFx';
+import { markBright, unmark } from './postFx';
 import { SHADOW_ONLY_LAYER } from './World';
 
 // Proportions (metres). The head centre stays at 1.6 m standing and 1.1 m crouched, where the
@@ -501,7 +501,9 @@ export class Soldier {
       this.awm.add(mesh);
     }
     this.glint = new THREE.Sprite(
-      markUntoned(new THREE.SpriteMaterial({ map: glintMap(), color: new THREE.Color(1.5, 1.42, 1.28), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, sizeAttenuation: false, toneMapped: false })),
+      // a light source, drawn as the muzzle flash is: added onto the picture (its dark corners add
+      // nothing), its hot core brighter with the post effects on (markBright)
+      markBright(new THREE.SpriteMaterial({ map: glintMap(), color: new THREE.Color(1.5, 1.42, 1.28), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, sizeAttenuation: false, toneMapped: false, fog: false })),
     );
     this.glint.position.set(...onSniper([0, 0, SCOPE.objectiveZ - 0.004]));
     this.glint.visible = false;
@@ -1114,6 +1116,7 @@ export class Soldier {
   dispose() {
     this.muzzleFlash.group.removeFromParent(); // its shapes and textures are shared
     this.muzzleFlash.dispose();
+    unmark(this.glint.material);
     this.root.traverse((o) => {
       if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
         if (o instanceof THREE.Mesh && !o.userData.shared) o.geometry.dispose(); // sprites share one geometry, and the rifles theirs

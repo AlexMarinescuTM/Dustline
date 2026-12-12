@@ -915,6 +915,9 @@ function buildPistol(mats: Materials): GunModel {
   });
 }
 
+/** How much of the sniper rifle's bolt lift the hand on its knob turns with (the rest it just follows the knob). */
+const BOLT_HAND_ROLL = 0.15;
+
 /** How far the eye sits behind the scope's rear lens when aiming (m): the scope's eye relief. */
 const EYE_RELIEF = 0.075;
 
@@ -1282,6 +1285,9 @@ export class Weapon {
   private m = new THREE.Matrix4();
   private m2 = new THREE.Matrix4();
   private one = new THREE.Vector3(1, 1, 1);
+  private knobRest = new THREE.Vector3();
+  private knobNow = new THREE.Vector3();
+  private m4 = new THREE.Matrix4();
   /** The sniper scope's picture (renderScope): the world drawn from your eye at the scope's zoom. Made when first wanted. */
   private scopeTarget: THREE.WebGLRenderTarget | null = null;
   private scopeCam = new THREE.PerspectiveCamera(5, 1, 0.1, 1200);
@@ -1435,10 +1441,16 @@ export class Weapon {
     s.bolt.position.set(s.boltHome.x, s.boltHome.y, s.boltHome.z + back * SNIPER_BOLT.travel);
     s.bolt.rotation.set(0, 0, lift * SNIPER_BOLT.lift);
     const k = u === null ? 0 : handOnBolt(u);
-    // The hand on the knob: its key with the bolt closed, turned and slid as the bolt is
+    // The hand on the knob: its key with the bolt closed, carried with the knob as the bolt turns
+    // and slides. It turns only a share of the bolt's lift (BOLT_HAND_ROLL) about the knob: turned
+    // all the way about the bore with it, the hand's upper part swung into the receiver and rail
     const turn = this.m.makeTranslation(s.boltHome.x, s.boltHome.y, s.boltHome.z + back * SNIPER_BOLT.travel);
     turn.multiply(this.m2.makeRotationZ(lift * SNIPER_BOLT.lift)).multiply(this.m3.makeTranslation(-s.boltHome.x, -s.boltHome.y, -s.boltHome.z));
-    const onKnob = this.m3.compose(s.knobPos, s.knobQuat, this.one).premultiply(turn);
+    const rest = this.knobRest.set(...SNIPER_BOLT.handle.knob).add(s.boltHome);
+    const now = this.knobNow.copy(rest).applyMatrix4(turn);
+    const follow = this.m4.makeTranslation(now.x, now.y, now.z);
+    follow.multiply(this.m2.makeRotationZ(BOLT_HAND_ROLL * lift * SNIPER_BOLT.lift)).multiply(this.m3.makeTranslation(-rest.x, -rest.y, -rest.z));
+    const onKnob = this.m3.compose(s.knobPos, s.knobQuat, this.one).premultiply(follow);
     onKnob.decompose(this.v, this.q, this.v2);
     s.hand.position.lerpVectors(s.restPos, this.v, k);
     s.hand.position.y += 0.025 * Math.sin(Math.PI * k);
