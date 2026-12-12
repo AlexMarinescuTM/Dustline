@@ -109,18 +109,51 @@ input {
   animation: logo-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
-/* The sheen is a highlight in a wide gradient, clipped to the letters; drop-shadow, since a
-   text-shadow would cover the clipped gradient */
-.logo span {
-  color: transparent;
-  background: linear-gradient(100deg, var(--sand) 0 42%, #fff0c2 50%, var(--sand) 58% 100%);
-  background-size: 260% 100%;
-  background-position: 100% 0;
-  -webkit-background-clip: text;
-  background-clip: text;
+/* "DUST" in sand, its shadows painted once (drop-shadow, as the letters' text-shadow is off) */
+.logo-word {
+  position: relative;
+  display: inline-block; /* one line box, so the sheen's copy of the word sits exactly on it */
+}
+
+.logo-dust {
+  color: var(--sand);
   text-shadow: none;
   filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.4)) drop-shadow(0 0 22px rgba(232, 195, 106, 0.22));
-  animation: logo-sheen 9s ease-in-out 1.4s infinite;
+}
+
+/* The sheen sweeping across it: a slanted band (41.6% of the word wide, fading in and out to a
+   bright middle) slides across the word, and inside it a bright copy of the word slides back just
+   as far, so the copy stays on the letters and only the band moves. Both only move (transforms),
+   so the browser's compositor runs it, without painting the letters and their shadows again each
+   frame. The band's edges and its travel (from 0.3 of the word before it to 0.3 after) match the
+   gradient it replaces (sand · #fff0c2 · sand, over 16% of a background 2.6 times the word). */
+.logo-sheen {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 41.6%;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 50%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 50%, transparent);
+  transform: translateX(-122.1%) skewX(-10deg);
+  animation: logo-sheen-band 9s ease-in-out 1.4s infinite;
+  will-change: transform;
+}
+
+.logo-sheen > span {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  left: 0;
+  width: 240.4%; /* the whole word: 1 / 0.416 of the band */
+  white-space: nowrap;
+  color: #fff0c2;
+  text-shadow: none;
+  transform: translateX(50.8%) skewX(10deg);
+  animation: logo-sheen-word 9s ease-in-out 1.4s infinite;
+  will-change: transform;
 }
 
 .subtitle {
@@ -153,13 +186,23 @@ input {
   }
 }
 
-@keyframes logo-sheen {
+@keyframes logo-sheen-band {
   0% {
-    background-position: 100% 0;
+    transform: translateX(-122.1%) skewX(-10deg);
   }
   25%,
   100% {
-    background-position: 0% 0;
+    transform: translateX(262.5%) skewX(-10deg);
+  }
+}
+
+@keyframes logo-sheen-word {
+  0% {
+    transform: translateX(50.8%) skewX(10deg);
+  }
+  25%,
+  100% {
+    transform: translateX(-109.2%) skewX(10deg);
   }
 }
 
@@ -558,6 +601,13 @@ input {
   border-radius: 6px;
   padding: 24px;
   backdrop-filter: blur(6px);
+}
+
+/* No frosted blur on the main menu's panels: the dust drifting behind them (MenuDust) would have
+   the browser blur the screen under the panel again every frame. MenuDust leaves the dust out
+   behind the panel instead, which looks the same through it (only 18% shows through). */
+.panel.menu-panel {
+  backdrop-filter: none;
 }
 
 form.panel {

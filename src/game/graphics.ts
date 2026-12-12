@@ -42,13 +42,16 @@ const IN_FLIGHT = 4; // uncapped: frames that may wait for the graphics card at 
  *
  * Uncapped, at most a few frames may be waiting for the graphics card (`gl`, a fence after each
  * frame). Without a limit, frames the card hadn't drawn yet piled up until the browser stopped the
- * page for a whole refresh to catch up, about 40 times a second.
+ * page for a whole refresh to catch up, about 40 times a second. While that many wait, the loop
+ * checks again after a short timer instead of at once, so it doesn't spin a CPU core polling the
+ * card: the frames still queued keep the card busy meanwhile.
  */
 export class FrameLoop {
   private raf = 0;
   private channel: MessageChannel | null = null;
   private stopped = false;
   private fences: WebGLSync[] = [];
+  private timer = 0;
 
   constructor(
     private frame: () => void,
@@ -66,6 +69,7 @@ export class FrameLoop {
   stop() {
     this.stopped = true;
     cancelAnimationFrame(this.raf);
+    clearTimeout(this.timer);
     this.channel?.port1.close();
     for (const f of this.fences) this.gl?.deleteSync(f);
     this.fences = [];
@@ -73,14 +77,17 @@ export class FrameLoop {
 
   private tick = () => {
     if (this.stopped) return;
-    this.schedule();
     const gl = this.gl;
-    if (this.channel && gl) {
-      // Let go of the frames the card has drawn (in order), then skip this turn if too many are
+    if (this.channel && gl && !document.hidden) {
+      // Let go of the frames the card has drawn (in order), then wait a little if too many are
       // still waiting. A fence's state only changes between tasks, so this can't spin within one.
       while (this.fences.length && gl.clientWaitSync(this.fences[0], 0, 0) !== gl.TIMEOUT_EXPIRED) gl.deleteSync(this.fences.shift()!);
-      if (this.fences.length >= IN_FLIGHT) return;
+      if (this.fences.length >= IN_FLIGHT) {
+        this.timer = window.setTimeout(this.tick, 1);
+        return;
+      }
     }
+    this.schedule();
     this.frame();
     if (this.channel && gl && !document.hidden) {
       const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);

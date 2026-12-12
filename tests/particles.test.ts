@@ -53,8 +53,18 @@ describe('Particles', () => {
     expect(versions(p)).toEqual(idle);
     emitOne(p);
     p.update(FRAME);
-    expect(g.drawRange.count).toBe(2); // the ring's next slot: both slots used so far are drawn
-    expect(g.attributes.alpha.array[1]).toBeGreaterThan(0);
+    expect(g.drawRange.count).toBe(1); // with none alive the ring started over: only the front slot is drawn
+    expect(g.attributes.alpha.array[0]).toBeGreaterThan(0);
+  });
+
+  it('steps and draws only up to the last live particle', () => {
+    const p = new Particles(50, true);
+    for (let i = 0; i < 10; i++) emitOne(p, i < 9 ? 0.05 : 1); // nine short-lived, then one long-lived at slot 9
+    for (let i = 0; i < 4; i++) p.update(FRAME);
+    expect(p.points.geometry.drawRange.count).toBe(10); // slot 9 still alive: up to it
+    emitOne(p, 1); // slot 10
+    for (let i = 0; i < 2; i++) p.update(FRAME);
+    expect(p.points.geometry.drawRange.count).toBe(11);
   });
 
   it('moves and fades a particle the same as before (one frame of a known particle)', () => {

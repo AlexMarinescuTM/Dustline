@@ -59,10 +59,10 @@ import { SIGHTS_UP, Weapon } from './Weapon';
 import { SPRINT_FIRE_READY } from './viewMotion';
 import { buildWorld, SUN_DIR, tickSky } from './World';
 import { BarrelHeat } from './barrelHeat';
-import type { ShadowCascade } from './shadowCascade';
+import { FINE_SHADOW_LAYER, type ShadowCascade } from './shadowCascade';
 import { FilmOverlay, useGrade } from './grade';
 import { PostFx, postFxSupported } from './postFx';
-import type { DamageIndicator, HudState, KillFeedItem } from './hud';
+import type { DamageIndicator, HudPlayer, HudState, KillFeedItem } from './hud';
 
 // The first-person gun is drawn with its own camera, always at these (vertical) FOVs, so it
 // looks the same and its sights stay lined up whatever field of view the player picks.
@@ -288,12 +288,19 @@ export class Engine {
   private lastFrame = 0;
   private lastInput = 0;
   private lastHud = 0;
+  /** The last HUD state sent, as text: an unchanged one isn't sent again (emitHud). */
+  private hudSent = '';
+  /** The players as last sent to the HUD, and as text: the same array is sent until they change, so the scoreboard needn't redraw. */
+  private hudPlayers: HudPlayer[] = [];
+  private hudPlayersText = '';
   private loop: FrameLoop;
   private frameStats = new FrameStats();
   private disposed = false;
   private film = new FilmOverlay();
   /** Ambient occlusion, motion blur and bloom (postFx.ts), when any is on in the graphics settings. */
   private post: PostFx | null = null;
+  /** Without the post effects: a tiny off-screen picture, bound to compile the world's shaders as the scope's picture draws them (compileShaders). */
+  private offscreenProbe: THREE.WebGLRenderTarget | null = null;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
   private seg = new THREE.Line3();
@@ -327,6 +334,7 @@ export class Engine {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera, this.ownRig);
     const world = buildWorld(this.scene, this.renderer);
+    this.camera.layers.enable(FINE_SHADOW_LAYER); // the small things that cast only in the fine shadow map (shadowCascade.ts)
     if (wantPost && postFxSupported(this.renderer)) {
       this.post = new PostFx(this.renderer, this.scene, this.camera, {
         ao: opts.graphics.ambientOcclusion,
@@ -356,11 +364,16 @@ export class Engine {
     // to the pistol each stalled a frame mid-match (up to ~20 ms here, longer where shaders compile
     // slowly, as on Windows). This covers hidden objects too; soldiers are done as they join.
     // Shadow shaders aren't covered: a first, dark flash over the whole map does those.
-    this.renderer.compile(this.scene, this.camera);
+    // They're compiled for the picture the frame is really drawn into (compileShaders).
+    this.compileShaders(this.scene);
     // The first-person view is drawn once instead (clipped to nothing), as it's seen: compiled
     // while hidden (until you spawn), its shaders lacked the gun's flash light, and your first shot
-    // compiled the flame again (9-14 ms here)
+    // compiled the flame again (9-14 ms here). It also makes the sniper scope's picture, so the
+    // first look through it doesn't stall either.
+    this.renderer.setRenderTarget(this.post?.target ?? null);
     this.weapon.warmUp(this.renderer);
+    this.renderer.setRenderTarget(null);
+    this.post?.warmUp(); // the post effects' own passes (the scope blur's too), drawn once
     this.muzzleLight.warmUp(this.camera.position, 400);
 
     document.addEventListener('keydown', this.onKeyDown);
@@ -428,6 +441,7 @@ export class Engine {
     this.audio.close();
     this.film.dispose();
     this.post?.dispose();
+    this.offscreenProbe?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
@@ -736,10 +750,15 @@ export class Engine {
     this.shadowCascade?.update(this.camera);
     const post = this.post;
     // The sniper scope's magnified picture, for its lens (Weapon.renderScope), before the frame
-    if (this.alive && this.weapon.scoped > 0) this.weapon.renderScope(this.renderer, this.scene, this.camera, this.baseFov, SCOPE_ZOOMS[this.zoomIdx]);
+    const scoped = this.alive && this.weapon.scoped > 0;
+    if (scoped) this.weapon.renderScope(this.renderer, this.scene, this.camera, this.baseFov, SCOPE_ZOOMS[this.zoomIdx]);
     if (post) post.begin(); // into the off-screen picture (postFx.ts)
     else this.renderer.clear();
+    // The scope's picture has just drawn the sun's shadow maps, from the same place (the fine
+    // cascade was moved first): the frame uses them as they are instead of drawing them again
+    if (scoped) this.renderer.shadowMap.autoUpdate = false;
     this.renderer.render(this.scene, this.camera);
+    this.renderer.shadowMap.autoUpdate = true; // the gun's own light draws its map
     post?.applyAo(); // the world's creases, before the gun and hands
     post?.applyMotionBlur(dt); // the world smeared by the camera's motion, before the gun and hands
     if (this.alive && this.weapon.scoped > 0) post?.blurWorld(this.weapon.scoped); // the world round the scope, out of focus
@@ -750,6 +769,26 @@ export class Engine {
     if (post) post.end(); // bloom, tone mapping, grain and vignette onto the screen
     else this.film.render(this.renderer, this.renderer.domElement.width, this.renderer.domElement.height); // grain and vignette over it all
   };
+
+  /**
+   * Compiles the shaders of `root` (in `scene`, for its lights) now instead of when first drawn.
+   * three.js builds a different shader for a picture drawn off screen (linear colour, no tone
+   * mapping) than for the screen, so they're compiled for where the frame is really drawn: the
+   * post effects' picture when they're on, else the screen, and then also off screen, as the
+   * sniper scope's picture draws the world.
+   */
+  private compileShaders(root: THREE.Object3D, scene?: THREE.Scene) {
+    const r = this.renderer;
+    const was = r.getRenderTarget();
+    r.setRenderTarget(this.post?.target ?? null);
+    r.compile(root, this.camera, scene);
+    if (!this.post) {
+      this.offscreenProbe ??= new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+      r.setRenderTarget(this.offscreenProbe);
+      r.compile(root, this.camera, scene);
+    }
+    r.setRenderTarget(was);
+  }
 
   /**
    * Shade on the first-person gun and hands. They are drawn in their own scene, so the world's
@@ -1496,7 +1535,7 @@ export class Engine {
         if (!this.ownBody) {
           this.ownBody = new Soldier(p.name, p.color, true);
           this.ownRig.add(this.ownBody.root);
-          this.renderer.compile(this.ownBody.root, this.camera, this.scene); // made after the scene was compiled
+          this.compileShaders(this.ownBody.root, this.scene); // made after the scene was compiled
         }
         this.hp = p.hp;
         this.shielded = p.shielded;
@@ -1514,7 +1553,7 @@ export class Engine {
         s = new Soldier(p.name, p.color);
         this.soldiers.set(p.id, s);
         this.scene.add(s.root);
-        this.renderer.compile(s.root, this.camera, this.scene); // its shaders now (see the constructor)
+        this.compileShaders(s.root, this.scene); // its shaders now (see the constructor)
       }
       s.setState(p, time);
       if (fresh) this.muzzleLight.warmUp(s.root.position); // and its shadow's, once it's in place
@@ -1669,8 +1708,15 @@ export class Engine {
     });
     const h = this.renderer.domElement.clientHeight || window.innerHeight;
     const gap = (Math.tan(this.currentSpread()) / Math.tan((this.camera.fov * Math.PI) / 360)) * (h / 2);
+    // Only what the HUD shows of the players (their places change every snapshot, their scores seldom)
+    const players: HudPlayer[] = [...this.players.values()].map(({ id, name, color, kills, deaths, bot, skill, alive, waiting }) => ({ id, name, color, kills, deaths, bot, skill, alive, waiting }));
+    const playersText = JSON.stringify(players);
+    if (playersText !== this.hudPlayersText) {
+      this.hudPlayers = players;
+      this.hudPlayersText = playersText;
+    }
 
-    this.onHud({
+    const state: HudState = {
       myId: this.myId,
       hp: this.hp,
       alive: this.alive,
@@ -1683,12 +1729,12 @@ export class Engine {
       reloadProgress: this.reloading ? clamp((now - this.reloadStart) / this.reloadJob.time, 0, 1) : 0,
       grenades: this.nades,
       grenadeOut: this.nadeOut,
-      crosshairGap: gap,
+      crosshairGap: Math.round(gap * 4) / 4, // to a quarter pixel: it doesn't redraw the HUD for less
       ads: this.adsT > SIGHTS_UP, // crosshair hides as the red dot appears
-      timeLeft: this.timeLeft,
+      timeLeft: Math.ceil(this.timeLeft), // shown in whole seconds
       phase: this.phase,
       killLimit: this.killLimit,
-      players: [...this.players.values()],
+      players: this.hudPlayers,
       killFeed: [...this.killFeed],
       hitMarker: this.hitMarker,
       killPopup: this.killPopup,
@@ -1706,6 +1752,12 @@ export class Engine {
       breath: this.alive && this.weapon.scoped > 0.5 ? { left: this.breath / BREATH_HOLD, gasping: this.gasping } : null,
       showScores: this.showScores,
       frames: this.frameStats.report,
-    });
+    };
+    // Sent 20 times a second, but most of the time nothing on it has changed: then React is spared
+    // building and comparing the whole HUD again
+    const text = JSON.stringify(state);
+    if (text === this.hudSent) return;
+    this.hudSent = text;
+    this.onHud(state);
   }
 }

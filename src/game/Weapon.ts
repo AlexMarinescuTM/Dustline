@@ -1314,7 +1314,7 @@ export class Weapon {
   private knobRest = new THREE.Vector3();
   private knobNow = new THREE.Vector3();
   private m4 = new THREE.Matrix4();
-  /** The sniper scope's picture (renderScope): the world drawn from your eye at the scope's zoom. Made when first wanted. */
+  /** The sniper scope's picture (renderScope): the world drawn from your eye at the scope's zoom. Made by warmUp (scopePicture). */
   private scopeTarget: THREE.WebGLRenderTarget | null = null;
   private scopeCam = new THREE.PerspectiveCamera(5, 1, 0.1, 1200);
   private scopeOn = 0; // how far the lens shows the picture (0: dark glass)
@@ -1411,6 +1411,20 @@ export class Weapon {
   warmUp(renderer: THREE.WebGLRenderer) {
     drawClipped(renderer, this.scene, this.camera);
     drawClipped(renderer, this.scene, this.camera, Object.values(this.guns).map((g) => g.group));
+    // The scope's picture, made now (and cleared once, so the card sets it up) instead of at the first look through it
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.scopePicture());
+    renderer.clear();
+    renderer.setRenderTarget(before);
+  }
+
+  /** The sniper scope's picture (scopeTarget), made the first time it's wanted and shown on the rear lens. */
+  private scopePicture(): THREE.WebGLRenderTarget {
+    if (!this.scopeTarget) {
+      this.scopeTarget = new THREE.WebGLRenderTarget(768, 768, { type: THREE.HalfFloatType, samples: 4 });
+      this.guns.sniper.sniper!.lens.uniforms.map.value = this.scopeTarget.texture;
+    }
+    return this.scopeTarget;
   }
 
   /** Sky lighting for the guns (the level's environment map), so metal reflects the sky. */
@@ -1440,10 +1454,7 @@ export class Weapon {
   renderScope(renderer: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.PerspectiveCamera, baseFov: number, zoom: number) {
     const s = this.gun.sniper;
     if (!s) return;
-    if (!this.scopeTarget) {
-      this.scopeTarget = new THREE.WebGLRenderTarget(768, 768, { type: THREE.HalfFloatType, samples: 4 });
-      s.lens.uniforms.map.value = this.scopeTarget.texture;
-    }
+    const picture = this.scopePicture();
     const rad = THREE.MathUtils.degToRad;
     const onScreen = SCOPE.lensR / EYE_RELIEF / Math.tan(rad(this.camera.fov) / 2); // the lens's half-height, a share of the screen's
     const sc = this.scopeCam;
@@ -1456,7 +1467,7 @@ export class Weapon {
     cam.matrixWorld.decompose(sc.position, sc.quaternion, sc.scale);
     sc.updateMatrixWorld();
     const before = renderer.getRenderTarget();
-    renderer.setRenderTarget(this.scopeTarget);
+    renderer.setRenderTarget(picture);
     renderer.clear();
     renderer.render(scene, sc);
     renderer.setRenderTarget(before);

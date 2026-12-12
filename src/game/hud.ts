@@ -20,6 +20,9 @@ export interface DamageIndicator {
   opacity: number;
 }
 
+/** What the HUD shows of a player (the scoreboard and the score chips): not where they are. */
+export type HudPlayer = Pick<PlayerSnapshot, 'id' | 'name' | 'color' | 'kills' | 'deaths' | 'bot' | 'skill' | 'alive' | 'waiting'>;
+
 export interface HudState {
   myId: string;
   hp: number;
@@ -38,7 +41,7 @@ export interface HudState {
   timeLeft: number;
   phase: Phase;
   killLimit: number;
-  players: PlayerSnapshot[];
+  players: HudPlayer[];
   killFeed: KillFeedItem[];
   hitMarker: { key: number; head: boolean; kill: boolean } | null;
   killPopup: { key: number; name: string; head: boolean } | null;

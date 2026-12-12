@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Engine, type EngineOptions } from '../game/Engine';
 import type { HudState } from '../game/hud';
 import type { Network, Welcome } from '../game/Network';
@@ -24,6 +24,15 @@ export function GameView({ net, welcome, options, crosshairType, crosshairColor,
   const engineRef = useRef<Engine | null>(null);
   const exitRef = useRef(onExit);
   exitRef.current = onExit;
+  const loadoutRef = useRef(onLoadout);
+  loadoutRef.current = onLoadout;
+  // The same functions every render, so the HUD's memoised parts (the loadout picker) don't redraw for them
+  const leave = useCallback(() => exitRef.current(), []);
+  const join = useCallback(() => engineRef.current?.deploy(), []);
+  const pickLoadout = useCallback((primary: PrimaryId) => {
+    engineRef.current?.setLoadout(primary);
+    loadoutRef.current(primary);
+  }, []);
   const [hud, setHud] = useState<HudState | null>(null);
 
   useEffect(() => {
@@ -52,12 +61,9 @@ export function GameView({ net, welcome, options, crosshairType, crosshairColor,
           crosshairType={crosshairType}
           crosshairColor={crosshairColor}
           crosshairSize={crosshairSize}
-          onLeave={() => exitRef.current()}
-          onJoin={() => engineRef.current?.deploy()}
-          onLoadout={(primary) => {
-            engineRef.current?.setLoadout(primary);
-            onLoadout(primary);
-          }}
+          onLeave={leave}
+          onJoin={join}
+          onLoadout={pickLoadout}
         />
       )}
     </div>

@@ -7,6 +7,7 @@ import { MAP_BOXES } from '../../shared/map';
 import { raycastWorld } from '../../shared/physics';
 import type { Vec3 } from '../../shared/math';
 import { grenadeMats, spoonGeometry } from './grenadeModel';
+import { FINE_SHADOW_LAYER } from './shadowCascade';
 
 export type DebrisKind = 'rifle' | 'pistol' | 'sniper' | 'rifleMag' | 'pistolMag' | 'sniperMag' | 'spoon';
 
@@ -18,18 +19,20 @@ interface KindInfo {
   cap: number; // how many can exist at once (the oldest is reused)
   life: number; // seconds on the ground before sinking away
   rest: number; // height of the centre above the surface when lying down
-  shadows: boolean;
+  /** Which of the sun's shadow maps it casts in: only the fine one round the player (small things), or both. */
+  shadows: 'fine' | 'all';
 }
 
 const KINDS: Record<DebrisKind, KindInfo> = {
-  // Casings cast shadows too: only the sun's fine map round the player is sharp enough to show them
-  rifle: { cap: 80, life: 20, rest: 0.0048, shadows: true },
-  pistol: { cap: 60, life: 20, rest: 0.0049, shadows: true },
-  sniper: { cap: 30, life: 20, rest: 0.0075, shadows: true },
-  rifleMag: { cap: 8, life: 30, rest: 0.014, shadows: true },
-  pistolMag: { cap: 8, life: 30, rest: 0.013, shadows: true },
-  sniperMag: { cap: 6, life: 30, rest: 0.0115, shadows: true },
-  spoon: { cap: 6, life: 30, rest: 0.006, shadows: true },
+  // Casings cast shadows too: only the sun's fine map round the player is sharp enough to show
+  // them, so they (and the spoon) are drawn only into that one (FINE_SHADOW_LAYER)
+  rifle: { cap: 80, life: 20, rest: 0.0048, shadows: 'fine' },
+  pistol: { cap: 60, life: 20, rest: 0.0049, shadows: 'fine' },
+  sniper: { cap: 30, life: 20, rest: 0.0075, shadows: 'fine' },
+  rifleMag: { cap: 8, life: 30, rest: 0.014, shadows: 'all' },
+  pistolMag: { cap: 8, life: 30, rest: 0.013, shadows: 'all' },
+  sniperMag: { cap: 6, life: 30, rest: 0.0115, shadows: 'all' },
+  spoon: { cap: 6, life: 30, rest: 0.006, shadows: 'fine' },
 };
 
 interface Piece {
@@ -100,10 +103,19 @@ class Pool {
     this.mesh = new THREE.InstancedMesh(geometry(kind), material, info.cap);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false; // instances move anywhere; the bounds would go stale
-    this.mesh.castShadow = info.shadows;
+    this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
+    if (info.shadows === 'fine') this.mesh.layers.set(FINE_SHADOW_LAYER);
     for (let i = 0; i < info.cap; i++) this.mesh.setMatrixAt(i, HIDDEN);
+    this.mesh.count = 0; // only up to the last piece in use is drawn (fit)
     this.pieces = new Array(info.cap).fill(null);
+  }
+
+  /** Draws only up to the last slot in use: empty ones (hidden, at the end) aren't drawn at all. */
+  fit() {
+    let n = this.pieces.length;
+    while (n > 0 && !this.pieces[n - 1]) n--;
+    this.mesh.count = n;
   }
 }
 
@@ -152,6 +164,7 @@ export class Debris {
       bounces: 0,
       born: this.clock,
     };
+    pool.fit();
   }
 
   update(dt: number) {
@@ -180,7 +193,10 @@ export class Debris {
           changed = true;
         }
       });
-      if (changed) pool.mesh.instanceMatrix.needsUpdate = true;
+      if (changed) {
+        pool.mesh.instanceMatrix.needsUpdate = true;
+        pool.fit();
+      }
     }
   }
 
