@@ -10,7 +10,8 @@ import * as THREE from 'three';
 import { GRENADE, type ThrowStyle } from '../../shared/constants';
 import { buildM67, type M67 } from './grenadeModel';
 import { PartBuilder, type V3 } from './parts';
-import { armMesh, bake, CUFF, gloveHand, handGroup, type Arm, type Materials } from './viewParts';
+import { bake, gloveHand, handGroup, ViewArm, type Materials } from './viewParts';
+import { palmOf } from './armShape';
 import { LEFT_HOOK_AT, posedHand } from './handPoses';
 
 export type GrenadeStage = 'idle' | 'pin' | 'ready' | 'throw';
@@ -209,13 +210,13 @@ export class GrenadeView {
   private closed: THREE.Group;
   private open: THREE.Group;
   private m67: M67;
-  private rightArm: Arm;
+  private rightArm: ViewArm;
   private rightWrist: THREE.Vector3; // where the forearms start, in their hands' space
   private leftWrist: THREE.Vector3;
   private left = new THREE.Group(); // the left hand, hooked or open (origin: the inside of the hook)
   private leftHook: THREE.Group;
   private leftOpen: THREE.Group;
-  private leftArm: Arm;
+  private leftArm: ViewArm;
   private pinTracks: Record<ThrowStyle, Track> = { far: pinTrack('far'), near: pinTrack('near') };
   private rightElbow = new THREE.Vector3();
   private leftElbow = new THREE.Vector3();
@@ -237,13 +238,13 @@ export class GrenadeView {
     this.open = rightHand(mats, true).hand;
     this.rightWrist = closed.wrist;
     this.right.add(this.m67.group, this.closed, this.open);
-    this.rightArm = armMesh(mats);
+    this.rightArm = new ViewArm(mats, 1, palmOf(posedHand('grenadeRight').geo.skeleton));
     const left = leftHand(mats, false);
     this.leftHook = left.hand;
     this.leftOpen = leftHand(mats, true).hand;
     this.leftWrist = left.wrist;
     this.left.add(this.leftHook, this.leftOpen);
-    this.leftArm = armMesh(mats);
+    this.leftArm = new ViewArm(mats, -1, palmOf(posedHand('grenadeLeft').geo.skeleton));
     this.group.add(this.right, this.rightArm.group, this.left, this.leftArm.group);
     this.pose({ stage: 'idle', t: 0, style: 'far' });
   }
@@ -255,16 +256,13 @@ export class GrenadeView {
 
   /** Points on the hands and grenade, for lighting tests: the grenade, the right hand, the left hand (when out) and the right wrist. */
   probes(): THREE.Object3D[] {
-    return [this.m67.group, this.right, this.left.visible ? this.left : this.right, this.rightArm.group];
+    return [this.m67.group, this.right, this.left.visible ? this.left : this.right, this.rightArm.wristMark];
   }
 
-  /** Lays a forearm from a hand's wrist (`wrist`: hand space) to its elbow (view space). */
-  private layArm(arm: Arm, hand: THREE.Object3D, wrist: THREE.Vector3, elbow: THREE.Vector3) {
-    arm.group.position.copy(wrist).applyQuaternion(hand.quaternion).add(hand.position);
-    this.v2.subVectors(elbow, arm.group.position);
-    const len = this.v2.length();
-    arm.group.quaternion.setFromUnitVectors(Y_AXIS, this.v2.divideScalar(len));
-    arm.sleeve.scale.set(1, Math.max(0.01, len - CUFF), 1);
+  /** Lays an arm from a hand's wrist (`wrist`: hand space) towards its elbow (view space). */
+  private layArm(arm: ViewArm, hand: THREE.Object3D, wrist: THREE.Vector3, elbow: THREE.Vector3) {
+    const start = this.v.copy(wrist).applyQuaternion(hand.quaternion).add(hand.position);
+    arm.lay(start, this.v2.subVectors(elbow, start), hand.quaternion);
     arm.group.visible = hand.visible;
   }
 

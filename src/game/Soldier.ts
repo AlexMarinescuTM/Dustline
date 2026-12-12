@@ -11,6 +11,7 @@
 // The same model is the player's own body in first person (`firstPerson`, driven by `follow`):
 // you see your torso, legs and boots when you look down, and the whole body casts your shadow.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PlayerSnapshot } from '../../shared/protocol';
 import { LEAN_ROLL, rightOf, type PrimaryId } from '../../shared/constants';
 import { MAP_BOXES } from '../../shared/map';
@@ -27,6 +28,9 @@ import { addHead, headLook } from './soldierHead';
 import { bootGeometry } from './boot';
 import { Footwork, spring, type FootOut, type FootXZ } from './footwork';
 import { posedHand, SOLDIER_RIFLE } from './handPoses';
+import {
+  ArmLoft, ArmRig, bandRadius, CUFF_BAND, cuffRadius, palmOf, SHOULDER_TOP, SLEEVE_END, sleeveRadius, UPPER, type ArmJoints, type RadiusFn,
+} from './armShape';
 import { RIFLE_BODY_Y, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleGeometry, rifleMaterials } from './rifleModel';
 import { SCOPE, SNIPER_EJECT, SNIPER_MUZZLE, sniperGeometry, sniperMaterials } from './sniperModel';
 import { markUntoned } from './postFx';
@@ -92,10 +96,52 @@ function glintMap(): THREE.Texture {
   glintTexture.colorSpace = THREE.SRGBColorSpace;
   return glintTexture;
 }
-/** A soldier's gloved hand round his rifle, and where the forearm's sleeve ends (over the glove's cuff). */
+/** A soldier's gloved hand round his rifle. */
 function soldierHand(id: 'soldierRight' | 'soldierLeft') {
-  const h = posedHand(id);
-  return { glove: h.geo.glove, sleeveEnd: h.geo.skeleton.at(0, -0.055, 0) };
+  return posedHand(id).geo.glove;
+}
+
+/** How much bulkier the soldiers' sleeves are than the first-person ones (their build is bigger all over). */
+const SOLDIER_GIRTH = 1.1;
+/** Where the armband sits down the upper arm (m from the shoulder joint): a 4.5 cm hook-and-loop ID band. */
+const ARMBAND = [0.115, 0.16] as const;
+/** The arms' sleeves, the same for every soldier (shoulder-pivot space): made once, copied into each. */
+let soldierSleeves: Record<'upperR' | 'foreR' | 'bandR' | 'upperL' | 'foreL' | 'bandL', THREE.BufferGeometry> | null = null;
+/**
+ * The soldiers' arms, shaped like real arms (armShape.ts) and posed round the rifle: each upper arm
+ * and forearm its own piece (a ragdoll moves them apart), overlapping at the elbow, the forearm's
+ * sleeve closed round the glove's cuff, and the armband round the upper arm.
+ */
+function sleeves() {
+  if (soldierSleeves) return soldierSleeves;
+  const loft = (j: ArmJoints, s0: number, s1: number, radius: RadiusFn, cap0 = false) => {
+    const l = new ArmLoft(s0, s1, 0.02, 14, radius, { cap0, girth: SOLDIER_GIRTH });
+    const rig = new ArmRig();
+    rig.set(j);
+    l.update(rig);
+    l.geo.userData.metreUVs = true; // its own, round the arm: a box projection streaks on a tube
+    return l.geo;
+  };
+  const joints = (id: 'soldierRight' | 'soldierLeft', shoulder: V3, elbow: V3, side: 1 | -1): ArmJoints => {
+    const sk = posedHand(id).geo.skeleton;
+    return { shoulder: new THREE.Vector3(...shoulder), elbow: new THREE.Vector3(...elbow), wrist: new THREE.Vector3(...sk.at(0, 0, 0)), palm: palmOf(sk), side };
+  };
+  const r = joints('soldierRight', R_SHOULDER, R_ELBOW, 1), l = joints('soldierLeft', L_SHOULDER, L_ELBOW, -1);
+  const fore = (j: ArmJoints) => {
+    const geo = mergeGeometries([loft(j, UPPER - 0.03, SLEEVE_END, sleeveRadius), loft(j, CUFF_BAND[0], CUFF_BAND[1], cuffRadius)]);
+    if (!geo) throw new Error('soldier sleeves: the forearm parts do not merge');
+    geo.userData.metreUVs = true;
+    return geo;
+  };
+  soldierSleeves = {
+    upperR: loft(r, SHOULDER_TOP, UPPER + 0.03, sleeveRadius, true),
+    foreR: fore(r),
+    bandR: loft(r, ARMBAND[0], ARMBAND[1], bandRadius(5)),
+    upperL: loft(l, SHOULDER_TOP, UPPER + 0.03, sleeveRadius, true),
+    foreL: fore(l),
+    bandL: loft(l, ARMBAND[0], ARMBAND[1], bandRadius(5)),
+  };
+  return soldierSleeves;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -409,26 +455,24 @@ export class Soldier {
       this.arms.push(g);
       return g;
     };
+    const sl = sleeves();
     arm((b) => {
-      b.limb(R_SHOULDER, R_ELBOW, 0.068, top, 0, 1, 12);
-      b.limb(R_SHOULDER, R_ELBOW, 0.073, band, 0.35, 0.58, 12); // armband
+      b.add(sl.upperR.clone(), top, [0, 0, 0]);
+      b.add(sl.bandR.clone(), band, [0, 0, 0]); // armband
     });
-    const hands = { right: soldierHand('soldierRight'), left: soldierHand('soldierLeft') };
     arm((b) => {
-      b.limb(R_ELBOW, hands.right.sleeveEnd, 0.056, top, 0, 1, 12);
-      b.limb(R_ELBOW, hands.right.sleeveEnd, 0.06, top, 0.86, 1, 12); // the cuff
+      b.add(sl.foreR.clone(), top, [0, 0, 0]);
       b.add(new THREE.SphereGeometry(0.056, 10, 8), gear, R_ELBOW, [0, 0, 0], [1, 1.1, 0.85]); // elbow pad
-      b.add(hands.right.glove.clone(), glove, [0, 0, 0]); // hand round the grip
+      b.add(soldierHand('soldierRight').clone(), glove, [0, 0, 0]); // hand round the grip
     });
     arm((b) => {
-      b.limb(L_SHOULDER, L_ELBOW, 0.068, top, 0, 1, 12);
-      b.limb(L_SHOULDER, L_ELBOW, 0.073, band, 0.35, 0.58, 12);
+      b.add(sl.upperL.clone(), top, [0, 0, 0]);
+      b.add(sl.bandL.clone(), band, [0, 0, 0]);
     });
     arm((b) => {
-      b.limb(L_ELBOW, hands.left.sleeveEnd, 0.056, top, 0, 1, 12);
-      b.limb(L_ELBOW, hands.left.sleeveEnd, 0.06, top, 0.86, 1, 12);
+      b.add(sl.foreL.clone(), top, [0, 0, 0]);
       b.add(new THREE.SphereGeometry(0.056, 10, 8), gear, L_ELBOW, [0, 0, 0], [1, 1.1, 0.85]);
-      b.add(hands.left.glove.clone(), glove, [0, 0, 0]); // hand under the handguard
+      b.add(soldierHand('soldierLeft').clone(), glove, [0, 0, 0]); // hand under the handguard
     });
     // Rifle: the player's own (rifleModel.ts), its shapes shared by every soldier. The materials
     // are his own, so a hit's flash tints the rifle too. Its big parts cast shadows.

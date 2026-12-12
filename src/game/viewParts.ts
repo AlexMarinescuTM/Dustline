@@ -1,8 +1,9 @@
 // Building blocks for the first-person views (the guns in Weapon.ts, the grenade in grenadeView.ts):
-// their materials, shape shortcuts, and gloved hands and forearms.
+// their materials, shape shortcuts, gloved hands and the arms (ViewArm).
 import * as THREE from 'three';
 import { PartBuilder, type V3 } from './parts';
 import { projectUVs } from './gunParts';
+import { ArmLoft, ArmRig, CUFF_BAND, cuffRadius, FORE, SHOULDER_TOP, SLEEVE_END, sleeveRadius, UPPER } from './armShape';
 import type { PosedHand } from './handPoses';
 
 export interface Materials {
@@ -58,55 +59,97 @@ export function gloveHand(b: PartBuilder, mats: Materials, hand: PosedHand): V3 
     projectUVs(g); // every part merged together needs UVs
     b.add(g, mat, ORIGIN);
   }
-  return hand.geo.skeleton.at(0, CUFF_IN, 0);
+  return hand.geo.skeleton.at(0, -CUFF_IN, 0);
 }
 /**
- * How far back from the wrist joint (along the hand) its forearm, and so the sleeve, starts: just
- * behind the joint, so the sleeve comes down to the wrist. (It was 3 cm back, and where the wrist
- * bends, as on the rifle's handguard, a few centimetres of glove showed between hand and sleeve.)
+ * How far back from the wrist joint (along the hand) its forearm starts: just behind the joint.
+ * The arm (ViewArm) puts the wrist joint back this far from there.
  */
-const CUFF_IN = -0.012;
+const CUFF_IN = 0.012;
 
 /**
- * The sleeve from the wrist (where `gloveHand` says the forearm starts) to the elbow (off screen):
- * the same shape as `armMesh`'s, for a forearm that doesn't move.
+ * A first-person arm, shoulder to wrist (armShape.ts): the uniform's sleeve, shaped like a real arm
+ * and creased like cloth, with its cuff closed round the glove's. It is laid (`lay`) from where its
+ * forearm starts inside the glove (`gloveHand`), towards its elbow, with the hand's turn; the
+ * forearm is a real forearm's length, and the upper arm runs from the elbow to a shoulder beside
+ * the camera (`shoulder`, which Weapon sets). Its geometry is in its parent's space, remade only
+ * when the arm moves.
  */
-export function forearm(b: PartBuilder, mats: Materials, wrist: V3, elbow: V3) {
-  const a = new THREE.Vector3(...wrist);
-  const dir = new THREE.Vector3(...elbow).sub(a);
-  const len = dir.length();
-  const lay = new THREE.Matrix4().compose(a, new THREE.Quaternion().setFromUnitVectors(Y_UP, dir.normalize()), new THREE.Vector3(1, 1, 1));
-  const tube = (r: number, h: number) => new THREE.CylinderGeometry(r, r, h, 14).translate(0, h / 2, 0).applyMatrix4(lay);
-  b.add(tube(0.042, len), mats.sleeve, ORIGIN);
-  b.add(tube(0.045, EDGE), mats.sleeve, ORIGIN); // rolled sleeve edge
-}
-const Y_UP = new THREE.Vector3(0, 1, 0);
+export class ViewArm {
+  readonly group = new THREE.Group();
+  /** The wrist joint, kept where the arm was last laid (a probe for the light on the arm). */
+  readonly wristMark = new THREE.Object3D();
+  /** A point beside the camera where the shoulder is; without one the upper arm runs straight on from the forearm. */
+  shoulder: THREE.Object3D | null = null;
+  private rig = new ArmRig();
+  private sleeve = new ArmLoft(SHOULDER_TOP, SLEEVE_END, 0.009, 32, sleeveRadius, { cap0: true });
+  private cuff = new ArmLoft(CUFF_BAND[0], CUFF_BAND[1], 0.004, 32, cuffRadius);
+  private palmRest: THREE.Vector3;
+  private start = new THREE.Vector3();
+  private toElbow = new THREE.Vector3(0, 1, 0);
+  private handQuat = new THREE.Quaternion();
+  private joints = { shoulder: new THREE.Vector3(), elbow: new THREE.Vector3(), wrist: new THREE.Vector3(), palm: new THREE.Vector3(), side: 1 as 1 | -1 };
+  private was = { wrist: new THREE.Vector3(Infinity, 0, 0), elbow: new THREE.Vector3(), shoulder: new THREE.Vector3(), palm: new THREE.Vector3() };
+  private v = new THREE.Vector3();
 
-/**
- * A forearm that follows a moving hand: a rolled sleeve edge at the wrist and a sleeve stretched to
- * the elbow, laid along +Y from the wrist.
- */
-export interface Arm {
-  group: THREE.Group;
-  sleeve: THREE.Mesh;
-}
-/**
- * Where the sleeve starts, from the forearm's start: right there, so the sleeve reaches the wrist
- * and covers the glove's cuff.
- */
-export const CUFF = 0;
-const EDGE = 0.035; // the rolled sleeve edge's length
-export function armMesh(mats: Materials): Arm {
-  const group = new THREE.Group();
-  const b = new PartBuilder();
-  b.add(new THREE.CylinderGeometry(0.045, 0.045, EDGE, 14), mats.sleeve, [0, CUFF + EDGE / 2, 0]);
-  bake(b, group);
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 1, 14).translate(0, 0.5, 0), mats.sleeve);
-  projectUVs(sleeve.geometry);
-  sleeve.castShadow = sleeve.receiveShadow = true;
-  sleeve.position.y = CUFF;
-  group.add(sleeve);
-  return { group, sleeve };
+  /** `side`: 1 right, -1 left. `palm`: which way the hand's palm faces at rest, in the hand's space. */
+  constructor(mats: Materials, readonly side: 1 | -1, palm: THREE.Vector3) {
+    this.palmRest = palm.clone().normalize();
+    this.joints.side = side;
+    for (const [geo, mat] of [[this.sleeve.geo, mats.sleeve], [this.cuff.geo, mats.sleeve]] as const) {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.group.add(mesh);
+    }
+    this.group.add(this.wristMark);
+    this.group.userData.viewArm = this; // so the view finds its arms (to give them shoulders)
+  }
+
+  /**
+   * Lays the arm: `start` is where the forearm starts (inside the glove's cuff), `toElbow` which way
+   * the elbow is from there, and `hand` the hand's turn from its rest (all in the parent's space).
+   */
+  lay(start: THREE.Vector3, toElbow: THREE.Vector3, hand?: THREE.Quaternion) {
+    this.start.copy(start);
+    this.toElbow.copy(toElbow).normalize();
+    if (hand) this.handQuat.copy(hand);
+    else this.handQuat.identity();
+    this.relay();
+  }
+
+  /** Lays it again as last laid (the shoulder may have moved). */
+  relay() {
+    const j = this.joints, f = this.toElbow;
+    j.wrist.copy(this.start).addScaledVector(f, -CUFF_IN); // the wrist joint, just past where the forearm starts (f runs up the arm)
+    j.elbow.copy(j.wrist).addScaledVector(f, FORE);
+    const up = this.v.copy(f);
+    if (this.shoulder && this.group.parent) {
+      this.shoulder.getWorldPosition(this.v);
+      this.group.parent.updateWorldMatrix(true, false);
+      this.group.parent.worldToLocal(this.v).sub(j.elbow);
+      if (this.v.lengthSq() < 1e-6) up.copy(f);
+      up.normalize();
+    }
+    j.shoulder.copy(j.elbow).addScaledVector(up, UPPER);
+    j.palm.copy(this.palmRest).applyQuaternion(this.handQuat);
+    this.wristMark.position.copy(j.wrist);
+    // remade only when it has moved (the shoulder, off screen, by a centimetre or more)
+    const w = this.was;
+    if (
+      w.wrist.distanceToSquared(j.wrist) < 1e-8 &&
+      w.elbow.distanceToSquared(j.elbow) < 1e-8 &&
+      w.shoulder.distanceToSquared(j.shoulder) < 1e-4 &&
+      w.palm.distanceToSquared(j.palm) < 1e-7
+    )
+      return;
+    w.wrist.copy(j.wrist);
+    w.elbow.copy(j.elbow);
+    w.shoulder.copy(j.shoulder);
+    w.palm.copy(j.palm);
+    this.rig.set(j);
+    this.sleeve.update(this.rig);
+    this.cuff.update(this.rig);
+  }
 }
 
 /**
