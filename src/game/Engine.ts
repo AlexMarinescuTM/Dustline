@@ -737,6 +737,7 @@ export class Engine {
     else this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
     post?.applyAo(); // the world's creases, before the gun and hands
+    if (this.alive && this.weapon.scoped > 0) post?.blurWorld(this.weapon.scoped); // the world round the scope, out of focus
     if (this.alive) {
       this.renderer.clearDepth();
       this.renderer.render(this.weapon.scene, this.weapon.camera);
