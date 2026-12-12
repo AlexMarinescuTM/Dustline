@@ -392,8 +392,31 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-12 · `chore/split-vendor-chunks`
+### 2026-12-12 · `fix/scope-glint-blend`
 **Status:** committed, pushed, PR open into `dev`.
+
+The owner reported two things about the sniper rifle:
+1. "the scope flare still looks bad ... when a bot uses the sniper and looks through the scope the flare looks like a white ball in a black box."
+2. "when I pull the bolt the hand clips through the gun."
+
+**1. The glint's black box (`Soldier.ts`).** `fix/sniper-glint-scroll` made the glint smaller, dimmer and only shown at range, but not the black box.
+- **The cause:** the glint's sprite was marked `markUntoned` (`postFx.ts`). That mark is for small opaque unlit dots. With the post effects on (the default), it draws the material with no blending and full opacity. So the sprite's whole square was drawn: the white glow in the middle and its black corners, a white ball in a black box. The renders of that fix had no post effects, so they missed it.
+- **Now:** the glint is marked `markBright`, as the muzzle flash is. It is added onto the picture, so its black corners add nothing, and its hot core is brighter with the post effects on. `dispose` unmarks it.
+
+**2. The hand on the bolt (`Weapon.ts`, `poseSniper`).** The right hand turned rigidly with the bolt about the bore as the bolt was lifted, so at the top of the lift the fingers lay over the receiver's top and its rail.
+- **Now:** the hand follows the knob, moved to wherever the knob is. It turns with only 15% of the bolt's lift (`BOLT_HAND_ROLL`), so it stays on the receiver's right side, the fingers hooked round the knob.
+- **The new arm models:** a session working on `feat/realistic-arms` changes the arm lines at the end of `poseSniper` (and `Soldier.ts`'s arms, not the glint). It will keep this change when it merges `dev`.
+
+Files: `src/game/Soldier.ts`, `src/game/Weapon.ts`, `dustline.md` (this entry; the `chore/split-vendor-chunks` entry marked merged).
+
+*Verification:* the type check, the production build and the unit tests (`npm test`: 360 of 360 in 28 files) pass.
+- **The glint:** rendered with the game's post effects on, a scoped sniper soldier facing the camera at 30 m. Before: a white disc in a black square. After: a soft glow, no square.
+- **The bolt:** rendered from outside the gun, at the bolt's lift (0.26 and 0.32 of its cycle). Before: the fingers over the rail. After: the hand on the receiver's right side, its fingers round the knob, clear of the rail and the scope.
+- **With the new arms:** checked again with `feat/realistic-arms` (PR #96) applied as well. The change applies cleanly and the type check passes. Renders and a measurement of the hand's points inside the gun (a ray test, along the bolt's cycle) show the fingers still off the rail and the scope. The palm still sinks a little into the receiver's rear right side while the bolt is back, about a quarter of the overlap without this change, hidden under the hand.
+- Neither was play-tested by hand.
+
+### 2026-12-12 · `chore/split-vendor-chunks`
+**Status:** merged into `dev` (PR #95).
 
 The owner pasted the production build's warning: "Some chunks are larger than 1200 kB after minification."
 
