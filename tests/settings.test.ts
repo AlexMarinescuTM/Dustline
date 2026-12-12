@@ -83,16 +83,28 @@ describe('hitmarker and graphics settings', () => {
   });
   it('keep saved true and false values', () => {
     expect(parseHitmarker({ show: false, sound: true, headRed: false })).toEqual({ show: false, sound: true, headRed: false });
-    expect(parseGraphics({ vsync: false, showFps: true, showFrameTime: true, ambientOcclusion: false, bloom: false })).toEqual({
+    expect(parseGraphics({ vsync: false, showFps: true, showFrameTime: true, ambientOcclusion: false, bloom: false, motionBlur: true })).toEqual({
       vsync: false,
       showFps: true,
       showFrameTime: true,
       ambientOcclusion: false,
       bloom: false,
+      motionBlur: true,
     });
   });
   it('turn ambient occlusion and bloom on in settings saved before they existed', () => {
-    expect(parseGraphics({ vsync: false, showFps: true, showFrameTime: false })).toEqual({ vsync: false, showFps: true, showFrameTime: false, ambientOcclusion: true, bloom: true });
+    expect(parseGraphics({ vsync: false, showFps: true, showFrameTime: false })).toEqual({
+      vsync: false,
+      showFps: true,
+      showFrameTime: false,
+      ambientOcclusion: true,
+      bloom: true,
+      motionBlur: false,
+    });
+  });
+  it('leave motion blur off in settings saved before it existed', () => {
+    expect(parseGraphics({ vsync: true, showFps: false, showFrameTime: false, ambientOcclusion: true, bloom: true }).motionBlur).toBe(false);
+    expect(DEFAULT_GRAPHICS.motionBlur).toBe(false);
   });
 });
 

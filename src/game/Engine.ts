@@ -292,7 +292,7 @@ export class Engine {
   private frameStats = new FrameStats();
   private disposed = false;
   private film = new FilmOverlay();
-  /** Ambient occlusion and bloom (postFx.ts), when either is on in the graphics settings. */
+  /** Ambient occlusion, motion blur and bloom (postFx.ts), when any is on in the graphics settings. */
   private post: PostFx | null = null;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
@@ -308,7 +308,7 @@ export class Engine {
   ) {
     // With the post effects on, the frame is multisampled in their off-screen picture, so the
     // canvas itself needn't be
-    const wantPost = opts.graphics.ambientOcclusion || opts.graphics.bloom;
+    const wantPost = opts.graphics.ambientOcclusion || opts.graphics.bloom || opts.graphics.motionBlur;
     this.renderer = new THREE.WebGLRenderer({ antialias: !wantPost, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
@@ -328,7 +328,11 @@ export class Engine {
     this.scene.add(this.camera, this.ownRig);
     const world = buildWorld(this.scene, this.renderer);
     if (wantPost && postFxSupported(this.renderer)) {
-      this.post = new PostFx(this.renderer, this.scene, this.camera, { ao: opts.graphics.ambientOcclusion, bloom: opts.graphics.bloom });
+      this.post = new PostFx(this.renderer, this.scene, this.camera, {
+        ao: opts.graphics.ambientOcclusion,
+        bloom: opts.graphics.bloom,
+        motionBlur: opts.graphics.motionBlur,
+      });
     }
     this.sky = world.sky;
     this.shadowCascade = world.cascade;
@@ -737,6 +741,7 @@ export class Engine {
     else this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
     post?.applyAo(); // the world's creases, before the gun and hands
+    post?.applyMotionBlur(dt); // the world smeared by the camera's motion, before the gun and hands
     if (this.alive && this.weapon.scoped > 0) post?.blurWorld(this.weapon.scoped); // the world round the scope, out of focus
     if (this.alive) {
       this.renderer.clearDepth();
