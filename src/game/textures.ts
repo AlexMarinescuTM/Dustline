@@ -704,52 +704,6 @@ export function bloodDripTexture() {
   return t;
 }
 
-/**
- * Desert camouflage for uniforms: a tan base with overlapping blotches of brown, olive and pale
- * sand, and a few small dark ones, then the wear of the field: grime, sweat and oil stains, pale
- * patches where it is sun-bleached or rubbed, and `dust` (0..1) of fine sand ground into it (the
- * trousers get more). 512 px for CAMO_TILE metres (Soldier.ts); tiles seamlessly.
- */
-export function camoTexture(dust = 0) {
-  return make(
-    512,
-    (g, s, r) => {
-      g.fillStyle = '#a3936e';
-      g.fillRect(0, 0, s, s);
-      const blob = (color: string, n: number, size: number) => {
-        g.fillStyle = color;
-        for (let i = 0; i < n; i++) {
-          const cx = r() * s, cy = r() * s;
-          // An irregular blob: a cluster of overlapping ellipses, drawn wrapped so the texture tiles
-          for (let k = 0; k < 5; k++) {
-            const x = cx + (r() - 0.5) * size * 1.4, y = cy + (r() - 0.5) * size;
-            const rx = size * (0.25 + r() * 0.35), ry = size * (0.2 + r() * 0.3), a = r() * Math.PI;
-            for (const ox of [-s, 0, s]) for (const oy of [-s, 0, s]) {
-              g.beginPath();
-              g.ellipse(x + ox, y + oy, rx, ry, a, 0, Math.PI * 2);
-              g.fill();
-            }
-          }
-        }
-      };
-      // The pattern at the size it had on a 256 px tile of half the size: four times the blobs
-      blob('#b9aa84', 72, 34);
-      blob('#86734f', 64, 32);
-      blob('#7a7651', 48, 28);
-      blob('#958560', 48, 24);
-      blob('#5e5039', 56, 10);
-      speckle(g, s, r, 3600, ['#7a6b4d', '#b4a57f', '#8a7b58'], 1, 2, 0.3);
-      // Wear: grime and stains, sun-bleached patches, then the dust
-      blotches(g, s, r, 26, 'rgba(48,38,26,1)', 0.16, 70);
-      blotches(g, s, r, 40, 'rgba(60,48,34,1)', 0.14, 22);
-      blotches(g, s, r, 22, 'rgba(214,202,172,1)', 0.12, 80);
-      blotches(g, s, r, Math.round(10 + 40 * dust), 'rgba(196,178,140,1)', 0.12 + 0.2 * dust, 60);
-      speckle(g, s, r, Math.round(2500 + 6000 * dust), ['#c9b994', '#d8c9a5', '#6b5b43'], 1, 2, 0.18 + 0.12 * dust);
-    },
-    9,
-  );
-}
-
 export function nameTagTexture(name: string, color: number) {
   const c = document.createElement('canvas');
   c.width = 256;
