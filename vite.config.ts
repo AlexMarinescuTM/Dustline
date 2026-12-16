@@ -18,6 +18,8 @@ export default defineConfig({
           groups: [
             { name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/ },
             { name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            // The soldiers' head (MakeHuman's mesh and shapes, data that hardly ever changes)
+            { name: 'head', test: /[\\/]src[\\/]game[\\/]headMesh\.ts$/ },
           ],
         },
       },
