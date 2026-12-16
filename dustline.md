@@ -247,6 +247,8 @@ tests/                unit tests (Vitest, npm test)
   particles.test.ts   the effects' particles: idle with none alive, only the slots in use sent, colours only after an emit, the step itself
   soldier-face.test.ts the faces: textures made once and shared, creases darker and lips redder than the cheek, ears thin, hair where it grows by style, the head on its own layout with a beard's shells only below the brows, faces that differ yet stay anchored at the eyes and under the helmet, the shemagh's and glasses' odds, the skin and fur shaders
   sound-files.test.ts the recorded sounds: each replaces a list in the synthesized bank, the files match the list and the recipe within 2 MB, every recording CC0 and credited; distanceMix
+dustline_blender/
+  weapons/            the guns as Blender files (br7_battle_rifle, m9_pistol, awm_sniper_rifle .blend; glb/: the same as glTF; previews/: renders), exported from the game's own models (`chore/blender-export`); the game doesn't use them
 public/favicon.svg
 public/sounds/        the recorded sounds (AAC .m4a, mono), named by their place in the sound bank (gunshotOwn.rifle-0.m4a); CREDITS.md: each source and its license
 tools/head/
@@ -402,8 +404,33 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-16 · `chore/blender-export`
+**Status:** staged for the owner to check (not committed).
+
+The owner asked whether the guns could be imported into Blender, saved under `E:\Projects\dustline\dustline_blender`, then: "go ahead, add it to gitignore and only export to blender". After the export they changed their mind, to work on the models from other computers too:
+
+> actually i would like for the blender folder with the weapons to be included in git because will probaly do work on another stations also.
+
+So `dustline_blender/` is in the repository (about 16 MB: 9 files), and `.gitignore` only leaves out Blender's backup copies (`*.blend1`, `*.blend2`). Then: "also please add them under a weapons folder in blender", so the guns are in `dustline_blender/weapons/`, leaving room for other kinds of model beside them. Nothing in the game changes: the guns are still built in code. Blender doesn't feed back into the game.
+
+**What is in `dustline_blender/weapons/`**
+- `br7_battle_rifle.blend`, `m9_pistol.blend`, `awm_sniper_rifle.blend`: each gun alone, at rest, in metres (Blender's Z up; the muzzle points along +Y).
+- `glb/`: the same guns as glTF binaries (what the `.blend` files were imported from).
+- `previews/`: a render of each from Blender.
+
+**How it was made**
+- The game's own first-person view (`Weapon.ts`) was built in headless Chrome, and each gun's group was taken from it, the way the game has it. Gone are the hands, the arms and sleeves, the gloves baked into the gun (matched by their materials), the falling magazine, the muzzle flash, the red dot and the lights.
+- The moving parts stay separate objects, named: `body`, `magazine` (with its `round`), `slide` (pistol), `charging_handle` and its knob and `bolt_carrier` (rifle), `bolt` (sniper). Two empties mark the muzzle and the ejection port. Materials keep the game's names (`metal`, `steel`, `polymer`, ...).
+- The surface maps the game makes as raw pixels were turned into images, and the scene was saved with three.js's GLTFExporter. Blender 5.3.1 imported each `.glb` and saved it as a `.blend`, then rendered the preview.
+- Size: the BR-7 is 1.093 m long (16,860 triangles), the M9 0.200 m (11,330), the AWM 1.395 m (20,752).
+- Not carried over: the scope's lens picture and reticle (drawn live by the game; the lens is dark glass here), the shading the game adds in its shaders (the sun on the gun, shade), the M67 grenade (not asked for).
+
+The export scripts (a small Vite page and a Blender script) are in the session's scratchpad, not the repository, like the weapon viewers.
+
+Files: `dustline_blender/weapons/` (new: the three `.blend` files, `glb/` and `previews/`), `.gitignore` (Blender's backups), `dustline.md` (§6 file map, this entry; the `feat/realistic-faces` entry marked merged).
+
 ### 2026-12-12 · `feat/realistic-faces`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #103), after the required Test Run check passed.
 
 The owner said the soldiers' faces looked "too doll like and too plastic" and asked for research, then for all five of its suggestions, with "a .html model for me at the end so i can check it out first." The first version (procedural textures and skin shading on the old code-built head) was turned down: "The eyes look too round, the face still looks plastic, the lips look weird and the beards looks like someone used microsoft paint. Try again." The owner then chose to start from MakeHuman's head, and added: "you can cover the faces a bit more, don't need to actually create a real face that has any resemblance to anyone."
 
