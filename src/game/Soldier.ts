@@ -19,6 +19,8 @@ import { angleDiff, dirFromYawPitch, type Vec3 } from '../../shared/math';
 import { raycastWorld } from '../../shared/physics';
 import { nameTagTexture } from './textures';
 import { withCloth, withUniform } from './clothTextures';
+import { clothMaterial, withSoldierCloth, type ClothLook } from './soldierLook';
+import { soldierRifle } from './rifleLook';
 import { rbox, withSurface } from './gunParts';
 import { emptyPose, PoseTrack } from './interp';
 import { MuzzleFlash } from './muzzleFlash';
@@ -27,6 +29,7 @@ import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
 import { addHead, headLook } from './soldierHead';
 import { eyeTexture, faceTextures, hairAt, SKIN_STRANDS, withFur, withSkin } from './faceTextures';
 import { bootGeometry } from './boot';
+import { ease, smoothLimb, soft, softBand } from './softShapes';
 import { Footwork, spring, type FootOut, type FootXZ } from './footwork';
 import { posedHand, SOLDIER_RIFLE } from './handPoses';
 import {
@@ -296,6 +299,8 @@ export class Soldier {
   // metre on the run, so measuring from it would mistake the side that was hit)
   private lastHit: { dir: THREE.Vector3; at: THREE.Vector3; head: boolean; impact: number; time: number } | null = null;
   private settleRagdoll = false;
+  /** Each cloth material's dirt uniform (withSoldierCloth): its x is the ground's height, at his feet. */
+  private grounds: THREE.Vector4[] = [];
 
   /**
    * `firstPerson`: the player's own body. The first-person gun and hands stand in for the head, arms
@@ -311,15 +316,22 @@ export class Soldier {
       this.mats.push(m);
       return m;
     };
-    // Cloth: a woven surface and wear (box-projected UVs in metres, PartBuilder; clothTextures.ts)
-    const cloth = (c: number, weave = 0.7, rough = 0.92) => withSurface(mat(c, rough), 'fabric', weave);
-    const top = withUniform(mat(0xffffff, 0.92), 0, 0.9); // combat shirt: desert camo ripstop, worn
-    const pants = withUniform(mat(0xe2dccd, 0.94), 1, 1); // the same, a little darker and dustier
-    const molle = withCloth(mat(0x786849, 0.86), 'molle', 1.2); // plate carrier, coyote brown, rows of webbing (the team colour is on the bands and patch)
-    const carrier = withCloth(mat(0x786849, 0.85), 'cordura', 1.1); // its straps and flaps
-    const gear = withCloth(mat(0x5d523e, 0.88), 'cordura', 1.1); // pouches, belt, pack, pads, holster
-    const scarf = cloth(0xb7a37b, 0.9); // shemagh round the neck
-    const helmet = cloth(0x8e7f5e, 0.8, 0.8); // helmet cover
+    // Cloth, as made in Blender (soldierLook.ts): a sheen and little shine, its maps laid on from
+    // three sides (they'd smear on the soft shapes' rounded edges), the trousers, pads and boots
+    // dirty from the ground up. Woven surfaces and wear from clothTextures.ts.
+    const worn = <M extends THREE.MeshStandardMaterial>(m: M, look: ClothLook = {}) => {
+      this.grounds.push(withSoldierCloth(m, look).ground);
+      this.mats.push(m);
+      return m;
+    };
+    const cloth = (c: number, weave = 0.7, rough = 0.92, look: ClothLook = {}) => worn(withSurface(clothMaterial(c, rough), 'fabric', weave), look);
+    const top = worn(withUniform(clothMaterial(0xffffff, 0.92), 0, 0.9)); // combat shirt: dark five-colour camo ripstop, worn
+    const pants = worn(withUniform(clothMaterial(0xffffff, 0.94), 1, 1), { dirtUp: 0.55, dirt: 0.5 }); // the same, dustier, earth up from the boots
+    const molle = worn(withCloth(clothMaterial(0x625544, 0.86, 0.15), 'molle', 1.2)); // plate carrier, dark coyote, rows of webbing (the team colour is on the bands and patch)
+    const carrier = worn(withCloth(clothMaterial(0x625544, 0.85, 0.15), 'cordura', 1.1)); // its straps and flaps
+    const gear = worn(withCloth(clothMaterial(0x52493c, 0.88, 0.15), 'cordura', 1.1), { dirtUp: 0.5, dirt: 0.3 }); // pouches, belt, pack, pads, holster
+    const scarf = cloth(0x9b8f76, 0.9); // shemagh round the neck
+    const helmet = worn(withUniform(clothMaterial(0xffffff, 0.9), 0, 0.8)); // helmet cover, the uniform's camo
     // Skin and face: the tone and the look (glasses, facial hair, headset, hair) come from the name
     const tone = nameHash(name) % SKIN_TONES.length;
     const look = headLook(nameHash(name), tone);
@@ -342,16 +354,16 @@ export class Soldier {
     lash.alphaTest = 0.35;
     lash.side = THREE.DoubleSide;
     const fur = withFur(mat(look.hair, 0.6), hairTex, tex.strands, SKIN_STRANDS); // (hair has a sheen) // short hair, eyebrows, beards
-    const faceScarf = cloth(0xb7a37b, 0.9); // the shemagh pulled up over the nose and mouth
+    const faceScarf = cloth(0x9b8f76, 0.9); // the shemagh pulled up over the nose and mouth
     faceScarf.side = THREE.DoubleSide;
     const headset = mat(0x3a3c33, 0.7); // comms headset, olive drab
     const shades = mat(0x1d2a31, 0.08, 0.85); // shooting glasses: a dark mirror tint you can just see through
     shades.transparent = true;
     shades.opacity = 0.86;
-    const boots = mat(0x88725a, 0.95); // suede desert boots
-    const sole = mat(0x4a3d2f, 0.85); // their rubber soles
+    const boots = worn(clothMaterial(0x5b4e3e, 0.95, 0.3), { triplanar: false, dirtUp: 0.22, dirt: 0.45 }); // suede boots, dark coyote, scuffed with earth
+    const sole = mat(0x3a3026, 0.85); // their rubber soles
     const dark = mat(0x1e1c19, 0.6); // soles, rails, mounts, frames
-    const glove = cloth(0x5c5847, 1.2, 0.9);
+    const glove = cloth(0x423f36, 1.2, 0.9);
     const band = mat(color, 0.55); // armbands, helmet band, chest patch: who this is
     const lens = mat(0x0b0f12, 0.12, 0.7);
     // Which parts cast shadows. Every soldier is drawn into the sun's shadow map every frame (it
@@ -362,15 +374,15 @@ export class Soldier {
 
     // Hips: a padded war belt with a buckle, pouches round it, a dump pouch at the back
     const hips = new PartBuilder(true);
-    hips.add(new THREE.CapsuleGeometry(0.13, 0.18, 3, 12), pants, [0, 0.03, 0], [0, 0, Math.PI / 2], [1, 1, 0.9]);
-    hips.add(rbox(0.43, 0.065, 0.29, 0.02), gear, [0, 0.12, 0]); // belt
+    hips.add(new THREE.CapsuleGeometry(0.13, 0.18, 6, 24), pants, [0, 0.03, 0], [0, 0, Math.PI / 2], [1, 1, 0.9]);
+    hips.add(softBand(0.43, 0.29, 0.065, 0.035), gear, [0, 0.12, 0]); // belt, padded, round the waist
     hips.add(rbox(0.06, 0.044, 0.012, 0.004), dark, [0, 0.12, -0.15]); // buckle
     for (const x of [-0.2, 0.2]) {
-      hips.add(rbox(0.08, 0.11, 0.08, 0.016), gear, [x, 0.06, 0.055]); // pouches at the sides
-      hips.add(rbox(0.086, 0.03, 0.086, 0.008), gear, [x, 0.12, 0.055]); // their lids
+      hips.add(soft(0.08, 0.11, 0.08, 0.016), gear, [x, 0.06, 0.055]); // pouches at the sides
+      hips.add(soft(0.086, 0.03, 0.086, 0.008), gear, [x, 0.12, 0.055]); // their lids
     }
-    hips.add(rbox(0.06, 0.09, 0.05, 0.014), gear, [-0.13, 0.07, -0.135]); // a small pouch in front, left
-    hips.add(rbox(0.18, 0.11, 0.07, 0.022), gear, [0, 0.06, 0.17]); // dump pouch
+    hips.add(soft(0.06, 0.09, 0.05, 0.014), gear, [-0.13, 0.07, -0.135]); // a small pouch in front, left
+    hips.add(soft(0.18, 0.11, 0.07, 0.022), gear, [0, 0.06, 0.17]); // dump pouch
     hips.build(this.pelvis, only(pants, gear));
 
     // Legs: thigh (hip joint), shin (knee joint), boot (ankle joint)
@@ -379,15 +391,15 @@ export class Soldier {
       hip.position.set(side * HIP_X, 0, 0);
       hip.rotation.order = 'YZX'; // roll applied after the forward/backward swing, and a twist (planted feet) after both
       const thigh = new PartBuilder(true);
-      thigh.limb([0, 0, 0], [0, -THIGH, 0], 0.1, pants, 0.0, 0.6, 12); // full at the top...
-      thigh.limb([0, 0, 0], [0, -THIGH, 0], 0.083, pants, 0.4, 1, 12); // ...narrowing to the knee
-      thigh.add(rbox(0.055, 0.14, 0.12, 0.014), pants, [side * 0.097, -0.21, -0.005]); // cargo pocket
-      thigh.add(rbox(0.062, 0.032, 0.126, 0.009), pants, [side * 0.1, -0.145, -0.005]); // its flap
+      // full at the top, narrowing smoothly to the knee (one smooth shape, not two capsules)
+      thigh.add(smoothLimb(THIGH, (s) => THREE.MathUtils.lerp(0.1, 0.083, ease(0.3, 0.85, s))), pants, [0, 0, 0]);
+      thigh.add(soft(0.055, 0.14, 0.12, 0.014), pants, [side * 0.097, -0.21, -0.005]); // cargo pocket
+      thigh.add(soft(0.062, 0.032, 0.126, 0.009), pants, [side * 0.1, -0.145, -0.005]); // its flap
       if (side > 0) {
         // A drop-leg holster on the right thigh: its plate, the pistol's shape in it, two leg straps
-        thigh.add(rbox(0.035, 0.17, 0.1, 0.012), gear, [0.122, -0.15, 0.01]);
-        thigh.add(rbox(0.045, 0.06, 0.06, 0.014), gear, [0.135, -0.08, 0.005]); // the hood over the grip
-        thigh.add(rbox(0.01, 0.2, 0.03, 0.004), gear, [0.112, -0.05, 0.02], [0, 0, 0.12]); // hanger from the belt
+        thigh.add(soft(0.035, 0.17, 0.1, 0.012), gear, [0.122, -0.15, 0.01]);
+        thigh.add(soft(0.045, 0.06, 0.06, 0.014), gear, [0.135, -0.08, 0.005]); // the hood over the grip
+        thigh.add(soft(0.01, 0.2, 0.03, 0.004), gear, [0.112, -0.05, 0.02], [0, 0, 0.12]); // hanger from the belt
         for (const y of [-0.12, -0.23]) thigh.add(new THREE.CylinderGeometry(0.104, 0.104, 0.022, 16, 1, true), gear, [0, y, 0]); // leg straps
       }
       thigh.build(hip, only(pants));
@@ -396,11 +408,11 @@ export class Soldier {
       knee.position.y = -THIGH;
       hip.add(knee);
       const shin = new PartBuilder(true);
-      shin.limb([0, 0, 0], [0, -SHIN, 0], 0.08, pants, 0, 0.55, 12);
-      shin.limb([0, 0, 0], [0, -SHIN, 0], 0.069, pants, 0.45, 0.9, 12);
-      shin.add(rbox(0.125, 0.13, 0.055, 0.024), gear, [0, -0.03, -0.075], [0.1, 0, 0]); // knee pad
+      // Narrowing down the calf, the trousers bloused over the boot's top, then in, inside the boot
+      const blouse = (s: number) => Math.max(0, 1 - ((s - 0.82) / 0.08) ** 2) ** 2;
+      shin.add(smoothLimb(SHIN, (s) => 0.08 - 0.011 * ease(0.4, 0.75, s) + 0.01 * blouse(s) - 0.019 * ease(0.88, 1, s)), pants, [0, 0, 0]);
+      shin.add(soft(0.125, 0.13, 0.055, 0.024), gear, [0, -0.03, -0.075], [0.1, 0, 0]); // knee pad
       shin.add(new THREE.CylinderGeometry(0.083, 0.083, 0.016, 14, 1, true), dark, [0, -0.07, 0]); // its strap, round the back of the knee
-      shin.add(new THREE.CylinderGeometry(0.078, 0.074, 0.06, 12), pants, [0, -SHIN + 0.08, 0]); // trousers bunched over the boot
       shin.build(knee, only(pants));
 
       const ankle = new THREE.Group();
@@ -420,33 +432,33 @@ export class Soldier {
     // Torso: chest over a narrower waist, a plate carrier with MOLLE webbing, pouches and a radio,
     // an assault pack
     const torso = new PartBuilder(true);
-    torso.add(new THREE.CapsuleGeometry(0.135, 0.1, 4, 14), top, [0, 0.2, 0], [0, 0, 0], [1.18, 1, 0.9]); // waist
-    torso.add(new THREE.CapsuleGeometry(0.15, 0.14, 4, 14), top, [0, 0.37, 0], [0, 0, 0], [1.32, 1, 0.92]); // chest
-    torso.add(rbox(0.35, 0.33, 0.058, 0.022), molle, [0, 0.36, -0.133]); // front plate
-    torso.add(rbox(0.35, 0.35, 0.058, 0.022), molle, [0, 0.37, 0.128]); // back plate
-    for (const x of [-0.2, 0.2]) torso.add(rbox(0.055, 0.17, 0.25, 0.018), molle, [x, 0.28, 0]); // cummerbund
+    torso.add(new THREE.CapsuleGeometry(0.135, 0.1, 8, 28), top, [0, 0.2, 0], [0, 0, 0], [1.18, 1, 0.9]); // waist
+    torso.add(new THREE.CapsuleGeometry(0.15, 0.14, 8, 28), top, [0, 0.37, 0], [0, 0, 0], [1.32, 1, 0.92]); // chest
+    torso.add(soft(0.35, 0.33, 0.058, 0.03, 0.22), molle, [0, 0.36, -0.133]); // front plate, in its padded carrier
+    torso.add(soft(0.35, 0.35, 0.058, 0.03, 0.22), molle, [0, 0.37, 0.128]); // back plate
+    for (const x of [-0.2, 0.2]) torso.add(soft(0.055, 0.17, 0.25, 0.018), molle, [x, 0.28, 0]); // cummerbund
     for (const x of [-0.125, 0.125]) {
-      torso.add(rbox(0.075, 0.034, 0.3, 0.012), carrier, [x, 0.545, 0], [0, 0, x > 0 ? -0.14 : 0.14]); // shoulder straps
-      torso.add(rbox(0.08, 0.05, 0.04, 0.014), carrier, [x * 1.04, 0.51, -0.155], [0.5, 0, 0]); // their pads over the collarbones
+      torso.add(soft(0.075, 0.034, 0.3, 0.012), carrier, [x, 0.545, 0], [0, 0, x > 0 ? -0.14 : 0.14]); // shoulder straps
+      torso.add(soft(0.08, 0.05, 0.04, 0.014), carrier, [x * 1.04, 0.51, -0.155], [0.5, 0, 0]); // their pads over the collarbones
     }
     for (const x of [-0.105, 0, 0.105]) {
-      torso.add(rbox(0.078, 0.125, 0.05, 0.013), gear, [x, 0.285, -0.186]); // magazine pouches
-      torso.add(rbox(0.084, 0.036, 0.054, 0.009), carrier, [x, 0.355, -0.189]); // and their flaps
+      torso.add(soft(0.078, 0.125, 0.05, 0.013), gear, [x, 0.285, -0.186]); // magazine pouches
+      torso.add(soft(0.084, 0.036, 0.054, 0.009), carrier, [x, 0.355, -0.189]); // and their flaps
       torso.add(rbox(0.024, 0.02, 0.004, 0.002), dark, [x, 0.33, -0.214]); // the flaps' tabs
     }
-    torso.add(rbox(0.16, 0.085, 0.03, 0.01), gear, [0, 0.445, -0.177]); // admin pouch above them
+    torso.add(soft(0.16, 0.085, 0.03, 0.01), gear, [0, 0.445, -0.177]); // admin pouch above them
     torso.add(rbox(0.07, 0.045, 0.006, 0.003), band, [0.06, 0.46, -0.193]); // team patch on it
-    torso.add(rbox(0.07, 0.13, 0.055, 0.013), gear, [-0.235, 0.33, -0.035]); // radio pouch
+    torso.add(soft(0.07, 0.13, 0.055, 0.013), gear, [-0.235, 0.33, -0.035]); // radio pouch
     torso.add(new THREE.CylinderGeometry(0.004, 0.006, 0.24, 6), dark, [-0.18, 0.56, 0.17], [0.45, 0, 0.12]); // its antenna, back over the shoulder
-    torso.add(rbox(0.06, 0.1, 0.05, 0.014), gear, [0.235, 0.31, 0.02]); // grenade pouch, right
-    torso.add(new THREE.CylinderGeometry(0.03, 0.03, 0.11, 10), gear, [0.232, 0.3, 0.085]); // a second, round one behind it
-    torso.add(rbox(0.13, 0.1, 0.06, 0.02), gear, [0, 0.21, 0.19]); // first-aid pouch under the pack
-    torso.add(rbox(0.3, 0.31, 0.13, 0.04), gear, [0, 0.39, 0.222]); // assault pack
-    torso.add(rbox(0.28, 0.065, 0.14, 0.022), gear, [0, 0.55, 0.218]); // its top flap
-    for (const x of [-0.1, 0.1]) torso.add(rbox(0.025, 0.26, 0.012, 0.004), carrier, [x, 0.38, 0.29]); // its compression straps
+    torso.add(soft(0.06, 0.1, 0.05, 0.014), gear, [0.235, 0.31, 0.02]); // grenade pouch, right
+    torso.add(new THREE.CylinderGeometry(0.03, 0.03, 0.11, 18), gear, [0.232, 0.3, 0.085]); // a second, round one behind it
+    torso.add(soft(0.13, 0.1, 0.06, 0.02), gear, [0, 0.21, 0.19]); // first-aid pouch under the pack
+    torso.add(soft(0.3, 0.31, 0.13, 0.04), gear, [0, 0.39, 0.222]); // assault pack
+    torso.add(soft(0.28, 0.065, 0.14, 0.022), gear, [0, 0.55, 0.218]); // its top flap
+    for (const x of [-0.1, 0.1]) torso.add(soft(0.025, 0.26, 0.012, 0.004), carrier, [x, 0.38, 0.29]); // its compression straps
     torso.add(new THREE.TorusGeometry(0.03, 0.007, 6, 12, Math.PI), carrier, [0, 0.555, 0.16]); // drag handle
-    torso.add(new THREE.SphereGeometry(0.085, 12, 8), top, [-0.215, SHOULDER_Y - 0.02, 0.01]); // shoulders
-    torso.add(new THREE.SphereGeometry(0.085, 12, 8), top, [0.215, SHOULDER_Y - 0.02, 0.01]);
+    torso.add(new THREE.SphereGeometry(0.085, 24, 16), top, [-0.215, SHOULDER_Y - 0.02, 0.01]); // shoulders
+    torso.add(new THREE.SphereGeometry(0.085, 24, 16), top, [0.215, SHOULDER_Y - 0.02, 0.01]);
     torso.build(this.trunk, only(top, molle, gear));
 
     // Upper body: head, arms and rifle pivot at the shoulders and follow the aim. Each is a
@@ -455,8 +467,8 @@ export class Soldier {
     this.upper.position.y = SHOULDER_Y;
     this.trunk.add(this.upper);
     const hd = new PartBuilder(true);
-    hd.add(new THREE.TorusGeometry(0.068, 0.034, 8, 18), scarf, [0, 0.055, 0.005], [Math.PI / 2, 0, 0], [1, 1.12, 1]); // shemagh
-    hd.add(new THREE.SphereGeometry(0.055, 10, 8), scarf, [0.01, 0.045, -0.07], [0, 0, 0], [1.2, 0.8, 0.8]); // its knot
+    hd.add(new THREE.TorusGeometry(0.068, 0.034, 12, 28), scarf, [0, 0.055, 0.005], [Math.PI / 2, 0, 0], [1, 1.12, 1]); // shemagh
+    hd.add(new THREE.SphereGeometry(0.055, 16, 12), scarf, [0.01, 0.045, -0.07], [0, 0, 0], [1.2, 0.8, 0.8]); // its knot
     // The head and neck: a face with eyes and lashes, hair and facial hair, and the helmet (soldierHead.ts)
     addHead(hd, { face, eyeR: eye(), eyeL: eye(), lash, fur, scarf: faceScarf, helmet, gear, dark, band, lens: shades, headset }, look, [0, HEAD_Y, 0.005], hairAt(hairTex));
     hd.build(this.head, only(face, faceScarf, helmet));
@@ -476,7 +488,7 @@ export class Soldier {
     });
     arm((b) => {
       b.add(sl.foreR.clone(), top, [0, 0, 0]);
-      b.add(new THREE.SphereGeometry(0.056, 10, 8), gear, R_ELBOW, [0, 0, 0], [1, 1.1, 0.85]); // elbow pad
+      b.add(new THREE.SphereGeometry(0.056, 16, 12), gear, R_ELBOW, [0, 0, 0], [1, 1.1, 0.85]); // elbow pad
       b.add(soldierHand('soldierRight').clone(), glove, [0, 0, 0]); // hand round the grip
     });
     arm((b) => {
@@ -485,20 +497,35 @@ export class Soldier {
     });
     arm((b) => {
       b.add(sl.foreL.clone(), top, [0, 0, 0]);
-      b.add(new THREE.SphereGeometry(0.056, 10, 8), gear, L_ELBOW, [0, 0, 0], [1, 1.1, 0.85]);
+      b.add(new THREE.SphereGeometry(0.056, 16, 12), gear, L_ELBOW, [0, 0, 0], [1, 1.1, 0.85]);
       b.add(soldierHand('soldierLeft').clone(), glove, [0, 0, 0]); // hand under the handguard
     });
     // Rifle: the player's own (rifleModel.ts), its shapes shared by every soldier. The materials
     // are his own, so a hit's flash tints the rifle too. Its big parts cast shadows.
-    const rifleMats = rifleMaterials();
-    this.mats.push(...Object.values(rifleMats));
-    for (const [k, geo] of rifleGeometry()) {
-      const mesh = new THREE.Mesh(geo, rifleMats[k]);
+    // In the BR-7's worn look (rifleLook.ts) once it has loaded: one shape, the look's material
+    // copied for him (its colour map too, as dispose() disposes it; the image stays shared).
+    const looked = soldierRifle();
+    if (looked) {
+      const m = (looked.material as THREE.MeshStandardMaterial).clone();
+      if (m.map) m.map = m.map.clone();
+      this.mats.push(m);
+      const mesh = new THREE.Mesh(looked.shape, m);
       mesh.position.set(...SOLDIER_RIFLE);
-      mesh.castShadow = k === 'metal' || k === 'polymer' || k === 'dark';
+      mesh.castShadow = true;
       mesh.receiveShadow = true;
-      mesh.userData.shared = true; // dispose() leaves the shapes alone
+      mesh.userData.shared = true; // dispose() leaves the shape alone
       this.br7.add(mesh);
+    } else {
+      const rifleMats = rifleMaterials();
+      this.mats.push(...Object.values(rifleMats));
+      for (const [k, geo] of rifleGeometry()) {
+        const mesh = new THREE.Mesh(geo, rifleMats[k]);
+        mesh.position.set(...SOLDIER_RIFLE);
+        mesh.castShadow = k === 'metal' || k === 'polymer' || k === 'dark';
+        mesh.receiveShadow = true;
+        mesh.userData.shared = true; // dispose() leaves the shapes alone
+        this.br7.add(mesh);
+      }
     }
     const rb = new PartBuilder(true);
     rb.add(new THREE.BoxGeometry(0.03, 0.023, 0.002), lens, onRifle([0, -RIFLE_BODY_Y, RIFLE_SIGHT_Z - 0.02])); // the holographic sight's window
@@ -739,6 +766,7 @@ export class Soldier {
     this.root.rotation.y = this.yaw;
 
     const p = this.root.position;
+    for (const g of this.grounds) g.x = p.y; // the dirt rises from his feet
     this.position[0] = p.x; this.position[1] = p.y; this.position[2] = p.z;
 
     // Velocity of the body as drawn, smoothed over ~0.1 s (snapshots arrive at 30 Hz)

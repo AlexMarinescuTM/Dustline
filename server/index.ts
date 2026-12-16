@@ -40,6 +40,7 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon',
   '.m4a': 'audio/mp4', // the recorded sounds (public/sounds/)
   '.glb': 'model/gltf-binary', // the BR-7's worn look (src/game/rifleLook.ts)
+  '.webp': 'image/webp', // the soldiers' camouflage tile (src/game/soldierLook.ts)
 };
 
 /** True only for an existing regular file. Never throws (the file may vanish at any time). */

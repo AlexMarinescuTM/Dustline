@@ -2,9 +2,10 @@
 // textures (dustline_blender/weapons/scripts/br7_bake.py) and saved with the rifle's own shapes as a
 // .glb. The first-person rifle (Weapon.ts) is still built in code (rifleModel.ts), its parts and
 // moving parts and hands as before; dressRifle then swaps each part's gun meshes for the baked ones.
-// The soldiers' rifles keep the code-built look.
+// The soldiers' rifles take it too: the whole rifle as one shape (soldierRifle).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import glbUrl from './models/br7_battle_rifle.glb?url';
 import type { RifleMaterials, RifleParts } from './rifleModel';
 
@@ -58,7 +59,26 @@ export function dressRifle(parts: RifleParts, mats: RifleMaterials, look: RifleL
   return swapped;
 }
 
+/**
+ * The whole rifle in the look, its parts at rest, as one shape in the body's space (rifleGeometry's):
+ * the soldiers' rifles, one draw each. Null if the meshes can't be merged.
+ */
+export function wholeRifle(root: THREE.Object3D): THREE.BufferGeometry | null {
+  root.updateMatrixWorld(true);
+  const body = root.getObjectByName('body');
+  if (!body) return null;
+  const toBody = body.matrixWorld.clone().invert();
+  const list: THREE.BufferGeometry[] = [];
+  root.traverse((o) => {
+    if (o instanceof THREE.Mesh) list.push((o.geometry as THREE.BufferGeometry).clone().applyMatrix4(o.matrixWorld.clone().premultiply(toBody)));
+  });
+  const geo = list.length ? mergeGeometries(list) : null;
+  for (const g of list) g.dispose();
+  return geo;
+}
+
 let look: RifleLook | null = null;
+let soldiers: THREE.BufferGeometry | null = null;
 let loading: Promise<RifleLook | null> | null = null;
 const LOAD_WAIT = 15_000; // ms: how long a match waits for it
 
@@ -76,6 +96,7 @@ function load(): Promise<RifleLook | null> {
   return new GLTFLoader()
     .loadAsync(glbUrl)
     .then((gltf) => {
+      soldiers = wholeRifle(gltf.scene);
       const l = readRifleLook(gltf.scene);
       // The textures are sharp up close (the gun fills the view): sample them at a steep angle too
       const m = l.material as THREE.MeshStandardMaterial;
@@ -87,6 +108,11 @@ function load(): Promise<RifleLook | null> {
       console.warn('The BR-7 look did not load; the rifle keeps its plain look.', e);
       return null;
     });
+}
+
+/** The soldiers' rifle in the look (wholeRifle) and its material, if it has loaded. */
+export function soldierRifle(): { shape: THREE.BufferGeometry; material: THREE.Material } | null {
+  return look && soldiers ? { shape: soldiers, material: look.material } : null;
 }
 
 /** The look, if it has loaded. */
