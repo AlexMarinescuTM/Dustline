@@ -6,6 +6,8 @@ import react from '@vitejs/plugin-react';
 // "<same host>/ws" – which also makes LAN play work out of the box.
 export default defineConfig({
   plugins: [react()],
+  // 3D models (the BR-7's worn look, rifleLook.ts) are files the game fetches, like pictures
+  assetsInclude: ['**/*.glb'],
   build: {
     // three.js on its own is about 630 kB minified (one library, it can't usefully be split); the
     // warning still catches any chunk that grows past that, the game's own code included

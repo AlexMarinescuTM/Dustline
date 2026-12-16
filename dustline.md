@@ -246,9 +246,11 @@ tests/                unit tests (Vitest, npm test)
   muzzle-light.test.ts MuzzleLight as the shots' and the blasts' one light: a blast's set-up and fade, back to a shot's, both lit at once, warm-ups
   particles.test.ts   the effects' particles: idle with none alive, only the slots in use sent, colours only after an emit, the step itself
   soldier-face.test.ts the faces: textures made once and shared, creases darker and lips redder than the cheek, ears thin, hair where it grows by style, the head on its own layout with a beard's shells only below the brows, faces that differ yet stay anchored at the eyes and under the helmet, the shemagh's and glasses' odds, the skin and fur shaders
+  rifle-look.test.ts  the BR-7's worn look (.glb) against the code-built rifle: every gun mesh under its part, the same size and place; the parts' places; size and WebP; only gun meshes dressed
   sound-files.test.ts the recorded sounds: each replaces a list in the synthesized bank, the files match the list and the recipe within 2 MB, every recording CC0 and credited; distanceMix
 dustline_blender/
   weapons/            the guns as Blender files (br7_battle_rifle, m9_pistol, awm_sniper_rifle .blend; glb/: the same as glTF; previews/: renders), exported from the game's own models (`chore/blender-export`); the game doesn't use them
+              br7_battle_rifle_worn.blend: the BR-7 with worn steel and walnut (Cycles materials) and its previews; scripts/br7_worn_look.py makes them, scripts/br7_bake.py bakes them into textures/ and the game's .glb (`feat/br7-blender-look`)
 public/favicon.svg
 public/sounds/        the recorded sounds (AAC .m4a, mono), named by their place in the sound bank (gunshotOwn.rifle-0.m4a); CREDITS.md: each source and its license
 tools/head/
@@ -309,6 +311,7 @@ src/
     sniperModel.ts    the AWM-style sniper rifle's model (a .338 Lapua Magnum bolt action at real size, 1230 mm: a round action on a black chassis, a thumbhole stock of two olive polymer halves (its top dipping behind the action, under the bolt's travel; the butt level with the bore, with a flat black cheek pad), an ejection port cut through the receiver's upper right side, a 27" heavy barrel with a muzzle brake, a big trigger guard, the fluted bolt with its round knob, a 5-round box magazine, and a 34 mm scope with a 56 mm objective, turrets and a power ring in two tall rings on a rail, 70 mm over the bore) and its materials: buildSniperParts builds it for the first-person view (Weapon.ts adds the hands, moves the bolt and magazine, and puts the scope's picture on the rear lens `eyepiece`); sniperGeometry merges it once for the soldiers; SCOPE, the muzzle, the ejection port and the magazine's place
     boltCycle.ts      the sniper rifle's bolt cycle on one 0..1 clock (BOLT_DELAY, BOLT_TIME, BOLT_PHASES: reach, lift, back, forward, down, return; BOLT_EJECT; RELOAD_BOLT, the span of a reload from empty in which the bolt is worked): boltAt (the bolt's lift and travel) and handOnBolt
     rifleModel.ts     the rifle's model (a 7.62 mm battle rifle at real size, 1093 mm: one tall receiver under a top cover with a rail, the ejection port over the magazine well, the charging handle on the left, a fixed stock, a 21" barrel bare above its handguard out to the gas block and front sight, a long slotted flash hider, a 20-round steel magazine, a holographic sight) and its materials: buildRifleParts builds it with every part at rest for the first-person view (Weapon.ts adds the hands and moves the bolt, charging handle and magazine); rifleGeometry merges it into one shape per material, once, shared by every soldier
+    rifleLook.ts      the BR-7's worn look from Blender (models/br7_battle_rifle.glb, baked by dustline_blender/weapons/scripts/br7_bake.py): loadRifleLook (once, before a match, at most 15 s), dressRifle swaps the first-person rifle's gun meshes for the baked ones
     viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim, brass and copper for the pistol's rounds, the pistol's slide, frame and stippled grip), shape shortcuts, gloveHand (adds a posed hand) and ViewArm (a first-person arm, shoulder to wrist: armShape.ts, laid each frame from its hand to a shoulder fixed to the camera, rebuilt only when it moved)
     armShape.ts       the arm, shoulder to wrist, shared by the first-person arms and the soldiers: a loft of measured cross-sections (ANSUR II sizes; BARE, radiiAt), the sleeve over it (sleeveRadius, cuffRadius, bandRadius), ArmRig (posed by shoulder, elbow, wrist and the palm's facing: rings blended across the elbow, twist spread down the forearm, the crook kept from folding) and ArmLoft (the surface, UVs in metres round and down the arm)
     sdfMesh.ts        the shape modeller for organic models: signed-distance shapes (round cones, ellipsoids, rounded boxes) with smooth blends, SdfScene (a base and blended groups), meshSdf (surface nets, vertices moved onto the true surface, folded creases fixed)
@@ -404,8 +407,35 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-16 · `feat/br7-blender-look`
+**Status:** committed, PR to `dev` (see the PR); the owner asked to merge it.
+
+The owner asked: "is it possible to make the weapons look better with the help of blender ? for example i was wondering if we could add to the battle riflle a bit more of a scruffy look to it. A more metalic feel to it and the wood to look more realistic." The plan offered two steps: first the look in Blender alone, shown as renders; then, if it is liked, bake it to textures and have the game load the gun from a `.glb`. The owner: "go ahead with step 1 on the BR-7". So this is step 1 only: nothing in the game changes, and the original `br7_battle_rifle.blend` is untouched. The BR-7 had no wood (its stock, handguard and grip were tan polymer); here they become walnut.
+
+**The look** (Cycles materials, all procedural: no textures and no UV maps yet)
+- Steel: fully metallic, worn to bright metal on the sharp edges (Bevel node against the true normal, broken up by noise), fine scratches in patches, darker grime in the corners (inverted ambient occlusion), dust settled on the upward faces, and smudges that change the shine. Three finishes: the receiver, the top cover and the sight body; the blued barrel and small steel parts (shinier); the dark parts (butt plate, flash hider).
+- Walnut: long, irregular streaks along the gun (noise stretched along it, plus faint rings), dark heartwood tones, pores and a thin oil sheen, bare lighter wood worn through on the edges, a few dents, grime in the corners.
+- Magazine: black paint on steel, worn to metal on its edges, with dust and scratches.
+- The imported normals blended across flat faces (soft blotches): they are cleared and the meshes set smooth by angle (35°), so flats stay flat and the barrel round (found by the session doing the AWM).
+
+**Files**
+- `dustline_blender/weapons/br7_battle_rifle_worn.blend`: the gun with the worn materials, renamed after them (`receiver_steel`, `barrel_blued`, `dark_steel`, `walnut_stock`, `walnut_grip`, `magazine_painted`, `sight_glass`), Cycles set as the renderer.
+- `previews/br7_battle_rifle_worn_{side,receiver,stock}.png`: Cycles renders, 1600×900, studio "city" light with a grey backdrop.
+- `scripts/br7_worn_look.py`: makes the file and the renders from `br7_battle_rifle.blend` (the command is at its top; mode `before` renders the untouched gun with the same lights and cameras). Running it again gives the same renders. It makes its paths absolute first: Blender reads a relative render path from the drive's root (`C:\dustline_blender\...`), not the working folder.
+
+**Step 2: the look in the game.** After the renders the owner said: "go ahead with step 2 on the BR-7", then "just commit, push, open the PR and merge to dev".
+- `scripts/br7_bake.py` (Blender) bakes the worn look into textures and exports `src/game/models/br7_battle_rifle.glb` (1.6 MB). It joins the meshes' corners (three.js had every face apart, so each triangle would unwrap alone), unwraps every mesh into one 2048² texture sheet at the same texel density, and bakes base colour, roughness and metalness (through an emission shader, 64 samples, so the bevel and occlusion masks come out smooth) and a tangent-space normal map. One material for the whole gun: base colour, roughness/metalness packed the glTF way, normal map; WebP pictures. The PNGs are kept in `dustline_blender/weapons/textures/`.
+- The `.glb` is named for the game: an empty per part, after `RifleParts`' fields (`gun`, `body`, `bolt`, `puller`, `knob`, `mag`), and a mesh per part and material, `<part>_<material>` with `rifleMaterials`' keys (not a dot: three.js's loader drops dots from names). The rounds and the sight's glass stay out: the game draws its own.
+- `src/game/rifleLook.ts`: `loadRifleLook` loads the `.glb` once (the menu starts it; a match waits for it, at most 15 s, and never fails: if it can't be had, the rifle keeps its code-built look). `dressRifle` swaps each part's gun meshes for the baked shape and material.
+- `Weapon.ts` (`buildRifle`): the first-person BR-7 is still built in code and dressed in the look before its hands and moving parts are set up. So the hands, the reload, the bolt, the charging handle and knob, the magazine (and the one that drops) work as before. The soldiers' rifles keep the code-built look for now.
+- `App.tsx`: starts loading the look in the menu and waits for it with the connection when you deploy. `vite.config.ts`: `.glb` files are assets. `server/index.ts`: serves `.glb` as `model/gltf-binary`.
+- `tests/rifle-look.test.ts`: the `.glb` holds every gun mesh of the code-built rifle, under its part, the same size and place (within 0.1 mm); its parts sit where the rifle's are (the bolt, the folded knob, the magazine); it is under 4 MB with WebP pictures; `dressRifle` swaps only the gun meshes (not the rounds, nor a glove baked into the body). If the rifle's shapes change in `rifleModel.ts`, this fails until the gun is exported and baked again.
+- Checked in the first-person preview with the game's own modules: from the hip (walnut handguard, worn sight and rail) and mid-reload (worn steel receiver, walnut stock, painted magazine, the hands and rounds in place).
+
+Files: `dustline_blender/weapons/` (new: `br7_battle_rifle_worn.blend`, its three previews, `scripts/br7_worn_look.py`, `scripts/br7_bake.py`, `textures/`), `src/game/models/br7_battle_rifle.glb` (new), `src/game/rifleLook.ts` (new), `src/game/Weapon.ts`, `src/App.tsx`, `vite.config.ts`, `server/index.ts`, `tests/rifle-look.test.ts` (new), `dustline.md` (§6 file map, this entry; the `chore/blender-export` entry marked merged).
+
 ### 2026-12-16 · `chore/blender-export`
-**Status:** staged for the owner to check (not committed).
+**Status:** merged into `dev` (PR #104), after the required Test Run check passed.
 
 The owner asked whether the guns could be imported into Blender, saved under `E:\Projects\dustline\dustline_blender`, then: "go ahead, add it to gitignore and only export to blender". After the export they changed their mind, to work on the models from other computers too:
 

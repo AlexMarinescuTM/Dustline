@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { GameView } from './components/GameView';
 import { MainMenu, type PlayMode, type Settings } from './components/MainMenu';
 import { DEFAULT_BINDINGS, DEFAULT_TOGGLES, parseBindings, parseToggles } from './game/controls';
@@ -14,6 +14,7 @@ import { FOV_DEFAULT, parseFov } from './game/fov';
 import { DEFAULT_GRAPHICS, parseGraphics } from './game/graphics';
 import { DEFAULT_HITMARKER, parseHitmarker } from './game/hitmarker';
 import { Network, type Welcome } from './game/Network';
+import { loadRifleLook } from './game/rifleLook';
 import { DEFAULT_BOTS, DEFAULT_PRIMARY, DEFAULT_RULES, isPrimaryId, parseBotList, parseMatchRules, type BotSkill } from '../shared/constants';
 
 const STORAGE_KEY = 'dustline-settings';
@@ -73,6 +74,10 @@ type Screen = { kind: 'menu'; error?: string } | { kind: 'game'; net: Network; w
 export default function App() {
   const [screen, setScreen] = useState<Screen>({ kind: 'menu' });
   const [settings, setSettings] = useState(loadSettings);
+  // The rifle's worn look (rifleLook.ts) loads while you're in the menu; a match waits for it
+  useEffect(() => {
+    void loadRifleLook();
+  }, []);
   const [connecting, setConnecting] = useState(false);
   const [mode, setMode] = useState<PlayMode>('offline');
 
@@ -88,8 +93,8 @@ export default function App() {
     try {
       // Offline always uses the page's own host; the saved address is only for Play Online.
       // Bot and match choices go with Play Offline only; an online server keeps its own setup.
-      const { net, welcome } =
-        m === 'online' ? await Network.connect(s.name, s.server, undefined, undefined, s.primary) : await Network.connect(s.name, '', s.bots, s.match, s.primary);
+      const joining = m === 'online' ? Network.connect(s.name, s.server, undefined, undefined, s.primary) : Network.connect(s.name, '', s.bots, s.match, s.primary);
+      const [{ net, welcome }] = await Promise.all([joining, loadRifleLook()]);
       setScreen({ kind: 'game', net, welcome });
     } catch (e) {
       setScreen({ kind: 'menu', error: e instanceof Error ? e.message : String(e) });
