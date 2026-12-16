@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { WeaponId } from '../../shared/constants';
 import { MuzzleFlash } from './muzzleFlash';
 import { BOLT, BOLT_LEN, buildRifleParts, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleMaterials } from './rifleModel';
+import { dressRifle, rifleLook } from './rifleLook';
 import { PartBuilder, type V3 } from './parts';
 import { along, lathe, rbox, side, withSurface, type P2 } from './gunParts';
 import { withUniform } from './clothTextures';
@@ -399,8 +400,12 @@ function facing(muzzle: V3, top: V3): V3 {
 
 /** The 7.62 mm battle rifle, with a holographic sight on its top cover's rail. */
 function buildRifle(mats: Materials): GunModel {
-  // The rifle (rifleModel.ts, the soldiers carry the same one), with the hands added here
-  const { gun: g, body, bolt: boltPart, puller, knob, mag } = buildRifleParts(mats, mats);
+  // The rifle (rifleModel.ts, the soldiers carry the same one), with the hands added here, in its
+  // worn look from Blender if that has loaded (rifleLook.ts)
+  const parts = buildRifleParts(mats, mats);
+  const look = rifleLook();
+  if (look) dressRifle(parts, mats, look);
+  const { gun: g, body, bolt: boltPart, puller, knob, mag } = parts;
   const b = new PartBuilder();
 
   // Right hand round the grip, the index finger on the trigger and the thumb round the far side

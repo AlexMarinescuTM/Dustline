@@ -39,6 +39,7 @@ const MIME: Record<string, string> = {
   '.json': 'application/json',
   '.ico': 'image/x-icon',
   '.m4a': 'audio/mp4', // the recorded sounds (public/sounds/)
+  '.glb': 'model/gltf-binary', // the BR-7's worn look (src/game/rifleLook.ts)
 };
 
 /** True only for an existing regular file. Never throws (the file may vanish at any time). */
