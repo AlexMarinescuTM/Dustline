@@ -257,8 +257,6 @@ class Synth {
 // ---- Recipes ------------------------------------------------------------------------
 
 type Gun = 'rifle' | 'pistol';
-/** The guns with shots of their own (the sniper rifle has recordings, but no synthesized voice). */
-export type ShotSound = Gun | 'sniper';
 
 /**
  * A gunshot as heard close by: the muzzle blast's pressure front, its crack, the bark of the
@@ -493,7 +491,7 @@ const RELOAD_PARTS = ['magRelease', 'pouch', 'magIn', 'tap', 'chargeBack', 'bolt
  * handle latching home, and each gun's trigger resetting as it is let go after a shot. They are
  * made after every other sound, from seeds of their own, so adding them changed none of the rest.
  */
-const LATER_PARTS = ['rack', 'chargeHome', 'triggerReset', 'pistolTriggerReset', 'boltUp', 'boltBack', 'boltForward', 'sniperMagRelease', 'sniperMagIn'] as const;
+const LATER_PARTS = ['rack', 'chargeHome', 'triggerReset', 'pistolTriggerReset'] as const;
 export type ReloadPart = (typeof RELOAD_PARTS)[number] | (typeof LATER_PARTS)[number];
 /** When the magazine seats in a magIn sound (it slides in first). */
 export const MAG_SEAT = 0.06;
@@ -563,28 +561,6 @@ function reloadPart(s: Synth, part: ReloadPart): Mono {
       break;
     case 'pistolTriggerReset': // the same in the pistol's striker trigger: lighter and brighter
       s.click(x, 0, 3800, 0.5);
-      break;
-    // The sniper rifle's own (stand-ins until its recordings load; each timed as the recording is,
-    // recipe.json's leads)
-    case 'boltUp': // the bolt handle turned up, unlocking
-      s.click(x, 0.012, 2400, 0.8);
-      break;
-    case 'boltBack': // the bolt drawn back to its stop
-      s.scrape(x, 0, 0.13, 2200, 0.45);
-      s.clack(x, 0.13, 1300, 0.8);
-      break;
-    case 'boltForward': // pushed home on a round, then turned down and locked
-      s.scrape(x, 0, 0.12, 2000, 0.45);
-      s.clack(x, 0.12, 1000, 1);
-      s.click(x, 0.2, 2600, 0.5);
-      break;
-    case 'sniperMagRelease': // the magazine catch, the magazine drawn out
-      s.click(x, 0, 2300, 1);
-      s.scrape(x, 0.01, 0.08, 1800, 0.4);
-      break;
-    case 'sniperMagIn': // the magazine pushed up into the well and latched
-      s.scrape(x, 0, 0.237, 1700, 0.4);
-      s.click(x, 0.237, 1400, 1.1);
       break;
   }
   s.fadeOut(x, 0.03);
@@ -855,10 +831,10 @@ function reverbIR(s: Synth): [Mono, Mono] {
 
 /** Every sound, as raw samples: a few variants of each. */
 export interface SoundSamples {
-  gunshotOwn: Record<ShotSound, Mono[]>; // your own, heard from behind the gun
-  gunshot: Record<ShotSound, Mono[]>; // another soldier's, close
-  gunshotMid: Record<ShotSound, Mono[]>;
-  gunshotFar: Record<ShotSound, Mono[]>;
+  gunshotOwn: Record<Gun, Mono[]>; // your own, heard from behind the gun
+  gunshot: Record<Gun, Mono[]>; // another soldier's, close
+  gunshotMid: Record<Gun, Mono[]>;
+  gunshotFar: Record<Gun, Mono[]>;
   action: Record<Gun, Mono[]>;
   crack: Mono[];
   ricochet: Mono[];
@@ -892,9 +868,6 @@ export interface SoundSamples {
 const SURFACES: Surface[] = ['metal', 'stone', 'masonry', 'wood', 'sand'];
 
 /** Builds every sound at sample rate `sr` (about a tenth of a second of work). */
-/** The sniper rifle's shots, synthesized: the battle rifle's (the same samples), until its own recordings load. */
-const withSniper = (r: Record<Gun, Mono[]>): Record<ShotSound, Mono[]> => ({ ...r, sniper: r.rifle });
-
 export function synthesize(sr: number): SoundSamples {
   const s = new Synth(sr);
   let seed = 1;
@@ -910,10 +883,10 @@ export function synthesize(sr: number): SoundSamples {
   const reverb = reverbIR(s);
   s.seed(9002);
   const bank: SoundSamples = {
-    gunshotOwn: withSniper(per(guns, 4, (g) => gunshot(s, g))),
-    gunshot: withSniper(per(guns, 4, (g) => gunshot(s, g))),
-    gunshotMid: withSniper(per(guns, 2, (g) => gunshotFar(s, g))),
-    gunshotFar: withSniper(per(guns, 2, (g) => gunshotFar(s, g))),
+    gunshotOwn: per(guns, 4, (g) => gunshot(s, g)),
+    gunshot: per(guns, 4, (g) => gunshot(s, g)),
+    gunshotMid: per(guns, 2, (g) => gunshotFar(s, g)),
+    gunshotFar: per(guns, 2, (g) => gunshotFar(s, g)),
     action: per(guns, 3, (g) => action(s, g)),
     crack: variants(3, () => crack(s)),
     ricochet: variants(4, () => ricochet(s)),
