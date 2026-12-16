@@ -250,6 +250,7 @@ tests/                unit tests (Vitest, npm test)
 dustline_blender/
   weapons/            the guns as Blender files (br7_battle_rifle, m9_pistol, awm_sniper_rifle .blend; glb/: the same as glTF; previews/: renders), exported from the game's own models (`chore/blender-export`); the game doesn't use them
                       awm_sniper_rifle_worn.blend: the AWM with worn, procedural Cycles materials (`feat/awm-blender-look`), its renders in previews/awm_sniper_rifle_worn_*.png; scripts/awm_worn_look.py makes them
+                      m9_pistol_worn.blend: the M9 with worn, procedural Cycles materials and very worn walnut grip panels (`feat/m9-blender-look`), its renders in previews/m9_pistol_worn_*.png; scripts/m9_worn_look.py makes them
 public/favicon.svg
 public/sounds/        the recorded sounds (AAC .m4a, mono), named by their place in the sound bank (gunshotOwn.rifle-0.m4a); CREDITS.md: each source and its license
 tools/head/
@@ -405,8 +406,28 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
-### 2026-12-16 · `feat/awm-blender-look`
+### 2026-12-16 · `feat/m9-blender-look`
 **Status:** committed, pushed, PR open into `dev`.
+
+After the AWM's worn look (`feat/awm-blender-look`) the owner asked: "do the same worn look for the pistol, but on the pistol please also add a like a vvery worn wood on the sides of the grip." So this is the same step 1 for the M9: the look made in Blender only, with renders to approve. The game doesn't change, and the original `m9_pistol.blend` stays as it was.
+
+**What is new**
+- `dustline_blender/weapons/m9_pistol_worn.blend`: the M9 with procedural Cycles materials:
+  - **grip panels** (`grip_walnut`): very worn walnut. The oil finish is rubbed off in patches drawn out along the grain and on every edge, the bare wood dried and greyed, dirt packed into the open grain and worked in black along the panel's border, scratched across the face, dented, chipped on the edges and cracked along the grain. Where the finish is left the walnut is dark, as with years of hands. In the model the panels were the stippled black inserts: they share a mesh with the back strap and the frame's grooves, so the script gives the wood to the panel's faces outside the frame's sides and leaves the rest black;
+  - **slide** (`slide_nitrided`): dark nitrided steel worn bright on its edges, scratched, grimy (the BR-7's worn steel);
+  - **frame** (`frame_polymer`): black polymer scuffed pale and chalky on the edges; the **back strap** (`backstrap_stippled`) stippled;
+  - **barrel, hammer, pins and sights** (`small_steel`), the **slide release** (`levers_black`, worn anodising), **serrations, trigger and magazine base** (`dark_polymer`);
+  - the sights' **green dots** and the **red ready-to-fire dot** glow (`sight_dots`, `ready_dot`); the round's brass and copper as on the AWM.
+  The imported meshes are loose triangles: the script welds them and smooths by angle (30°), so curves are round and flats flat. The pistol is small, so its wear patterns run twice as fine as the rifles'.
+- `dustline_blender/weapons/previews/m9_pistol_worn_{side,grip,grip_left,slide,hero}.png`: Cycles renders (160 samples, denoised) in the city studio light with an area light, the same as the BR-7's and the AWM's.
+- `dustline_blender/weapons/scripts/m9_worn_look.py`: makes the file and the renders from `m9_pistol.blend` (the command is at its top; mode `before` renders the untouched gun with the same lights and cameras). Its helpers and the steel, polymer, rubber and anodised materials are the AWM script's (the helpers and `worn_steel` the BR-7's); the walnut's grain is the BR-7's, turned to run down the grip; the worn walnut, its scratches (lines only across the panel's face) and the glowing dots are new.
+
+**Known:** the frame's moulded stipple (in the game's texture) is a fine procedural texture here; the lit right panel shows the wear most, the left one in shadow more of the dark finish. Step 2 (the game loading a baked version) isn't started.
+
+Files: `dustline_blender/weapons/m9_pistol_worn.blend` (new), `dustline_blender/weapons/previews/m9_pistol_worn_*.png` (new, 5), `dustline_blender/weapons/scripts/m9_worn_look.py` (new), `dustline.md` (§6 file map, this entry; the `feat/awm-blender-look` entry marked merged).
+
+### 2026-12-16 · `feat/awm-blender-look`
+**Status:** merged into `dev` (PR #105).
 
 The owner asked the other session to give the battle rifle "a bit more of a scruffy look to it. A more metalic feel to it and the wood to look more realistic" with Blender (`feat/br7-blender-look`), then asked here: "Take a look at what the other session is doing in blender and please do it for the sniper rifle." So this is the same step 1 for the AWM: the look made in Blender only, with renders to approve. The game doesn't change, and the original `awm_sniper_rifle.blend` stays as it was.
 
