@@ -25,6 +25,7 @@ import { MuzzleFlash } from './muzzleFlash';
 import { PartBuilder, type V3 } from './parts';
 import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
 import { addHead, headLook } from './soldierHead';
+import { eyeTexture, faceTextures, hairAt, SKIN_STRANDS, withFur, withSkin } from './faceTextures';
 import { bootGeometry } from './boot';
 import { Footwork, spring, type FootOut, type FootXZ } from './footwork';
 import { posedHand, SOLDIER_RIFLE } from './handPoses';
@@ -119,7 +120,7 @@ function sleeves() {
     const rig = new ArmRig();
     rig.set(j);
     l.update(rig);
-    l.geo.userData.metreUVs = true; // its own, round the arm: a box projection streaks on a tube
+    l.geo.userData.ownUVs = true; // its own, round the arm: a box projection streaks on a tube
     return l.geo;
   };
   const joints = (id: 'soldierRight' | 'soldierLeft', shoulder: V3, elbow: V3, side: 1 | -1): ArmJoints => {
@@ -130,7 +131,7 @@ function sleeves() {
   const fore = (j: ArmJoints) => {
     const geo = mergeGeometries([loft(j, UPPER - 0.03, SLEEVE_END, sleeveRadius), loft(j, CUFF_BAND[0], CUFF_BAND[1], cuffRadius)]);
     if (!geo) throw new Error('soldier sleeves: the forearm parts do not merge');
-    geo.userData.metreUVs = true;
+    geo.userData.ownUVs = true;
     return geo;
   };
   soldierSleeves = {
@@ -322,13 +323,27 @@ export class Soldier {
     // Skin and face: the tone and the look (glasses, facial hair, headset, hair) come from the name
     const tone = nameHash(name) % SKIN_TONES.length;
     const look = headLook(nameHash(name), tone);
-    const skinColour = new THREE.Color(SKIN_TONES[tone]);
-    const skin = mat(SKIN_TONES[tone], 0.66);
-    const lips = mat(skinColour.clone().multiply(new THREE.Color(0.8, 0.55, 0.52)).getHex(), 0.45);
-    const hair = mat(look.hair, 0.9);
-    const stubble = mat(skinColour.clone().lerp(new THREE.Color(look.hair), look.facialHair === 0 ? 0.16 : 0.42).getHex(), 0.8); // or a clean shave's shadow
-    const eyeWhite = mat(0xc4baab, 0.3);
-    const iris = mat(0x2a1c13, 0.2);
+    // The face: MakeHuman's head shaped per soldier (soldierHead.ts), its skin painted on its own
+    // layout and shaded as skin, its hair as shells (faceTextures.ts)
+    const tex = faceTextures();
+    const hairTex = tex.hair[look.facialHair];
+    const face = withSkin(mat(SKIN_TONES[tone], 1), 0.9, { texture: hairTex, colour: new THREE.Color(look.hair), strands: tex.strands, brows: tex.brows });
+    face.map = tex.tint.clone(); // clones (Soldier.dispose disposes maps) sharing the image
+    face.roughnessMap = tex.surface;
+    face.bumpMap = tex.pores;
+    face.bumpScale = 0.35;
+    const eye = () => {
+      const m = mat(0xffffff, 0.06); // wet: it catches the sky
+      m.map = eyeTexture(look.iris).clone();
+      return m;
+    };
+    const lash = mat(0xffffff, 0.8);
+    lash.map = tex.lashes.clone();
+    lash.alphaTest = 0.35;
+    lash.side = THREE.DoubleSide;
+    const fur = withFur(mat(look.hair, 0.6), hairTex, tex.strands, SKIN_STRANDS); // (hair has a sheen) // short hair, eyebrows, beards
+    const faceScarf = cloth(0xb7a37b, 0.9); // the shemagh pulled up over the nose and mouth
+    faceScarf.side = THREE.DoubleSide;
     const headset = mat(0x3a3c33, 0.7); // comms headset, olive drab
     const shades = mat(0x1d2a31, 0.08, 0.85); // shooting glasses: a dark mirror tint you can just see through
     shades.transparent = true;
@@ -440,12 +455,11 @@ export class Soldier {
     this.upper.position.y = SHOULDER_Y;
     this.trunk.add(this.upper);
     const hd = new PartBuilder(true);
-    hd.add(new THREE.CylinderGeometry(0.052, 0.062, 0.14, 10), skin, [0, 0.08, 0.005]); // neck
     hd.add(new THREE.TorusGeometry(0.068, 0.034, 8, 18), scarf, [0, 0.055, 0.005], [Math.PI / 2, 0, 0], [1, 1.12, 1]); // shemagh
     hd.add(new THREE.SphereGeometry(0.055, 10, 8), scarf, [0.01, 0.045, -0.07], [0, 0, 0], [1.2, 0.8, 0.8]); // its knot
-    // The head: a sculpted face with eyes, hair and facial hair, and the helmet (soldierHead.ts)
-    addHead(hd, { skin, lips, eyeWhite, iris, hair, stubble, helmet, gear, dark, band, lens: shades, headset }, look, [0, HEAD_Y, 0.005]);
-    hd.build(this.head, only(skin, helmet));
+    // The head and neck: a face with eyes and lashes, hair and facial hair, and the helmet (soldierHead.ts)
+    addHead(hd, { face, eyeR: eye(), eyeL: eye(), lash, fur, scarf: faceScarf, helmet, gear, dark, band, lens: shades, headset }, look, [0, HEAD_Y, 0.005], hairAt(hairTex));
+    hd.build(this.head, only(face, faceScarf, helmet));
     // Arms: upper arms and forearms (with elbow pads and gloved hands)
     const arm = (build: (b: PartBuilder) => void) => {
       const g = new THREE.Group();

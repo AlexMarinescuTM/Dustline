@@ -2,7 +2,7 @@
 
 A simple browser military FPS. There is one mode: **free-for-all against 1–8 bots**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. You choose how many bots there are, how hard each one is, the time limit (1–30 minutes) and the kill limit (5–100). Friends who join take a bot's place, so you can play alone or with friends.
 
-Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image files: the textures are drawn on canvases. The guns' sounds are real recordings (The Free Firearm Sound Library, CC0, in `public/sounds/`); every other sound is synthesized in code. All are played with the Web Audio API.
+Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image files: the textures are drawn on canvases. The guns' sounds are real recordings (The Free Firearm Sound Library, CC0, in `public/sounds/`); every other sound is synthesized in code. The soldiers' heads start from MakeHuman's base mesh and face shapes (CC0; `tools/head/`). All are played with the Web Audio API.
 
 ## Run it
 
@@ -200,6 +200,7 @@ src/
 tests/             unit tests (npm test): shared code, the server's match rules, settings, sounds, hands and boots
 public/sounds/    the recorded gun sounds (The Free Firearm Sound Library, CC0; see CREDITS.md there)
 tools/sounds/     rebuilds the recorded sounds from downloaded recordings (needs ffmpeg)
+tools/head/       builds the soldiers' head data (src/game/headMesh.ts) from MakeHuman's files (CC0)
 .github/workflows/
   test.yml         Test Run: type check, build and tests on every pull request
 ```
