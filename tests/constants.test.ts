@@ -17,12 +17,14 @@ import {
   PLAYER_COLOR_NAMES,
   MAX_PLAYERS,
   BOT_NAMES,
+  MP5,
   RIFLE,
   SCOPE_ZOOMS,
   SNIPER,
   WEAPONS,
   blastDamage,
   carried,
+  damageAt,
   isPrimaryId,
   impactOf,
   isThrowStyle,
@@ -190,11 +192,37 @@ describe('the sniper rifle and the loadout', () => {
     expect(carried('rifle')).toEqual(['rifle', 'pistol']);
     expect(carried('sniper')).toEqual(['sniper', 'pistol']);
   });
-  it.each([['rifle', true], ['sniper', true], ['pistol', false], ['constructor', false], ['', false], [null, false], [1, false]])(
+  it.each([['rifle', true], ['sniper', true], ['mp5', true], ['pistol', false], ['constructor', false], ['', false], [null, false], [1, false]])(
     'isPrimaryId(%j) is %s',
     (v, ok) => expect(isPrimaryId(v)).toBe(ok),
   );
   it('isWeaponId accepts the sniper rifle', () => expect(isWeaponId('sniper')).toBe(true));
+});
+
+describe('the MP5', () => {
+  it('is a 9 mm automatic: 30 rounds at 800 rounds a minute, 22 a hit', () => {
+    expect(MP5.caliber).toBe('9x19');
+    expect(MP5.auto).toBe(true);
+    expect(MP5.magSize).toBe(30);
+    expect(60 / MP5.fireInterval).toBeCloseTo(800, 0);
+    expect(MP5.damage).toBe(22);
+    expect(carried('mp5')).toEqual(['mp5', 'pistol']);
+    expect(isWeaponId('mp5')).toBe(true);
+  });
+  it('is the steadiest from the hip, the quickest to aim and the quickest to reload', () => {
+    for (const w of [RIFLE, PISTOL, SNIPER]) expect(MP5.hipSpread).toBeLessThan(w.hipSpread);
+    expect(MP5.adsRate).toBeGreaterThan(14); // the others' default
+    expect(MP5.reloadTime).toBeLessThan(RIFLE.reloadTime);
+    expect(MP5.emptyReloadTime).toBeLessThan(RIFLE.emptyReloadTime);
+  });
+  it('falls off past 25 m, to 68% from 50 m on; the other guns do not', () => {
+    expect(damageAt(MP5, 10)).toBe(22);
+    expect(damageAt(MP5, 25)).toBe(22);
+    expect(damageAt(MP5, 37.5)).toBeCloseTo(22 * 0.84, 6);
+    expect(damageAt(MP5, 50)).toBeCloseTo(22 * 0.68, 6);
+    expect(damageAt(MP5, 120)).toBeCloseTo(22 * 0.68, 6);
+    for (const w of [RIFLE, PISTOL, SNIPER]) expect(damageAt(w, 120)).toBe(w.damage);
+  });
 });
 
 describe('tables stay consistent', () => {

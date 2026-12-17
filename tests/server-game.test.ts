@@ -15,6 +15,7 @@ import {
   HEALTH_REGEN,
   INTERMISSION,
   MAX_HP,
+  MP5,
   NO_BOTS_LOBBY,
   PISTOL,
   RESPAWN_TIME,
@@ -446,15 +447,55 @@ describe('the sniper rifle and the loadout', () => {
     expect(state.players.find((p) => p.id === target.id)!.scoped).toBeUndefined();
   });
 
-  it('Hard bots carry the sniper rifle; Easy and Medium bots the rifle', () => {
+  it('Easy bots carry the rifle, Medium bots the rifle or the MP5, Hard bots the sniper rifle or the MP5', () => {
     game = new Game([]);
-    join('Host', null, ['easy', 'medium', 'hard']);
+    join('Host', null, ['easy', 'medium', 'medium', 'hard', 'hard', 'hard']);
     const bots = [...game.players.values()].filter((p) => p.bot);
     expect(bots.map((b) => [b.bot!.skill, b.primary])).toEqual([
       ['easy', 'rifle'],
+      ['medium', 'mp5'],
       ['medium', 'rifle'],
+      ['hard', 'mp5'],
+      ['hard', 'sniper'],
       ['hard', 'sniper'],
     ]);
+  });
+});
+
+describe('the MP5', () => {
+  let shooter: Player;
+  let target: Player;
+  beforeEach(() => {
+    vi.spyOn(performance, 'now').mockReturnValue(2_000_000);
+    shooter = join('Smg', null, null, true, 'mp5')!;
+    target = join('Target')!;
+    game.tick(TICK);
+  });
+
+  it('does its full 22 up close, with its 9 mm round; a player without it cannot fire it', () => {
+    place(shooter, OPEN_5);
+    place(target, DROP);
+    shoot(shooter, up(DROP, 1.2), 'mp5');
+    expect(target.hp).toBe(MAX_HP - MP5.damage);
+    expect(socketOf(shooter).of('hit').at(-1)).toMatchObject({ damage: 22, head: false, cause: '9x19' });
+    shoot(target, up(OPEN_5, 1.2), 'mp5'); // the target carries the rifle
+    expect(shooter.hp).toBe(MAX_HP);
+  });
+
+  it('does less from further than 25 m: 15 from 50 m on', () => {
+    // Two spots in the open, 50 m or more apart, that see each other
+    let pair: [Vec3, Vec3] | null = null;
+    for (let x = -28; x <= 28 && !pair; x += 2)
+      for (let z = -28; z <= 28 && !pair; z += 2) {
+        const a: Vec3 = [x, 0, -27], b: Vec3 = [x, 0, 27];
+        const clear = (p: Vec3) => !MAP_BOXES.some((m) => p[0] > m.min[0] - 0.5 && p[0] < m.max[0] + 0.5 && p[2] > m.min[2] - 0.5 && p[2] < m.max[2] + 0.5 && m.min[1] < 1.8);
+        if (clear(a) && clear(b) && lineOfSight(up(a, EYE_HEIGHT), up(b, 1.2), MAP_BOXES)) pair = [a, b];
+      }
+    expect(pair).not.toBeNull();
+    place(shooter, pair![0]);
+    place(target, pair![1]);
+    shoot(shooter, up(pair![1], 1.2), 'mp5');
+    expect(target.hp).toBe(MAX_HP - Math.round(MP5.damage * MP5.falloff.least));
   });
 });
 

@@ -557,7 +557,7 @@ prism('rear_sight_base', [(6, 30.5), (40, 30.5), (40, 33.5), (36, 35.5), (10, 35
 for sx in (1, -1):
     prism(f'rear_sight_ear{sx}', [(13, 34), (33, 34), (33, 44), (29, 49.5), (17, 49.5), (13, 44)], 'x', sx * 7.9 - (2.2 if sx > 0 else 0), sx * 7.9 + (0 if sx > 0 else -2.2), RECEIVER, body, bevel=0.9, segs=2)
 drum = lathe('rear_sight_drum', [(-7.6, 7.2), (-7.2, 8.2), (7.2, 8.2), (7.6, 7.2)], 'x', (0, 23, SIGHT_Z), STEEL, body, n=40)
-cut(drum, lathe('aperture_a', [(-12, 1.1), (12, 1.1)], 'y', (0, 23, SIGHT_Z), n=20))  # the small aperture, in line
+cut(drum, lathe('aperture_a', [(-12, 2.4), (12, 2.4)], 'y', (0, 23, SIGHT_Z), n=24))  # the large (low-light) aperture, in line: the game sights through it
 cut(drum, lathe('aperture_b', [(-12, 1.6), (12, 1.6)], 'z', (0, 23, SIGHT_Z), n=20))  # a larger one, turned up
 for k in range(8):  # the drum's grip notches
     a = 22.5 + 45 * k
@@ -669,11 +669,11 @@ for t in [0, 10, 20] + [24 + 3 * i for i in range(24)] + [96, 100, 103, 105.5, 1
         w, back, front = w * f, back * f, front * f
     gsecs.append(grip_section(t, w, back, front))
 loft('pistol_grip', gsecs, GRIP, body, smooth=50)
-guard = prism('trigger_guard', [(88, -47), (166, -47)] + arc(150, -57, 16, 0, -90, 8) + arc(102, -60, 14, -90, -180, 8)[:-1], 'x', -5.5, 5.5, POLY, body, bevel=1.6, segs=3)
-cut(guard, prism('guard_cut', [(95, -46), (159, -46)] + arc(148, -55.5, 11, 0, -90, 8) + arc(104, -58.5, 9, -90, -180, 8)[:-1], 'x', -8, 8))
+guard = prism('trigger_guard', [(73, -47), (151, -47)] + arc(135, -57, 16, 0, -90, 8) + arc(87, -60, 14, -90, -180, 8)[:-1], 'x', -5.5, 5.5, POLY, body, bevel=1.6, segs=3)
+cut(guard, prism('guard_cut', [(80, -46), (144, -46)] + arc(133, -55.5, 11, 0, -90, 8) + arc(89, -58.5, 9, -90, -180, 8)[:-1], 'x', -8, 8))
 # The blade's toe bows toward the muzzle (+Y); the previous outline bowed rearward, making the
 # trigger look back-to-front in profile.
-prism('trigger_blade', [(124, -46), (117, -46), (117.5, -53), (119.5, -60), (123.5, -64.5), (126.5, -65), (124.5, -60), (122.5, -53)], 'x', -3.2, 3.2, STEEL, trig, bevel=0.6, segs=2, smooth=30)
+prism('trigger_blade', [(103, -46), (110, -46), (109.5, -53), (107.5, -60), (103.5, -64.5), (100.5, -65), (102.5, -60), (104.5, -53)], 'x', -3.2, 3.2, STEEL, trig, bevel=0.6, segs=2, smooth=30)  # a 78 mm reach from the grip's back
 for sx in (1, -1):  # the push pin through the housing's tail, and the stock's
     lathe(f'housing_pin{sx}', [(0, 3.1), (1.0, 3.1), (1.5, 2.4)], (sx, 0, 0), (sx * 15, 14, -31), STEEL, body, n=20)
     lathe(f'cap_pin{sx}', [(0, 3.0), (1.0, 3.0), (1.5, 2.3)], (sx, 0, 0), (sx * 16.5, -9, -12), STEEL, body, n=20)

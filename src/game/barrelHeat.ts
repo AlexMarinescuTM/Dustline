@@ -22,6 +22,7 @@ export const BARREL_HEAT: Record<WeaponId, { perShot: number; cool: number }> = 
   rifle: { perShot: 0.05, cool: 8 }, // 7.62 mm, 670 rpm
   pistol: { perShot: 0.06, cool: 6 }, // a lighter barrel: heats and cools a little faster
   sniper: { perShot: 0.09, cool: 10 }, // a magnum load heats more each shot; the heavy barrel cools slowly
+  mp5: { perShot: 0.035, cool: 6 }, // 9 mm at 800 rpm: little heat a shot, but many shots; a light barrel cools fast
 };
 
 /** The wisps rising from a hot barrel: from what heat, how many a second at most, and how long they last. */

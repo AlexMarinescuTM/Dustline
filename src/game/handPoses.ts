@@ -10,6 +10,7 @@ import {
   RIFLE_CHARGER, RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE, RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
   SNIPER_BOLT, SNIPER_BORE, SNIPER_FORE, SNIPER_FORE_SHAPE, SNIPER_GRIP, SNIPER_GRIP_W, SNIPER_GUARD, SNIPER_GUARD_HOLE, SNIPER_GUARD_W, SNIPER_MAG,
   SNIPER_STOCK, SNIPER_STOCK_W, SNIPER_THUMBHOLE, SNIPER_TRIGGER, SNIPER_TRIGGER_W,
+  MP5_CHARGER, MP5_GRIP, MP5_GRIP_W, MP5_GUARD, MP5_GUARD_HOLE, MP5_GUARD_W, MP5_HANDGUARD, MP5_LOWER, MP5_LOWER_W, MP5_MAG, MP5_TRIGGER, MP5_TRIGGER_W,
 } from './gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, handScene, hookPoint, seat, skeleton, type HandDetail, type HandGeometry, type HandPose } from './hand';
 import { profileX, RoundBox, union, type Sdf, type V3 } from './sdfMesh';
@@ -294,6 +295,79 @@ const POSES = {
     curlThumb(p, held, { aim: [k[0] + 0.006, k[1] - 0.014, k[2] + 0.01] });
     return p;
   },
+  /**
+   * The MP5 (its body space, mp5Model.ts): the right hand round the walnut grip, the index finger on
+   * the trigger, the thumb round the far side. Placed as on the battle rifle's grip, moved to this
+   * one (its top 141 mm further forward and 55 mm higher: the MP5's grip hangs from a shallower
+   * housing), then 1 cm higher and 8 mm forward still, so the index finger reaches its trigger.
+   */
+  mp5Right: () => {
+    const grip = profileX(MP5_GRIP, MP5_GRIP_W / 2);
+    const p = handPose(1, [0.023, -0.095, 0.01], [0.091, 0.182, -0.979], [0.986, 0.03, 0.162]);
+    p.cup = 0.6;
+    seat(p, grip, 0.0006);
+    for (const i of [1, 2, 3]) curlFinger(p, i, grip);
+    triggerFinger(p, union(grip, MP5_LOWER_SDF), MP5_TRIGGER_SDF, [-0.01, -0.057, -0.116], -0.3);
+    curlThumb(p, grip, { aim: [-0.026, -0.053, -0.067] });
+    return p;
+  },
+  /** ...the left hand under the slim handguard, the fingers side by side up its right side, the thumb up its left. */
+  mp5Left: () => {
+    const guard = mp5HandguardSdf();
+    const p = handPose(-1, [-0.018, MP5_HANDGUARD.y0 - 0.013, -0.24], [0.55, 0.12, -0.83], [0.1, -0.98, 0.04]);
+    seat(p, guard, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: [-0.07, 0, 0.04, 0.08][i] });
+    curlThumb(p, guard);
+    return p;
+  },
+  /** ...the same left hand open (letting go of the handguard and of the cocking handle), its wrist where the gripping hand's is. */
+  mp5Open: (): HandPose => ({
+    ...pose('mp5Left'),
+    fingers: [
+      { mcp: 0.2, pip: 0.25, dip: 0.1, spread: 0.08 },
+      { mcp: 0.15, pip: 0.25, dip: 0.1 },
+      { mcp: 0.2, pip: 0.3, dip: 0.15, spread: -0.06 },
+      { mcp: 0.25, pip: 0.35, dip: 0.2, spread: -0.12 },
+    ],
+    thumb: { abduct: 0.5, flex: 0.1, mcp: 0.15, ip: 0.1 },
+    cup: 0.15,
+  }),
+  /**
+   * ...the left hand holding a magazine by its foot (posed round it seated in the gun; Weapon.ts
+   * carries it to the pouch and back): the floor plate in the palm, the fingers up its right side,
+   * the thumb up its left. The sniper rifle's hold, tipped back with the MP5's raked magazine.
+   */
+  mp5Mag: () => {
+    const mag = mp5MagSdf();
+    const fwd = norm3([0.3, 0.775, 0.15]);
+    const p = handPose(-1, add3(MP5_MAG.foot, add3(scale3(fwd, -0.06), [-0.01, -0.022, -0.001])), fwd, norm3([-0.2, 0.025, -0.96]));
+    p.cup = 0.45;
+    seat(p, mag, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, mag, { spread: [-0.05, 0, 0.03, 0.07][i] });
+    curlThumb(p, mag);
+    return p;
+  },
+  /**
+   * ...the left hand on the cocking handle, to pull it back (and slap it down): behind and below the
+   * knob, the palm forward, the index and middle fingers hooked over the knob and down its front,
+   * the others curled in under it, the thumb tucked against them. As the rifle's charging hand.
+   */
+  mp5Charge: () => {
+    const held = mp5ChargerSdf();
+    const k = MP5_CHARGER.knob;
+    const p = handPose(-1, [k[0] - 0.04, k[1] - 0.12, k[2] + 0.026], [0.05, 1, 0], [-0.1, 0, 1]);
+    const front = k[2] - MP5_CHARGER.r - 0.004; // the fingertips, down the knob's front
+    const hook = { mcp: [0.2, 1.1] as [number, number], aimWeight: 1.5 };
+    curlFinger(p, 0, held, { ...hook, spread: -0.06, aim: [k[0] + 0.004, k[1] - 0.004, front] });
+    curlFinger(p, 1, held, { ...hook, spread: -0.06, aim: [k[0] - 0.008, k[1] + 0.006, front] });
+    p.fingers[2] = { mcp: 1.45, pip: 1.6, dip: 0.9, spread: -0.04 };
+    p.fingers[3] = { mcp: 1.5, pip: 1.6, dip: 0.9, spread: -0.09 };
+    p.cup = 0.5;
+    const ring = skeleton(p).fingers[2].joints[1];
+    const tuck: V3 = [ring[0] + 0.004, ring[1] - 0.022, ring[2] + 0.006];
+    curlThumb(p, (px, py, pz) => Math.hypot(px - tuck[0], py - tuck[1], pz - tuck[2]) - 0.006, { aim: tuck, aimWeight: 3 });
+    return p;
+  },
   /** The grenade (its centre at the origin): the palm over the lever, the fingers round the far side, the thumb across the front. */
   grenadeRight: () => {
     const p = grenadeHold();
@@ -423,6 +497,41 @@ function sniperKnobSdf(): Sdf {
   return union(knob, arm, receiver);
 }
 
+/** A capsule from `a` to `b`, `r` thick. */
+function capsule(a: V3, b: V3, r: number): Sdf {
+  const ax = b[0] - a[0], ay = b[1] - a[1], az = b[2] - a[2];
+  const l2 = ax * ax + ay * ay + az * az;
+  return (x, y, z) => {
+    const t = Math.min(1, Math.max(0, ((x - a[0]) * ax + (y - a[1]) * ay + (z - a[2]) * az) / l2));
+    return Math.hypot(x - a[0] - ax * t, y - a[1] - ay * t, z - a[2] - az * t) - r;
+  };
+}
+
+/** Its slim handguard and the cocking lever tube over it, for the left hand (mp5Left). */
+export function mp5HandguardSdf(): Sdf {
+  const { z0, z1, halfW, y0, y1, r, tubeY, tubeR } = MP5_HANDGUARD;
+  const guard = new RoundBox([0, (y0 + y1) / 2, (z0 + z1) / 2], [X, Y, Z], [halfW, (y1 - y0) / 2, (z1 - z0) / 2], r);
+  const tube: Sdf = (x, y, z) => Math.max(Math.hypot(x, y - tubeY) - tubeR, -0.395 - z, z + 0.24);
+  return union((x, y, z) => guard.d(x, y, z), tube);
+}
+
+/** Its magazine where it sits in the gun (the lower part, raked forward), for the left hand that changes it. */
+function mp5MagSdf(): Sdf {
+  const { foot, up, halfW, depth } = MP5_MAG;
+  const back: V3 = [0, -up[2], up[1]];
+  const box = new RoundBox(add3(foot, scale3(up, 0.035)), [X, up, back], [halfW + 0.002, 0.04, depth / 2 + 0.002], 0.003);
+  return (x, y, z) => box.d(x, y, z);
+}
+
+/** Its cocking handle's knob and stem, the tube it runs in and the handguard under it, for the hand that cocks it. */
+function mp5ChargerSdf(): Sdf {
+  const { knob: k, out, length, r } = MP5_CHARGER;
+  const tip = add3(k, scale3(out, length / 2)), base = add3(k, scale3(out, -length / 2));
+  const knob = capsule(base, tip, r);
+  const stem = capsule([0, MP5_HANDGUARD.tubeY, k[2]], base, 0.0026);
+  return union(knob, stem, mp5HandguardSdf());
+}
+
 /** The pistol's grip: its panels, and the frame behind the trigger guard (the guard is solid in the outline, so it is left out). */
 function pistolGrip(): Sdf {
   const frame = profileX(PISTOL_FRAME, 0.014);
@@ -439,6 +548,8 @@ const RIFLE_LOWER_SDF = union(profileX(RIFLE_LOWER, RIFLE_LOWER_W / 2), cut(prof
 const PISTOL_TRIGGER_SDF = profileX(PISTOL_TRIGGER, PISTOL_TRIGGER_W / 2);
 const SNIPER_TRIGGER_SDF = profileX(SNIPER_TRIGGER, SNIPER_TRIGGER_W / 2);
 const SNIPER_LOWER_SDF = cut(profileX(SNIPER_GUARD, SNIPER_GUARD_W / 2), profileX(SNIPER_GUARD_HOLE, 1));
+const MP5_TRIGGER_SDF = profileX(MP5_TRIGGER, MP5_TRIGGER_W / 2);
+const MP5_LOWER_SDF = union(profileX(MP5_LOWER, MP5_LOWER_W / 2), cut(profileX(MP5_GUARD, MP5_GUARD_W / 2), profileX(MP5_GUARD_HOLE, 1)));
 const PISTOL_FRAME_SDF = cut(profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2), profileX(PISTOL_GUARD, 1));
 /** ...and with the trigger guard filled in, for the other hand's fingers to wrap round and stay out of. */
 const PISTOL_FRAME_FILLED = profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2);

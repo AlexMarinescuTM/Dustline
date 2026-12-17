@@ -16,6 +16,7 @@ import {
   SPAWN_PROTECTION,
   WEAPONS,
   blastDamage,
+  damageAt,
   carried,
   chestHeight,
   eyeHeight,
@@ -382,7 +383,8 @@ export class Game {
     if (victim && wounded) {
       // The same spot on the body, where the body is now (clients place the hit reaction from it)
       const at: Vec3 = seenAt ? [end[0] + victim.pos[0] - seenAt[0], end[1] + victim.pos[1] - seenAt[1], end[2] + victim.pos[2] - seenAt[2]] : end;
-      this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head, at, w.caliber);
+      // falling off with distance for a pistol round (WeaponStats.falloff), whole points
+      this.damage(victim, shooter, Math.round(damageAt(w, maxT) * (head ? w.headshotMultiplier : 1)), head, at, w.caliber);
     }
   }
 

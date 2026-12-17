@@ -127,3 +127,56 @@ export const SNIPER_MAG = { z: -0.005, len: 0.095, depth: 0.075, halfW: 0.0115 }
  * the bore is the origin), how far it lifts (radians about the bore) and how far back it slides.
  */
 export const SNIPER_BOLT = { handle: { z: 0.078, knob: [0.047, -0.021, 0.09] as [number, number, number], r: 0.0105 }, lift: Math.PI / 3, travel: 0.115 };
+
+// ---- The MP5A3 (mp5Model.ts) ------------------------------------------------------------------
+// The MP5 is the Blender model's (dustline_blender/weapons/scripts/mp5_model.py), loaded as it is:
+// these are its outlines for the hands, read off that script (mm there, metres here). Its body space
+// is the .glb's: the bore is the z axis, the receiver's back is z = 0, the muzzle points -z.
+
+/** The pistol grip (walnut, raked back 20°) side on, from its top front down and round, and its width. */
+export const MP5_GRIP: P[] = [
+  [-0.0802, -0.0603], [-0.0773, -0.0678], [-0.075, -0.0712], [-0.0724, -0.0745], [-0.0705, -0.0781], [-0.0697, -0.082], [-0.0694, -0.0862],
+  [-0.0686, -0.0902], [-0.0672, -0.0939], [-0.0657, -0.0976], [-0.0643, -0.1014], [-0.0629, -0.1051], [-0.0614, -0.1088], [-0.0598, -0.1125],
+  [-0.0572, -0.1158], [-0.0548, -0.1192], [-0.0533, -0.1229], [-0.0527, -0.1269], [-0.0524, -0.1311], [-0.0513, -0.1349], [-0.0499, -0.1387],
+  [-0.0427, -0.1409], [-0.0296, -0.1361], [-0.0145, -0.1306], [-0.0095, -0.124], [-0.0109, -0.1202], [-0.0122, -0.1165], [-0.0135, -0.1127],
+  [-0.0143, -0.1087], [-0.0151, -0.1047], [-0.0159, -0.1008], [-0.0167, -0.0968], [-0.0176, -0.0929], [-0.0186, -0.089], [-0.0196, -0.0851],
+  [-0.0207, -0.0812], [-0.0219, -0.0774], [-0.0231, -0.0736], [-0.0244, -0.0698], [-0.0258, -0.0661], [-0.0273, -0.0624], [-0.0289, -0.0587],
+  [-0.0305, -0.055], [-0.0322, -0.0514], [-0.0358, -0.0442],
+];
+export const MP5_GRIP_W = 0.0295;
+/** The trigger housing under the receiver (polymer), from the grip forward to the magazine well, and its width. */
+export const MP5_LOWER: P[] = [
+  [-0.004, -0.023], [-0.004, -0.031], [-0.008, -0.04], [-0.016, -0.0465], [-0.03, -0.049], [-0.101, -0.049], [-0.15, -0.049], [-0.176, -0.047],
+  [-0.186, -0.041], [-0.188, -0.031], [-0.188, -0.023],
+];
+export const MP5_LOWER_W = 0.03;
+/** Its trigger guard, the opening through it, and its width. */
+export const MP5_GUARD: P[] = [
+  [-0.073, -0.047], [-0.151, -0.047], [-0.151, -0.057], [-0.1498, -0.0631], [-0.1463, -0.0683], [-0.1411, -0.0718], [-0.135, -0.073],
+  [-0.087, -0.074], [-0.0816, -0.0729], [-0.0771, -0.0699], [-0.0741, -0.0654],
+];
+export const MP5_GUARD_HOLE: P[] = [
+  [-0.08, -0.046], [-0.144, -0.046], [-0.144, -0.0555], [-0.1432, -0.0597], [-0.1408, -0.0633], [-0.1372, -0.0657], [-0.133, -0.0665],
+  [-0.089, -0.0675], [-0.0856, -0.0668], [-0.0826, -0.0649], [-0.0807, -0.0619],
+];
+export const MP5_GUARD_W = 0.011;
+/** The trigger (its face forward), and its width. */
+export const MP5_TRIGGER: P[] = [[-0.103, -0.046], [-0.11, -0.046], [-0.1095, -0.053], [-0.1075, -0.06], [-0.1035, -0.0645], [-0.1005, -0.065], [-0.1025, -0.06], [-0.1045, -0.053]];
+export const MP5_TRIGGER_W = 0.0064;
+/**
+ * The slim handguard round the barrel, under the cocking lever tube: a rounded box across (x, y), from
+ * z0 to z1 (it widens a little forward: halfW is its middle's), and the tube over it (its axis' height, radius).
+ */
+export const MP5_HANDGUARD = { z0: -0.38, z1: -0.25, halfW: 0.0195, y0: -0.0205, y1: 0.016, r: 0.012, tubeY: 0.02, tubeR: 0.011 };
+/**
+ * The curved magazine: where its floor plate's middle is, the way up the magazine from there (it is
+ * raked forward at the foot) and its size across (width, front to back).
+ */
+export const MP5_MAG = { foot: [0, -0.211, -0.27] as [number, number, number], up: [0, 0.87, 0.49] as [number, number, number], halfW: 0.0125, depth: 0.037 };
+/**
+ * The cocking handle, folded forward in its slot on the left of the tube at 45°: the knob's middle,
+ * which way it sticks out, its length and radius, and how far back the handle travels to cock.
+ */
+export const MP5_CHARGER = { knob: [-0.0191, 0.0391, -0.376] as [number, number, number], out: [-0.7071, 0.7071, 0] as [number, number, number], length: 0.018, r: 0.0048, travel: 0.105 };
+/** The sight line's height over the bore, and the rear sight's aperture (z): the eye sits behind it aiming. */
+export const MP5_SIGHT = { y: 0.04, rear: -0.0148 };

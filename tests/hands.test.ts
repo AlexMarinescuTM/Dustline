@@ -4,6 +4,7 @@ import { bootGeometry } from '../src/game/boot';
 import {
   PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W, RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE,
   RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
+  MP5_GRIP, MP5_GRIP_W, MP5_GUARD, MP5_GUARD_HOLE, MP5_GUARD_W, MP5_LOWER, MP5_LOWER_W, MP5_TRIGGER, MP5_TRIGGER_W,
 } from '../src/game/gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, seat, skeleton, type HandPose } from '../src/game/hand';
 import { buildEach, posedHand, type Built } from '../src/game/handPoses';
@@ -67,7 +68,7 @@ describe('hand', () => {
   });
 
   it('builds every posed hand in the game, finite and in one piece', () => {
-    for (const id of ['rifleRight', 'pistolLeft', 'pistolMag', 'pistolRack', 'grenadeLeft', 'grenadeReach', 'soldierRight', 'soldierLeft'] as const) {
+    for (const id of ['rifleRight', 'pistolLeft', 'pistolMag', 'pistolRack', 'mp5Right', 'mp5Left', 'mp5Open', 'mp5Mag', 'mp5Charge', 'grenadeLeft', 'grenadeReach', 'soldierRight', 'soldierLeft'] as const) {
       const { geo } = posedHand(id);
       expect(finite(geo.glove), id).toBe(true);
       expect(geo.glove.index!.count / 3, id).toBeGreaterThan(1000);
@@ -81,6 +82,10 @@ describe('hand', () => {
       rifleRight: {
         trigger: profileX(RIFLE_TRIGGER, RIFLE_TRIGGER_W / 2),
         gun: union(profileX(RIFLE_GRIP, RIFLE_GRIP_W / 2), union(profileX(RIFLE_LOWER, RIFLE_LOWER_W / 2), cut(profileX(RIFLE_GUARD, RIFLE_GUARD_W / 2), profileX(RIFLE_GUARD_HOLE, 1)))),
+      },
+      mp5Right: {
+        trigger: profileX(MP5_TRIGGER, MP5_TRIGGER_W / 2),
+        gun: union(profileX(MP5_GRIP, MP5_GRIP_W / 2), union(profileX(MP5_LOWER, MP5_LOWER_W / 2), cut(profileX(MP5_GUARD, MP5_GUARD_W / 2), profileX(MP5_GUARD_HOLE, 1)))),
       },
       pistolRight: {
         trigger: profileX(PISTOL_TRIGGER, PISTOL_TRIGGER_W / 2),

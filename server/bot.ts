@@ -7,6 +7,7 @@ import {
   CROUCH_SPREAD,
   HEAD_CENTER_Y,
   PISTOL,
+  MP5,
   RIFLE,
   SNIPER,
   SPRINT_SPEED,
@@ -148,7 +149,7 @@ const THREAT_MEMORY = 3;
 
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
 /** Full magazines in every gun. */
-const fullMags = (): Record<WeaponId, number> => ({ rifle: RIFLE.magSize, pistol: PISTOL.magSize, sniper: SNIPER.magSize });
+const fullMags = (): Record<WeaponId, number> => ({ rifle: RIFLE.magSize, pistol: PISTOL.magSize, sniper: SNIPER.magSize, mp5: MP5.magSize });
 /**
  * With the sniper rifle: once on target, the bot holds the reticle there this long (s) before it
  * fires, as a player steadies a scoped shot, and again after every bolt cycle.
@@ -180,8 +181,8 @@ export class Bot {
   protected nextThink = 0;
   protected nextShot = 0;
   protected burstLeft = 4;
-  /** The bot's primary weapon (Hard bots: the sniper rifle; see HardBot); it carries the pistol too. */
-  readonly primary: PrimaryId = 'rifle';
+  /** The bot's primary weapon (choosePrimary); it carries the pistol too. */
+  readonly primary: PrimaryId;
   /** The gun in hand, and the rounds in each gun's magazine (the reserve is endless). */
   protected weapon: WeaponId = 'rifle';
   protected mags: Record<WeaponId, number> = fullMags();
@@ -216,6 +217,15 @@ export class Bot {
     readonly slot: number,
   ) {
     this.s = SKILLS[skill];
+    this.primary = this.choosePrimary(slot);
+  }
+
+  /**
+   * Its primary weapon, by its place in the lobby (so a lobby's bots carry a mix, the same each
+   * match): Easy bots the rifle; Medium bots the rifle, every second one the MP5. (HardBot: its own.)
+   */
+  protected choosePrimary(slot: number): PrimaryId {
+    return this.skill === 'medium' && slot % 2 === 1 ? 'mp5' : 'rifle';
   }
 
   onSpawn() {
@@ -488,17 +498,21 @@ export class Bot {
     }
   }
 
-  /** Shots in the next burst: the skill's for the rifle; two to four aimed shots with the pistol; one with the sniper rifle. */
+  /**
+   * Shots in the next burst: the skill's for the rifle, half as many again with the MP5 (its rounds
+   * are lighter and it barely kicks); two to four aimed shots with the pistol; one with the sniper rifle.
+   */
   protected newBurst() {
     if (this.weapon === 'sniper') return 1;
-    const [lo, hi] = this.weapon === 'rifle' ? this.s.burst : [2, 5];
-    return Math.floor(rand(lo, hi));
+    const [lo, hi] = this.weapon === 'pistol' ? [2, 5] : this.s.burst;
+    const k = this.weapon === 'mp5' ? 1.5 : 1;
+    return Math.floor(rand(lo * k, hi * k));
   }
 
-  /** The longest wait between two shots of one burst: the rifle's rate, the pace of clicking the pistol, or working the sniper's bolt. */
+  /** The longest wait between two shots of one burst: an automatic's rate, the pace of clicking the pistol, or working the sniper's bolt. */
   protected shotGap() {
-    if (this.weapon === 'sniper') return SNIPER.fireInterval;
-    return this.weapon === 'rifle' ? RIFLE.fireInterval : PISTOL.fireInterval + 0.12;
+    if (this.weapon === 'pistol') return PISTOL.fireInterval + 0.12;
+    return WEAPONS[this.weapon].fireInterval;
   }
 
   private pickTarget(me: Player, game: Game, eye: Vec3, now: number) {
@@ -596,7 +610,7 @@ export class Bot {
         this.nextShot = now + rand(this.s.pause[0], this.s.pause[1]);
       } else {
         // The pistol is semi-automatic: one click per shot, a little slower than it could fire
-        this.nextShot = now + (this.weapon === 'rifle' ? RIFLE.fireInterval : rand(PISTOL.fireInterval + 0.02, this.shotGap()));
+        this.nextShot = now + (this.weapon === 'pistol' ? rand(PISTOL.fireInterval + 0.02, this.shotGap()) : WEAPONS[this.weapon].fireInterval);
       }
     }
   }

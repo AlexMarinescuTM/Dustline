@@ -17,7 +17,8 @@ import { handShapeAt, ViewMotion } from './viewMotion';
 import { markLayer, markUntoned } from './postFx';
 import { buildSniperParts, SCOPE, SNIPER_EJECT, SNIPER_MUZZLE, sniperMaterials, type SniperMaterials } from './sniperModel';
 import { BOLT_PHASES, boltAt, handOnBolt, RELOAD_BOLT } from './boltCycle';
-import { SNIPER_BOLT, SNIPER_BORE } from './gunShapes';
+import { SNIPER_BOLT, SNIPER_BORE, MP5_SIGHT } from './gunShapes';
+import { buildMp5Parts, MP5_BODY_Y, MP5_BOLT, MP5_EJECT, MP5_MUZZLE } from './mp5Model';
 
 export const SIGHTS_UP = 0.6;
 const SPRINT_ROT = new THREE.Euler(-0.25, 0.75, 0.35);
@@ -227,6 +228,7 @@ interface BoltView {
   part: THREE.Object3D;
   front: number; // the carrier's front edge when it is home
   rear: number; // the port's rear edge
+  plain?: boolean; // it only slides back, neither moved nor shortened to the port: the MP5's, which the receiver hides as it goes
 }
 
 /** One first-person gun. Its origin sits on the sight line, so ADS = sights centred on screen. */
@@ -255,6 +257,7 @@ interface GunModel {
   muzzle: THREE.Object3D;
   flash: MuzzleFlash;
   reticle: THREE.Object3D | null; // the red dot (rifle only); shown only while aiming down sights
+  peep?: THREE.Material; // a peep sight's rear aperture (the MP5's drum): it fades as the gun comes up to the eye
   kick: number; // how much the gun flips up when it fires
   pivot: THREE.Vector3 | null; // the reload turns the gun about this point (the right wrist, gun space); else about the gun's origin
   rightArm: RightArm | null; // a right forearm the wrist turns the gun against; else it is part of the gun
@@ -1171,6 +1174,185 @@ function buildSniper(mats: Materials, smats: SniperMaterials): GunModel {
   });
 }
 
+/**
+ * The MP5A3 (mp5Model.ts: the Blender model as it is), with the hands added: the right round the
+ * walnut grip, the left under the slim handguard. Aimed through the rear drum's aperture at the
+ * hooded front post (iron sights: no reticle).
+ */
+function buildMp5(mats: Materials): GunModel {
+  const g = new THREE.Group();
+  const { gun: body, bolt: boltPart, puller, mag } = buildMp5Parts();
+  body.position.y = MP5_BODY_Y; // its origin on the sight line
+  g.add(body);
+  const b = new PartBuilder();
+
+  // Right hand round the grip, the index finger on the trigger and the thumb round the far side; it
+  // stays on the grip, its forearm running back and down to the elbow
+  const right = posedHand('mp5Right');
+  const rightStart = new THREE.Vector3(...gloveHand(b, mats, right));
+  bake(b, body);
+  const rightArm = new ViewArm(mats, 1, palmOf(right.geo.skeleton));
+  body.add(rightArm.group);
+  rightArm.lay(rightStart, new THREE.Vector3(0.148, -0.265, 0.383).sub(rightStart));
+
+  // Left hand under the handguard. It lets go to change the magazine (and, from empty, to pull the
+  // cocking handle), and opens as it lets go.
+  const HAND: V3 = [-0.02, -0.045, -0.29];
+  const elbow: V3 = [-0.4, -0.4, 0.1];
+  const left = posedHand('mp5Left');
+  const lh = new PartBuilder();
+  const wrist = gloveHand(lh, mats, left);
+  const handGrip = handGroup(lh, HAND);
+  const lo = new PartBuilder();
+  gloveHand(lo, mats, posedHand('mp5Open'));
+  const handOpen = handGroup(lo, HAND);
+  const hand = new THREE.Group();
+  hand.position.set(...HAND);
+  handGrip.position.set(0, 0, 0);
+  handOpen.position.set(0, 0, 0);
+  handOpen.visible = false;
+  const handMag = handShape(mats, 'mp5Mag', left, HAND); // round the magazine's foot
+  const handCharge = handShape(mats, 'mp5Charge', left, HAND); // hooked over the cocking handle
+  hand.add(handGrip, handOpen, handMag, handCharge);
+  const arm = new ViewArm(mats, -1, palmOf(left.geo.skeleton));
+  body.add(hand, arm.group);
+
+  const dropMag = mag.clone();
+  const dropRound = dropMag.getObjectByName('round') ?? null;
+  dropMag.visible = false;
+  body.add(dropMag);
+
+  // The rear sight's drum, which fades aiming (its own material: the soldiers' and the stand-in's stay solid)
+  const rear = body.getObjectByName('rear_sight') as THREE.Mesh | undefined;
+  let peep: THREE.Material | undefined;
+  if (rear) {
+    peep = (rear.material as THREE.Material).clone();
+    peep.transparent = true;
+    rear.material = peep;
+    rear.renderOrder = 1;
+  }
+
+  const eject = new THREE.Object3D();
+  eject.position.set(...MP5_EJECT);
+  eject.rotation.x = -Math.PI / 2; // the case's bullet end faces forward
+  body.add(eject);
+  const muzzle = new THREE.Object3D();
+  muzzle.position.set(...MP5_MUZZLE);
+  body.add(muzzle);
+  const flash = new MuzzleFlash(0.3);
+  muzzle.add(flash.group);
+
+  // Reload: the gun rolls a little to the right, the well towards the left hand, which lets go of
+  // the handguard, takes the curved magazine by its foot and pulls it out down its rake, lets it
+  // fall, fetches a new one from the vest and pushes it up into the well until it latches. From
+  // empty the gun then turns its left side up and the hand goes forward to the cocking handle,
+  // hooks it, pulls it all the way back and lets it fly (the bolt slams home), then takes the
+  // handguard again. The gun is light: it settles quickly after each turn and jolts as the magazine
+  // seats and as the bolt slams home.
+  const leftSk = left.geo.skeleton;
+  const palm: V3 = [-leftSk.Z[0], -leftSk.Z[1], -leftSk.Z[2]];
+  const fore: V3 = [elbow[0] - wrist[0], elbow[1] - wrist[1], elbow[2] - wrist[2]];
+  const pivot = new THREE.Vector3(...right.geo.skeleton.at(0, 0, 0)).add(body.position);
+  const magKey = (along = 0, by: V3 = [0, 0, 0]) => heldAs('mp5Mag', left, HAND, add3([0, -0.87 * along, -0.49 * along], by)); // `along`: down the magazine's rake
+  const charge = (by?: V3) => heldAs('mp5Charge', left, HAND, by);
+  const PULL = 0.1; // the cocking handle pulled all the way back
+  const restRot: V3 = [0, 0, 0];
+  const pouchRot = aimHand(palm, fore, [-0.3, 0.3, -0.9], [-0.3, -0.8, 0.5]);
+  const magPose: Pose = { p: [-0.01, 0.025, 0.02], r: [0.16, 0.1, -0.4] }; // rolled right, muzzle up a little: the well towards the hand
+  const rackPose: Pose = { p: [0.005, 0.04, -0.01], r: [0.16, 0.42, -0.2] }; // turned the other way: its left side, and the cocking handle, in view
+  const chargeFore = fromView(rackPose, [-0.2, -0.96, 0.18]);
+  const POUCH = fromViewPoint(turnedAbout(magPose, pivot), [-0.4, -0.42, 0.1], MP5_BODY_Y); // on the vest, below the view
+  const plan: ReloadPlan = {
+    keys: [
+      { t: 0, p: HAND, r: restRot },
+      { t: 0.03, p: add3(HAND, [-0.02, -0.05, 0.03]), r: restRot }, // lets go
+      { t: 0.09, ...magKey(0.012, [-0.004, 0, 0]) }, // to the magazine's foot
+      { t: 0.12, ...magKey() }, // takes it (and presses the paddle)
+      { t: 0.19, ...magKey(0.1) }, // pulls it out
+      { t: 0.27, p: POUCH, r: pouchRot }, // down out of view
+      { t: 0.35, p: POUCH, r: pouchRot }, // a new magazine from the vest
+      { t: 0.45, ...magKey(0.09) }, // under the well
+      { t: 0.5, ...magKey(0.005) }, // up into it
+      { t: 0.53, ...magKey() }, // latched
+      { t: 0.56, ...magKey() },
+      { t: 0.62, ...charge([-0.02, -0.03, -0.02]), f: chargeFore }, // up to the cocking handle, open
+      { t: 0.66, ...charge(), f: chargeFore }, // hooked over it
+      { t: 0.74, ...charge([0, 0, PULL]), f: chargeFore }, // pulled all the way back
+      { t: 0.78, ...charge([-0.01, -0.01, PULL + 0.004]), f: chargeFore }, // let go: it flies home
+      { t: 0.84, ...charge([-0.05, -0.06, 0.03]), f: chargeFore },
+      { t: 0.92, p: add3(HAND, [-0.02, -0.02, 0.05]), r: restRot }, // back under the handguard
+      { t: 1, p: HAND, r: restRot },
+    ],
+    holdKey: 9,
+    seated: 0.56,
+    oldMag: [0.12, 0.2],
+    drop: 0.2,
+    dropVel: [0, -0.5, -0.12],
+    thrown: null,
+    newMag: [0.35, 0.53],
+    pull: { key: 12, span: [0.66, 0.78], max: PULL },
+    gunKeys: [
+      { t: 0, ...REST },
+      { t: 0.08, ...magPose },
+      { t: 0.5, p: [-0.01, 0.027, 0.02], r: [0.17, 0.11, -0.42] },
+      { t: 0.56, p: [-0.01, 0.022, 0.02], r: [0.13, 0.08, -0.34] },
+      { t: 0.63, ...rackPose },
+      { t: 0.78, ...rackPose },
+      { t: 0.86, p: [0.005, 0.02, -0.005], r: [0.08, 0.2, -0.1] },
+      { t: 1, ...REST },
+    ],
+    slam: 0.785, // the bolt slams forward
+    // Open as it reaches for the magazine, round its foot while it holds one, open on the way up,
+    // hooked on the cocking handle, open again as it lets go and goes back
+    shapes: [[0.03, 0.09, 1], [0.09, 0.56, 2], [0.56, 0.62, 1], [0.62, 0.8, 3], [0.8, 0.9, 1]],
+    heft: {
+      freq: 3.6,
+      damping: 0.6,
+      hits: [
+        { t: 0.53, p: [0.15, 0.06, 0], r: [0.45, 0, -0.3] }, // the magazine seats
+        { t: 0.785, p: [0, -0.1, -0.08], r: [-0.6, 0, 0] }, // the bolt slams home
+      ],
+    },
+  };
+
+  return finish({
+    id: 'mp5',
+    group: g,
+    body,
+    // From the hip a little higher than the rifle's grip, so its top shows; aimed, a cheek on the stock
+    hip: new THREE.Vector3(0.13, -0.135, -0.2),
+    ads: new THREE.Vector3(0, 0, -MP5_EYE - MP5_SIGHT.rear),
+    mag,
+    dropMag,
+    dropRound,
+    hand,
+    handShapes: [handGrip, handOpen, handMag, handCharge],
+    arm,
+    wrist: new THREE.Vector3(...wrist).sub(new THREE.Vector3(...HAND)),
+    forearm: new THREE.Vector3(...fore),
+    puller,
+    knob: null,
+    bolt: { part: boltPart, front: MP5_BOLT.front, rear: 0, plain: true },
+    cycle: 0.06,
+    action: null,
+    lockBack: 0, // no hold-open: the bolt closes on an empty magazine
+    eject,
+    ejectDir: new THREE.Vector3(1, 0.3, -0.2).normalize(),
+    muzzle,
+    flash,
+    reticle: null,
+    peep,
+    kick: 0.6, // a 9 mm round from a roller-delayed gun: it barely moves
+    pivot,
+    rightArm: null,
+    plan,
+  });
+}
+/** How far behind the rear sight's aperture the eye sits, aiming (m): a cheek on the stock. */
+const MP5_EYE = 0.06;
+/** How much of the rear drum fades away aiming: a faint ring of it is left round the front sight. */
+const PEEP_FADE = 0.93;
+
 const sightDotMat = markUntoned(new THREE.MeshBasicMaterial({ color: 0x3dff6a, toneMapped: false })); // the sights' three green dots, bright in any light
 const indicatorMat = new THREE.MeshBasicMaterial({ color: 0xc8231e }); // the pistol's red ready-to-fire dot
 
@@ -1365,7 +1547,7 @@ export class Weapon {
       gloveTrim: withSurface(std({ color: 0x4a3f31, roughness: 0.97 }), 'fabric', 0.9),
       sleeve: withUniform(std({ color: 0xffffff, roughness: 0.92 }), 0, 0.9), // the uniform's desert camo, as on your own body (Soldier.ts)
     };
-    this.guns = { rifle: buildRifle(materials), pistol: buildPistol(materials), sniper: buildSniper(materials, sniperMaterials()) };
+    this.guns = { rifle: buildRifle(materials), pistol: buildPistol(materials), sniper: buildSniper(materials, sniperMaterials()), mp5: buildMp5(materials) };
     for (const g of Object.values(this.guns)) {
       // Each hand shape gets its own materials, dithered (alphaHash), so one can dissolve into the
       // next (see pose). They are dithered from the start, so warmUp compiles them as they'll be drawn.
@@ -1743,10 +1925,13 @@ export class Weapon {
     }
     if (gun.bolt) {
       gun.puller.position.z = pulled; // the charging handle stays home when the bolt cycles or locks
-      const { part, front, rear } = gun.bolt;
-      part.position.z = front + back;
-      part.scale.z = Math.max(1e-4, (rear - part.position.z) / BOLT_LEN);
-      part.visible = part.position.z < rear;
+      const { part, front, rear, plain } = gun.bolt;
+      if (plain) part.position.z = back;
+      else {
+        part.position.z = front + back;
+        part.scale.z = Math.max(1e-4, (rear - part.position.z) / BOLT_LEN);
+        part.visible = part.position.z < rear;
+      }
     } else gun.puller.position.z = back;
 
     // The whole gun: turned to show the magazine well, then the charging handle or slide (from
@@ -1824,6 +2009,11 @@ export class Weapon {
     if (f.grenade) this.nade.pose(f.grenade);
     // A red dot is only seen when looking through the sight
     if (gun.reticle) gun.reticle.visible = f.ads > SIGHTS_UP;
+    // A peep sight blurs away as it comes up to the eye, which looks through it at the front post
+    if (gun.peep) {
+      gun.peep.opacity = 1 - PEEP_FADE * smooth((f.ads - SIGHTS_UP) / (1 - SIGHTS_UP));
+      gun.peep.depthWrite = gun.peep.opacity > 0.99;
+    }
     // Kick recovery
     this.kick *= Math.exp(-dt * 20);
     this.shotT += dt;
