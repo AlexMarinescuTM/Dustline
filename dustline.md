@@ -427,7 +427,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-17 · `docs/defer-network-backpressure`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #122), after the required Test Run check passed.
 
 The owner set the performance review's seventh item, network backpressure (what the server does when a client can't keep up), aside as not a priority for now. It is no longer listed as a leftover in §7 item 57, and the `perf/frame-pacing-and-resources` entry says it was set aside. No code changes.
 
