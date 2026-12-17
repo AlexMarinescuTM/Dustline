@@ -423,7 +423,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-17 · `fix/soldier-mp5-butt`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #117), after the required Test Run check passed.
 
 The owner asked to fix the soldiers' MP5 butt sitting too high (§7 item 56), and then that it should be the same as the battle rifle's, always fixed to the shoulder when aiming down the sights.
 
