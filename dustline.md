@@ -424,6 +424,8 @@ Newest first. Each entry lists the date, branch, what changed and why, and its s
 
 ### 2026-12-17 · `art/weapon-wear`
 
+[PR #120](https://github.com/AlexMarinescuTM/Dustline/pull/120) tracks the merge into `dev` and the required Test Run.
+
 Added scratches, chipped edges and uneven roughness to the BR-7, MP5A3, M9, AWM and M67 in Blender. The walnut has lighter scuffs and darker cuts. The stock and grips retain their grain. The shared Blender script `field_wear.py` generates the scratch pattern and packs it into the models.
 
 The game now loads baked finishes for the M9, AWM and M67 alongside the refreshed BR-7 and MP5. The existing moving parts, scope glass and sight dots stay independent. The five model downloads total about 9.85 MB, up about 6.06 MB.
