@@ -82,12 +82,25 @@ export const AIM = {
   head: { pitch: -0.3, roll: -0.4, at: [0.02, -0.03, -0.06] as V3 },
 } as const;
 /**
+ * The head aiming each gun. The MP5's iron sights sit low over its bore (40 mm), and its stock in
+ * line with it, so its sight line is 6.4 cm closer to the butt than the BR-7's or the AWM's: with
+ * the head as they have it, the butt rode that much high, on top of the shoulder. As a shooter does
+ * with it, the head comes further forward and down onto the stock instead (9° more, 4.4 cm lower),
+ * and the butt sits in the pocket just where the BR-7's does, so it pivots there the same way aiming
+ * up or down (tests/soldier-hold.test.ts).
+ */
+export const AIM_HEAD = {
+  rifle: AIM.head,
+  sniper: AIM.head,
+  mp5: { pitch: -0.45, roll: -0.4, at: [0.02, -0.0735, -0.06] as V3 },
+} as const;
+/**
  * Where a rifle's group sits aiming, in the shoulders' space, for a head whose right eye is at `eye`
- * (head space): the sight line through that eye, with the head where aiming puts it (AIM.head), and
+ * (head space): the sight line through that eye, with the head where aiming puts it (AIM_HEAD), and
  * the butt pad's back at the pocket's depth.
  */
 export function rifleAimAt(eye: THREE.Vector3, gun: keyof typeof GUN, out: THREE.Vector3) {
-  const hd = AIM.head, g = GUN[gun];
+  const hd = AIM_HEAD[gun], g = GUN[gun];
   const e = _ae.copy(eye).applyEuler(_e.set(hd.pitch, 0, hd.roll)).add(_ab.set(...hd.at));
   return out.set(e.x - g.sight[0], e.y - g.sight[1], AIM.pocket[2] - g.butt[2]);
 }
@@ -1197,7 +1210,7 @@ export class Soldier {
     _v.set(...AIM.pocket).add(_w.set(0, aimPitch > 0 ? BUTT_HALF : -BUTT_HALF, 0));
     const toe = _c.copy(_v).applyQuaternion(_q).sub(_v);
     // A headshot snaps the head; aiming, it comes forward and down onto the stock
-    const hd = AIM.head;
+    const hd = AIM_HEAD[this.shown];
     this.head.rotation.set(react.headPitch.x + hd.pitch * ads, 0, react.headRoll.x + hd.roll * ads);
     this.head.position.set(toe.x + hd.at[0] * ads, toe.y + hd.at[1] * ads, toe.z + hd.at[2] * ads);
     this.upper.position.y = SHOULDER_Y + 0.006 * breathe * idle + 0.01 * g * Math.cos(4 * Math.PI * this.phase);
