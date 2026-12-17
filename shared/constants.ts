@@ -92,6 +92,32 @@ export function leanDrop(lean: number, height: number, crouching: boolean): numb
 /** The body's right (x, z) for a view yaw (forward is (-sin yaw, -cos yaw)). */
 export const rightOf = (yaw: number): [number, number] => [Math.cos(yaw), -Math.sin(yaw)];
 
+/**
+ * Looking up or down, a soldier hinges at the hips by the view's pitch (as far as ±HINGE_MAX), so
+ * his chest turns with his gun and its butt stays flat in his shoulder at any aim; his hips go the
+ * other way to keep his weight over his feet (HINGE_BACK × the sine of the hinge), dropping a little
+ * as his legs then slope to his feet. `bend`: the hinge (rad, negative forward, as the pitch);
+ * `back`: how far the hips go back (m, forward when negative); `drop`: how far they go down.
+ */
+export const HINGE_MAX = 1;
+export const HINGE_BACK = 0.3;
+export function hingeHips(pitch: number, crouching: boolean) {
+  const bend = Math.max(-HINGE_MAX, Math.min(HINGE_MAX, pitch));
+  const back = -HINGE_BACK * Math.sin(bend);
+  const hip = leanPivot(crouching);
+  return { bend, back, drop: hip - Math.sqrt(hip * hip - back * back) };
+}
+/**
+ * How far forward (m, along the view) and down a point `height` above the feet, over the hips,
+ * moves with that hinge: the server's head sphere moves so (rayPlayer), as the head you see does
+ * (Soldier.ts).
+ */
+export function hingeShift(pitch: number, height: number, crouching: boolean): [number, number] {
+  const { bend, back, drop } = hingeHips(pitch, crouching);
+  const r = Math.max(0, height - leanPivot(crouching));
+  return [-r * Math.sin(bend) - back, r * (1 - Math.cos(bend)) + drop];
+}
+
 // Match rules
 export const MAX_HP = 100;
 /**

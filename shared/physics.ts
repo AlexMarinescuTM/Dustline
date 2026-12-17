@@ -13,6 +13,7 @@ import {
   PLAYER_RADIUS,
   STEP_HEIGHT,
   eyeHeight,
+  hingeShift,
   leanDrop,
   leanPivot,
   leanShift,
@@ -213,7 +214,8 @@ export function raycastWorld(o: Vec3, d: Vec3, maxT: number, boxes: Box[]): RayH
  * Ray vs a soldier's hitboxes (lower when crouching). Returns the distance and whether it was a
  * headshot. A leaning soldier (`lean`, with the view `yaw` that says which way is right) has the
  * head and the upper body moved sideways by leanShift (the head dipping by leanDrop); the legs
- * stay where they are.
+ * stay where they are. Looking up or down (`pitch`), the head moves with the hinge at the hips
+ * (hingeShift): forward and down looking down, back looking up.
  */
 export function rayPlayer(
   o: Vec3,
@@ -223,13 +225,16 @@ export function rayPlayer(
   crouching = false,
   yaw = 0,
   lean = 0,
+  pitch = 0,
 ): { t: number; head: boolean } | null {
   const headY = crouching ? CROUCH_HEAD_CENTER_Y : HEAD_CENTER_Y;
   const bodyH = crouching ? CROUCH_BODY_HEIGHT : BODY_HEIGHT;
   const [rx, rz] = rightOf(yaw);
   const hs = leanShift(lean, headY, crouching);
-  const hy = headY - leanDrop(lean, headY, crouching);
-  const headT = raySphere(o, d, [feet[0] + rx * hs, feet[1] + hy, feet[2] + rz * hs], HEAD_RADIUS, maxT);
+  const [hf, hd] = hingeShift(pitch, headY, crouching);
+  const hy = headY - leanDrop(lean, headY, crouching) - hd;
+  const fx = -Math.sin(yaw) * hf, fz = -Math.cos(yaw) * hf; // forward along the view
+  const headT = raySphere(o, d, [feet[0] + rx * hs + fx, feet[1] + hy, feet[2] + rz * hs + fz], HEAD_RADIUS, maxT);
   const box = (y0: number, y1: number, s: number) =>
     rayBox(
       o,

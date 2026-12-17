@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PlayerSnapshot } from '../../shared/protocol';
-import { LEAN_ROLL, rightOf, type PrimaryId } from '../../shared/constants';
+import { LEAN_ROLL, hingeHips, rightOf, type PrimaryId } from '../../shared/constants';
 import { MAP_BOXES } from '../../shared/map';
 import { angleDiff, dirFromYawPitch, type Vec3 } from '../../shared/math';
 import { raycastWorld } from '../../shared/physics';
@@ -948,7 +948,7 @@ export class Soldier {
 
   /** How the body is drawn now, for checking your own shots against it (as the server will). */
   get drawnPose() {
-    return { yaw: this.yaw, lean: this.lean, crouching: this.targetCrouch > 0.5 };
+    return { yaw: this.yaw, lean: this.lean, pitch: this.pitch, crouching: this.targetCrouch > 0.5 };
   }
 
   getMuzzleWorld(out = new THREE.Vector3()) {
@@ -1115,7 +1115,14 @@ export class Soldier {
     const hipRoll = -0.05 * g * step * (1 - 0.5 * this.crouch);
 
     const leanX = LEAN_HIPS * this.lean; // the hips move over with a lean; the feet stay put
-    this.pelvis.position.set(sway + leanX, hipY, 0);
+    // Looking up or down he hinges at the hips (hingeHips: the server's head sphere moves with it),
+    // so his chest turns with the gun and its butt stays flat in his shoulder; the hips go back
+    // (forward looking up) and a little down, the feet staying put. Your own body doesn't.
+    const stand = hingeHips(this.firstPerson ? 0 : this.pitch, false), low = hingeHips(this.firstPerson ? 0 : this.pitch, true);
+    const hinge = stand.bend;
+    const hipBack = stand.back;
+    const hipDrop = THREE.MathUtils.lerp(stand.drop, low.drop, this.crouch);
+    this.pelvis.position.set(sway + leanX, hipY - hipDrop, hipBack);
     this.pelvis.rotation.set(0, hipYaw, hipRoll);
 
     // Legs: foot targets in body space, then two-bone IK
@@ -1175,7 +1182,7 @@ export class Soldier {
         fz = THREE.MathUtils.lerp(fz, i === 0 ? -0.18 : 0.12, a);
         toe = THREE.MathUtils.lerp(toe, -0.4, a);
       }
-      this.solveLeg(leg, fx, fy, fz, hipY, hipYaw, hipRoll, sway + leanX, toe, twist - hipYaw * w);
+      this.solveLeg(leg, fx, fy, fz - hipBack, hipY - hipDrop, hipYaw, hipRoll, sway + leanX, toe, twist - hipYaw * w);
     });
 
     // Torso: lean into the run, the sprint and the crouch, turn against the hips, rock a little
@@ -1191,8 +1198,11 @@ export class Soldier {
     // Holding the rifle the torso is turned side-on (bladed: the left shoulder forward), more when
     // aiming, less in a sprint; the shoulders and head turn back to face the aim
     const blade = this.firstPerson ? 0 : THREE.MathUtils.lerp(READY.blade, AIM.blade, ads) * (1 - 0.4 * sprint); // (your own body: your torso, seen looking down, stays square)
-    this.trunk.position.set(sway * 0.6 + leanX, hipY + bob * 0.3, 0);
-    this.trunk.rotation.set(lean + react.pitch.x, -hipYaw * 0.6 + react.twist.x + blade, roll + react.roll.x + tip);
+    // (aiming, the hinge takes the place of the lean into the run or the crouch, so the chest is
+    // square to the gun and the butt flat in the shoulder)
+    const bodyPitch = (this.firstPerson ? lean : lean * (1 - ads)) + hinge;
+    this.trunk.position.set(sway * 0.6 + leanX, hipY - hipDrop + bob * 0.3, hipBack);
+    this.trunk.rotation.set(bodyPitch + react.pitch.x, -hipYaw * 0.6 + react.twist.x + blade, roll + react.roll.x + tip);
     // Aim: the head and rifle follow the view whatever the torso does (the head steadies itself).
     // A hit's jolt is mostly taken back here too (UPPER_STEADY): the torso shows it, while the head
     // stays close to the server's head sphere, which doesn't move, so shots at the head you see
@@ -1200,7 +1210,7 @@ export class Soldier {
     const steady = UPPER_STEADY;
     // ...and the shoulders and head take most of that back, staying tilted as far as the view is
     const untip = -tip - LEAN_ROLL * this.lean;
-    const aimPitch = THREE.MathUtils.clamp(this.pitch, -1, 1) - lean - steady * react.pitch.x;
+    const aimPitch = THREE.MathUtils.clamp(this.pitch, -1, 1) - bodyPitch - steady * react.pitch.x;
     this.upper.rotation.set(aimPitch, hipYaw * 0.6 - blade, -roll - steady * react.roll.x + untip);
     // Aiming up or down, the shoulders turn with the aim but the torso doesn't: the rifle and head
     // turn about the shoulder pocket instead of the shoulders' middle, so the butt stays in it and

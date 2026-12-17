@@ -121,7 +121,7 @@ describe('drawing other soldiers', () => {
 
 describe('a player’s past positions (server)', () => {
   const rec = (h: PoseHistory, t: number, x: number, alive = true) =>
-    h.record({ t, pos: [x, 0, 0], yaw: 0, lean: 0, crouching: false, alive });
+    h.record({ t, pos: [x, 0, 0], yaw: 0, lean: 0, pitch: -t / 10, crouching: false, alive });
 
   it('is found between records, and not while dead', () => {
     const h = new PoseHistory();
@@ -129,6 +129,7 @@ describe('a player’s past positions (server)', () => {
     rec(h, 1.1, 1);
     rec(h, 1.2, 1, false);
     expect(h.at(1.05)!.pos[0]).toBeCloseTo(0.5, 6);
+    expect(h.at(1.05)!.pitch).toBeCloseTo(-0.105, 6); // and where they looked, for the head's hinge
     expect(h.at(1.15)).toBeNull();
     expect(h.at(0.5)!.pos[0]).toBe(0); // before the first record: the first
   });

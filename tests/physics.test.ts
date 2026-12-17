@@ -9,6 +9,10 @@ import {
   SPRINT_SPEED,
   EYE_HEIGHT,
   JUMP_SPEED,
+  HEAD_RADIUS,
+  hingeHips,
+  hingeShift,
+  leanPivot,
 } from '../shared/constants';
 import type { Box, BoxKind } from '../shared/map';
 import type { Vec3 } from '../shared/math';
@@ -176,6 +180,26 @@ describe('rayPlayer (hitboxes)', () => {
     expect(head[0]).toBeGreaterThan(0.3); // out to the right
     expect(rayPlayer([head[0], head[1], -10], [0, 0, 1], feet, 100, false, 0, lean)).toMatchObject({ head: true });
   });
+  it('looking down he bows over: his head is hit lower and further forward, where it is drawn', () => {
+    // (from the front, along +z: his forward is -z)
+    expect(rayPlayer([0, 1.8, -10], [0, 0, 1], feet, 100)).toMatchObject({ head: true }); // the top of his head, upright
+    expect(rayPlayer([0, 1.8, -10], [0, 0, 1], feet, 100, false, 0, 0, -1)).toBeNull(); // bowed: over it
+    const [fwd, down] = hingeShift(-1, HEAD_CENTER_Y, false);
+    expect(fwd).toBeGreaterThan(0.25);
+    expect(down).toBeGreaterThan(0.25);
+    const hit = rayPlayer([0, HEAD_CENTER_Y - down, -10], [0, 0, 1], feet, 100, false, 0, 0, -1);
+    expect(hit).toMatchObject({ head: true });
+    expect(hit!.t).toBeCloseTo(10 - fwd - HEAD_RADIUS, 6); // the sphere's front, moved forward
+  });
+  it('looking up he leans back: his head goes back, a little lower', () => {
+    const [fwd, down] = hingeShift(0.6, HEAD_CENTER_Y, false);
+    expect(fwd).toBeLessThan(-0.15);
+    expect(down).toBeGreaterThan(0);
+    expect(down).toBeLessThan(0.2);
+    const hit = rayPlayer([0, HEAD_CENTER_Y - down, -10], [0, 0, 1], feet, 100, false, 0, 0, 0.6);
+    expect(hit).toMatchObject({ head: true });
+    expect(hit!.t).toBeCloseTo(10 - fwd - HEAD_RADIUS, 6);
+  });
   it('the legs stay put when leaning', () => {
     expect(rayPlayer([0, 0.4, -10], [0, 0, 1], feet, 100, false, 0, 1)).toMatchObject({ head: false });
   });
@@ -204,5 +228,29 @@ describe('leanLimit', () => {
 describe('bodyPoint', () => {
   it('is straight above the feet with no lean', () => {
     expect(bodyPoint([2, 1, 3], EYE_HEIGHT, false, 0.7, 0)).toEqual([2, 1 + EYE_HEIGHT, 3]);
+  });
+});
+
+describe('the hinge at the hips (looking up or down)', () => {
+  it('does nothing looking level, and stops at a radian either way', () => {
+    expect(hingeShift(0, HEAD_CENTER_Y, false)).toEqual([0, 0]);
+    expect(hingeShift(-1.5, HEAD_CENTER_Y, false)).toEqual(hingeShift(-1, HEAD_CENTER_Y, false));
+    expect(hingeShift(1.5, HEAD_CENTER_Y, true)).toEqual(hingeShift(1, HEAD_CENTER_Y, true));
+  });
+  it('bends as far as the view pitches, the hips going the other way and down just enough for the legs', () => {
+    for (const crouching of [false, true])
+      for (const pitch of [-1, -0.4, 0.3, 1]) {
+        const { bend, back, drop } = hingeHips(pitch, crouching);
+        expect(bend).toBe(pitch);
+        expect(Math.sign(back)).toBe(-Math.sign(pitch)); // back looking down, forward looking up
+        const hip = leanPivot(crouching);
+        expect(Math.hypot(hip - drop, back)).toBeCloseTo(hip, 9); // the legs as long as before
+      }
+  });
+  it('moves nothing below the hips', () => {
+    const [fwd, down] = hingeShift(-0.8, 0.5, false);
+    const { back, drop } = hingeHips(-0.8, false);
+    expect(fwd).toBeCloseTo(-back, 9);
+    expect(down).toBeCloseTo(drop, 9);
   });
 });

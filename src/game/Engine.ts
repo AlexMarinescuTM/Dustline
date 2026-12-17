@@ -1333,7 +1333,7 @@ export class Engine {
     for (const [id, s] of this.soldiers) {
       if (!s.alive) continue;
       const drawn = s.drawnPose; // where you see them, which is what the server checks too
-      const h = rayPlayer(origin, dir, s.position, t, drawn.crouching, drawn.yaw, drawn.lean);
+      const h = rayPlayer(origin, dir, s.position, t, drawn.crouching, drawn.yaw, drawn.lean, drawn.pitch);
       if (h) {
         t = h.t;
         hitSoldier = true;
