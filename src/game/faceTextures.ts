@@ -499,6 +499,7 @@ function texture(data: Uint8Array, w: number, h: number) {
   t.generateMipmaps = true;
   t.anisotropy = 4;
   t.needsUpdate = true;
+  t.userData.shared = true; // one for every soldier: Soldier.dispose leaves it alone
   return t;
 }
 

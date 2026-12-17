@@ -100,7 +100,11 @@ function load(): Promise<RifleLook | null> {
       const l = readRifleLook(gltf.scene);
       // The textures are sharp up close (the gun fills the view): sample them at a steep angle too
       const m = l.material as THREE.MeshStandardMaterial;
-      for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap]) if (t) t.anisotropy = 8;
+      for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap]) {
+        if (!t) continue;
+        t.anisotropy = 8;
+        t.userData.shared = true; // the first-person rifle's and every soldier's: Soldier.dispose leaves them alone
+      }
       look = l;
       return look;
     })

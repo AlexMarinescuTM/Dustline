@@ -286,6 +286,31 @@ const _m = new THREE.Matrix4();
 /** Skin tones; each soldier gets one from its name, so it looks the same to everyone. */
 const SKIN_TONES = [0xe2b896, 0xc99c76, 0xb08159, 0x8d5f3d, 0x6c472d];
 const nameHash = (s: string) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7);
+/** A soldier's skin tone and look (glasses, facial hair, headset, hair), from his name: the same to everyone. */
+export function lookOf(name: string) {
+  return headLook(nameHash(name), nameHash(name) % SKIN_TONES.length);
+}
+
+/**
+ * A few names whose soldiers, between them, wear every look: with and without glasses, a scarf and a
+ * headset, and each kind of facial hair. Each look draws some parts with materials of their own (the
+ * scarf's two-sided cloth, the glasses' see-through lenses, the beard's fur), so the first soldier to
+ * show one compiled its shaders mid-match (up to about 0.2 s). Engine.warmUpSoldiers compiles these
+ * while the match loads instead.
+ */
+export function sampleLooks(): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (let i = 0; i < 2000 && seen.size < 10; i++) {
+    const name = `look ${i}`;
+    const l = lookOf(name);
+    const marks = [`glasses ${l.glasses}`, `scarf ${l.scarf}`, `headset ${l.headset}`, `hair ${l.facialHair}`];
+    if (marks.every((m) => seen.has(m))) continue;
+    for (const m of marks) seen.add(m);
+    names.push(name);
+  }
+  return names;
+}
 const smoothstep = (a: number, b: number, x: number) => {
   const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
@@ -475,8 +500,8 @@ export class Soldier {
     const scarf = cloth(0x9b8f76, 0.9); // shemagh round the neck
     const helmet = worn(withUniform(clothMaterial(0xffffff, 0.9), 0, 0.8)); // helmet cover, the uniform's camo
     // Skin and face: the tone and the look (glasses, facial hair, headset, hair) come from the name
-    const tone = nameHash(name) % SKIN_TONES.length;
-    const look = headLook(nameHash(name), tone);
+    const look = lookOf(name);
+    const tone = look.tone;
     this.eye.set(...(eyeCentres(look)[0] as V3)).add(_v.set(0, HEAD_Y, 0.005));
     this.aimPlace();
     // The face: MakeHuman's head shaped per soldier (soldierHead.ts), its skin painted on its own
@@ -484,17 +509,17 @@ export class Soldier {
     const tex = faceTextures();
     const hairTex = tex.hair[look.facialHair];
     const face = withSkin(mat(SKIN_TONES[tone], 1), 0.9, { texture: hairTex, colour: new THREE.Color(look.hair), strands: tex.strands, brows: tex.brows });
-    face.map = tex.tint.clone(); // clones (Soldier.dispose disposes maps) sharing the image
+    face.map = tex.tint; // shared by every soldier (marked shared: dispose leaves it alone)
     face.roughnessMap = tex.surface;
     face.bumpMap = tex.pores;
     face.bumpScale = 0.35;
     const eye = () => {
       const m = mat(0xffffff, 0.06); // wet: it catches the sky
-      m.map = eyeTexture(look.iris).clone();
+      m.map = eyeTexture(look.iris);
       return m;
     };
     const lash = mat(0xffffff, 0.8);
-    lash.map = tex.lashes.clone();
+    lash.map = tex.lashes;
     lash.alphaTest = 0.35;
     lash.side = THREE.DoubleSide;
     const fur = withFur(mat(look.hair, 0.6), hairTex, tex.strands, SKIN_STRANDS); // (hair has a sheen) // short hair, eyebrows, beards
@@ -655,11 +680,11 @@ export class Soldier {
     // Rifle: the player's own (rifleModel.ts), its shapes shared by every soldier. The materials
     // are his own, so a hit's flash tints the rifle too. Its big parts cast shadows.
     // In the BR-7's worn look (rifleLook.ts) once it has loaded: one shape, the look's material
-    // copied for him (its colour map too, as dispose() disposes it; the image stays shared).
+    // copied for him, its maps shared (marked shared: dispose leaves them alone). A copy of a map
+    // would send its whole image to the graphics card again (Texture.clone flags it as changed).
     const looked = soldierRifle();
     if (looked) {
       const m = (looked.material as THREE.MeshStandardMaterial).clone();
-      if (m.map) m.map = m.map.clone();
       this.mats.push(m);
       const mesh = new THREE.Mesh(looked.shape, m);
       mesh.position.set(...SOLDIER_RIFLE);
@@ -1387,17 +1412,33 @@ export class Soldier {
     leg.ankle.rotation.set(bend - swing + toe, 0, -roll);
   }
 
-  dispose() {
+  /**
+   * Shows every part, the ones only some moments show too (the sniper rifle, the spawn shield, the
+   * scope's glint, the name tag), so that compiling him compiles all of their shaders. Only for a
+   * soldier made to warm the shaders up (Engine.warmUpSoldiers), who is thrown away after.
+   */
+  showEverything() {
+    this.root.traverse((o) => (o.visible = true));
+  }
+
+  /**
+   * Frees his shapes, textures and materials. `keepShaders`: his materials are left alone, so the
+   * shaders they compiled stay (three.js deletes a shader when the last material using it is
+   * disposed); they go with the renderer when the match ends (Engine.warmUpSoldiers).
+   */
+  dispose(keepShaders = false) {
     this.muzzleFlash.group.removeFromParent(); // its shapes and textures are shared
-    this.muzzleFlash.dispose();
+    this.muzzleFlash.dispose(keepShaders);
     unmark(this.glint.material);
     this.root.traverse((o) => {
       if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
         if (o instanceof THREE.Mesh && !o.userData.shared) o.geometry.dispose(); // sprites share one geometry, and the rifles theirs
+        if (keepShaders) return;
         const m = o.material as THREE.Material & { map?: THREE.Texture | null };
-        if (!o.userData.sharedMap) m.map?.dispose(); // the name tag, and this soldier's copies of the cloth maps (their images are shared: the renderer keeps one while any copy is in use)
+        if (!o.userData.sharedMap && !m.map?.userData.shared) m.map?.dispose(); // the name tag (the face's, the eyes', the rifle's and the cloth's maps are shared by every soldier)
         m.dispose();
       }
     });
   }
+
 }

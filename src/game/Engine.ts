@@ -51,7 +51,8 @@ import { PIN_PULL_FROM, READY_TIME, type GrenadeStage } from './grenadeView';
 import type { HitmarkerSettings } from './hitmarker';
 import type { Network } from './Network';
 import { SHADOW_MAP_TYPE } from './softShadows';
-import { Soldier } from './Soldier';
+import { sampleLooks, Soldier } from './Soldier';
+import { faceTextures } from './faceTextures';
 import { sunVisibility } from './sunlight';
 import { reflections } from './reflections';
 import { surfaceAt, type Surface } from './surfaces';
@@ -368,6 +369,7 @@ export class Engine {
     // Shadow shaders aren't covered: a first, dark flash over the whole map does those.
     // They're compiled for the picture the frame is really drawn into (compileShaders).
     this.compileShaders(this.scene);
+    this.warmUpSoldiers();
     // The first-person view is drawn once instead (clipped to nothing), as it's seen: compiled
     // while hidden (until you spawn), its shaders lacked the gun's flash light, and your first shot
     // compiled the flame again (9-14 ms here). It also makes the sniper scope's picture, so the
@@ -779,6 +781,41 @@ export class Engine {
    * post effects' picture when they're on, else the screen, and then also off screen, as the
    * sniper scope's picture draws the world.
    */
+  /**
+   * Compiles every soldier's shaders while the match loads: a few soldiers who between them wear
+   * every look (sampleLooks), with every part shown (the sniper rifle, the shield, the glint too),
+   * compiled with the scene's lights, then thrown away (all but their materials, which keep the
+   * shaders alive until the match ends). A soldier who joins later then draws with
+   * shaders already made, instead of stalling the frame he first shows in (up to about 0.2 s for a
+   * look not seen before). It also makes the soldiers' shared textures and shapes now, the first
+   * time costing about 0.7 s, which was a freeze as the match began.
+   */
+  private warmUpSoldiers() {
+    const group = new THREE.Group();
+    const samples = sampleLooks().map((name) => new Soldier(name, 0xffffff));
+    for (const s of samples) {
+      s.showEverything();
+      group.add(s.root);
+    }
+    this.scene.add(group);
+    this.compileShaders(group, this.scene);
+    this.scene.remove(group);
+    // Their shared textures to the graphics card now too, else the first soldier drawn sends them all
+    // (the face's, the cloth's, the rifle's): these, and the face's own that only its shader reads
+    const shared = new Set<THREE.Texture>();
+    const keep = (t: unknown) => {
+      if (t instanceof THREE.Texture && t.userData.shared) shared.add(t);
+    };
+    group.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (m) for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.bumpMap, m.alphaMap]) keep(t);
+    });
+    const face = faceTextures();
+    for (const t of [face.tint, face.surface, face.pores, face.strands, face.lashes, face.brows, ...face.hair, ...face.eyes]) keep(t);
+    for (const t of shared) this.renderer.initTexture(t);
+    for (const s of samples) s.dispose(true); // their materials kept: disposing them would delete the shaders just made
+  }
+
   private compileShaders(root: THREE.Object3D, scene?: THREE.Scene) {
     const r = this.renderer;
     const was = r.getRenderTarget();

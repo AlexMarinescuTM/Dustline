@@ -5,6 +5,7 @@
 // Pure arithmetic, no canvas, so the tests can check them in Node.
 import * as THREE from 'three';
 import { camoTexture, camoTileLoaded } from './soldierLook';
+import { tiledShared } from './gunParts';
 
 function hash(i: number, j: number, seed: number) {
   let h = (i * 374761393 + j * 668265263 + seed * 2147483647) | 0;
@@ -214,12 +215,7 @@ function wear(seed: number): Pick<ClothMaps, 'colour' | 'colourTile'> {
  */
 export function withCloth<M extends THREE.MeshStandardMaterial>(m: M, kind: Cloth, normalScale: number, map?: THREE.Texture, mapTile = 1): M {
   const c = clothMaps(kind);
-  const tiled = (t: THREE.Texture, metres: number) => {
-    const k = t.clone(); // shares the image; its own repeat
-    k.repeat.set(1 / metres, 1 / metres);
-    k.needsUpdate = true;
-    return k;
-  };
+  const tiled = (t: THREE.Texture, metres: number) => tiledShared(t, 1 / metres); // one copy for every material
   m.normalMap = tiled(c.normal, c.tile);
   m.normalScale.set(normalScale, normalScale);
   m.roughnessMap = tiled(c.rough, c.tile);

@@ -158,8 +158,13 @@ uniform vec3 clothEarth;
   #ifdef USE_ROUGHNESSMAP
     uniform mat3 roughnessMapTransform;
   #endif
+  // Each side's share of the blend. A share under 2% is dropped (and the rest scaled back up to the
+  // whole), so it isn't sampled at all: most of a part faces mostly one way, where one projection is
+  // read instead of three (it was about 1 ms a frame with soldiers filling the screen).
   vec3 clothWeights() {
     vec3 w = pow(abs(normalize(vClothNormal)), vec3(4.0));
+    w /= w.x + w.y + w.z;
+    w *= step(vec3(0.02), w);
     return w / (w.x + w.y + w.z);
   }
   // The three projections, as projectUVs lays them (x: zy, y: xz, z: xy), each mirrored on one
@@ -171,11 +176,19 @@ uniform vec3 clothEarth;
     uy = vec2(-p.x * s.y, p.z);
     uz = vec2(p.x * s.z, p.y);
   }
+  // A projection's texel, only where it has a share. The UVs' slopes (for the mipmap) are taken
+  // before the branch: inside one that differs between neighbouring pixels there are none.
+  vec4 clothTap(sampler2D t, vec2 uv, float w) {
+    vec2 dx = dFdx(uv), dy = dFdy(uv);
+    vec4 c = vec4(0.0);
+    if (w > 0.0) c = w * textureGrad(t, uv, dx, dy);
+    return c;
+  }
   vec4 clothSample(sampler2D t, mat3 tr) {
     vec2 ux, uy, uz;
     clothUVs(ux, uy, uz);
     vec3 w = clothWeights();
-    return w.x * texture2D(t, (tr * vec3(ux, 1.0)).xy) + w.y * texture2D(t, (tr * vec3(uy, 1.0)).xy) + w.z * texture2D(t, (tr * vec3(uz, 1.0)).xy);
+    return clothTap(t, (tr * vec3(ux, 1.0)).xy, w.x) + clothTap(t, (tr * vec3(uy, 1.0)).xy, w.y) + clothTap(t, (tr * vec3(uz, 1.0)).xy, w.z);
   }
 #endif
 float clothHash(vec3 p) {
@@ -228,13 +241,14 @@ const NORMAL = /* glsl */ `
     vec3 w = clothWeights();
     vec3 n = normalize(vClothNormal);
     vec3 s = vec3(n.x < 0.0 ? -1.0 : 1.0, n.y < 0.0 ? -1.0 : 1.0, n.z < 0.0 ? -1.0 : 1.0);
-    vec2 tx = (texture2D(normalMap, (normalMapTransform * vec3(ux, 1.0)).xy).xy * 2.0 - 1.0) * normalScale;
-    vec2 ty = (texture2D(normalMap, (normalMapTransform * vec3(uy, 1.0)).xy).xy * 2.0 - 1.0) * normalScale;
-    vec2 tz = (texture2D(normalMap, (normalMapTransform * vec3(uz, 1.0)).xy).xy * 2.0 - 1.0) * normalScale;
+    // (each weighted already: clothTap; a projection with no share adds nothing)
+    vec2 tx = (clothTap(normalMap, (normalMapTransform * vec3(ux, 1.0)).xy, w.x).xy * 2.0 - w.x) * normalScale;
+    vec2 ty = (clothTap(normalMap, (normalMapTransform * vec3(uy, 1.0)).xy, w.y).xy * 2.0 - w.y) * normalScale;
+    vec2 tz = (clothTap(normalMap, (normalMapTransform * vec3(uz, 1.0)).xy, w.z).xy * 2.0 - w.z) * normalScale;
     vec3 o = n
-      + w.x * (tx.x * vec3(0.0, 0.0, -s.x) + tx.y * vec3(0.0, 1.0, 0.0))
-      + w.y * (ty.x * vec3(-s.y, 0.0, 0.0) + ty.y * vec3(0.0, 0.0, 1.0))
-      + w.z * (tz.x * vec3(s.z, 0.0, 0.0) + tz.y * vec3(0.0, 1.0, 0.0));
+      + (tx.x * vec3(0.0, 0.0, -s.x) + tx.y * vec3(0.0, 1.0, 0.0))
+      + (ty.x * vec3(-s.y, 0.0, 0.0) + ty.y * vec3(0.0, 0.0, 1.0))
+      + (tz.x * vec3(s.z, 0.0, 0.0) + tz.y * vec3(0.0, 1.0, 0.0));
     normal = normalize(normalMatrix * o) * faceDirection;
   }
 #else
