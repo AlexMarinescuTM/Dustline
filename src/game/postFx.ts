@@ -162,11 +162,9 @@ const setLayers = (on: boolean) => layers.forEach(([straight, offscreen], m) => 
 // it. One uniform shared by every such material: 0 drawn straight.
 const brightBoost = { value: 0 };
 const BRIGHT_SCALE = 2; // how many times brighter the hottest pixels get, at most
-const bright = new Set<THREE.Material>();
 
 /** An unlit, additive light source (a flame) whose hot core is drawn brighter with the post effects on. */
 export function markBright<M extends THREE.Material>(m: M): M {
-  bright.add(m);
   m.onBeforeCompile = (shader) => {
     shader.uniforms.brightBoost = brightBoost;
     shader.fragmentShader = shader.fragmentShader
@@ -189,11 +187,17 @@ export function setOffscreenMarks(on: boolean) {
   brightBoost.value = on ? BRIGHT_SCALE - 1 : 0;
 }
 
-/** Forgets a material marked with markUntoned, markLayer or markBright (when it is disposed). */
+/** A match can fail partway through assembling the weapon, before its scene is reachable. */
+export function clearOffscreenMarks() {
+  setOffscreenMarks(false);
+  untoned.clear();
+  layers.clear();
+}
+
+/** Forgets a material marked with markUntoned or markLayer (when it is disposed). */
 export function unmark(m: THREE.Material) {
   untoned.delete(m);
   layers.delete(m);
-  bright.delete(m);
 }
 
 // --- Shaders --------------------------------------------------------------------------------

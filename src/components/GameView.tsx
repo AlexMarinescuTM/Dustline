@@ -36,10 +36,23 @@ export function GameView({ net, welcome, options, crosshairType, crosshairColor,
   const [hud, setHud] = useState<HudState | null>(null);
 
   useEffect(() => {
-    const engine = new Engine(hostRef.current!, net, welcome.id, welcome.killLimit, options, setHud);
+    const host = hostRef.current!;
+    const lost = () => exitRef.current('Graphics context lost. Try joining again.');
+    // Context loss is dispatched on the canvas and does not bubble.
+    host.addEventListener('webglcontextlost', lost, true);
+    let engine: Engine;
+    try {
+      engine = new Engine(host, net, welcome.id, welcome.killLimit, options, setHud);
+    } catch (error) {
+      host.removeEventListener('webglcontextlost', lost, true);
+      console.error('Game initialization failed', error);
+      exitRef.current('Could not start the game. Check WebGL 2 and hardware acceleration, then retry.');
+      return;
+    }
     engineRef.current = engine;
     net.onClose = () => exitRef.current('Lost connection to the game server.');
     return () => {
+      host.removeEventListener('webglcontextlost', lost, true);
       net.onClose = null;
       engine.dispose();
       engineRef.current = null;

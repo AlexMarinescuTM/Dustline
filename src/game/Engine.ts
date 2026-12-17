@@ -14,6 +14,7 @@ import {
   LEAN_ROLL,
   LEAN_TIME,
   MAX_HP,
+  MAX_PLAYERS,
   PISTOL,
   RESPAWN_TIME,
   MP5,
@@ -63,7 +64,8 @@ import { buildWorld, SUN_DIR, tickSky } from './World';
 import { BarrelHeat } from './barrelHeat';
 import { FINE_SHADOW_LAYER, type ShadowCascade } from './shadowCascade';
 import { FilmOverlay, useGrade } from './grade';
-import { PostFx, postFxSupported } from './postFx';
+import { releaseScene } from './sceneResources';
+import { clearOffscreenMarks, PostFx, postFxSupported } from './postFx';
 import type { DamageIndicator, HudPlayer, HudState, KillFeedItem } from './hud';
 
 // The first-person gun is drawn with its own camera, always at these (vertical) FOVs, so it
@@ -174,6 +176,7 @@ export class Engine {
   private sunlight = 1; // how much sun reaches the first-person gun and hands (0 = in shadow)
   private ownFlashUntil = 0; // your own shot's flash has the light until then
   private soldiers = new Map<string, Soldier>();
+  private spareSoldiers: Soldier[] = [];
   /** The server's clock, to draw the other soldiers at an even pace (see interp.ts) */
   private clock = new ServerClock();
   /** The server time the others are drawn at this frame (null until the first state) */
@@ -326,82 +329,88 @@ export class Engine {
     // canvas itself needn't be
     const wantPost = opts.graphics.ambientOcclusion || opts.graphics.bloom || opts.graphics.motionBlur;
     this.renderer = new THREE.WebGLRenderer({ antialias: !wantPost, powerPreference: 'high-performance' });
-    // The full-resolution post target multiplies pixel cost. Use a slightly lower cap when those
-    // effects are active; the no-post path keeps the sharper cap.
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, wantPost ? 1.25 : 1.5));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = SHADOW_MAP_TYPE; // contact-hardening soft shadows (softShadows.ts)
-    useGrade(this.renderer); // filmic tone mapping with a dusty colour grade (grade.ts)
-    this.renderer.toneMappingExposure = 1.05;
-    this.renderer.autoClear = false;
-    this.renderer.domElement.className = 'game-canvas';
-    container.appendChild(this.renderer.domElement);
+    try {
+      // The full-resolution post target multiplies pixel cost. Use a slightly lower cap when those
+      // effects are active; the no-post path keeps the sharper cap.
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, wantPost ? 1.25 : 1.5));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = SHADOW_MAP_TYPE; // contact-hardening soft shadows (softShadows.ts)
+      useGrade(this.renderer); // filmic tone mapping with a dusty colour grade (grade.ts)
+      this.renderer.toneMappingExposure = 1.05;
+      this.renderer.autoClear = false;
+      this.renderer.domElement.className = 'game-canvas';
+      container.appendChild(this.renderer.domElement);
 
-    for (const [action, code] of Object.entries(opts.bindings) as [Action, string][]) {
-      if (code) this.actionFor.set(code, action);
+      for (const [action, code] of Object.entries(opts.bindings) as [Action, string][]) {
+        if (code) this.actionFor.set(code, action);
+      }
+
+      this.loadout = opts.primary ?? DEFAULT_PRIMARY;
+      this.camera.rotation.order = 'YXZ';
+      this.scene.add(this.camera, this.ownRig);
+      const world = buildWorld(this.scene, this.renderer);
+      this.camera.layers.enable(FINE_SHADOW_LAYER); // the small things that cast only in the fine shadow map (shadowCascade.ts)
+      if (wantPost && postFxSupported(this.renderer)) {
+        this.post = new PostFx(this.renderer, this.scene, this.camera, {
+          ao: opts.graphics.ambientOcclusion,
+          bloom: opts.graphics.bloom,
+          motionBlur: opts.graphics.motionBlur,
+        });
+      }
+      this.sky = world.sky;
+      this.shadowCascade = world.cascade;
+      this.muzzleLight = new MuzzleLight(this.scene);
+      this.baseFov = verticalFov(parseFov(opts.fov));
+      this.adsFov = zoomedFov(this.baseFov, ADS_ZOOM);
+      this.camera.fov = this.baseFov;
+      this.weapon = new Weapon(VIEWMODEL_FOV, 1);
+      this.weapon.visible = false;
+      this.weapon.setEnvironment(world.environment);
+      this.effects = new Effects(this.scene);
+      this.effects.debris.onImpact = this.onDebrisImpact;
+      this.audio = new GameAudio(opts.volume);
+      this.audio.occluded = (a, b) => !lineOfSight(a, b, MAP_BOXES);
+      this.audio.reflect = (a, b, max) => reflections(a, b, MAP_BOXES, max);
+      this.grenades = new Grenades(this.scene);
+      this.grenades.onBounce = (b) => this.audio.grenadeBounce(b.pos, b.speed, BOUNCE_SURFACE[b.kind]);
+      this.resize();
+      // Compile every shader now, while the match loads. three.js compiles a material the first time
+      // it is drawn, so a wall first coming into view, the first shot, the first blood or switching
+      // to the pistol each stalled a frame mid-match (up to ~20 ms here, longer where shaders compile
+      // slowly, as on Windows). This covers hidden objects and the pooled soldiers too.
+      // Shadow shaders aren't covered: a first, dark flash over the whole map does those.
+      // They're compiled for the picture the frame is really drawn into (compileShaders).
+      this.compileShaders(this.scene);
+      this.warmUpSoldiers();
+      // The first-person view is drawn once instead (clipped to nothing), as it's seen: compiled
+      // while hidden (until you spawn), its shaders lacked the gun's flash light, and your first shot
+      // compiled the flame again (9-14 ms here). It also makes the sniper scope's picture, so the
+      // first look through it doesn't stall either.
+      this.renderer.setRenderTarget(this.post?.target ?? null);
+      this.weapon.warmUp(this.renderer);
+      this.renderer.setRenderTarget(null);
+      this.post?.warmUp(); // the post effects' own passes (the scope blur's too), drawn once
+      this.muzzleLight.warmUp(this.camera.position, 400);
+
+      document.addEventListener('visibilitychange', this.resetFrames);
+      document.addEventListener('keydown', this.onKeyDown);
+      document.addEventListener('keyup', this.onKeyUp);
+      document.addEventListener('mousemove', this.onMouseMove);
+      document.addEventListener('mousedown', this.onMouseDown);
+      document.addEventListener('mouseup', this.onMouseUp);
+      document.addEventListener('pointerlockchange', this.onLockChange);
+      document.addEventListener('contextmenu', this.onContextMenu);
+      document.addEventListener('wheel', this.onWheel, { passive: false });
+      window.addEventListener('resize', this.onResize);
+      window.addEventListener('blur', this.onBlur);
+
+      net.setHandler((m) => this.onMessage(m));
+      this.lastFrame = performance.now() / 1000;
+      this.loop = new FrameLoop(this.frame, opts.graphics.vsync, this.renderer.getContext() as WebGL2RenderingContext);
+    } catch (error) {
+      this.dispose();
+      throw error;
     }
-
-    this.loadout = opts.primary ?? DEFAULT_PRIMARY;
-    this.camera.rotation.order = 'YXZ';
-    this.scene.add(this.camera, this.ownRig);
-    const world = buildWorld(this.scene, this.renderer);
-    this.camera.layers.enable(FINE_SHADOW_LAYER); // the small things that cast only in the fine shadow map (shadowCascade.ts)
-    if (wantPost && postFxSupported(this.renderer)) {
-      this.post = new PostFx(this.renderer, this.scene, this.camera, {
-        ao: opts.graphics.ambientOcclusion,
-        bloom: opts.graphics.bloom,
-        motionBlur: opts.graphics.motionBlur,
-      });
-    }
-    this.sky = world.sky;
-    this.shadowCascade = world.cascade;
-    this.muzzleLight = new MuzzleLight(this.scene);
-    this.baseFov = verticalFov(parseFov(opts.fov));
-    this.adsFov = zoomedFov(this.baseFov, ADS_ZOOM);
-    this.camera.fov = this.baseFov;
-    this.weapon = new Weapon(VIEWMODEL_FOV, 1);
-    this.weapon.visible = false;
-    this.weapon.setEnvironment(world.environment);
-    this.effects = new Effects(this.scene);
-    this.effects.debris.onImpact = this.onDebrisImpact;
-    this.audio = new GameAudio(opts.volume);
-    this.audio.occluded = (a, b) => !lineOfSight(a, b, MAP_BOXES);
-    this.audio.reflect = (a, b, max) => reflections(a, b, MAP_BOXES, max);
-    this.grenades = new Grenades(this.scene);
-    this.grenades.onBounce = (b) => this.audio.grenadeBounce(b.pos, b.speed, BOUNCE_SURFACE[b.kind]);
-    this.resize();
-    // Compile every shader now, while the match loads. three.js compiles a material the first time
-    // it is drawn, so a wall first coming into view, the first shot, the first blood or switching
-    // to the pistol each stalled a frame mid-match (up to ~20 ms here, longer where shaders compile
-    // slowly, as on Windows). This covers hidden objects too; soldiers are done as they join.
-    // Shadow shaders aren't covered: a first, dark flash over the whole map does those.
-    // They're compiled for the picture the frame is really drawn into (compileShaders).
-    this.compileShaders(this.scene);
-    this.warmUpSoldiers();
-    // The first-person view is drawn once instead (clipped to nothing), as it's seen: compiled
-    // while hidden (until you spawn), its shaders lacked the gun's flash light, and your first shot
-    // compiled the flame again (9-14 ms here). It also makes the sniper scope's picture, so the
-    // first look through it doesn't stall either.
-    this.renderer.setRenderTarget(this.post?.target ?? null);
-    this.weapon.warmUp(this.renderer);
-    this.renderer.setRenderTarget(null);
-    this.post?.warmUp(); // the post effects' own passes (the scope blur's too), drawn once
-    this.muzzleLight.warmUp(this.camera.position, 400);
-
-    document.addEventListener('keydown', this.onKeyDown);
-    document.addEventListener('keyup', this.onKeyUp);
-    document.addEventListener('mousemove', this.onMouseMove);
-    document.addEventListener('mousedown', this.onMouseDown);
-    document.addEventListener('mouseup', this.onMouseUp);
-    document.addEventListener('pointerlockchange', this.onLockChange);
-    document.addEventListener('contextmenu', this.onContextMenu);
-    document.addEventListener('wheel', this.onWheel, { passive: false });
-    window.addEventListener('resize', this.onResize);
-    window.addEventListener('blur', this.onBlur);
-
-    net.setHandler((m) => this.onMessage(m));
-    this.lastFrame = performance.now() / 1000;
-    this.loop = new FrameLoop(this.frame, opts.graphics.vsync, this.renderer.getContext() as WebGL2RenderingContext);
   }
 
   /** Called from a click: grabs the mouse and unlocks audio (not on the join screen: only its button joins). */
@@ -435,9 +444,13 @@ export class Engine {
     this.emitHud();
   }
 
+  private resetFrames = () => this.frameStats.reset();
+
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
-    this.loop.stop();
+    this.loop?.stop();
+    document.removeEventListener('visibilitychange', this.resetFrames);
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);
@@ -450,12 +463,20 @@ export class Engine {
     window.removeEventListener('blur', this.onBlur);
     this.net.setHandler(null);
     if (document.pointerLockElement) document.exitPointerLock();
-    this.audio.close();
+    this.audio?.close();
+    for (const soldier of this.soldiers.values()) soldier.dispose();
+    this.soldiers.clear();
+    for (const soldier of this.spareSoldiers) soldier.dispose();
+    this.spareSoldiers.length = 0;
+    this.ownBody?.dispose();
+    this.weapon?.dispose();
+    releaseScene(this.scene);
+    clearOffscreenMarks();
     this.film.dispose();
     this.post?.dispose();
     this.offscreenProbe?.dispose();
     this.renderer.dispose();
-    this.renderer.forceContextLoss();
+    if (!this.renderer.getContext().isContextLost()) this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
   }
 
@@ -694,7 +715,7 @@ export class Engine {
     const dt = Math.min(0.05, Math.max(0, now - this.lastFrame));
     this.lastFrame = now;
     this.now = now;
-    this.frameStats.frame(now);
+    if (!document.hidden && (this.opts.graphics.showFps || this.opts.graphics.showFrameTime)) this.frameStats.frame(now);
 
     this.updateMovement(dt);
     this.updateLean(dt);
@@ -734,7 +755,10 @@ export class Engine {
     });
     this.lookDX = this.lookDY = 0;
     this.updateBarrelSmoke(dt);
-    for (const s of this.soldiers.values()) s.viewer = this.camera.position; // their scopes glint towards you
+    // Use the higher-detail view for the scope, which shares the world's shadows.
+    const magnification = this.alive && this.weapon.scoped > 0 ? SCOPE_ZOOMS[this.zoomIdx] :
+      Math.tan(this.baseFov * Math.PI / 360) / Math.tan(this.camera.fov * Math.PI / 360);
+    for (const s of this.soldiers.values()) s.viewFrom(this.camera.position, magnification);
     const dropped = this.weapon.takeMagDrop();
     if (dropped) this.dropMagazine(dropped);
     if (this.alive) this.updateSunlight(dt);
@@ -782,32 +806,20 @@ export class Engine {
     else this.film.render(this.renderer, this.renderer.domElement.width, this.renderer.domElement.height); // grain and vignette over it all
   };
 
-  /**
-   * Compiles the shaders of `root` (in `scene`, for its lights) now instead of when first drawn.
-   * three.js builds a different shader for a picture drawn off screen (linear colour, no tone
-   * mapping) than for the screen, so they're compiled for where the frame is really drawn: the
-   * post effects' picture when they're on, else the screen, and then also off screen, as the
-   * sniper scope's picture draws the world.
-   */
-  /**
-   * Compiles every soldier's shaders while the match loads: a few soldiers who between them wear
-   * every look (sampleLooks), with every part shown (the sniper rifle, the shield, the glint too),
-   * compiled with the scene's lights, then thrown away (all but their materials, which keep the
-   * shaders alive until the match ends). A soldier who joins later then draws with
-   * shaders already made, instead of stalling the frame he first shows in (up to about 0.2 s for a
-   * look not seen before). It also makes the soldiers' shared textures and shapes now, the first
-   * time costing about 0.7 s, which was a freeze as the match began.
-   */
+  /** Compile each look, including hidden weapons and effects, and pool the ready rigs. */
   private warmUpSoldiers() {
     const group = new THREE.Group();
     const samples = sampleLooks().map((name) => new Soldier(name, 0xffffff));
-    for (const s of samples) {
-      s.showEverything();
-      group.add(s.root);
-    }
+    for (const s of samples) group.add(s.root);
+    const hidden: THREE.Object3D[] = [];
+    group.traverse((object) => {
+      if (!object.visible) hidden.push(object);
+      object.visible = true;
+    });
     this.scene.add(group);
     this.compileShaders(group, this.scene);
     this.scene.remove(group);
+    for (const object of hidden) object.visible = false;
     // Their shared textures to the graphics card now too, else the first soldier drawn sends them all
     // (the face's, the cloth's, the rifle's): these, and the face's own that only its shader reads
     const shared = new Set<THREE.Texture>();
@@ -821,9 +833,17 @@ export class Engine {
     const face = faceTextures();
     for (const t of [face.tint, face.surface, face.pores, face.strands, face.lashes, face.brows, ...face.hair, ...face.eyes]) keep(t);
     for (const t of shared) this.renderer.initTexture(t);
-    for (const s of samples) s.dispose(true); // their materials kept: disposing them would delete the shaders just made
+    group.clear();
+    this.spareSoldiers.push(...samples);
   }
 
+  /**
+   * Compiles the shaders of `root` (in `scene`, for its lights) now instead of when first drawn.
+   * three.js builds a different shader for a picture drawn off screen (linear colour, no tone
+   * mapping) than for the screen, so they're compiled for where the frame is really drawn: the
+   * post effects' picture when they're on, else the screen, and then also off screen, as the
+   * sniper scope's picture draws the world.
+   */
   private compileShaders(root: THREE.Object3D, scene?: THREE.Scene) {
     const r = this.renderer;
     const was = r.getRenderTarget();
@@ -1574,9 +1594,18 @@ export class Engine {
     if (time !== undefined) this.clock.sample(time, performance.now() / 1000);
     this.phase = m.phase;
     this.timeLeft = m.timeLeft;
-    const seen = new Set<string>();
+    // Return departures first. The same snapshot often replaces a bot with a
+    // human, or vice versa. A waiting player does not need a rig yet.
+    for (const [id, soldier] of this.soldiers) {
+      if (m.players.some((p) => p.id === id && !p.waiting)) continue;
+      this.scene.remove(soldier.root);
+      this.soldiers.delete(id);
+      this.remoteSteps.delete(id);
+      this.remoteBarrels.delete(id);
+      if (this.spareSoldiers.length < MAX_PLAYERS - 1) this.spareSoldiers.push(soldier);
+      else soldier.dispose();
+    }
     for (const p of m.players) {
-      seen.add(p.id);
       this.players.set(p.id, p);
       if (p.id === this.myId) {
         if (!this.ownBody) {
@@ -1589,30 +1618,22 @@ export class Engine {
         if (!p.alive && this.alive) this.die(null);
         continue;
       }
-      if (p.waiting) {
-        seen.delete(p.id); // not on the map yet: no soldier (one first seen dead would lie at the middle of it)
-        continue;
-      }
+      if (p.waiting) continue;
       this.remoteFootsteps(p);
       let s = this.soldiers.get(p.id);
       const fresh = !s;
       if (!s) {
-        s = new Soldier(p.name, p.color);
+        // warmUpSoldiers compiled all looks. Avoid walking every material again here.
+        s = this.spareSoldiers.pop();
+        if (s) s.reuse(p.name, p.color);
+        else s = new Soldier(p.name, p.color);
         this.soldiers.set(p.id, s);
         this.scene.add(s.root);
-        this.compileShaders(s.root, this.scene); // its shaders now (see the constructor)
       }
       s.setState(p, time);
       if (fresh) this.muzzleLight.warmUp(s.root.position); // and its shadow's, once it's in place
     }
-    for (const [id, s] of this.soldiers) {
-      if (seen.has(id)) continue;
-      this.scene.remove(s.root);
-      s.dispose();
-      this.soldiers.delete(id);
-    }
     for (const id of [...this.players.keys()]) if (!m.players.some((p) => p.id === id)) this.players.delete(id);
-    for (const id of [...this.remoteSteps.keys()]) if (!seen.has(id)) this.remoteSteps.delete(id);
   }
 
   private onRemoteShot(m: Extract<ServerMsg, { t: 'shot' }>) {

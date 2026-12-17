@@ -2,12 +2,16 @@
 // Keep the code-built parts and pivots so the same animation, lenses, rounds and hands
 // work with or without the finish. The MP5 has its own complete rig in mp5Model.ts.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadWeaponAsset } from './weaponAssets';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import rifle from './models/br7_battle_rifle.glb?url';
+import rifleGpu from './models/gpu/br7_battle_rifle.glb?url';
 import sniper from './models/awm_sniper_rifle.glb?url';
+import sniperGpu from './models/gpu/awm_sniper_rifle.glb?url';
 import pistol from './models/m9_pistol.glb?url';
+import pistolGpu from './models/gpu/m9_pistol.glb?url';
 import grenade from './models/m67_grenade.glb?url';
+import grenadeGpu from './models/gpu/m67_grenade.glb?url';
 import type { RifleMaterials, RifleParts } from './rifleModel';
 
 /** The rifle's parts as the .glb names them: its empties, named after RifleParts' fields. */
@@ -89,7 +93,7 @@ export function wholeRifle(root: THREE.Object3D): THREE.BufferGeometry | null {
   return geo;
 }
 
-const files = { rifle, sniper, pistol, grenade };
+const files = { rifle: [rifle, rifleGpu], sniper: [sniper, sniperGpu], pistol: [pistol, pistolGpu], grenade: [grenade, grenadeGpu] } as const;
 type Weapon = keyof typeof files;
 const looks: Partial<Record<Weapon, RifleLook>> = {};
 const soldiers: Partial<Record<Weapon, THREE.BufferGeometry>> = {};
@@ -106,7 +110,7 @@ export function loadWeaponLooks(): Promise<void> {
 
 async function load(id: Weapon) {
   try {
-    const { scene } = await new GLTFLoader().loadAsync(files[id]);
+    const { scene } = await loadWeaponAsset(files[id][0], files[id][1]);
     const look = readRifleLook(scene);
     const m = look.material as THREE.MeshStandardMaterial;
     for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap]) {

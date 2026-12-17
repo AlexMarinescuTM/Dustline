@@ -39,7 +39,8 @@ import {
 } from './armShape';
 import { RIFLE_BODY_Y, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleGeometry, rifleMaterials } from './rifleModel';
 import { SCOPE, SNIPER_EJECT, SNIPER_MUZZLE, sniperGeometry, sniperMaterials } from './sniperModel';
-import { markBright, unmark } from './postFx';
+import { markBright } from './postFx';
+import { SoldierDetail } from './soldierDetail';
 import { SHADOW_ONLY_LAYER } from './World';
 
 // Proportions (metres). The head centre stays at 1.6 m standing and 1.1 m crouched, where the
@@ -394,11 +395,13 @@ export class Soldier {
   readonly position: Vec3 = [0, 0, 0];
   alive = false;
 
+  private detail = new SoldierDetail();
   private body = new THREE.Group(); // tips over on death (pivots at the feet)
   private pelvis = new THREE.Group(); // hips and legs; bobs and turns with the stride
   private trunk = new THREE.Group(); // torso; leans, and turns against the hips
   private upper = new THREE.Group(); // head, arms and rifle; pitches with aim
   private head = new THREE.Group();
+  private fitHead: (name: string, color: number) => void;
   private arms: THREE.Group[] = []; // right upper arm, right forearm, left upper arm, left forearm
   private hands: THREE.Group[] = []; // right, left: each in its forearm, kept on the rifle (poseArms)
   private rifle = new THREE.Group(); // turned from where the hands were posed (SOLDIER_RIFLE) to how he holds it now
@@ -528,30 +531,6 @@ export class Soldier {
     const gear = worn(withCloth(clothMaterial(0x52493c, 0.88, 0.15), 'cordura', 1.1), { dirtUp: 0.5, dirt: 0.3 }); // pouches, belt, pack, pads, holster
     const scarf = cloth(0x9b8f76, 0.9); // shemagh round the neck
     const helmet = worn(withUniform(clothMaterial(0xffffff, 0.9), 0, 0.8)); // helmet cover, the uniform's camo
-    // Skin and face: the tone and the look (glasses, facial hair, headset, hair) come from the name
-    const look = lookOf(name);
-    const tone = look.tone;
-    this.eye.set(...(eyeCentres(look)[0] as V3)).add(_v.set(0, HEAD_Y, 0.005));
-    this.aimPlace();
-    // The face: MakeHuman's head shaped per soldier (soldierHead.ts), its skin painted on its own
-    // layout and shaded as skin, its hair as shells (faceTextures.ts)
-    const tex = faceTextures();
-    const hairTex = tex.hair[look.facialHair];
-    const face = withSkin(mat(SKIN_TONES[tone], 1), 0.9, { texture: hairTex, colour: new THREE.Color(look.hair), strands: tex.strands, brows: tex.brows });
-    face.map = tex.tint; // shared by every soldier (marked shared: dispose leaves it alone)
-    face.roughnessMap = tex.surface;
-    face.bumpMap = tex.pores;
-    face.bumpScale = 0.35;
-    const eye = () => {
-      const m = mat(0xffffff, 0.06); // wet: it catches the sky
-      m.map = eyeTexture(look.iris);
-      return m;
-    };
-    const lash = mat(0xffffff, 0.8);
-    lash.map = tex.lashes;
-    lash.alphaTest = 0.35;
-    lash.side = THREE.DoubleSide;
-    const fur = withFur(mat(look.hair, 0.6), hairTex, tex.strands, SKIN_STRANDS); // (hair has a sheen) // short hair, eyebrows, beards
     const faceScarf = cloth(0x9b8f76, 0.9); // the shemagh pulled up over the nose and mouth
     faceScarf.side = THREE.DoubleSide;
     const headset = mat(0x3a3c33, 0.7); // comms headset, olive drab
@@ -582,6 +561,8 @@ export class Soldier {
     hips.add(soft(0.06, 0.09, 0.05, 0.014), gear, [-0.13, 0.07, -0.135]); // a small pouch in front, left
     hips.add(soft(0.18, 0.11, 0.07, 0.022), gear, [0, 0.06, 0.17]); // dump pouch
     hips.build(this.pelvis, only(pants, gear));
+    this.detail.body('hips', this.pelvis);
+    this.detail.nearShadow(this.pelvis, gear); // belt pouches
 
     // Legs: thigh (hip joint), shin (knee joint), boot (ankle joint)
     for (const side of [-1, 1]) {
@@ -601,6 +582,7 @@ export class Soldier {
         for (const y of [-0.12, -0.23]) thigh.add(new THREE.CylinderGeometry(0.104, 0.104, 0.022, 16, 1, true), gear, [0, y, 0]); // leg straps
       }
       thigh.build(hip, only(pants));
+      this.detail.body('thigh' + side, hip);
 
       const knee = new THREE.Group();
       knee.position.y = -THIGH;
@@ -612,6 +594,7 @@ export class Soldier {
       shin.add(soft(0.125, 0.13, 0.055, 0.024), gear, [0, -0.03, -0.075], [0.1, 0, 0]); // knee pad
       shin.add(new THREE.CylinderGeometry(0.083, 0.083, 0.016, 14, 1, true), dark, [0, -0.07, 0]); // its strap, round the back of the knee
       shin.build(knee, only(pants));
+      this.detail.body('shin', knee);
 
       const ankle = new THREE.Group();
       ankle.position.y = -SHIN;
@@ -622,6 +605,8 @@ export class Soldier {
       boot.add(shape.sole.clone(), sole, [0, 0, 0]);
       boot.add(shape.laces.clone(), dark, [0, 0, 0]);
       boot.build(ankle, only(boots, sole));
+      this.detail.body('boot', ankle);
+      this.detail.nearShadow(ankle, sole); // the upper still casts at a distance
 
       this.pelvis.add(hip);
       this.legs.push({ side, hip, knee, ankle });
@@ -658,6 +643,7 @@ export class Soldier {
     torso.add(new THREE.SphereGeometry(0.085, 24, 16), top, [-0.215, SHOULDER_Y - 0.02, 0.01]); // shoulders
     torso.add(new THREE.SphereGeometry(0.085, 24, 16), top, [0.215, SHOULDER_Y - 0.02, 0.01]);
     torso.build(this.trunk, only(top, molle, gear));
+    this.detail.body('torso', this.trunk);
 
     // Upper body: head, arms and rifle pivot at the shoulders and follow the aim. Each is a
     // separate part (in the shoulder pivot's space) so that a ragdoll can move it on its own.
@@ -665,12 +651,6 @@ export class Soldier {
     this.upper.position.y = SHOULDER_Y;
     this.upper.rotation.order = 'YXZ'; // undoes the torso's turn first, then pitches with the aim
     this.trunk.add(this.upper);
-    const hd = new PartBuilder(true);
-    hd.add(new THREE.TorusGeometry(0.068, 0.034, 12, 28), scarf, [0, 0.055, 0.005], [Math.PI / 2, 0, 0], [1, 1.12, 1]); // shemagh
-    hd.add(new THREE.SphereGeometry(0.055, 16, 12), scarf, [0.01, 0.045, -0.07], [0, 0, 0], [1.2, 0.8, 0.8]); // its knot
-    // The head and neck: a face with eyes and lashes, hair and facial hair, and the helmet (soldierHead.ts)
-    addHead(hd, { face, eyeR: eye(), eyeL: eye(), lash, fur, scarf: faceScarf, helmet, gear, dark, band, lens: shades, headset }, look, [0, HEAD_Y, 0.005], hairAt(hairTex));
-    hd.build(this.head, only(face, faceScarf, helmet));
     // Arms: upper arms and forearms (with elbow pads and gloved hands)
     const arm = (build: (b: PartBuilder) => void) => {
       const g = new THREE.Group();
@@ -687,6 +667,7 @@ export class Soldier {
       const b = new PartBuilder(true);
       b.add(soldierHand(id).clone(), glove, [0, 0, 0]);
       b.build(g, () => false); // too small to cast a shadow worth its cost
+      this.detail.body(id, g);
       fore.add(g);
       this.hands.push(g);
     };
@@ -714,6 +695,7 @@ export class Soldier {
       mesh.position.set(...at);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData.shared = true;
+      this.detail.weapon(mesh);
       group.add(mesh);
     };
     const looked = soldierRifle();
@@ -797,10 +779,80 @@ export class Soldier {
     } else this.root.add(this.body, this.ragdollParts, this.shield, this.tag);
     this.root.rotation.order = 'YXZ';
 
+    // The name changes only the head. All body geometry, clothing, weapons and
+    // animation joints survive a slot change. Keep the face materials last in mats.
+    const bodyMaterials = this.mats.length;
+    this.fitHead = (name, color) => {
+      for (const mesh of this.head.children) if (mesh instanceof THREE.Mesh) mesh.geometry.dispose();
+      this.head.clear();
+      for (const material of this.mats.splice(bodyMaterials)) material.dispose();
+      band.color.setHex(color);
+      // Skin and face: the tone and the look (glasses, facial hair, headset, hair) come from the name
+      const look = lookOf(name);
+      const tone = look.tone;
+      this.eye.set(...(eyeCentres(look)[0] as V3)).add(_v.set(0, HEAD_Y, 0.005));
+      this.aimPlace();
+      // The face: MakeHuman's head shaped per soldier (soldierHead.ts), its skin painted on its own
+      // layout and shaded as skin, its hair as shells (faceTextures.ts)
+      const tex = faceTextures();
+      const hairTex = tex.hair[look.facialHair];
+      const face = withSkin(mat(SKIN_TONES[tone], 1), 0.9, { texture: hairTex, colour: new THREE.Color(look.hair), strands: tex.strands, brows: tex.brows });
+      face.map = tex.tint; // shared by every soldier (marked shared: dispose leaves it alone)
+      face.roughnessMap = tex.surface;
+      face.bumpMap = tex.pores;
+      face.bumpScale = 0.35;
+      const eye = () => {
+        const m = mat(0xffffff, 0.06); // wet: it catches the sky
+        m.map = eyeTexture(look.iris);
+        return m;
+      };
+      const lash = mat(0xffffff, 0.8);
+      lash.map = tex.lashes;
+      lash.alphaTest = 0.35;
+      lash.side = THREE.DoubleSide;
+      const fur = withFur(mat(look.hair, 0.6), hairTex, tex.strands, SKIN_STRANDS); // (hair has a sheen) // short hair, eyebrows, beards
+      const hd = new PartBuilder(true);
+      hd.add(new THREE.TorusGeometry(0.068, 0.034, 12, 28), scarf, [0, 0.055, 0.005], [Math.PI / 2, 0, 0], [1, 1.12, 1]); // shemagh
+      hd.add(new THREE.SphereGeometry(0.055, 16, 12), scarf, [0.01, 0.045, -0.07], [0, 0, 0], [1.2, 0.8, 0.8]); // its knot
+      // The head and neck: a face with eyes and lashes, hair and facial hair, and the helmet (soldierHead.ts)
+      addHead(hd, { face, eyeR: eye(), eyeL: eye(), lash, fur, scarf: faceScarf, helmet, gear, dark, band, lens: shades, headset }, look, [0, HEAD_Y, 0.005], hairAt(hairTex));
+      hd.build(this.head, only(face, faceScarf, helmet));
+    };
+    this.fitHead(name, color);
+    if (firstPerson) this.head.traverse((o) => o.layers.set(SHADOW_ONLY_LAYER));
+
     // Every part the ragdoll moves, and where it hangs while alive
     const parts: THREE.Object3D[] = [this.pelvis, this.trunk, this.head, ...this.arms, this.rifle];
     for (const leg of this.legs) parts.push(leg.hip, leg.knee, leg.ankle);
     this.home = parts.map((obj) => ({ obj, parent: obj.parent!, pos: obj.position.clone(), quat: obj.quaternion.clone() }));
+  }
+
+  /** Reassign a remote rig. The first snapshot must snap to its new position even
+   * if the previous occupant died nearby or was still falling. */
+  reuse(name: string, color: number) {
+    this.endRagdoll();
+    this.track.clear();
+    this.renderTime = null;
+    this.viewer = null;
+    this.lastHit = null;
+    this.initialized = this.alive = this.settleRagdoll = this.scoped = this.anchorFeet = false;
+    this.pitch = this.lean = this.phase = this.gait = this.air = this.crouch = this.wallRaise = this.hitT = 0;
+    this.shotAt = -Infinity;
+    this.footwork = new Footwork();
+    for (const s of Object.values(this.react)) s.reset();
+    for (const s of [this.gaitS, this.runS, this.sprintS, this.crouchS, this.aimS]) s.x = s.v = 0;
+    this.muzzleFlash.hide();
+    this.glint.visible = false;
+    this.tag.material.map?.dispose();
+    this.tag.material.map = nameTagTexture(name, color);
+    (this.shield.material as THREE.MeshBasicMaterial).color.setHex(color);
+    this.fitHead(name, color);
+    for (const m of this.mats) m.emissiveIntensity = 0;
+  }
+
+  viewFrom(camera: THREE.Vector3, magnification: number) {
+    this.viewer = camera;
+    this.detail.update(camera.distanceToSquared(this.root.position), magnification);
   }
 
   /** A snapshot of this soldier; `serverTime`: the server's clock when it was taken. */
@@ -1465,28 +1517,14 @@ export class Soldier {
     leg.ankle.rotation.set(bend - swing + toe, 0, -roll);
   }
 
-  /**
-   * Shows every part, the ones only some moments show too (the sniper rifle, the spawn shield, the
-   * scope's glint, the name tag), so that compiling him compiles all of their shaders. Only for a
-   * soldier made to warm the shaders up (Engine.warmUpSoldiers), who is thrown away after.
-   */
-  showEverything() {
-    this.root.traverse((o) => (o.visible = true));
-  }
-
-  /**
-   * Frees his shapes, textures and materials. `keepShaders`: his materials are left alone, so the
-   * shaders they compiled stay (three.js deletes a shader when the last material using it is
-   * disposed); they go with the renderer when the match ends (Engine.warmUpSoldiers).
-   */
-  dispose(keepShaders = false) {
+  /** Release the rig's own geometry and materials. Shared maps and shapes stay cached. */
+  dispose() {
+    this.root.removeFromParent();
     this.muzzleFlash.group.removeFromParent(); // its shapes and textures are shared
-    this.muzzleFlash.dispose(keepShaders);
-    unmark(this.glint.material);
+    this.muzzleFlash.dispose();
     this.root.traverse((o) => {
       if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
         if (o instanceof THREE.Mesh && !o.userData.shared) o.geometry.dispose(); // sprites share one geometry, and the rifles theirs
-        if (keepShaders) return;
         const m = o.material as THREE.Material & { map?: THREE.Texture | null };
         if (!o.userData.sharedMap && !m.map?.userData.shared) m.map?.dispose(); // the name tag (the face's, the eyes', the rifle's and the cloth's maps are shared by every soldier)
         m.dispose();

@@ -275,12 +275,13 @@ function FrameCounters({ hud, graphics }: Pick<Props, 'hud' | 'graphics'>) {
     <div className="frame-counters">
       {graphics.showFps && (
         <div>
-          <b>{f ? Math.round(f.fps) : '–'}</b> FPS
+          <b>{f ? Math.round(f.fps) : '–'}</b> FPS <span>· 1% low {f ? Math.round(f.lowFps) : '–'}</span>
         </div>
       )}
       {graphics.showFrameTime && (
         <div>
-          <b>{f ? f.frameMs.toFixed(1) : '–'}</b> ms <span>· max {f ? f.maxMs.toFixed(1) : '–'}</span>
+          <b>{f ? f.frameMs.toFixed(1) : '–'}</b> ms <span>· P99 {f ? f.p99Ms.toFixed(1) : '–'} · max {f ? f.maxMs.toFixed(1) : '–'}</span>
+          <div>&gt;33 ms {f?.over33 ?? '–'} · &gt;50 ms {f?.over50 ?? '–'}</div>
         </div>
       )}
     </div>

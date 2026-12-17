@@ -6,9 +6,10 @@
 // Its space is the .glb's (the gun's "body" space): the bore is the z axis, the receiver's back is at
 // z = 0, the muzzle points -z, x is to the right; metres. gunShapes.ts has its outlines for the hands.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadWeaponAsset } from './weaponAssets';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import glbUrl from './models/mp5_submachine_gun.glb?url';
+import glbUrlGpu from './models/gpu/mp5_submachine_gun.glb?url';
 import { MP5_SIGHT } from './gunShapes';
 import type { V3 } from './parts';
 
@@ -42,8 +43,7 @@ export function loadMp5Look(): Promise<boolean> {
 }
 
 function load(): Promise<boolean> {
-  return new GLTFLoader()
-    .loadAsync(glbUrl)
+  return loadWeaponAsset(glbUrl, glbUrlGpu)
     .then((gltf) => {
       const gun = gltf.scene.getObjectByName('gun');
       if (!gun) throw new Error('mp5: no `gun` in the .glb');

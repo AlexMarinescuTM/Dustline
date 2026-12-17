@@ -18,6 +18,7 @@ export default defineConfig({
         // often, so browsers keep them cached across releases, and no one chunk gets too big
         codeSplitting: {
           groups: [
+            { name: 'compression', test: /[\\/](KTX2Loader|meshopt_simplifier\.module|ktx-parse\.module)\.js$/, priority: 10, includeDependenciesRecursively: false },
             { name: 'three', test: /[\\/]node_modules[\\/]three[\\/]/ },
             { name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
             // The soldiers' head (MakeHuman's mesh and shapes, data that hardly ever changes)

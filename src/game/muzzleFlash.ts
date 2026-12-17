@@ -1,7 +1,7 @@
 // Muzzle flashes: the visible flame (first-person guns and other soldiers) and the flash of
 // light it throws on the level, with shadows.
 import * as THREE from 'three';
-import { markBright, unmark } from './postFx';
+import { markBright } from './postFx';
 
 const STAR_VARIANTS = 4;
 const PLUME_VARIANTS = 4;
@@ -187,11 +187,7 @@ export class MuzzleFlash {
   }
 
   /** Frees the materials (the textures and shapes are shared and stay). */
-  /** `keepShaders`: the materials are left alone, so their shaders stay (Soldier.dispose). */
-  dispose(keepShaders = false) {
-    unmark(this.star.material);
-    unmark(this.plume.material);
-    if (keepShaders) return;
+  dispose() {
     this.star.material.dispose();
     this.plume.material.dispose();
   }

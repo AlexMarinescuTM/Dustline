@@ -78,10 +78,14 @@ Examples: `BOTS=6 BOT_SKILL=hard npm start` (macOS/Linux) or `set BOTS=6&& set B
 |--------------|--------------|
 | Play Offline | Joins the game server on this computer or your local network. Choose the time limit (1–30 minutes), the kill limit (5–100), 1–8 bots and each bot's difficulty. |
 | Play Online  | Joins a game server at an address you type in |
-| Options      | Controls (remap any key or mouse button), Mouse Sensitivity, Field of View (60°–120°, default 90°), Crosshair (type: Cross, the default, Cross + Dot, T, Circle, Circle + Dot or Dot; color: White, the default, Green, Yellow, Cyan, Red, Pink or any custom color; size from 33%, a third, to 100%, the default; with a preview; and the hitmarker: show it or not, its sound on or off, and red or white on headshots), Graphics (VSync, an FPS counter and a frame time counter in the top-left corner during a match, ambient occlusion, bloom, and motion blur, off by default) and Volume. Changes are saved automatically. |
+| Options      | Controls (remap any key or mouse button), Mouse Sensitivity, Field of View (60°–120°, default 90°), Crosshair (type: Cross, the default, Cross + Dot, T, Circle, Circle + Dot or Dot; color: White, the default, Green, Yellow, Cyan, Red, Pink or any custom color; size from 33%, a third, to 100%, the default; with a preview; and the hitmarker: show it or not, its sound on or off, and red or white on headshots), Graphics (VSync, FPS with 1% lows, frame time with P99 and slow-frame counts, ambient occlusion, bloom, and motion blur, off by default) and Volume. Changes are saved automatically. |
 | Exit         | Closes the tab if the browser allows it; otherwise asks you to close it |
 
 Use the mouse, or the Up and Down arrows and Enter.
+
+### Frame counters
+
+Under **Options → Graphics**, enable **Show FPS counter** for average FPS and the 1% low. Enable **Show frame time** for average, P99 and maximum frame time and the number of frames over 33 and 50 ms. The averages update every half second. The other measurements use up to 600 recent frames and reset when tab visibility changes. The 1% low uses the average duration of the slowest 1% of frames. The counters measure time between game frames, including visible stalls.
 
 ## Controls
 
