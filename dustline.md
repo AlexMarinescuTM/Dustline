@@ -418,7 +418,7 @@ src/
 | 54 | Leftovers from `feat/realistic-faces`: a head is about 15,100–30,200 triangles (median 20,500; was about 11,600–12,100), the most with a full beard's shells, with no lower-detail version for far soldiers; the face's textures take about 0.4 s to make, once, as the first soldier is made (as a match loads), and about 10 MB of video memory with their mipmaps; the head data adds a 316 kB chunk (188 kB gzipped) to the download; the eyes look straight ahead and never blink, and the face has no expressions; the fur's edges are dithered per pixel far off, which may shimmer a little as a soldier moves; regenerating `headMesh.ts` needs MakeHuman's files downloaded (they are not in the repo); checked in renders of the real soldiers and in the viewer, not in a real match or play-tested by hand. | Open |
 | 55 | Leftovers from `fix/soldier-gun-ads`: aiming, the cheek and beard touch the stock (1–3 mm; 7 mm on the sniper's cheek riser), the cheek weld; the right sleeve's cuff overlaps the grip by about 3 cm (as on `dev`) and the left glove's cuff is about 9 mm into the handguard; the sniper's scope sits about 30 cm in front of the eye (its rings are placed for the first-person view), though the eye is on its axis; the eyes don't turn in the head, so aiming they look along the head, tipped 17° down, not up the sight line; the head moves up to 7 cm from where it stands (the server's head sphere, 0.24 m, doesn't move); other soldiers aim only when they fire or scope (the snapshot has no aiming flag), so one who aims without firing is shown at the low ready; the hold was checked by rays in 21 poses and in renders (Blender and the game's own), not in a real match or play-tested by hand. | Open |
 | 56 | Leftovers from `feat/mp5-in-game`: the MP5's balance is a first guess (5 body hits, about 0.3 s, against the BR-7's 3), not tested in real fights; the soldiers hold the MP5 with the rifle's hand pose moved (its butt sat 6.3 cm high on the shoulder until `fix/soldier-mp5-butt`); (aiming steeply up or down, the butt pad tipped off the chest, 5 cm at 0.5 rad and 9 cm at 1 rad, until `fix/butt-pad-flush`); aimed, the receiver's top fills the bottom of the view; the left hand's cocking shape looks a little clawed; the loadout's Accuracy bar uses the aimed spread, so the MP5's hip-fire lead doesn't show; it uses the pistol's recorded 9 mm shot, pitched down; not play-tested by hand. | Open |
-| 57 | Leftovers from `perf/frame-pacing-and-resources`: the review's seventh item, network backpressure (what the server does when a client can't keep up), is not done; the compressed weapon copies are 34 MB to download against 9.4 MB for the WebP exports, so a first load takes longer on a slow connection; not tested on a lower-end GPU, a device without compressed textures, or a real context loss; the switch to simpler distant soldiers was not looked at in play; not play-tested by hand. | Open |
+| 57 | Leftovers from `perf/frame-pacing-and-resources`: the compressed weapon copies are 34 MB to download against 9.4 MB for the WebP exports, so a first load takes longer on a slow connection; not tested on a lower-end GPU, a device without compressed textures, or a real context loss; the switch to simpler distant soldiers was not looked at in play; not play-tested by hand. | Open |
 
 ---
 
@@ -426,10 +426,17 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-17 · `docs/defer-network-backpressure`
+**Status:** merged into `dev` (PR #122), after the required Test Run check passed.
+
+The owner set the performance review's seventh item, network backpressure (what the server does when a client can't keep up), aside as not a priority for now. It is no longer listed as a leftover in §7 item 57, and the `perf/frame-pacing-and-resources` entry says it was set aside. No code changes.
+
+Files: `dustline.md` (§7 item 57, the `perf/frame-pacing-and-resources` entry, this entry).
+
 ### 2026-12-17 · `perf/frame-pacing-and-resources`
 **Status:** merged into `dev` (PR #121), after the required Test Run check passed.
 
-The owner asked for a performance review (frame times, 1% lows, stutters, loading and resources), then for its fixes. A first session (Codex) wrote the review's first six items and ran out of tokens before the checks and the commit. Claude checked the work, tested it in the browser, completed this entry and committed it. The seventh item, network backpressure, is not in this branch (§7 item 57).
+The owner asked for a performance review (frame times, 1% lows, stutters, loading and resources), then for its fixes. A first session (Codex) wrote the review's first six items and ran out of tokens before the checks and the commit. Claude checked the work, tested it in the browser, completed this entry and committed it. The seventh item, network backpressure, is not in this branch: the owner set it aside on 2026-12-17 as not a priority for now (`docs/defer-network-backpressure`).
 
 **1. Stability: resources and renderer failure.**
 - A failed WebGL start or a lost graphics context returns to the menu with a message (`GameView.tsx`).
