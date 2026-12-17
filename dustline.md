@@ -423,7 +423,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-17 · `feat/mp5-in-game`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #116), after the required Test Run check passed.
 
 The owner asked for the MP5 to go into the game as a third primary, next to the BR-7 and the AWM. Their choices: 9×19 mm, 800 rounds a minute full auto, 30 rounds; about 22 damage, falling off past about 25 m; quick to aim and reload, and the best from the hip; carried by Medium and Hard bots too.
 
