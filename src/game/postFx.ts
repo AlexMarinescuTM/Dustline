@@ -59,7 +59,7 @@ export const AO = {
 export const MOTION_BLUR = {
   shutter: 1 / 120, // the exposure (s): half a frame at 60 FPS, a film camera's 180° shutter
   maxLength: 0.06, // the longest blur, as a share of the picture's height (a fast flick)
-  samples: 12, // along the blur (shifted per pixel, so the steps don't show)
+  samples: 8, // along the blur (shifted per pixel, so the steps don't show)
   jump: 1.5, // metres the camera can move in a frame before it counts as a jump (a respawn): no blur then
 };
 
@@ -345,7 +345,9 @@ export class PostFx {
   ) {
     this.target = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
-      samples: 4,
+      // The game already caps device pixel ratio; 2× MSAA is a better bandwidth tradeoff for this
+      // full-resolution half-float target than 4×.
+      samples: 2,
       depthTexture: new THREE.DepthTexture(1, 1),
     });
     if (options.ao) {

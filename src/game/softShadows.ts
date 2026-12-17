@@ -32,8 +32,9 @@ const HELPERS = /* glsl */ `
 	#if defined( SHADOWMAP_TYPE_BASIC )
 
 		// Dustline soft shadows (src/game/softShadows.ts)
-		#define DL_SEARCH_SAMPLES 16
-		#define DL_FILTER_SAMPLES 16
+		// Keep contact-hardening shadows, with half the depth-map taps in each pass.
+		#define DL_SEARCH_SAMPLES 8
+		#define DL_FILTER_SAMPLES 8
 		#define DL_POINT_SAMPLES 8
 		#define DL_MIN_TEXELS 1.5
 		#define DL_MAX_TEXELS 12.0

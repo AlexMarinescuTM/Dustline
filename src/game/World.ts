@@ -105,7 +105,8 @@ function skyMaterial(forEnvironment: boolean) {
         float fbm(vec2 p) {
           float v = 0.0, a = 0.5;
           mat2 turn = mat2(1.6, 1.2, -1.2, 1.6);
-          for (int i = 0; i < 5; i++) {
+          // Four octaves keep the cloud detail while cutting per-pixel noise work by a fifth.
+          for (int i = 0; i < 4; i++) {
             v += a * noise(p);
             p = turn * p;
             a *= 0.5;
@@ -218,14 +219,15 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
   const sun = new THREE.DirectionalLight(0xffe2bd, 3.15); // through the dust: a little weaker and warmer
   sun.position.copy(SUN_DIR).multiplyScalar(80);
   sun.castShadow = true;
-  // Sharper shadows on GPUs that allow a 4096 map
-  const size = renderer.capabilities.maxTextureSize >= 8192 ? 4096 : 2048;
+  // Two cascades are rendered every frame. Keep each at 2048: 4096 quadruples depth-map storage
+  // and shadow-pass pixels for a modest sharpness gain at normal play distances.
+  const size = 2048;
   sun.shadow.mapSize.set(size, size);
   const sc = sun.shadow.camera;
   sc.left = -40; sc.right = 40; sc.top = 40; sc.bottom = -40; sc.near = 20; sc.far = 160;
   // Soft edges that widen with distance from the object casting them, like real sunlight
   // (softShadows.ts); the old even PCF blur (3 or 2 texels) if that shader isn't available
-  sun.shadow.radius = penumbraScale(sc, size, size === 4096 ? 3 : 2);
+  sun.shadow.radius = penumbraScale(sc, size, 2);
   sun.shadow.bias = -0.0002;
   sun.shadow.normalBias = 0.025;
   sc.layers.enable(SHADOW_ONLY_LAYER); // the sun draws what the camera doesn't: your own head, arms and rifle
