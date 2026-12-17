@@ -362,6 +362,9 @@ if mode == 'look':
         if img.users == 0:
             bpy.data.images.remove(img)
     scene.render.engine = 'CYCLES'
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from field_wear import apply_wear
+    apply_wear()
     if out_blend:
         bpy.ops.wm.save_as_mainfile(filepath=out_blend, compress=True)
         print('SAVED', out_blend)

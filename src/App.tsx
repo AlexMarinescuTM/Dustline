@@ -14,7 +14,7 @@ import { FOV_DEFAULT, parseFov } from './game/fov';
 import { DEFAULT_GRAPHICS, parseGraphics } from './game/graphics';
 import { DEFAULT_HITMARKER, parseHitmarker } from './game/hitmarker';
 import { Network, type Welcome } from './game/Network';
-import { loadRifleLook } from './game/rifleLook';
+import { loadWeaponLooks } from './game/rifleLook';
 import { loadMp5Look } from './game/mp5Model';
 import { loadSoldierLook } from './game/soldierLook';
 import { DEFAULT_BOTS, DEFAULT_PRIMARY, DEFAULT_RULES, isPrimaryId, parseBotList, parseMatchRules, type BotSkill } from '../shared/constants';
@@ -76,9 +76,9 @@ type Screen = { kind: 'menu'; error?: string } | { kind: 'game'; net: Network; w
 export default function App() {
   const [screen, setScreen] = useState<Screen>({ kind: 'menu' });
   const [settings, setSettings] = useState(loadSettings);
-  // The rifle's and the soldiers' worn looks (rifleLook.ts, soldierLook.ts) load while you're in the menu; a match waits for them
+  // Weapon and soldier finishes (rifleLook.ts, soldierLook.ts) load while you're in the menu; a match waits for them
   useEffect(() => {
-    void loadRifleLook();
+    void loadWeaponLooks();
     void loadMp5Look();
     void loadSoldierLook();
   }, []);
@@ -98,7 +98,7 @@ export default function App() {
       // Offline always uses the page's own host; the saved address is only for Play Online.
       // Bot and match choices go with Play Offline only; an online server keeps its own setup.
       const joining = m === 'online' ? Network.connect(s.name, s.server, undefined, undefined, s.primary) : Network.connect(s.name, '', s.bots, s.match, s.primary);
-      const [{ net, welcome }] = await Promise.all([joining, loadRifleLook(), loadMp5Look(), loadSoldierLook()]);
+      const [{ net, welcome }] = await Promise.all([joining, loadWeaponLooks(), loadMp5Look(), loadSoldierLook()]);
       setScreen({ kind: 'game', net, welcome });
     } catch (e) {
       setScreen({ kind: 'menu', error: e instanceof Error ? e.message : String(e) });

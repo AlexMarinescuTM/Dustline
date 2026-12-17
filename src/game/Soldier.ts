@@ -706,21 +706,19 @@ export class Soldier {
       b.add(sl.foreL.clone(), top, [0, 0, 0]);
       b.add(new THREE.SphereGeometry(0.056, 16, 12), gear, sl.left.e.toArray() as V3, [0, 0, 0], [1, 1.1, 0.85]);
     })); // under the handguard
-    // Rifle: the player's own (rifleModel.ts), its shapes shared by every soldier. The materials
-    // are his own, so a hit's flash tints the rifle too. Its big parts cast shadows.
-    // In the BR-7's worn look (rifleLook.ts) once it has loaded: one shape, the look's material
-    // copied for him, its maps shared (marked shared: dispose leaves them alone). A copy of a map
-    // would send its whole image to the graphics card again (Texture.clone flags it as changed).
+    // Each soldier gets his own material for hit flashes. The baked mesh and maps are shared.
+    const addBaked = (group: THREE.Group, at: V3, look: NonNullable<ReturnType<typeof soldierRifle>>) => {
+      const m = (look.material as THREE.MeshStandardMaterial).clone();
+      this.mats.push(m);
+      const mesh = new THREE.Mesh(look.shape, m);
+      mesh.position.set(...at);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData.shared = true;
+      group.add(mesh);
+    };
     const looked = soldierRifle();
     if (looked) {
-      const m = (looked.material as THREE.MeshStandardMaterial).clone();
-      this.mats.push(m);
-      const mesh = new THREE.Mesh(looked.shape, m);
-      mesh.position.set(...SOLDIER_RIFLE);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.userData.shared = true; // dispose() leaves the shape alone
-      this.br7.add(mesh);
+      addBaked(this.br7, SOLDIER_RIFLE, looked);
     } else {
       const rifleMats = rifleMaterials();
       this.mats.push(...Object.values(rifleMats));
@@ -737,9 +735,12 @@ export class Soldier {
     rb.add(new THREE.BoxGeometry(0.03, 0.023, 0.002), lens, onRifle([0, -RIFLE_BODY_Y, RIFLE_SIGHT_Z - 0.02])); // the holographic sight's window
     rb.build(this.br7, false);
     // The sniper rifle, for a soldier whose loadout has it (hidden until a snapshot says so)
+    const awm = soldierRifle('sniper');
+    if (awm) addBaked(this.awm, SOLDIER_SNIPER, awm);
     const sniperMats = sniperMaterials();
-    this.mats.push(...Object.values(sniperMats));
+    this.mats.push(...(awm ? [sniperMats.glass] : Object.values(sniperMats)));
     for (const [k, geo] of sniperGeometry()) {
+      if (awm && k !== 'glass') continue; // both lenses are separate from the baked finish
       const mesh = new THREE.Mesh(geo, sniperMats[k]);
       mesh.position.set(...SOLDIER_SNIPER);
       mesh.castShadow = k === 'metal' || k === 'polymer' || k === 'dark';
@@ -760,16 +761,7 @@ export class Soldier {
     this.awm.visible = false;
     // The MP5, once it has loaded: one shape, as the BR-7's look
     const mp5 = soldierMp5();
-    if (mp5) {
-      const m = (mp5.material as THREE.MeshStandardMaterial).clone();
-      this.mats.push(m);
-      const mesh = new THREE.Mesh(mp5.shape, m);
-      mesh.position.set(...SOLDIER_MP5);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.userData.shared = true;
-      this.mp5.add(mesh);
-    }
+    if (mp5) addBaked(this.mp5, SOLDIER_MP5, mp5);
     this.mp5.visible = false;
     this.rifle.add(this.br7, this.awm, this.mp5);
     this.rifle.add(this.muzzle);

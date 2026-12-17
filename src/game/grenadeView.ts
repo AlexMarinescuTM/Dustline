@@ -8,7 +8,8 @@
 // and follows through down and away. Weapon.update poses it every frame.
 import * as THREE from 'three';
 import { GRENADE, type ThrowStyle } from '../../shared/constants';
-import { buildM67, type M67 } from './grenadeModel';
+import type { M67 } from './grenadeModel';
+import { wornM67 } from './grenades';
 import { PartBuilder, type V3 } from './parts';
 import { bake, gloveHand, handGroup, ViewArm, type Materials } from './viewParts';
 import { palmOf } from './armShape';
@@ -245,7 +246,7 @@ export class GrenadeView {
 
   constructor(mats: Materials) {
     this.group.position.copy(GRENADE_HIP).negate();
-    this.m67 = buildM67();
+    this.m67 = wornM67();
     this.m67.group.quaternion.setFromAxisAngle(Y_AXIS, GRENADE_TURN).premultiply(GRIP_TILT);
     this.m67.group.updateMatrix();
     const closed = rightHand(mats, false);

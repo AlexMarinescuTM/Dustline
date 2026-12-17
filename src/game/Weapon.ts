@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { WeaponId } from '../../shared/constants';
 import { MuzzleFlash } from './muzzleFlash';
 import { BOLT, BOLT_LEN, buildRifleParts, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleMaterials } from './rifleModel';
-import { dressRifle, rifleLook } from './rifleLook';
+import { dressRifle, dressWeapon, weaponLook } from './rifleLook';
 import { PartBuilder, type V3 } from './parts';
 import { along, lathe, rbox, side, withSurface, type P2 } from './gunParts';
 import { withUniform } from './clothTextures';
@@ -406,7 +406,7 @@ function buildRifle(mats: Materials): GunModel {
   // The rifle (rifleModel.ts, the soldiers carry the same one), with the hands added here, in its
   // worn look from Blender if that has loaded (rifleLook.ts)
   const parts = buildRifleParts(mats, mats);
-  const look = rifleLook();
+  const look = weaponLook('rifle');
   if (look) dressRifle(parts, mats, look);
   const { gun: g, body, bolt: boltPart, puller, knob, mag } = parts;
   const b = new PartBuilder();
@@ -793,6 +793,7 @@ function buildPistol(mats: Materials): GunModel {
   rb.add(lathe([[-0.0165, 0], [-0.0163, 0.0014], [-0.0145, 0.0033], [-0.0115, 0.0043], [-0.0066, 0.0045], [-0.0066, 0]], 14, true), mats.copper, [0.0025, 0.0435, 0]);
   bake(rb, round);
   mag.add(round);
+  dressWeapon({ gun: g, slide, barrel, hammer, stop, mag }, mats, weaponLook('pistol'));
   const dropMag = mag.clone();
   const dropRound = dropMag.getObjectByName('round') ?? null;
   dropMag.visible = false;
@@ -1018,6 +1019,7 @@ function scopeLensMaterial(): THREE.ShaderMaterial {
 function buildSniper(mats: Materials, smats: SniperMaterials): GunModel {
   const g = new THREE.Group();
   const { gun: body, bolt, mag, eyepiece } = buildSniperParts(smats, mats);
+  dressWeapon({ body, bolt, mag }, smats, weaponLook('sniper'));
   g.add(body);
   const lensMat = scopeLensMaterial();
   (eyepiece as THREE.Mesh).material = lensMat;

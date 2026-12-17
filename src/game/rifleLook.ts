@@ -1,12 +1,13 @@
-// The BR-7's worn look, made in Blender: worn steel, walnut furniture, a painted magazine, baked into
-// textures (dustline_blender/weapons/scripts/br7_bake.py) and saved with the rifle's own shapes as a
-// .glb. The first-person rifle (Weapon.ts) is still built in code (rifleModel.ts), its parts and
-// moving parts and hands as before; dressRifle then swaps each part's gun meshes for the baked ones.
-// The soldiers' rifles take it too: the whole rifle as one shape (soldierRifle).
+// The BR-7, AWM, M9 and M67 use their Blender shapes and baked finishes (br7_bake.py).
+// Keep the code-built parts and pivots so the same animation, lenses, rounds and hands
+// work with or without the finish. The MP5 has its own complete rig in mp5Model.ts.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import glbUrl from './models/br7_battle_rifle.glb?url';
+import rifle from './models/br7_battle_rifle.glb?url';
+import sniper from './models/awm_sniper_rifle.glb?url';
+import pistol from './models/m9_pistol.glb?url';
+import grenade from './models/m67_grenade.glb?url';
 import type { RifleMaterials, RifleParts } from './rifleModel';
 
 /** The rifle's parts as the .glb names them: its empties, named after RifleParts' fields. */
@@ -14,7 +15,7 @@ export const LOOK_PARTS = ['gun', 'body', 'bolt', 'puller', 'knob', 'mag'] as co
 export type LookPart = (typeof LOOK_PARTS)[number];
 
 export interface RifleLook {
-  /** Each baked mesh's shape in its part's space, by `<part>_<material>` (the material: rifleMaterials' key). */
+  /** Each baked mesh's shape in its part's space, by `<part>_<material>` (the material key in the game). */
   shapes: Map<string, THREE.BufferGeometry>;
   material: THREE.Material;
 }
@@ -27,12 +28,12 @@ export function readRifleLook(root: THREE.Object3D): RifleLook {
   root.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const part = root.getObjectByName(o.name.split('_')[0]);
-    if (!part) throw new Error(`rifle look: ${o.name} has no part`);
+    if (!part) throw new Error(`weapon finish: ${o.name} has no part`);
     const toPart = part.matrixWorld.clone().invert().multiply(o.matrixWorld);
     shapes.set(o.name, (o.geometry as THREE.BufferGeometry).clone().applyMatrix4(toPart));
     material = o.material as THREE.Material;
   });
-  if (!material) throw new Error('rifle look: no meshes');
+  if (!material) throw new Error('weapon finish: no meshes');
   return { shapes, material };
 }
 
@@ -42,10 +43,21 @@ export function readRifleLook(root: THREE.Object3D): RifleLook {
  * the magazine, the sight's glass and reticle. Returns how many meshes were swapped.
  */
 export function dressRifle(parts: RifleParts, mats: RifleMaterials, look: RifleLook): number {
-  const keyOf = new Map<THREE.Material, string>(Object.entries(mats).map(([k, m]) => [m, k]));
+  return dressWeapon(Object.fromEntries(LOOK_PARTS.map((name) => [name, parts[name]])), mats, look);
+}
+
+/** Match only direct children by material so hands and nested animated parts stay independent. */
+export function dressWeapon<M>(
+  parts: Record<string, THREE.Object3D>,
+  mats: { [K in keyof M]: THREE.Material },
+  look: RifleLook | undefined,
+): number {
+  if (!look) return 0;
+  const keyOf = new Map<THREE.Material, string>();
+  for (const key in mats) keyOf.set(mats[key], key);
   let swapped = 0;
-  for (const name of LOOK_PARTS) {
-    for (const o of parts[name].children) {
+  for (const [name, part] of Object.entries(parts)) {
+    for (const o of part.children) {
       if (!(o instanceof THREE.Mesh)) continue;
       const key = keyOf.get(o.material as THREE.Material);
       const shape = key && look.shapes.get(`${name}_${key}`);
@@ -77,49 +89,46 @@ export function wholeRifle(root: THREE.Object3D): THREE.BufferGeometry | null {
   return geo;
 }
 
-let look: RifleLook | null = null;
-let soldiers: THREE.BufferGeometry | null = null;
-let loading: Promise<RifleLook | null> | null = null;
-const LOAD_WAIT = 15_000; // ms: how long a match waits for it
+const files = { rifle, sniper, pistol, grenade };
+type Weapon = keyof typeof files;
+const looks: Partial<Record<Weapon, RifleLook>> = {};
+const soldiers: Partial<Record<Weapon, THREE.BufferGeometry>> = {};
+let loading: Promise<void> | null = null;
 
-/**
- * Loads the look (once; later calls share it). Wait for it before a match starts: the first-person
- * view is built then. It never fails, nor keeps a match waiting more than LOAD_WAIT: if the file
- * can't be had in time, the rifle keeps its code-built look (and takes the worn one next match).
- */
-export function loadRifleLook(): Promise<RifleLook | null> {
-  loading ??= Promise.race([load(), new Promise<RifleLook | null>((done) => setTimeout(() => done(look), LOAD_WAIT))]);
+/** Start all four while the menu is open. A slow or missing file only affects its own model. */
+export function loadWeaponLooks(): Promise<void> {
+  loading ??= Promise.race([
+    Promise.all((Object.keys(files) as Weapon[]).map(load)).then(() => {}),
+    new Promise<void>((done) => setTimeout(done, 15_000)),
+  ]);
   return loading;
 }
 
-function load(): Promise<RifleLook | null> {
-  return new GLTFLoader()
-    .loadAsync(glbUrl)
-    .then((gltf) => {
-      soldiers = wholeRifle(gltf.scene);
-      const l = readRifleLook(gltf.scene);
-      // The textures are sharp up close (the gun fills the view): sample them at a steep angle too
-      const m = l.material as THREE.MeshStandardMaterial;
-      for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap]) {
-        if (!t) continue;
-        t.anisotropy = 8;
-        t.userData.shared = true; // the first-person rifle's and every soldier's: Soldier.dispose leaves them alone
-      }
-      look = l;
-      return look;
-    })
-    .catch((e: unknown) => {
-      console.warn('The BR-7 look did not load; the rifle keeps its plain look.', e);
-      return null;
-    });
+async function load(id: Weapon) {
+  try {
+    const { scene } = await new GLTFLoader().loadAsync(files[id]);
+    const look = readRifleLook(scene);
+    const m = look.material as THREE.MeshStandardMaterial;
+    for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap]) {
+      if (!t) continue;
+      t.anisotropy = 8;
+      t.userData.shared = true; // Soldier.dispose leaves maps shared with the view alone
+    }
+    if (id === 'rifle' || id === 'sniper') {
+      const shape = wholeRifle(scene);
+      if (shape) soldiers[id] = shape;
+    }
+    looks[id] = look;
+  } catch (e) {
+    console.warn(`Could not load the ${id} finish. Keeping its plain materials.`, e);
+  }
 }
 
-/** The soldiers' rifle in the look (wholeRifle) and its material, if it has loaded. */
-export function soldierRifle(): { shape: THREE.BufferGeometry; material: THREE.Material } | null {
-  return look && soldiers ? { shape: soldiers, material: look.material } : null;
+export function soldierRifle(id: 'rifle' | 'sniper' = 'rifle') {
+  const shape = soldiers[id], look = looks[id];
+  return shape && look ? { shape, material: look.material } : null;
 }
 
-/** The look, if it has loaded. */
-export function rifleLook(): RifleLook | null {
-  return look;
+export function weaponLook(id: Weapon) {
+  return looks[id];
 }

@@ -17,6 +17,8 @@ import numpy as np
 argv = sys.argv[sys.argv.index('--') + 1:]
 out_glb = os.path.abspath(argv[0])
 SIZE = int(argv[1]) if len(argv) > 1 else 2048
+# Optional third argument is the sample count (12 for the shipped maps).
+samples = int(argv[2]) if len(argv) > 2 else 64
 scene = bpy.context.scene
 scene.frame_set(1)  # every part at rest
 
@@ -173,11 +175,11 @@ colour = new_image('mp5_basecolor', True)
 rough = new_image('mp5_roughness', False)
 metal = new_image('mp5_metalness', False)
 normal = new_image('mp5_normal', False)
-bake_input(colour, 'Base Color', 64)
-bake_input(rough, 'Roughness', 64)
-bake_input(metal, 'Metallic', 64)
+bake_input(colour, 'Base Color', samples)
+bake_input(rough, 'Roughness', samples)
+bake_input(metal, 'Metallic', samples)
 target(normal)
-scene.cycles.samples = 32
+scene.cycles.samples = max(1, samples // 2)
 bake.normal_space = 'TANGENT'
 bpy.ops.object.bake(type='NORMAL')
 print('BAKED', normal.name)

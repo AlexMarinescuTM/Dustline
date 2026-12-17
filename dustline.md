@@ -9,10 +9,10 @@ For how to install, run and play the game, see [README.md](README.md).
 ## 1. Workflow rules
 
 1. `dev` is the main development branch.
-2. Every code change goes on a **new branch based on `dev`**.
-3. When the work is done, the files are **staged only** for review. Nothing is committed.
-4. Committing, pushing and opening the PR happen only when the owner says so.
-5. Pull requests **always target `dev`**.
+2. Start each change on a **new branch based on the latest `dev`**. Keep unrelated work out of the branch.
+3. Unless the owner requests a different stopping point, run `npm run build` and `npm test`, stage the relevant files, review the staged diff, commit and push the branch.
+4. Open a pull request targeting **`dev`**. Follow rule 8, then merge the PR with a merge commit and verify the merge on GitHub.
+5. Fast-forward the local `dev` to the merged commit when the working tree is clean. Releases from `dev` to `main` are a separate step requested by the owner.
 6. The `/code-review` skill runs only when the owner asks for it.
 7. Every change is recorded in this file (`dustline.md`) so it can be traced.
 8. A pull request into `dev` or `main` can be merged only after the **Test Run** check passes, on a branch that is up to date with its base. Test Run is a GitHub Actions workflow (`.github/workflows/test.yml`) that runs the type check, the production build and the unit tests (`npm test`). The GitHub ruleset `require-test-run` enforces this, with no bypass. When another PR lands first, update the branch from its base (GitHub's "Update branch" button, or a merge of `dev`) and let Test Run pass again. Run `npm test` before staging.
@@ -421,6 +421,18 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-17 · `art/weapon-wear`
+
+[PR #120](https://github.com/AlexMarinescuTM/Dustline/pull/120) tracks the merge into `dev` and the required Test Run.
+
+Added scratches, chipped edges and uneven roughness to the BR-7, MP5A3, M9, AWM and M67 in Blender. The walnut has lighter scuffs and darker cuts. The stock and grips retain their grain. The shared Blender script `field_wear.py` generates the scratch pattern and packs it into the models.
+
+The game now loads baked finishes for the M9, AWM and M67 alongside the refreshed BR-7 and MP5. The existing moving parts, scope glass and sight dots stay independent. The five model downloads total about 9.85 MB, up about 6.06 MB.
+
+Checked the first-person models in Chrome, regenerated the Blender previews and verified the production build and all 414 tests. Added coverage for the new baked materials and moving parts.
+
+Updated §1 to record the full branch, pull request and merge workflow and linked it from `AGENTS.md` for future sessions.
 
 ### 2026-12-17 · `fix/butt-pad-flush`
 **Status:** merged into `dev` (PR #118), after the required Test Run check passed.

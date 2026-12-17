@@ -7,7 +7,15 @@ import { GRENADE } from '../../shared/constants';
 import { GRENADE_STEP, stepGrenade, type Bounce, type GrenadeState } from '../../shared/grenade';
 import { MAP_BOXES } from '../../shared/map';
 import type { Vec3 } from '../../shared/math';
-import { buildM67 } from './grenadeModel';
+import { buildM67, grenadeMats } from './grenadeModel';
+import { dressWeapon, weaponLook } from './rifleLook';
+
+/** The same chipped paint in the hand and in flight. Keep the Blender export source independent. */
+export function wornM67() {
+  const m = buildM67();
+  dressWeapon({ group: m.group, spoon: m.spoon, pin: m.pin }, grenadeMats(), weaponLook('grenade'));
+  return m;
+}
 
 const PREDICT_TIMEOUT = 1.5; // seconds a throw of yours waits for the server before it is dropped
 const MAX_STEPS = 240; // most steps in one frame (after a stall the rest are skipped)
@@ -33,7 +41,7 @@ export class Grenades {
 
   constructor(private scene: THREE.Scene) {
     // In flight the lever and pin are gone (the lever flies off as debris)
-    const m = buildM67();
+    const m = wornM67();
     m.spoon.visible = false;
     m.pin.visible = false;
     this.template = m.group;

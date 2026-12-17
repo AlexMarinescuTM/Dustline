@@ -825,6 +825,9 @@ scene.render.fps = 30
 scene.frame_start, scene.frame_end = 1, 75
 root['reload_actions'] = 'Reload_Tactical (frames 1-54); Reload_Empty (frames 1-75)'
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from field_wear import apply_wear
+apply_wear()
 # measure it
 pts = [o.matrix_world @ Vector(c) for o in bpy.data.objects if o.type == 'MESH' for c in o.bound_box]
 lo = Vector((min(q.x for q in pts), min(q.y for q in pts), min(q.z for q in pts)))
