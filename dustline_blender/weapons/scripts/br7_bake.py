@@ -1,11 +1,13 @@
 # Run from the repository root:
 #   blender -b dustline_blender/weapons/br7_battle_rifle_worn.blend --factory-startup \
 #     -P dustline_blender/weapons/scripts/br7_bake.py -- src/game/models/br7_battle_rifle.glb 2048
-# Bakes the worn BR-7's procedural Cycles materials (br7_worn_look.py) into textures and exports the
+# Also accepts awm_sniper_rifle_worn.blend (2048), m9_pistol_worn.blend (1536) and
+# dustline_blender/grenades/m67_grenade.blend (1024). Use the model name without _worn for the GLB.
+# Bakes the procedural Cycles materials including field_wear.py into textures and exports the
 # gun as a .glb for the game (rifleLook.ts). Every mesh is unwrapped into one shared texture sheet and
 # given one material: base colour, roughness and metalness (packed the glTF way), a tangent-space
-# normal map. Objects are named for the game: each part's empty after its RifleParts field (gun, body,
-# bolt, puller, knob, mag) and each mesh `<part>_<material>`, the material being rifleMaterials' key
+# normal map. Objects are named for the game: each part's empty after its game field (gun, body,
+# bolt, puller, knob, mag) and each mesh `<part>_<material>`, the material being its key in the game
 # (not a dot: three.js's loader takes dots out of names).
 # The rounds and the sight's glass stay out: the game draws its own.
 import bpy, os, sys, math
@@ -14,10 +16,30 @@ import numpy as np
 argv = sys.argv[sys.argv.index('--') + 1:]
 out_glb = os.path.abspath(argv[0])
 SIZE = int(argv[1]) if len(argv) > 1 else 2048
+# Optional third argument is the sample count (12 for the shipped maps).
+samples = int(argv[2]) if len(argv) > 2 else 64
 scene = bpy.context.scene
 
-PART = {'br7_battle_rifle': 'gun', 'body': 'body', 'bolt_carrier': 'bolt', 'charging_handle': 'puller', 'charging_handle_knob': 'knob', 'magazine': 'mag'}
-KEY = {'receiver_steel': 'metal', 'barrel_blued': 'steel', 'dark_steel': 'dark', 'magazine_painted': 'dark', 'walnut_stock': 'polymer', 'walnut_grip': 'grip'}
+if 'm9_pistol' in bpy.data.objects:
+    model = 'm9'
+    PART = {'m9_pistol': 'gun', 'slide': 'slide', 'group': 'barrel', 'group.001': 'hammer',
+            'group.002': 'stop', 'magazine': 'mag'}
+    KEY = {'slide_nitrided': 'pistolSlide', 'frame_polymer': 'pistolFrame', 'backstrap_stippled': 'gripDark',
+           'dark_polymer': 'dark', 'small_steel': 'steel', 'levers_black': 'metal'}
+elif 'awm_sniper_rifle' in bpy.data.objects:
+    model = 'awm'
+    PART = {'awm_sniper_rifle': 'gun', 'body': 'body', 'bolt': 'bolt', 'magazine': 'mag'}
+    KEY = {'action_nitrided': 'steel', 'bolt_steel': 'steel', 'magazine_painted': 'dark',
+           'rubber_black': 'dark', 'chassis_anodized': 'metal', 'grip_stippled': 'grip', 'stock_olive': 'polymer'}
+elif 'M67 Grenade' in bpy.data.objects:
+    model = 'm67'
+    PART = {'M67 Grenade': 'group', 'Node_5': 'spoon', 'Node_7': 'pin'}
+    KEY = {'M67 olive paint': 'paint', 'M67 yellow marking paint': 'band', 'M67 exposed steel': 'bare',
+           'M67 zinc plated fuze': 'zinc', 'M67 safety wire': 'wire'}
+else:
+    model = 'br7'
+    PART = {'br7_battle_rifle': 'gun', 'body': 'body', 'bolt_carrier': 'bolt', 'charging_handle': 'puller', 'charging_handle_knob': 'knob', 'magazine': 'mag'}
+    KEY = {'receiver_steel': 'metal', 'barrel_blued': 'steel', 'dark_steel': 'dark', 'magazine_painted': 'dark', 'walnut_stock': 'polymer', 'walnut_grip': 'grip'}
 
 # ---- the meshes to bake, named for the game ------------------------------------------------
 for o in list(bpy.data.objects):
@@ -62,7 +84,7 @@ for o in meshes:  # flats flat, curves round (as br7_worn_look.py has it)
 # ---- baking ------------------------------------------------------------------------------------
 scene.render.engine = 'CYCLES'
 prefs = bpy.context.preferences.addons['cycles'].preferences
-for dev_type in ('OPTIX', 'CUDA'):
+for dev_type in ('METAL', 'OPTIX', 'CUDA'):
     try:
         prefs.compute_device_type = dev_type
         prefs.get_devices()
@@ -79,7 +101,8 @@ bake.margin = 8
 bake.margin_type = 'EXTEND'
 bake.use_clear = True
 
-mats = sorted({o.material_slots[0].material for o in meshes}, key=lambda m: m.name)
+# The M9's grip panels and backstrap occupy separate slots on the same mesh.
+mats = sorted({slot.material for o in meshes for slot in o.material_slots}, key=lambda m: m.name)
 
 def principled(m):
     return next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
@@ -128,15 +151,15 @@ def bake_input(img, socket, samples):
         nt.nodes.remove(nt.nodes['bake_emit'])
     print('BAKED', img.name)
 
-colour = new_image('br7_basecolor', True)
-rough = new_image('br7_roughness', False)
-metal = new_image('br7_metalness', False)
-normal = new_image('br7_normal', False)
-bake_input(colour, 'Base Color', 64)
-bake_input(rough, 'Roughness', 64)
-bake_input(metal, 'Metallic', 64)
+colour = new_image(f'{model}_basecolor', True)
+rough = new_image(f'{model}_roughness', False)
+metal = new_image(f'{model}_metalness', False)
+normal = new_image(f'{model}_normal', False)
+bake_input(colour, 'Base Color', samples)
+bake_input(rough, 'Roughness', samples)
+bake_input(metal, 'Metallic', samples)
 target(normal)
-scene.cycles.samples = 32
+scene.cycles.samples = max(1, samples // 2)
 bake.normal_space = 'TANGENT'
 bpy.ops.object.bake(type='NORMAL')
 print('BAKED', normal.name)
@@ -146,18 +169,18 @@ px = lambda img: np.array(img.pixels[:], dtype=np.float32).reshape(SIZE, SIZE, 4
 orm = np.ones((SIZE, SIZE, 4), dtype=np.float32)
 orm[..., 1] = px(rough)[..., 0]
 orm[..., 2] = px(metal)[..., 0]
-rm = bpy.data.images.new('br7_roughness_metalness', SIZE, SIZE, alpha=False)
+rm = bpy.data.images.new(f'{model}_roughness_metalness', SIZE, SIZE, alpha=False)
 rm.colorspace_settings.name = 'Non-Color'
 rm.pixels[:] = orm.ravel()
 norm_px = px(normal)
-normal8 = bpy.data.images.new('br7_normal8', SIZE, SIZE, alpha=False)
+normal8 = bpy.data.images.new(f'{model}_normal8', SIZE, SIZE, alpha=False)
 normal8.colorspace_settings.name = 'Non-Color'
 normal8.pixels[:] = norm_px.ravel()
 
 # ---- one baked material for the whole gun ------------------------------------------------------
-baked = bpy.data.materials.new('br7_worn')
+baked = bpy.data.materials.new(f'{model}_worn')
 baked.use_nodes = True
-baked.use_backface_culling = True  # one-sided, as the game's own materials are
+baked.use_backface_culling = model != 'm9'  # the pistol trigger guard needs both sides
 nt = baked.node_tree
 nt.nodes.clear()
 out = nt.nodes.new('ShaderNodeOutputMaterial')
@@ -175,7 +198,8 @@ nm = nt.nodes.new('ShaderNodeNormalMap')
 nt.links.new(tn.outputs['Color'], nm.inputs['Color'])
 nt.links.new(nm.outputs['Normal'], b.inputs['Normal'])
 for o in meshes:
-    o.material_slots[0].material = baked
+    o.data.materials.clear()
+    o.data.materials.append(baked)
 
 # ---- export ------------------------------------------------------------------------------------
 os.makedirs(os.path.dirname(out_glb), exist_ok=True)
@@ -190,9 +214,10 @@ bpy.ops.export_scene.gltf(
     export_animations=False, export_extras=False, export_cameras=False, export_lights=False,
 )
 print('EXPORTED', out_glb, os.path.getsize(out_glb))
-for img, name in ((colour, 'basecolor'), (rm, 'roughness_metalness'), (normal8, 'normal')):
-    img.filepath_raw = os.path.abspath(os.path.join('dustline_blender', 'weapons', 'textures', f'br7_battle_rifle_worn_{name}.png'))
-    img.file_format = 'PNG'
-    os.makedirs(os.path.dirname(img.filepath_raw), exist_ok=True)
-    img.save()
-    print('SAVED', img.filepath_raw)
+if model == 'br7':  # the other models keep their maps embedded in the GLB
+    for img, name in ((colour, 'basecolor'), (rm, 'roughness_metalness'), (normal8, 'normal')):
+        img.filepath_raw = os.path.abspath(os.path.join('dustline_blender', 'weapons', 'textures', f'br7_battle_rifle_worn_{name}.png'))
+        img.file_format = 'PNG'
+        os.makedirs(os.path.dirname(img.filepath_raw), exist_ok=True)
+        img.save()
+        print('SAVED', img.filepath_raw)

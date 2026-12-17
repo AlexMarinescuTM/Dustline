@@ -25,6 +25,10 @@ function readGlb(file: string) {
   const len = b.readUInt32LE(12);
   return JSON.parse(b.toString('utf8', 20, 20 + len)) as {
     nodes: GltfNode[];
+    materials: {
+      normalTexture: { index: number };
+      pbrMetallicRoughness: { baseColorTexture: { index: number }; metallicRoughnessTexture: { index: number } };
+    }[];
     meshes: { primitives: { attributes: { POSITION: number; TEXCOORD_0?: number } }[] }[];
     accessors: { min?: number[]; max?: number[] }[];
     extensionsRequired?: string[];
@@ -116,5 +120,24 @@ describe("the BR-7's worn look", () => {
     for (const name of LOOK_PARTS)
       for (const o of withRounds[name].children)
         if (o instanceof THREE.Mesh && o !== glove) expect(o.material, name).toBe(worn);
+  });
+});
+
+describe('the other baked weapon finishes', () => {
+  it.each([
+    ['m9_pistol', ['gun_gripDark', 'gun_pistolFrame', 'slide_pistolSlide', 'barrel_steel', 'hammer_steel', 'stop_steel', 'mag_steel']],
+    ['awm_sniper_rifle', ['body_metal', 'body_steel', 'body_polymer', 'bolt_steel', 'mag_steel']],
+    ['m67_grenade', ['group_paint', 'group_band', 'group_zinc', 'group_bare', 'spoon_paint', 'pin_wire']],
+  ] as const)('%s keeps moving parts separate and shares one set of surface maps', (name, keys) => {
+    const glb = readGlb(`src/game/models/${name}.glb`);
+    expect(glb.materials).toHaveLength(1);
+    const { normalTexture, pbrMetallicRoughness: pbr } = glb.materials[0];
+    expect(new Set([normalTexture.index, pbr.baseColorTexture.index, pbr.metallicRoughnessTexture.index]).size).toBe(3);
+    for (const key of keys) {
+      const part = glb.nodes.find((n) => n.name === key.split('_')[0]);
+      const mesh = part?.children?.map((i) => glb.nodes[i]).find((n) => n.name === key);
+      expect(mesh?.mesh, key).toBeDefined();
+      expect(glb.meshes[mesh!.mesh!].primitives[0].attributes.TEXCOORD_0, key).toBeDefined();
+    }
   });
 });

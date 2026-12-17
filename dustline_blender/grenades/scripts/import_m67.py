@@ -75,6 +75,9 @@ band = bpy.data.materials.get('M67 yellow marking paint')
 if band:
     add_paint_wear(band, 0.66, (0.27, 0.18, 0.035), (0.52, 0.36, 0.09), 0.1)
 
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'weapons', 'scripts')))
+from field_wear import apply_wear
+apply_wear()
 scene.render.engine = 'CYCLES'
 scene.cycles.samples = 96
 scene.cycles.use_denoising = True
