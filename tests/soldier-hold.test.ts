@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import * as THREE from 'three';
-import { AIM, elbowAt, GUN, READY, rifleAimAt } from '../src/game/Soldier';
+import { AIM, AIM_HEAD, elbowAt, GUN, READY, rifleAimAt } from '../src/game/Soldier';
 import { SOLDIER_RIFLE } from '../src/game/handPoses';
 import { RIFLE_BODY_Y, rifleGeometry } from '../src/game/rifleModel';
 import { sniperGeometry } from '../src/game/sniperModel';
@@ -62,9 +62,10 @@ describe("a soldier's rifle hold", () => {
       const look = headLook((i * 2654435761) >>> 0, i % 5);
       const eye = v(eyeCentres(look)[0]).add(v([0, HEAD_Y, 0.005]));
       expect(eye.x).toBeGreaterThan(0); // (the right eye)
-      // where the head puts that eye, aiming
-      const e = eye.clone().applyEuler(new THREE.Euler(AIM.head.pitch, 0, AIM.head.roll)).add(v(AIM.head.at));
       for (const gun of ['rifle', 'sniper', 'mp5'] as const) {
+        // where the head puts that eye, aiming this gun
+        const hd = AIM_HEAD[gun];
+        const e = eye.clone().applyEuler(new THREE.Euler(hd.pitch, 0, hd.roll)).add(v(hd.at));
         const at = rifleAimAt(eye, gun, new THREE.Vector3());
         const g = GUN[gun];
         // the sight line (along -z) through the eye, the eye behind the sight
@@ -74,13 +75,18 @@ describe("a soldier's rifle hold", () => {
         // (0.215 m out), level with it, and its back at the pocket's depth
         const butt = v(g.butt).add(at);
         expect(Math.abs(butt.x - AIM.pocket[0]), `${gun} face ${i}`).toBeLessThan(0.02);
-        // (the MP5's stock is in line with its bore, its sights low over it: with the eye on them
-        // its butt rides up to 9 cm higher, on top of the shoulder)
-        if (gun === 'mp5') expect(butt.y - AIM.pocket[1], `${gun} face ${i}`).toBeGreaterThan(0);
-        expect(Math.abs(butt.y - AIM.pocket[1]), `${gun} face ${i}`).toBeLessThan(gun === 'mp5' ? 0.09 : 0.025);
+        // (the MP5 too: its sights are low over its stock, and the head comes down further for it)
+        expect(Math.abs(butt.y - AIM.pocket[1]), `${gun} face ${i}`).toBeLessThan(0.025);
         expect(butt.z).toBeCloseTo(AIM.pocket[2], 6);
         expect(butt.z).toBeGreaterThan(e.z); // the eye is forward of the butt, over the stock
       }
+      // the MP5's butt pad in the shoulder just where the BR-7's is (its middle and its toe, about
+      // which it turns aiming down), so it stays on the shoulder the same way at every angle
+      const br7 = v(GUN.rifle.butt).add(rifleAimAt(eye, 'rifle', new THREE.Vector3()));
+      const mp5 = v(GUN.mp5.butt).add(rifleAimAt(eye, 'mp5', new THREE.Vector3()));
+      expect(mp5.distanceTo(br7), `face ${i}`).toBeLessThan(0.002);
+      const toeOf = (gun: 'rifle' | 'mp5') => rifleAimAt(eye, gun, new THREE.Vector3()).y + GUN[gun].toe;
+      expect(Math.abs(toeOf('mp5') - toeOf('rifle')), `face ${i}`).toBeLessThan(0.005);
     }
   });
 
