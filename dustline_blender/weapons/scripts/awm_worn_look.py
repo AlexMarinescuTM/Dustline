@@ -183,11 +183,11 @@ def worn_steel(name, base, base_rough, metallic, wear, grime, seed):
     smudge = noise(nt, v, 18, 4, 0.5, loc=(-700, 500))
     col = ramp(nt, smudge, [(0.3, tuple(c * 0.8 for c in base)), (0.7, tuple(min(1, c * 1.25) for c in base))], (-500, 500))
     bare = (0.52, 0.52, 0.53)
-    col = mix_col(nt, math_op(nt, 'MULTIPLY', scr, 0.4), col, (0.24, 0.24, 0.25), (-250, 400))  # (fainter than the BR-7's)
+    col = mix_col(nt, math_op(nt, 'MULTIPLY', scr, 0.75), col, (0.24, 0.24, 0.25), (-250, 400))
     col = mix_col(nt, worn, col, bare, (-50, 400))
     col = mix_col(nt, dirt, col, (0.055, 0.045, 0.032), (150, 400))
     rough = math_op(nt, 'MULTIPLY_ADD', smudge, 0.25, base_rough - 0.12)
-    rough = mix_f(nt, math_op(nt, 'MULTIPLY', scr, 0.4), rough, 0.3)
+    rough = mix_f(nt, math_op(nt, 'MULTIPLY', scr, 0.65), rough, 0.3)
     rough = mix_f(nt, worn, rough, 0.22)
     rough = mix_f(nt, dirt, rough, 0.85)
     metal = mix_f(nt, worn, metallic, 1.0)
@@ -260,13 +260,13 @@ def worn_anodized(name, base, seed, wear=1.0, dust=0.5):
     oily = math_op(nt, 'GREATER_THAN', noise(nt, v, 22, 3, 0.5), 0.62)
     dst = dust_mask(nt, v, dust, (-1100, -900))
     col = ramp(nt, smudge, [(0.3, tuple(c * 0.75 for c in base)), (0.7, tuple(min(1, c * 1.35) for c in base))], (-500, 500))
-    col = mix_col(nt, math_op(nt, 'MULTIPLY', scr, 0.45), col, (0.22, 0.22, 0.23))
+    col = mix_col(nt, math_op(nt, 'MULTIPLY', scr, 0.8), col, (0.22, 0.22, 0.23))
     col = mix_col(nt, worn, col, (0.62, 0.62, 0.64))  # bare aluminium
     col = mix_col(nt, math_op(nt, 'MULTIPLY', dirt, 0.8), col, (0.05, 0.045, 0.038))
     col = mix_col(nt, dst, col, DUST)
     rough = math_op(nt, 'MULTIPLY_ADD', smudge, 0.2, 0.42)
     rough = mix_f(nt, oily, rough, 0.28)
-    rough = mix_f(nt, scr, rough, 0.35)
+    rough = mix_f(nt, math_op(nt, 'MULTIPLY', scr, 0.65), rough, 0.35)
     rough = mix_f(nt, worn, rough, 0.25)
     rough = mix_f(nt, dirt, rough, 0.85)
     rough = mix_f(nt, dst, rough, 0.95)
@@ -279,8 +279,8 @@ def worn_anodized(name, base, seed, wear=1.0, dust=0.5):
     link(nt, rough, b.inputs['Roughness'])
     link(nt, metal, b.inputs['Metallic'])
     grain = noise(nt, v, 1200, 2, 0.5, loc=(900, -600))
-    h = math_op(nt, 'ADD', math_op(nt, 'MULTIPLY', grain, 0.2), math_op(nt, 'MULTIPLY', scr, -0.6))
-    bump(nt, h, 0.2, 0.0004, b)
+    h = math_op(nt, 'ADD', math_op(nt, 'MULTIPLY', grain, 0.2), math_op(nt, 'MULTIPLY', scr, -0.8))
+    bump(nt, h, 0.25, 0.0005, b)
     return m
 
 def bright_bolt(name):
@@ -327,8 +327,8 @@ def worn_polymer(name, base, seed, stipple=False, dust=0.6):
     col = ramp(nt, mottle, [(0.3, tuple(c * 0.92 for c in base)), (0.7, tuple(min(1, c * 1.08) for c in base))], (-500, 500))
     pale = tuple(min(1, c * 1.9 + 0.015) for c in base)  # scuffed polymer goes pale and chalky
     col = mix_col(nt, math_op(nt, 'MULTIPLY', scuffed, 0.75), col, pale)
-    col = mix_col(nt, math_op(nt, 'MULTIPLY', scr, 0.3), col, pale)
-    col = mix_col(nt, math_op(nt, 'MULTIPLY', cav, 0.85), col, (0.035, 0.03, 0.02))
+    col = mix_col(nt, math_op(nt, 'MULTIPLY', scr, 0.8), col, pale)
+    col = mix_col(nt, math_op(nt, 'MULTIPLY', cav, 0.55), col, (0.035, 0.03, 0.02))
     col = mix_col(nt, dst, col, DUST)
     rough = math_op(nt, 'MULTIPLY_ADD', mottle, 0.1, 0.66 if not stipple else 0.78)
     rough = mix_f(nt, polished, rough, 0.45 if not stipple else 0.6)
@@ -400,8 +400,8 @@ def by_old(name):
 
 if mode == 'look':
     mats = {
-        'metal': worn_anodized('chassis_anodized', (0.018, 0.019, 0.021), 1),  # chassis, trigger guard, rail, rings, scope tube
-        'steel': worn_steel('action_nitrided', (0.04, 0.042, 0.046), 0.45, 0.85, 0.75, 0.9, 2),  # action, barrel, small steel
+        'metal': worn_anodized('chassis_anodized', (0.018, 0.019, 0.021), 1, wear=1.5),  # chassis, trigger guard, rail, rings, scope tube
+        'steel': worn_steel('action_nitrided', (0.04, 0.042, 0.046), 0.45, 0.85, 1.15, 0.9, 2),  # action, barrel, small steel
         'polymer': worn_polymer('stock_olive', (0.022, 0.032, 0.011), 1),  # the stock halves
         'grip': worn_polymer('grip_stippled', (0.018, 0.025, 0.009), 2, stipple=True, dust=0.3),
         'dark': rubber('rubber_black', 1),  # butt pad, cheek pad, slots, the bolt knob
