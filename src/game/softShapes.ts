@@ -11,6 +11,22 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
  * normals): a soft thing has no hard edge. No UVs: PartBuilder lays its own (metres).
  */
 export function soft(w: number, h: number, d: number, r: number, puff = 0.1): THREE.BufferGeometry {
+  return cached(`soft ${w} ${h} ${d} ${r} ${puff}`, () => makeSoft(w, h, d, r, puff));
+}
+
+/**
+ * Each shape is made once and handed out as a copy: every soldier has the same pouches, pads and
+ * belt, and making them (a rounded box, its seams welded, each face puffed out) cost about 15 ms a
+ * soldier, a stutter whenever one joins. The caller owns the copy (PartBuilder moves and disposes it).
+ */
+const made = new Map<string, THREE.BufferGeometry>();
+function cached(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
+  let geo = made.get(key);
+  if (!geo) made.set(key, (geo = make()));
+  return geo.clone();
+}
+
+function makeSoft(w: number, h: number, d: number, r: number, puff: number): THREE.BufferGeometry {
   const thin = Math.min(w, h, d);
   const rr = Math.min(Math.max(r, thin * 0.25), w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4);
   const box = new RoundedBoxGeometry(w, h, d, rr > 0.02 ? 3 : 2, rr); // enough to look round, at its size
@@ -69,6 +85,10 @@ export function smoothLimb(length: number, radius: (s: number) => number, radial
  * tall and `thick` thick, its edges rounded. Turned round y, then squashed to the oval.
  */
 export function softBand(w: number, d: number, h: number, thick: number, radial = 32): THREE.BufferGeometry {
+  return cached(`band ${w} ${d} ${h} ${thick} ${radial}`, () => makeBand(w, d, h, thick, radial));
+}
+
+function makeBand(w: number, d: number, h: number, thick: number, radial: number): THREE.BufferGeometry {
   const R = w / 2, ri = R - thick, c = Math.min(thick, h) * 0.45; // outer and inner radius, the edges' round
   const pts: THREE.Vector2[] = [];
   const corner = (cx: number, cy: number, a0: number) => {

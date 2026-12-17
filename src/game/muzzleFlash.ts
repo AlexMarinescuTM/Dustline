@@ -187,9 +187,11 @@ export class MuzzleFlash {
   }
 
   /** Frees the materials (the textures and shapes are shared and stay). */
-  dispose() {
+  /** `keepShaders`: the materials are left alone, so their shaders stay (Soldier.dispose). */
+  dispose(keepShaders = false) {
     unmark(this.star.material);
     unmark(this.plume.material);
+    if (keepShaders) return;
     this.star.material.dispose();
     this.plume.material.dispose();
   }

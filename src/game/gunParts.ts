@@ -385,14 +385,28 @@ function surface(kind: Surface): SurfaceMaps {
 export function withSurface<M extends THREE.MeshStandardMaterial>(m: M, kind: Surface, normalScale: number): M {
   const s = surface(kind);
   const rep = 1 / s.tile;
-  const normal = s.normal.clone();
-  const rough = s.rough.clone();
-  for (const t of [normal, rough]) {
-    t.repeat.set(rep, rep);
-    t.needsUpdate = true;
-  }
-  m.normalMap = normal;
+  m.normalMap = tiledShared(s.normal, rep);
   m.normalScale.set(normalScale, normalScale);
-  m.roughnessMap = rough;
+  m.roughnessMap = tiledShared(s.rough, rep);
   return m;
+}
+
+const tiles = new WeakMap<THREE.Texture, Map<number, THREE.Texture>>();
+/**
+ * `t` repeated `repeat` times per unit of UV: made once, then the same texture for every material
+ * that asks (marked `userData.shared`, so Soldier.dispose leaves it alone). A copy for each material
+ * would cost a re-upload each time: three.js's Texture.clone() flags the image they share as changed,
+ * so the whole image (and its mipmaps) goes to the graphics card again, on every new soldier.
+ */
+export function tiledShared(t: THREE.Texture, repeat: number): THREE.Texture {
+  let byRepeat = tiles.get(t);
+  if (!byRepeat) tiles.set(t, (byRepeat = new Map()));
+  let k = byRepeat.get(repeat);
+  if (!k) {
+    k = t.clone(); // shares the image; its own repeat
+    k.repeat.set(repeat, repeat);
+    k.userData.shared = true;
+    byRepeat.set(repeat, k);
+  }
+  return k;
 }
