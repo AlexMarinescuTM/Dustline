@@ -417,7 +417,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-17 · `perf/soldier-stutter`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #112), after the required Test Run check passed.
 
 The owner asked for a code review of the latest PRs focused on performance (frame times, frame rate, stutters), then: "yes, fix them, open the PR and merge to dev". The review measured the soldiers' new look (PRs #103, #107, #108, #111) against the code at PR #100 and found four things to fix. Numbers are from headless Chrome on an Apple M4 Pro, the game's own soldier code in a test scene (a ground and a sun casting shadows; no level, no post effects).
 
