@@ -1426,7 +1426,9 @@ export class Weapon {
   /** The sniper scope's picture (scopeTarget), made the first time it's wanted and shown on the rear lens. */
   private scopePicture(): THREE.WebGLRenderTarget {
     if (!this.scopeTarget) {
-      this.scopeTarget = new THREE.WebGLRenderTarget(768, 768, { type: THREE.HalfFloatType, samples: 4 });
+      // The scope renders the whole world a second time; 512 px and 2× MSAA retain a clear reticle
+      // view while substantially reducing the extra scoped render's pixel and resolve cost.
+      this.scopeTarget = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, samples: 2 });
       this.guns.sniper.sniper!.lens.uniforms.map.value = this.scopeTarget.texture;
     }
     return this.scopeTarget;

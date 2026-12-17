@@ -143,6 +143,34 @@ function fineShadowOnly<T extends THREE.Object3D>(mesh: T): T {
   return mesh;
 }
 
+/**
+ * One instance mesh per 30 m arena quadrant. Small groups have tighter bounds, so Three.js can
+ * cull clutter outside the view instead of submitting every arena instance for every camera.
+ */
+function addChunkedInstances(
+  scene: THREE.Scene,
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  pieces: Piece[],
+  fineOnly = false,
+  castShadow = true,
+) {
+  const chunks = new Map<string, Piece[]>();
+  for (const piece of pieces) {
+    const x = Math.min(1, Math.max(0, Math.floor((piece.pos[0] + ARENA) / ARENA)));
+    const z = Math.min(1, Math.max(0, Math.floor((piece.pos[2] + ARENA) / ARENA)));
+    const key = `${x},${z}`;
+    let list = chunks.get(key);
+    if (!list) chunks.set(key, (list = []));
+    list.push(piece);
+  }
+  for (const list of chunks.values()) {
+    const mesh = instanced(geo, mat, list);
+    mesh.castShadow = castShadow;
+    scene.add(fineOnly ? fineShadowOnly(mesh) : mesh);
+  }
+}
+
 /** Everything above, added to `scene`. */
 export function addClutter(scene: THREE.Scene) {
   const layout = clutterLayout();
@@ -153,22 +181,27 @@ export function addClutter(scene: THREE.Scene) {
   const stoneGeo = new THREE.IcosahedronGeometry(1, 0), stoneMat = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
   const rubbleGeo = new THREE.BoxGeometry(1, 1, 1), rubbleMat = weather(new THREE.MeshStandardMaterial({ roughness: 0.95 }), WEATHER.concrete, 'rubble');
   for (const fine of [false, true]) {
-    const stones = instanced(stoneGeo, stoneMat, layout.stones.filter((p) => small(p) === fine));
-    const rubble = instanced(rubbleGeo, rubbleMat, layout.rubble.filter((p) => small(p) === fine));
-    for (const m of [stones, rubble]) {
-      m.castShadow = true;
-      scene.add(fine ? fineShadowOnly(m) : m);
-    }
+    addChunkedInstances(scene, stoneGeo, stoneMat, layout.stones.filter((p) => small(p) === fine), fine);
+    addChunkedInstances(scene, rubbleGeo, rubbleMat, layout.rubble.filter((p) => small(p) === fine), fine);
   }
   const card = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
-  const grass = instanced(
-    mergeGeometries([card.clone(), card.clone().rotateY(Math.PI / 2)]),
-    new THREE.MeshStandardMaterial({ map: grassTexture(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 1 }),
+  const grassGeo = mergeGeometries([card.clone(), card.clone().rotateY(Math.PI / 2)]);
+  const grassMat = new THREE.MeshStandardMaterial({ map: grassTexture(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 1 });
+  addChunkedInstances(
+    scene,
+    grassGeo,
+    grassMat,
     layout.grass,
+    true,
   );
-  grass.castShadow = true; // three cuts its shadow out with the same texture and alpha test, blade by blade
-  scene.add(fineShadowOnly(grass));
-  scene.add(instanced(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }), layout.litter));
+  addChunkedInstances(
+    scene,
+    new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide }),
+    layout.litter,
+    false,
+    false,
+  );
   addBarbedWire(scene);
   addPowerLines(scene, rng(7));
 }

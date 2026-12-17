@@ -317,7 +317,9 @@ export class Engine {
     // canvas itself needn't be
     const wantPost = opts.graphics.ambientOcclusion || opts.graphics.bloom || opts.graphics.motionBlur;
     this.renderer = new THREE.WebGLRenderer({ antialias: !wantPost, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    // The full-resolution post target multiplies pixel cost. Use a slightly lower cap when those
+    // effects are active; the no-post path keeps the sharper cap.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, wantPost ? 1.25 : 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = SHADOW_MAP_TYPE; // contact-hardening soft shadows (softShadows.ts)
     useGrade(this.renderer); // filmic tone mapping with a dusty colour grade (grade.ts)
