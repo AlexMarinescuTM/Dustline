@@ -14,6 +14,7 @@ const R = GRENADE.radius;
 export interface GrenadeMats {
   paint: THREE.MeshStandardMaterial; // olive drab painted steel
   band: THREE.MeshStandardMaterial; // the yellow marking band
+  bare: THREE.MeshStandardMaterial; // paint chipped through to steel
   zinc: THREE.MeshStandardMaterial; // the fuze: zinc-plated steel
   wire: THREE.MeshStandardMaterial; // the pin and its ring: bright steel wire
 }
@@ -24,12 +25,73 @@ export function grenadeMats(): GrenadeMats {
   if (mats) return mats;
   const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
   mats = {
-    paint: withSurface(std({ color: 0x4d5338, roughness: 0.62, metalness: 0.25 }), 'paint', 0.5),
-    band: withSurface(std({ color: 0xc7a032, roughness: 0.6, metalness: 0.15 }), 'paint', 0.5),
+    paint: withSurface(std({ color: 0x4d5338, roughness: 0.68, metalness: 0.25 }), 'paint', 0.8),
+    band: withSurface(std({ color: 0xc7a032, roughness: 0.66, metalness: 0.15 }), 'paint', 0.75),
+    bare: withSurface(std({ color: 0x77796f, roughness: 0.56, metalness: 0.78 }), 'steel', 0.12),
     zinc: withSurface(std({ color: 0x8f918a, roughness: 0.42, metalness: 0.75 }), 'steel', 0.1),
     wire: std({ color: 0xc2c3bd, roughness: 0.28, metalness: 0.9 }),
   };
+  mats.paint.name = 'M67 olive paint';
+  mats.band.name = 'M67 yellow marking paint';
+  mats.bare.name = 'M67 exposed steel';
+  mats.zinc.name = 'M67 zinc plated fuze';
+  mats.wire.name = 'M67 safety wire';
   return mats;
+}
+
+/** Small irregular paint chips that expose the steel shell; kept off the yellow band. */
+function paintChips(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  let seed = 0x6d6731;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const up = new THREE.Vector3(0, 1, 0);
+  const xAxis = new THREE.Vector3(1, 0, 0);
+  const n = new THREE.Vector3(), tangent = new THREE.Vector3(), bitangent = new THREE.Vector3();
+  const p = new THREE.Vector3(), center = new THREE.Vector3();
+
+  for (let i = 0; i < 104; i++) {
+    const y = random() * 2 - 1;
+    if (y > 0.72 && y < 0.8) continue; // preserve the yellow identification band
+    const a = random() * Math.PI * 2;
+    const ring = Math.sqrt(1 - y * y);
+    n.set(Math.cos(a) * ring, y, Math.sin(a) * ring);
+    tangent.crossVectors(n, Math.abs(y) > 0.92 ? xAxis : up).normalize();
+    bitangent.crossVectors(n, tangent).normalize();
+    center.copy(n).multiplyScalar(R + 0.000045);
+
+    const long = random() < 0.28;
+    const length = (0.00028 + random() * 0.00105) * (long ? 1.65 : 1);
+    const width = length * (long ? 0.12 + random() * 0.22 : 0.32 + random() * 0.68);
+    const corners = 5 + Math.floor(random() * 3);
+    const ringPoints: THREE.Vector3[] = [];
+    const phase = random() * Math.PI * 2;
+    for (let j = 0; j < corners; j++) {
+      const t = phase + (j / corners) * Math.PI * 2;
+      const wobble = 0.68 + random() * 0.58;
+      p.copy(center)
+        .addScaledVector(tangent, Math.cos(t) * length * wobble)
+        .addScaledVector(bitangent, Math.sin(t) * width * wobble)
+        .normalize()
+        .multiplyScalar(R + 0.000045);
+      ringPoints.push(p.clone());
+    }
+    for (let j = 0; j < corners; j++) {
+      for (const point of [center, ringPoints[j], ringPoints[(j + 1) % corners]]) {
+        positions.push(point.x, point.y, point.z);
+        uvs.push(point.x, point.z);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /** A grenade's parts: the body with the fuze, and the spoon and the pin with its ring, which come off. */
@@ -134,6 +196,11 @@ export function buildM67(): M67 {
     sphere.push([R * Math.sin(t), Math.max(1e-4, R * Math.cos(t))]);
   }
   body.add(lathe(sphere, 36, true, 'y'), m.paint, [0, 0, 0]);
+  const chips = new THREE.Mesh(paintChips(), m.bare);
+  chips.name = 'Paint chips';
+  chips.castShadow = false;
+  chips.receiveShadow = true;
+  group.add(chips);
   body.add(new THREE.TorusGeometry(R, 0.0007, 6, 48).rotateX(Math.PI / 2), m.paint, [0, 0, 0]); // weld seam
   const band: [number, number][] = [];
   for (let a = 38; a <= 47; a += 3) {
