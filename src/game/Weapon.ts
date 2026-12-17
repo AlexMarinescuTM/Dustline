@@ -14,6 +14,7 @@ import { RIFLE_CHARGER, PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, 
 import { posedHand, type HandId, type PosedHand } from './handPoses';
 import { GRENADE_HIP, GrenadeView, type GrenadeFrame } from './grenadeView';
 import { handShapeAt, ViewMotion } from './viewMotion';
+import { releaseScene } from './sceneResources';
 import { markLayer, markUntoned } from './postFx';
 import { buildSniperParts, SCOPE, SNIPER_EJECT, SNIPER_MUZZLE, sniperMaterials, type SniperMaterials } from './sniperModel';
 import { BOLT_PHASES, boltAt, handOnBolt, RELOAD_BOLT } from './boltCycle';
@@ -670,6 +671,7 @@ function buildPistol(mats: Materials): GunModel {
   sl.add(new THREE.CircleGeometry(0.0013, 12), dark, [0, BARREL_Y, PISTOL_REAR + 0.0001]); // firing pin
   sl.add(rbox(0.0045, 0.0035, 0.0015, 0.0005), dark, [-SW - 0.0001, -0.0315, -0.012]); // the slide stop's notch
   // Iron sights: the tops of the rear notch and the front post sit on the sight line (y = 0).
+  const sightDotMat = markUntoned(new THREE.MeshBasicMaterial({ color: 0x3dff6a, toneMapped: false })); // the sights' three green dots, bright in any light
   // Three green dots: one either side of the notch, and one on the back of the front post (black
   // like the frame), which sits in the notch between them when the sights line up.
   sl.add(rbox(0.0085, 0.0085, 0.007, 0.001), slideMetal, [-0.0072, -0.00425, 0.051]);
@@ -1355,7 +1357,6 @@ const MP5_EYE = 0.06;
 /** How much of the rear drum fades away aiming: a faint ring of it is left round the front sight. */
 const PEEP_FADE = 0.93;
 
-const sightDotMat = markUntoned(new THREE.MeshBasicMaterial({ color: 0x3dff6a, toneMapped: false })); // the sights' three green dots, bright in any light
 const indicatorMat = new THREE.MeshBasicMaterial({ color: 0xc8231e }); // the pistol's red ready-to-fire dot
 
 /**
@@ -1605,6 +1606,12 @@ export class Weapon {
     renderer.setRenderTarget(this.scopePicture());
     renderer.clear();
     renderer.setRenderTarget(before);
+  }
+
+  dispose() {
+    this.scopeTarget?.dispose();
+    this.scopeTarget = null;
+    releaseScene(this.scene);
   }
 
   /** The sniper scope's picture (scopeTarget), made the first time it's wanted and shown on the rear lens. */

@@ -1,7 +1,7 @@
 // Every posed hand in the game, and the boots: how each hand holds its gun or grenade (bent round
 // the shapes it holds, see hand.ts), built once and kept. Building them all takes a couple of
 // seconds, so prewarmHands() starts a worker on them as soon as the game loads (while the menu is
-// up); whatever isn't ready when it's wanted is built there and then.
+// up). Deployment waits for the finished batch before constructing any rigs.
 import * as THREE from 'three';
 import { GRENADE } from '../../shared/constants';
 import { bootGeometry, primeBootGeometry, type BootGeometry } from './boot';
@@ -652,8 +652,7 @@ const fromArrays = (a: Arrays): THREE.BufferGeometry => {
 
 /**
  * Builds every hand and then the boot (in the worker), sending each as soon as it's built, with the
- * buffers to hand over with it: the view's hands come first (POSES' order), so a match that starts
- * early only builds what is still missing.
+ * buffers to hand over with it. The boot is always the last message.
  */
 export function buildEach(send: (part: Built, transfer: ArrayBuffer[]) => void) {
   for (const id of Object.keys(POSES) as HandId[]) {
@@ -691,19 +690,67 @@ function accept(built: Built): boolean {
   return true;
 }
 
-let started = false;
-/** Starts building every hand and the boot in a worker, so they're ready by the time a match starts. */
-export function prewarmHands() {
-  if (started || typeof Worker === 'undefined') return;
-  started = true;
-  try {
-    const worker = new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<Built>) => {
-      if (accept(e.data)) worker.terminate();
-    };
-    worker.onerror = () => worker.terminate(); // they'll be built when wanted instead
-    worker.postMessage('build');
-  } catch {
-    // No module workers here: they'll be built when wanted
+let finished = false;
+let ready: Promise<void> | undefined;
+const ids = Object.keys(POSES) as HandId[];
+export const handPartCount = ids.length + 1; // including the boot
+let onProgress: ((built: number) => void) | undefined;
+
+/** Menu and deploy share one job. A failed worker leaves the completed parts in the cache. */
+export function prewarmHands(progress?: (built: number) => void): Promise<void> {
+  if (progress && !finished) {
+    onProgress = progress;
+    progress(hands.size);
   }
+  ready ??= prepare().finally(() => {
+    onProgress = undefined;
+    if (!finished) ready = undefined; // a failed fallback can be retried from the menu
+  });
+  return ready;
+}
+
+async function prepare() {
+  const complete = await new Promise<boolean>((resolve) => {
+    let worker: Worker | undefined;
+    const finish = (ok: boolean) => {
+      clearTimeout(timer);
+      if (worker) {
+        worker.onmessage = worker.onerror = worker.onmessageerror = null;
+        worker.terminate();
+      }
+      resolve(ok);
+    };
+    // Bound a stalled worker, allowing slow devices to keep making progress.
+    const timeout = () => setTimeout(() => finish(false), 15_000);
+    let timer = timeout();
+    try {
+      worker = new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (e: MessageEvent<Built>) => {
+        clearTimeout(timer);
+        timer = timeout();
+        try {
+          if (accept(e.data)) finish(true);
+          else onProgress?.(hands.size);
+        } catch {
+          finish(false);
+        }
+      };
+      worker.onerror = worker.onmessageerror = () => finish(false);
+      worker.postMessage('build');
+    } catch {
+      finish(false);
+    }
+  });
+  if (!complete) {
+    for (const id of ids) {
+      if (hands.has(id)) continue;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      posedHand(id);
+      onProgress?.(hands.size);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    bootGeometry();
+  }
+  finished = true;
+  onProgress?.(handPartCount);
 }

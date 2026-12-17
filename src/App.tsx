@@ -14,6 +14,7 @@ import { FOV_DEFAULT, parseFov } from './game/fov';
 import { DEFAULT_GRAPHICS, parseGraphics } from './game/graphics';
 import { DEFAULT_HITMARKER, parseHitmarker } from './game/hitmarker';
 import { Network, type Welcome } from './game/Network';
+import { handPartCount, prewarmHands } from './game/handPoses';
 import { loadWeaponLooks } from './game/rifleLook';
 import { loadMp5Look } from './game/mp5Model';
 import { loadSoldierLook } from './game/soldierLook';
@@ -82,7 +83,7 @@ export default function App() {
     void loadMp5Look();
     void loadSoldierLook();
   }, []);
-  const [connecting, setConnecting] = useState(false);
+  const [connecting, setConnecting] = useState('');
   const [mode, setMode] = useState<PlayMode>('offline');
 
   const changeSettings = (s: Settings) => {
@@ -93,17 +94,22 @@ export default function App() {
   const deploy = async (s: Settings, m: PlayMode) => {
     changeSettings(s);
     setMode(m);
-    setConnecting(true);
+    setConnecting('Preparing…');
     try {
+      await Promise.all([
+        prewarmHands((n) => setConnecting(n === handPartCount ? 'Preparing…' : `Preparing ${Math.floor(100 * n / handPartCount)}%`)),
+        loadWeaponLooks(), loadMp5Look(), loadSoldierLook(),
+      ]);
+      setConnecting('Connecting…');
       // Offline always uses the page's own host; the saved address is only for Play Online.
       // Bot and match choices go with Play Offline only; an online server keeps its own setup.
       const joining = m === 'online' ? Network.connect(s.name, s.server, undefined, undefined, s.primary) : Network.connect(s.name, '', s.bots, s.match, s.primary);
-      const [{ net, welcome }] = await Promise.all([joining, loadWeaponLooks(), loadMp5Look(), loadSoldierLook()]);
+      const { net, welcome } = await joining;
       setScreen({ kind: 'game', net, welcome });
     } catch (e) {
       setScreen({ kind: 'menu', error: e instanceof Error ? e.message : String(e) });
     } finally {
-      setConnecting(false);
+      setConnecting('');
     }
   };
 

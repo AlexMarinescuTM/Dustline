@@ -4,7 +4,7 @@ export interface GraphicsSettings {
   vsync: boolean;
   /** Frames per second, in the top-left corner during a match. */
   showFps: boolean;
-  /** Average and slowest frame time in milliseconds, in the top-left corner during a match. */
+  /** Average, P99 and maximum frame time, plus counts of slow frames. */
   showFrameTime: boolean;
   /** Ambient occlusion: creases, corners and the foot of walls darken (postFx.ts). */
   ambientOcclusion: boolean;
@@ -106,37 +106,63 @@ export interface FrameReport {
   fps: number;
   /** Average time between frames, in milliseconds. */
   frameMs: number;
-  /** The slowest frame in the same window: a spike here is a stutter. */
+  /** Tail metrics cover the last 600 visible frames, up to the most recent report. */
   maxMs: number;
+  p99Ms: number;
+  lowFps: number;
+  over33: number;
+  over50: number;
 }
 
-/** Frame rate and frame times over half-second windows. */
+const HISTORY = 600;
+
+/** Refresh twice a second. Keep spikes across reporting boundaries and skip hidden time explicitly. */
 export class FrameStats {
-  /** The last finished window, or null until the first one finishes. */
   report: FrameReport | null = null;
   private start = -1;
   private last = -1;
   private count = 0;
-  private worst = 0;
+  private history = new Float64Array(HISTORY);
+  private sorted = new Float64Array(HISTORY);
+  private cursor = 0;
+  private size = 0;
 
-  /** Call once per frame with the current time in seconds. */
+  reset() {
+    this.start = this.last = -1;
+    this.count = this.size = this.cursor = 0;
+    this.report = null;
+  }
+
   frame(now: number) {
-    const gap = now - this.last;
-    this.last = now;
-    // The first frame, or the first after a pause (a hidden tab): start a new window
-    if (this.start < 0 || gap > 0.5) {
-      this.start = now;
-      this.count = 0;
-      this.worst = 0;
+    if (this.last < 0) {
+      this.start = this.last = now;
       return;
     }
+    const gap = (now - this.last) * 1000;
+    this.last = now;
+    this.history[this.cursor] = gap;
+    this.cursor = (this.cursor + 1) % HISTORY;
+    this.size = Math.min(HISTORY, this.size + 1);
     this.count++;
-    this.worst = Math.max(this.worst, gap);
     const span = now - this.start;
     if (span < 0.5) return;
-    this.report = { fps: this.count / span, frameMs: (span * 1000) / this.count, maxMs: this.worst * 1000 };
+
+    const gaps = this.sorted.subarray(0, this.size);
+    gaps.set(this.history.subarray(0, this.size));
+    gaps.sort();
+    const tail = Math.ceil(this.size / 100);
+    let slow = 0, over33 = 0, over50 = 0;
+    for (let i = this.size - 1; i >= 0; i--) {
+      if (i >= this.size - tail) slow += gaps[i];
+      if (gaps[i] > 33) over33++;
+      if (gaps[i] > 50) over50++;
+    }
+    this.report = {
+      fps: this.count / span, frameMs: span * 1000 / this.count,
+      maxMs: gaps[this.size - 1], p99Ms: gaps[Math.ceil(this.size * 0.99) - 1],
+      lowFps: 1000 * tail / slow, over33, over50,
+    };
     this.start = now;
     this.count = 0;
-    this.worst = 0;
   }
 }

@@ -124,7 +124,7 @@ interface Props {
   settings: Settings;
   /** The play mode used last. The menu opens on it, and `error` is shown there. */
   mode: PlayMode;
-  connecting: boolean;
+  connecting: string;
   error?: string;
   /** Called on every settings change, so options are saved straight away. */
   onChange: (s: Settings) => void;
@@ -612,8 +612,8 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
           <MatchSetup rules={settings.match} onChange={(match) => set({ match })} />
           <BotSetup bots={settings.bots} onChange={(bots) => set({ bots })} />
           {errorBox}
-          <button className="btn" type="submit" disabled={connecting}>
-            {connecting ? 'Connecting…' : 'Deploy'}
+          <button className="btn" type="submit" disabled={!!connecting}>
+            {connecting || 'Deploy'}
           </button>
         </form>
       );
@@ -633,8 +633,8 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             />
           </label>
           {errorBox}
-          <button className="btn" type="submit" disabled={connecting || !settings.server.trim()}>
-            {connecting ? 'Connecting…' : 'Connect'}
+          <button className="btn" type="submit" disabled={!!connecting || !settings.server.trim()}>
+            {connecting || 'Connect'}
           </button>
           <div className="info">
             <h3>Playing with friends</h3>
