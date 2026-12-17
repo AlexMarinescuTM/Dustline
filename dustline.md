@@ -427,7 +427,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-17 · `perf/frame-pacing-and-resources`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #121), after the required Test Run check passed.
 
 The owner asked for a performance review (frame times, 1% lows, stutters, loading and resources), then for its fixes. A first session (Codex) wrote the review's first six items and ran out of tokens before the checks and the commit. Claude checked the work, tested it in the browser, completed this entry and committed it. The seventh item, network backpressure, is not in this branch (§7 item 57).
 
