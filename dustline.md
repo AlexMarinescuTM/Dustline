@@ -256,6 +256,7 @@ dustline_blender/
                       awm_sniper_rifle_worn.blend: the AWM with worn, procedural Cycles materials (`feat/awm-blender-look`), its renders in previews/awm_sniper_rifle_worn_*.png; scripts/awm_worn_look.py makes them
                       m9_pistol_worn.blend: the M9 with worn, procedural Cycles materials and very worn walnut grip panels (`feat/m9-blender-look`), its renders in previews/m9_pistol_worn_*.png; scripts/m9_worn_look.py makes them
                       br7_battle_rifle_worn.blend: the BR-7 with worn steel and walnut (Cycles materials) and its previews; scripts/br7_worn_look.py makes them, scripts/br7_bake.py bakes them into textures/ and the game's .glb (`feat/br7-blender-look`)
+                      mp5_submachine_gun.blend: the H&K MP5A3, modelled from its real sizes with worn Cycles materials, its moving parts under named empties and two reload actions (tactical, empty); scripts/mp5_model.py makes it and its renders, previews/mp5_submachine_gun_*.png (`feat/mp5`); not in the game yet
   soldiers/           a soldier as a Blender file (soldier.blend, imported from glb/soldier.glb, exported from Soldier.ts); soldier_worn.blend: a darker, worn camouflage (textures/camo_tile.png, seamless) and cloth, gear and skin that don't look like plastic, its renders in previews/ (with the untouched soldier's); scripts/soldier_worn_look.py makes them (`feat/soldier-blender-look`); scripts/soldier_pose_renders.py renders a posed soldier's .glb from the game in that look (side, front, eye level), its renders in previews/hold_*.png (`fix/soldier-gun-ads`); the game uses its camouflage tile (src/game/models/camo_tile.webp) and copies its materials (soldierLook.ts)
 public/favicon.svg
 public/sounds/        the recorded sounds (AAC .m4a, mono), named by their place in the sound bank (gunshotOwn.rifle-0.m4a); CREDITS.md: each source and its license
@@ -415,6 +416,28 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-17 · `feat/mp5`
+**Status:** committed; PR to `dev` open.
+
+The owner asked for a new weapon, the H&K MP5, researched first and made in Blender. After the research they chose: start fresh, the MP5A3 (retractable stock), modelled by hand in a script (not bought from TurboSquid, whose page refused automated access), and later a third primary in the game. An earlier MP5 file made by another session (a fixed-stock, MP5A2-style model, never committed) was "horrible"; they asked for it to be reworked "to look like a real one". This branch is the Blender model only: the game doesn't use it yet.
+
+**The research** (Wikipedia, Small Arms Survey, NRA Museum, H&K's brochure, American Rifleman, IMFDb and others): 9×19 mm, roller-delayed blowback from a closed bolt, about 800 rounds a minute; a 225 mm barrel; 660 mm long with the A3's stock out, 50 mm wide; a rotary drum rear sight (four apertures) and a hooded front post, the sight line 40 mm over the bore; the cocking handle in a slot on the left of the tube over the barrel, at 45°; the selector (S-E-F) on the left over the grip; a curved 30-round steel magazine; the ejection port on the right, over the magazine well.
+
+**The model** (`dustline_blender/weapons/scripts/mp5_model.py`, Blender 5.3; the command is at its top). Built in millimetres from those sizes: 664 × 277 × 50 mm.
+- The receiver: a stamped tube, its top round and its sides flat, with the stock's channels, the claw mount's recesses, spot welds and push pins; the end cap with the stock's latch; the cocking lever tube and its slot; the ejection port, the bolt showing through it.
+- The barrel with its three lugs and threaded muzzle; the front sight (hooded post, sling loop); the rear sight's drum in its bracket; the slim handguard, widening forward, with narrow grooves and a lip.
+- The magazine well (markings "MP5A3", "Kal. 9mm x19" and a serial; no H&K logo), the paddle and button releases; the curved magazine (ribbed, a floorplate, a round on top).
+- The trigger housing and guard, the trigger, the selector with its letters; the pistol grip, set back 20°, rounded, with a palm swell and three finger grooves, in worn walnut.
+- The A3 stock: two steel struts bent down into a yoke, a grooved rubber butt pad, a sling loop.
+- Worn procedural Cycles materials (the BR-7's `worn_steel` helpers): satin black steel worn bright on the edges, scratched, grimy in corners, dusty on top; black polymer; rubber; the walnut's grain turned to run down the raked grip.
+- The moving parts are objects of their own under named empties, for the game: `cocking_handle`, `bolt`, `magazine`, `trigger`, `selector`, `stock`.
+- Reload actions (30 fps), each part's own: tactical (frames 1–54: the magazine out, a fresh one, `magazine_reload_new`, in; the handle stays forward) and empty (1–75: the same, then the cocking handle and the bolt pulled back about 45 mm and let go).
+- Seven Cycles renders (160 samples, denoised, the BR-7's and AWM's studio light): `previews/mp5_submachine_gun_{side,left,hero,receiver,front,sights,stock}.png`. Running the script again gives the same file and renders.
+
+**The 3D viewer** (§1 rule 9): `mp5-3d.html`, outside the repo, built from the .blend exported as GLB (the MP5 isn't in the game's code yet, so it can't be built from it): the views (with through the sights), numbered parts, the moving parts (handle pulled, magazine out, stock collapsed, trigger, the selector on S, E or F), the old MP5 file below. Plain colours there; the worn look is in the renders. No hands until the game has the gun.
+
+Files: `dustline_blender/weapons/mp5_submachine_gun.blend` (new), `dustline_blender/weapons/scripts/mp5_model.py` (new), `dustline_blender/weapons/previews/mp5_submachine_gun_*.png` (new, 7), `dustline.md` (§6 file map, this entry).
 
 ### 2026-12-17 · `chore/chunk-warning-limit`
 **Status:** merged into `dev` (PR #114), after the required Test Run check passed.
