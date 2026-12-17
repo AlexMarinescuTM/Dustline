@@ -26,14 +26,14 @@ import { emptyPose, PoseTrack } from './interp';
 import { MuzzleFlash } from './muzzleFlash';
 import { PartBuilder, type V3 } from './parts';
 import { J, JOINT_COUNT, Ragdoll, type RagdollPart } from './ragdoll';
-import { addHead, headLook } from './soldierHead';
+import { addHead, eyeCentres, headLook } from './soldierHead';
 import { eyeTexture, faceTextures, hairAt, SKIN_STRANDS, withFur, withSkin } from './faceTextures';
 import { bootGeometry } from './boot';
 import { ease, smoothLimb, soft, softBand } from './softShapes';
 import { Footwork, spring, type FootOut, type FootXZ } from './footwork';
 import { posedHand, SOLDIER_RIFLE } from './handPoses';
 import {
-  ArmLoft, ArmRig, bandRadius, CUFF_BAND, cuffRadius, palmOf, SHOULDER_TOP, SLEEVE_END, sleeveRadius, UPPER, type ArmJoints, type RadiusFn,
+  ArmLoft, ArmRig, bandRadius, CUFF_BAND, cuffRadius, FORE, palmOf, SHOULDER_TOP, SLEEVE_END, sleeveRadius, UPPER, type ArmJoints, type RadiusFn,
 } from './armShape';
 import { RIFLE_BODY_Y, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleGeometry, rifleMaterials } from './rifleModel';
 import { SCOPE, SNIPER_EJECT, SNIPER_MUZZLE, sniperGeometry, sniperMaterials } from './sniperModel';
@@ -48,17 +48,62 @@ const THIGH = 0.42;
 const SHIN = 0.43;
 const ANKLE_Y = 0.08; // ankle joint above the sole
 const SHOT_RAISE = 0.5; // s after a shot that the rifle stays up, out of the sprint carry
+const AIM_HOLD = 1.5; // s after a shot that he keeps aiming down the sights
 const REACH = (THIGH + SHIN) * 0.999;
 const CROUCH_DROP = 0.5; // how far the hips and upper body sink when crouching
 const SHOULDER_Y = 0.5; // shoulder pivot above the hips
 const HEAD_Y = 0.2; // head centre above the shoulder pivot (0.9 + 0.5 + 0.2 = 1.6)
-// Arm joints and the rifle, relative to the shoulder pivot: right hand on the grip, left hand on
-// the handguard
-const R_SHOULDER: V3 = [0.215, -0.03, 0.01], R_ELBOW: V3 = [0.24, -0.259, -0.095], R_HAND: V3 = [0.106, -0.148, -0.224];
-const L_SHOULDER: V3 = [-0.215, -0.03, 0.01], L_ELBOW: V3 = [-0.142, -0.196, -0.263], L_HAND: V3 = [0.07, -0.104, -0.54];
-const GUN_X = SOLDIER_RIFLE[0];
-/** A point in the rifle's body space (rifleModel.ts), where the soldier holds it. */
+/** A point in the rifle's body space (rifleModel.ts), where the soldier holds it aiming. */
 const onRifle = (p: V3): V3 => [p[0] + SOLDIER_RIFLE[0], p[1] + SOLDIER_RIFLE[1], p[2] + SOLDIER_RIFLE[2]];
+// The arms hang from their sockets in the shoulders (relative to the shoulder pivot) and reach the
+// hands on the rifle with a real man's arms (armShape.ts: upper arm 31 cm, forearm 26 cm). The elbows
+// are found every frame (two-bone IK, poseArms), so the hands stay on the rifle wherever it goes.
+const R_SHOULDER: V3 = [0.215, -0.03, 0.01], L_SHOULDER: V3 = [-0.215, -0.03, 0.01];
+/** Which way each elbow points from its shoulder: the right out and down, the left down and a little in. */
+const R_POLE: V3 = [1, -0.8, 0.15], L_POLE: V3 = [0.15, -1, 0.1];
+/**
+ * How he holds the rifle (as rifle drills teach it):
+ * - Aiming (when he fires, and while he looks through a scope): the butt in the pocket in front of
+ *   his right shoulder (`pocket`: the butt pad's middle, just in front of the plate carrier's strap),
+ *   the head tipped forward and over onto the stock (`head`: pitch, roll, and how far it comes
+ *   forward, down and right) until the right eye is on the sight line. The rifle's height and
+ *   side-to-side place come from that eye (aimPlace), so the sight is lined up for every face. The
+ *   torso is turned side-on (`blade`: the left shoulder forward, so the left hand reaches the
+ *   handguard) and the shoulders rolled forward (`protract`, m: right, left) and up (`shrug`).
+ * - Ready (low ready): the butt stays in the pocket, the head comes up, and the muzzle drops
+ *   (`pitch`) about the butt's toe (about anything higher, the butt's bottom would swing back into
+ *   his chest), so the rifle points at the ground a few metres ahead.
+ */
+export const AIM = {
+  blade: -0.6, protract: [0.02, 0.08], shrug: 0.015,
+  pocket: [0.13, -0.01, -0.165] as V3,
+  head: { pitch: -0.3, roll: -0.4, at: [0.02, -0.03, -0.06] as V3 },
+} as const;
+/**
+ * Where a rifle's group sits aiming, in the shoulders' space, for a head whose right eye is at `eye`
+ * (head space): the sight line through that eye, with the head where aiming puts it (AIM.head), and
+ * the butt pad's back at the pocket's depth.
+ */
+export function rifleAimAt(eye: THREE.Vector3, gun: keyof typeof GUN, out: THREE.Vector3) {
+  const hd = AIM.head, g = GUN[gun];
+  const e = _ae.copy(eye).applyEuler(_e.set(hd.pitch, 0, hd.roll)).add(_ab.set(...hd.at));
+  return out.set(e.x - g.sight[0], e.y - g.sight[1], AIM.pocket[2] - g.butt[2]);
+}
+const _ae = new THREE.Vector3(), _ab = new THREE.Vector3(), _e = new THREE.Euler();
+/** How far a shoulder reaches out of its socket after a hand on the rifle the arm can't reach. */
+const REACH_MORE = 0.07;
+/** Half the butt pad's height. */
+const BUTT_HALF = 0.065;
+export const READY = { blade: -0.6, protract: [0.02, 0.08], shrug: 0, pitch: -0.5 } as const;
+/**
+ * Each rifle (its group's space, as built: the hands posed on the battle rifle at SOLDIER_RIFLE): the
+ * sight line's height and side (`sight`: the holographic sight's window, the scope's axis), and the
+ * butt pad (`butt`: its middle, at the back; `toe`: the bottom of its back edge).
+ */
+export const GUN = {
+  rifle: { sight: [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] - RIFLE_BODY_Y] as const, butt: [SOLDIER_RIFLE[0], 0.098, -0.113] as V3, toe: 0.034 },
+  sniper: { sight: [SOLDIER_RIFLE[0], 0.229] as const, butt: [SOLDIER_RIFLE[0], 0.091, -0.128] as V3, toe: 0.017 },
+};
 /**
  * The sniper rifle (sniperModel.ts, gun space) where the soldier holds it: in the same hands, posed
  * for the battle rifle, its grip moved to where the rifle's grip is (10 cm back and 1.5 cm up from
@@ -107,14 +152,78 @@ function soldierHand(id: 'soldierRight' | 'soldierLeft') {
 
 /** How much bulkier the soldiers' sleeves are than the first-person ones (their build is bigger all over). */
 const SOLDIER_GIRTH = 1.1;
+/** ...and their arms' bones longer (a tall man's: 32.5 and 27 cm), so the hands reach the handguard with the rifle up. */
+const ARM_UPPER = UPPER * 1.05, ARM_FORE = FORE * 1.05;
 /** Where the armband sits down the upper arm (m from the shoulder joint): a 4.5 cm hook-and-loop ID band. */
 const ARMBAND = [0.115, 0.16] as const;
-/** The arms' sleeves, the same for every soldier (shoulder-pivot space): made once, copied into each. */
-let soldierSleeves: Record<'upperR' | 'foreR' | 'bandR' | 'upperL' | 'foreL' | 'bandL', THREE.BufferGeometry> | null = null;
 /**
- * The soldiers' arms, shaped like real arms (armShape.ts) and posed round the rifle: each upper arm
- * and forearm its own piece (a ragdoll moves them apart), overlapping at the elbow, the forearm's
- * sleeve closed round the glove's cuff, and the armband round the upper arm.
+ * Two-bone IK: where the elbow goes for a shoulder at `s` and a wrist at `w`, with bones `a` (upper
+ * arm) and `b` (forearm) long, bent towards `pole` (a direction). Returns how far the wrist is out of
+ * the arm's reach (m; 0 when it reaches), in which case the arm points at it, straight.
+ */
+export function elbowAt(s: THREE.Vector3, w: THREE.Vector3, a: number, b: number, pole: THREE.Vector3, out: THREE.Vector3): number {
+  const axis = _ikAxis.subVectors(w, s);
+  const d = axis.length();
+  const reach = a + b - 1e-4;
+  const dd = THREE.MathUtils.clamp(d, Math.abs(a - b) + 1e-4, reach);
+  axis.divideScalar(Math.max(d, 1e-6));
+  const along = (a * a - b * b + dd * dd) / (2 * dd); // from the shoulder, along the axis
+  const up = Math.sqrt(Math.max(0, a * a - along * along)); // and out from it, towards the pole
+  const side = _ikSide.copy(pole).addScaledVector(axis, -pole.dot(axis));
+  if (side.lengthSq() < 1e-10) side.set(0, -1, 0).addScaledVector(axis, axis.y).normalize();
+  else side.normalize();
+  out.copy(s).addScaledVector(axis, along).addScaledVector(side, up);
+  return Math.max(0, d - reach);
+}
+const _ikAxis = new THREE.Vector3();
+const _ikSide = new THREE.Vector3();
+
+/**
+ * A frame for an arm's bone: x along `axis`, y towards `ref` (made square to it; `fallback` if
+ * `ref` runs along the bone). Comparing a bone's frame now with the one it was built in turns it.
+ */
+function boneFrame(axis: THREE.Vector3, ref: THREE.Vector3, fallback: THREE.Vector3, out: THREE.Quaternion) {
+  const x = _fx.copy(axis).normalize();
+  const y = _fy.copy(ref).addScaledVector(x, -ref.dot(x));
+  if (y.lengthSq() < 1e-8) y.copy(fallback).addScaledVector(x, -fallback.dot(x));
+  y.normalize();
+  const z = _fz.crossVectors(x, y);
+  return out.setFromRotationMatrix(_fm.makeBasis(x, y, z));
+}
+const _fx = new THREE.Vector3();
+const _fy = new THREE.Vector3();
+const _fz = new THREE.Vector3();
+const _fm = new THREE.Matrix4();
+
+/**
+ * One arm as it was built (aiming, the rifle where the hands were posed: shoulder-pivot space): its
+ * joints and its bones' frames, which poseArms moves it from.
+ */
+interface ArmBase {
+  shoulder: V3; // its socket, as AIM puts it
+  socket: V3; // ...and where it is with the torso square on
+  pole: THREE.Vector3;
+  s: THREE.Vector3;
+  e: THREE.Vector3;
+  w: THREE.Vector3;
+  palm: THREE.Vector3;
+  upperFrame: THREE.Quaternion; // inverted: from the built bone's frame
+  foreFrame: THREE.Quaternion;
+  hand: THREE.Vector3; // the hand's middle, for the ragdoll
+}
+/** Where a socket is (shoulder-pivot space) with the torso turned `blade`, rolled forward `protract` and up `shrug`. */
+function socketAt(socket: V3, blade: number, protract: number, shrug: number, out: THREE.Vector3) {
+  return out.set(...socket).applyAxisAngle(UP, blade).add(_sock.set(0, shrug, -protract));
+}
+const _sock = new THREE.Vector3();
+
+/** The arms' sleeves, the same for every soldier (shoulder-pivot space): made once, copied into each. */
+let soldierSleeves: (Record<'upperR' | 'foreR' | 'bandR' | 'upperL' | 'foreL' | 'bandL', THREE.BufferGeometry> & { right: ArmBase; left: ArmBase }) | null = null;
+/**
+ * The soldiers' arms, shaped like real arms (armShape.ts) and posed round the rifle as he aims it:
+ * each upper arm and forearm its own piece (poseArms turns them as the rifle moves, and a ragdoll
+ * moves them apart), overlapping at the elbow, the forearm's sleeve closed round the glove's cuff,
+ * and the armband round the upper arm.
  */
 function sleeves() {
   if (soldierSleeves) return soldierSleeves;
@@ -126,11 +235,22 @@ function sleeves() {
     l.geo.userData.ownUVs = true; // its own, round the arm: a box projection streaks on a tube
     return l.geo;
   };
-  const joints = (id: 'soldierRight' | 'soldierLeft', shoulder: V3, elbow: V3, side: 1 | -1): ArmJoints => {
+  const base = (id: 'soldierRight' | 'soldierLeft', socket: V3, pole: V3, side: 0 | 1): ArmBase => {
     const sk = posedHand(id).geo.skeleton;
-    return { shoulder: new THREE.Vector3(...shoulder), elbow: new THREE.Vector3(...elbow), wrist: new THREE.Vector3(...sk.at(0, 0, 0)), palm: palmOf(sk), side };
+    const s = socketAt(socket, AIM.blade, AIM.protract[side], AIM.shrug, new THREE.Vector3());
+    const w = new THREE.Vector3(...sk.at(0, 0, 0));
+    const p = new THREE.Vector3(...pole).normalize();
+    const e = new THREE.Vector3();
+    elbowAt(s, w, ARM_UPPER, ARM_FORE, p, e);
+    const palm = palmOf(sk);
+    const upperFrame = boneFrame(e.clone().sub(s), w.clone().sub(e), p, new THREE.Quaternion()).invert();
+    const foreFrame = boneFrame(w.clone().sub(e), palm, p, new THREE.Quaternion()).invert();
+    const hand = new THREE.Vector3(...sk.at(0, 0.06, 0)); // the hand's middle, past the wrist
+    return { shoulder: s.toArray() as V3, socket, pole: p, s, e, w, palm, upperFrame, foreFrame, hand };
   };
-  const r = joints('soldierRight', R_SHOULDER, R_ELBOW, 1), l = joints('soldierLeft', L_SHOULDER, L_ELBOW, -1);
+  const right = base('soldierRight', R_SHOULDER, R_POLE, 0), left = base('soldierLeft', L_SHOULDER, L_POLE, 1);
+  const joints = (b: ArmBase, side: 1 | -1): ArmJoints => ({ shoulder: b.s, elbow: b.e, wrist: b.w, palm: b.palm, side });
+  const r = joints(right, 1), l = joints(left, -1);
   const fore = (j: ArmJoints) => {
     const geo = mergeGeometries([loft(j, UPPER - 0.03, SLEEVE_END, sleeveRadius), loft(j, CUFF_BAND[0], CUFF_BAND[1], cuffRadius)]);
     if (!geo) throw new Error('soldier sleeves: the forearm parts do not merge');
@@ -144,11 +264,24 @@ function sleeves() {
     upperL: loft(l, SHOULDER_TOP, UPPER + 0.03, sleeveRadius, true),
     foreL: fore(l),
     bandL: loft(l, ARMBAND[0], ARMBAND[1], bandRadius(5)),
+    right,
+    left,
   };
   return soldierSleeves;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+// Scratch for the per-frame pose (no allocations each frame)
+const _v = new THREE.Vector3();
+const _w = new THREE.Vector3();
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _p = new THREE.Vector3();
+const _x = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _m = new THREE.Matrix4();
 
 /** Skin tones; each soldier gets one from its name, so it looks the same to everyone. */
 const SKIN_TONES = [0xe2b896, 0xc99c76, 0xb08159, 0x8d5f3d, 0x6c472d];
@@ -216,7 +349,8 @@ export class Soldier {
   private upper = new THREE.Group(); // head, arms and rifle; pitches with aim
   private head = new THREE.Group();
   private arms: THREE.Group[] = []; // right upper arm, right forearm, left upper arm, left forearm
-  private rifle = new THREE.Group();
+  private hands: THREE.Group[] = []; // right, left: each in its forearm, kept on the rifle (poseArms)
+  private rifle = new THREE.Group(); // turned from where the hands were posed (SOLDIER_RIFLE) to how he holds it now
   private hold = new THREE.Group(); // arms and rifle: lowers the rifle while sprinting
   private legs: Leg[] = [];
   private muzzle = new THREE.Object3D();
@@ -251,6 +385,14 @@ export class Soldier {
   private runS = { x: 0, v: 0 };
   private sprintS = { x: 0, v: 0 };
   private shotAt = -Infinity; // this.time of the last shot: a soldier who fires raises the rifle out of a sprint
+  private aimS = { x: 0, v: 0 }; // 0 ready .. 1 aiming down the sights (spring)
+  // The arms' joints as posed this frame (the hold's space), for the ragdoll: right, left
+  private joint = { s: [new THREE.Vector3(), new THREE.Vector3()], e: [new THREE.Vector3(), new THREE.Vector3()], w: [new THREE.Vector3(), new THREE.Vector3()], h: [new THREE.Vector3(), new THREE.Vector3()] };
+  /** How far each wrist (right, left) was out of its arm's reach this frame (m; 0 when it reaches). */
+  readonly reachGap = [0, 0];
+  /** The right eye in the head's space, and where each rifle sits aiming (aimPlace). */
+  private eye = new THREE.Vector3();
+  private aimAt = { rifle: new THREE.Vector3(), sniper: new THREE.Vector3() };
   // Feet planted while standing: turning on the spot, the body turns over them and they step to catch up
   private footwork = new Footwork();
   private anchorFeet = false;
@@ -335,6 +477,8 @@ export class Soldier {
     // Skin and face: the tone and the look (glasses, facial hair, headset, hair) come from the name
     const tone = nameHash(name) % SKIN_TONES.length;
     const look = headLook(nameHash(name), tone);
+    this.eye.set(...(eyeCentres(look)[0] as V3)).add(_v.set(0, HEAD_Y, 0.005));
+    this.aimPlace();
     // The face: MakeHuman's head shaped per soldier (soldierHead.ts), its skin painted on its own
     // layout and shaded as skin, its hair as shells (faceTextures.ts)
     const tex = faceTextures();
@@ -465,6 +609,7 @@ export class Soldier {
     // separate part (in the shoulder pivot's space) so that a ragdoll can move it on its own.
     // The arms and rifle hang from `hold`, which lowers the rifle while sprinting.
     this.upper.position.y = SHOULDER_Y;
+    this.upper.rotation.order = 'YXZ'; // undoes the torso's turn first, then pitches with the aim
     this.trunk.add(this.upper);
     const hd = new PartBuilder(true);
     hd.add(new THREE.TorusGeometry(0.068, 0.034, 12, 28), scarf, [0, 0.055, 0.005], [Math.PI / 2, 0, 0], [1, 1.12, 1]); // shemagh
@@ -482,24 +627,31 @@ export class Soldier {
       return g;
     };
     const sl = sleeves();
+    // A gloved hand, in its own group inside the forearm: poseArms keeps it on the rifle
+    const hand = (id: 'soldierRight' | 'soldierLeft', fore: THREE.Group) => {
+      const g = new THREE.Group();
+      const b = new PartBuilder(true);
+      b.add(soldierHand(id).clone(), glove, [0, 0, 0]);
+      b.build(g, () => false); // too small to cast a shadow worth its cost
+      fore.add(g);
+      this.hands.push(g);
+    };
     arm((b) => {
       b.add(sl.upperR.clone(), top, [0, 0, 0]);
       b.add(sl.bandR.clone(), band, [0, 0, 0]); // armband
     });
-    arm((b) => {
+    hand('soldierRight', arm((b) => {
       b.add(sl.foreR.clone(), top, [0, 0, 0]);
-      b.add(new THREE.SphereGeometry(0.056, 16, 12), gear, R_ELBOW, [0, 0, 0], [1, 1.1, 0.85]); // elbow pad
-      b.add(soldierHand('soldierRight').clone(), glove, [0, 0, 0]); // hand round the grip
-    });
+      b.add(new THREE.SphereGeometry(0.056, 16, 12), gear, sl.right.e.toArray() as V3, [0, 0, 0], [1, 1.1, 0.85]); // elbow pad
+    })); // round the grip
     arm((b) => {
       b.add(sl.upperL.clone(), top, [0, 0, 0]);
       b.add(sl.bandL.clone(), band, [0, 0, 0]);
     });
-    arm((b) => {
+    hand('soldierLeft', arm((b) => {
       b.add(sl.foreL.clone(), top, [0, 0, 0]);
-      b.add(new THREE.SphereGeometry(0.056, 16, 12), gear, L_ELBOW, [0, 0, 0], [1, 1.1, 0.85]);
-      b.add(soldierHand('soldierLeft').clone(), glove, [0, 0, 0]); // hand under the handguard
-    });
+      b.add(new THREE.SphereGeometry(0.056, 16, 12), gear, sl.left.e.toArray() as V3, [0, 0, 0], [1, 1.1, 0.85]);
+    })); // under the handguard
     // Rifle: the player's own (rifleModel.ts), its shapes shared by every soldier. The materials
     // are his own, so a hit's flash tints the rifle too. Its big parts cast shadows.
     // In the BR-7's worn look (rifleLook.ts) once it has loaded: one shape, the look's material
@@ -847,8 +999,13 @@ export class Soldier {
     // going fast for a moment: so for a while after a shot the rifle stays up, and comes up quickly
     const shooting = this.time - this.shotAt < SHOT_RAISE;
     spring(this.sprintS, shooting ? 0 : smoothstep(5.8, 7.2, speed), shooting ? 0.03 : 0.06, dt);
+    // Aiming down the sights: while he fires (and a moment after), and while he looks through a scope.
+    // It comes up quickly and goes down slowly.
+    const aiming = this.alive && (this.time - this.shotAt < AIM_HOLD || this.scoped) ? 1 : 0;
+    spring(this.aimS, aiming, aiming ? 0.05 : 0.12, dt);
     const run = THREE.MathUtils.clamp(this.runS.x, 0, 1) * (1 - 0.7 * this.crouch); // 0 walking .. 1 running (with a flight phase)
     const sprint = THREE.MathUtils.clamp(this.sprintS.x, 0, 1) * (1 - this.crouch); // the rifle comes down
+    const ads = THREE.MathUtils.clamp(this.aimS.x, 0, 1) * (1 - sprint);
     const dirX = speed > 1e-3 ? this.local.x / speed : 0;
     const dirZ = speed > 1e-3 ? this.local.z / speed : -1;
     const forward = -dirZ; // 1 walking forwards, -1 backwards, 0 strafing
@@ -963,8 +1120,11 @@ export class Soldier {
     const roll = -0.06 * g * dirX * run + rock + 0.01 * breathe * idle;
     // A sideways lean tips the torso over from the hips (LEAN_TRUNK)
     const tip = -LEAN_TRUNK * this.lean;
+    // Holding the rifle the torso is turned side-on (bladed: the left shoulder forward), more when
+    // aiming, less in a sprint; the shoulders and head turn back to face the aim
+    const blade = this.firstPerson ? 0 : THREE.MathUtils.lerp(READY.blade, AIM.blade, ads) * (1 - 0.4 * sprint); // (your own body: your torso, seen looking down, stays square)
     this.trunk.position.set(sway * 0.6 + leanX, hipY + bob * 0.3, 0);
-    this.trunk.rotation.set(lean + react.pitch.x, -hipYaw * 0.6 + react.twist.x, roll + react.roll.x + tip);
+    this.trunk.rotation.set(lean + react.pitch.x, -hipYaw * 0.6 + react.twist.x + blade, roll + react.roll.x + tip);
     // Aim: the head and rifle follow the view whatever the torso does (the head steadies itself).
     // A hit's jolt is mostly taken back here too (UPPER_STEADY): the torso shows it, while the head
     // stays close to the server's head sphere, which doesn't move, so shots at the head you see
@@ -972,20 +1132,90 @@ export class Soldier {
     const steady = UPPER_STEADY;
     // ...and the shoulders and head take most of that back, staying tilted as far as the view is
     const untip = -tip - LEAN_ROLL * this.lean;
-    this.upper.rotation.set(THREE.MathUtils.clamp(this.pitch, -1, 1) - lean - steady * react.pitch.x, hipYaw * 0.6, -roll - steady * react.roll.x + untip);
-    this.head.rotation.set(react.headPitch.x, 0, react.headRoll.x); // a headshot snaps the head
+    const aimPitch = THREE.MathUtils.clamp(this.pitch, -1, 1) - lean - steady * react.pitch.x;
+    this.upper.rotation.set(aimPitch, hipYaw * 0.6 - blade, -roll - steady * react.roll.x + untip);
+    // Aiming up or down, the shoulders turn with the aim but the torso doesn't: the rifle and head
+    // turn about the shoulder pocket instead of the shoulders' middle, so the butt stays in it and
+    // his eye on the sight. Aiming down they turn about the butt's toe, up about its heel (about its
+    // middle, the other end would swing back into his chest or the strap).
+    _q.setFromAxisAngle(_x.set(1, 0, 0), -aimPitch);
+    _v.set(...AIM.pocket).add(_w.set(0, aimPitch > 0 ? BUTT_HALF : -BUTT_HALF, 0));
+    const toe = _c.copy(_v).applyQuaternion(_q).sub(_v);
+    // A headshot snaps the head; aiming, it comes forward and down onto the stock
+    const hd = AIM.head;
+    this.head.rotation.set(react.headPitch.x + hd.pitch * ads, 0, react.headRoll.x + hd.roll * ads);
+    this.head.position.set(toe.x + hd.at[0] * ads, toe.y + hd.at[1] * ads, toe.z + hd.at[2] * ads);
     this.upper.position.y = SHOULDER_Y + 0.006 * breathe * idle + 0.01 * g * Math.cos(4 * Math.PI * this.phase);
     // The rifle bounces a little with the steps; sprinting, it comes down across the chest
     // (muzzle low and to the left) and swings with the stride
     // (and against a wall in front it comes back and up, muzzle high)
     const swing = Math.sin(2 * Math.PI * this.phase);
     const raise = this.wallRaise * this.wallRaise * (3 - 2 * this.wallRaise) * (1 - sprint);
-    this.hold.position.set(0, -0.04 * raise, 0.08 * raise);
     this.hold.rotation.set(
       -0.62 * sprint - 0.02 * g * (1 - sprint) * Math.cos(4 * Math.PI * (this.phase - duty / 2)) + 0.85 * raise,
       0.3 * sprint + 0.1 * sprint * swing,
       -0.25 * sprint + 0.02 * g * swing,
     );
+    // All of it about the shoulder pocket, so the butt stays in it; against a wall he also lifts the
+    // rifle off it, forward and down (the butt's top would swing back into his face), and in a
+    // sprint carries it a little forward, clear of the plate carrier
+    _q.setFromEuler(this.hold.rotation);
+    this.hold.position.set(...AIM.pocket).sub(_v.set(...AIM.pocket).applyQuaternion(_q)).add(toe).add(_v.set(0, -0.05 * raise, -0.12 * raise - 0.06 * sprint));
+    // Aiming, the rifle at his eye (aimPlace); at the ready, the muzzle down about the butt's toe
+    const gun = this.gunKind === 'sniper' ? 'sniper' : 'rifle';
+    const at = this.aimAt[gun];
+    this.rifle.quaternion.setFromAxisAngle(_x.set(1, 0, 0), READY.pitch * (1 - ads));
+    _w.set(GUN[gun].butt[0], GUN[gun].toe, GUN[gun].butt[2]).add(at); // the toe, where it sits aiming
+    this.rifle.position.copy(_w).sub(_v.set(GUN[gun].butt[0], GUN[gun].toe, GUN[gun].butt[2]).applyQuaternion(this.rifle.quaternion));
+    this.poseArms(blade, ads);
+  }
+
+  /**
+   * Where each rifle sits aiming (its group's place in the shoulders' space): the sight line through
+   * the right eye, with the head where aiming puts it, and the butt pad's back at the pocket's depth.
+   * The butt's height and side then follow from the eye: the head's pose is set so they come out at
+   * the pocket.
+   */
+  private aimPlace() {
+    for (const gun of ['rifle', 'sniper'] as const) rifleAimAt(this.eye, gun, this.aimAt[gun]);
+  }
+
+  /**
+   * The arms, from their sockets in the (turned) shoulders to the hands on the rifle: each hand goes
+   * where the rifle has moved it, the elbow where two-bone IK puts it, and the upper arm, forearm and
+   * hand pieces are turned from how they were built (aiming) to there. The hold's space throughout.
+   */
+  private poseArms(blade: number, ads: number) {
+    const sl = sleeves();
+    this.hold.updateMatrix();
+    this.rifle.updateMatrix();
+    const holdInv = _m.copy(this.hold.matrix).invert();
+    const holdTurn = _q2.copy(this.hold.quaternion).invert();
+    [sl.right, sl.left].forEach((b, i) => {
+      const protract = THREE.MathUtils.lerp(READY.protract[i], AIM.protract[i], ads);
+      const s = socketAt(b.socket, blade, protract, THREE.MathUtils.lerp(READY.shrug, AIM.shrug, ads), this.joint.s[i]).applyMatrix4(holdInv);
+      const w = this.joint.w[i].copy(b.w).applyMatrix4(this.rifle.matrix);
+      const pole = _p.copy(b.pole).applyQuaternion(holdTurn);
+      const e = this.joint.e[i];
+      // Out of reach, the shoulder reaches after the hand (as far as REACH_MORE)
+      const short = Math.min(elbowAt(s, w, ARM_UPPER, ARM_FORE, pole, e), REACH_MORE);
+      if (short > 0) s.add(_a.subVectors(w, s).setLength(short));
+      this.reachGap[i] = elbowAt(s, w, ARM_UPPER, ARM_FORE, pole, e);
+      this.joint.h[i].copy(b.hand).applyMatrix4(this.rifle.matrix);
+      // Upper arm: about its socket, its frame from the bone and the way the forearm goes
+      const upper = this.arms[2 * i];
+      boneFrame(_a.subVectors(e, s), _b.subVectors(w, e), pole, upper.quaternion).multiply(b.upperFrame);
+      upper.position.copy(s).sub(_v.copy(b.s).applyQuaternion(upper.quaternion));
+      // Forearm: from the wrist, its frame from the bone and the way the palm faces now
+      const fore = this.arms[2 * i + 1];
+      boneFrame(_a.subVectors(w, e), _b.copy(b.palm).applyQuaternion(this.rifle.quaternion), pole, fore.quaternion).multiply(b.foreFrame);
+      fore.position.copy(w).sub(_v.copy(b.w).applyQuaternion(fore.quaternion));
+      // Hand: on the rifle, in the forearm's space
+      const hand = this.hands[i];
+      _q.copy(fore.quaternion).invert();
+      hand.quaternion.copy(_q).multiply(this.rifle.quaternion);
+      hand.position.copy(this.rifle.position).sub(fore.position).applyQuaternion(_q);
+    });
   }
 
   /** Hands the body to a ragdoll, starting from the current pose and pushed by the last hit. */
@@ -998,14 +1228,16 @@ export class Soldier {
     this.root.updateMatrixWorld(true);
     const at = (o: THREE.Object3D, x: number, y: number, z: number) => o.localToWorld(new THREE.Vector3(x, y, z));
     const pts: THREE.Vector3[] = new Array(JOINT_COUNT);
-    const a = this.hold; // the arms hang from `hold`, which a sprint turns
+    const a = this.hold; // the arms hang from `hold`, which a sprint turns; their joints as posed (poseArms)
+    const jt = this.joint;
+    const on = (p: THREE.Vector3) => a.localToWorld(p.clone());
     pts[J.HEAD] = at(this.head, 0, HEAD_Y, 0);
-    pts[J.SH_L] = at(a, ...L_SHOULDER);
-    pts[J.SH_R] = at(a, ...R_SHOULDER);
-    pts[J.EL_L] = at(a, ...L_ELBOW);
-    pts[J.EL_R] = at(a, ...R_ELBOW);
-    pts[J.HA_L] = at(a, ...L_HAND);
-    pts[J.HA_R] = at(a, ...R_HAND);
+    pts[J.SH_L] = on(jt.s[1]);
+    pts[J.SH_R] = on(jt.s[0]);
+    pts[J.EL_L] = on(jt.e[1]);
+    pts[J.EL_R] = on(jt.e[0]);
+    pts[J.HA_L] = on(jt.h[1]);
+    pts[J.HA_R] = on(jt.h[0]);
     const [left, right] = this.legs;
     pts[J.HIP_L] = left.hip.getWorldPosition(new THREE.Vector3());
     pts[J.HIP_R] = right.hip.getWorldPosition(new THREE.Vector3());
@@ -1017,9 +1249,9 @@ export class Soldier {
     pts[J.TO_R] = at(right.ankle, 0, -0.057, -0.165);
     pts[J.BACK] = at(this.trunk, 0, 0.37, 0.2);
     pts[J.FRONT] = at(this.trunk, 0, 0.3, -0.07);
-    pts[J.GUN_REAR] = at(this.rifle, GUN_X, -0.12, -0.14);
-    pts[J.GUN_FRONT] = at(this.rifle, GUN_X, -0.085, -0.8);
-    pts[J.GUN_LOW] = at(this.rifle, GUN_X, -0.27, -0.37);
+    pts[J.GUN_REAR] = at(this.rifle, ...onRifle([0, -0.088, 0.193])); // the grip's top
+    pts[J.GUN_FRONT] = at(this.rifle, ...onRifle([0, -0.053, -0.467])); // the barrel, past the handguard
+    pts[J.GUN_LOW] = at(this.rifle, ...onRifle([0, -0.238, -0.037])); // the magazine's foot
 
     this.ragdoll = new Ragdoll(pts, this.deathVelocities(pts));
     const hips = [J.HIP_L, J.HIP_R] as const, shoulders = [J.SH_L, J.SH_R] as const;
