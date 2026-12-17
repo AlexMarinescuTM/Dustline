@@ -417,7 +417,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-17 · `chore/chunk-warning-limit`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #114), after the required Test Run check passed.
 
 The owner pasted the build's "(!) Some chunks are larger than 700 kB after minification" warning and asked whether anything there needed fixing. The chunk was `three` (three.js alone): 700.67 kB minified, 177 kB gzipped, just past the 700 kB limit set in `chore/split-vendor-chunks`. It was the same, byte for byte, on `dev` before `fix/soldier-gun-ads`. The game's own code (413 kB) and the head data (316 kB) were already in chunks of their own. The owner: "yes, raise the limit to 750".
 
