@@ -417,7 +417,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-17 · `fix/soldier-gun-ads`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #111), after the required Test Run check passed.
 
 The owner asked, under "[Soldiers - Gun Position - Blender]": "The guns clip through the soldier when they ar eholding it. I would like for that to be fixed. - When a soldier is shooting i would for him to aim down sights." On a first version (the butt up on the shoulder, by the neck) they said: "it looks very bad. please do research about gun positions and how it should look. some key features: - when aiming down hip the the head should be at an angle and the right eyes should align with the sight - in the resting position the weapon should be down but the weapon should not clip with the soldier", then "also please keep in mind that when aiming the but of the weapons should be placed in fron of the shoulder", and "always use blender for the 3d models".
 
