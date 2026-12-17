@@ -359,7 +359,7 @@ export class Game {
       if (o === shooter || !o.alive) continue;
       const pose = view < this.time - 1e-6 ? o.history.at(view) : o;
       if (!pose) continue; // dead or not yet spawned at that moment
-      const hit = rayPlayer(origin, dir, pose.pos, maxT, pose.crouching, pose.yaw, pose.lean);
+      const hit = rayPlayer(origin, dir, pose.pos, maxT, pose.crouching, pose.yaw, pose.lean, pose.pitch);
       if (hit && hit.t < maxT) {
         maxT = hit.t;
         victim = o;
@@ -560,7 +560,7 @@ export class Game {
   }
 
   private record(p: Player) {
-    p.history.record({ t: this.time, pos: p.pos, yaw: p.yaw, lean: p.lean, crouching: p.crouching, alive: p.alive });
+    p.history.record({ t: this.time, pos: p.pos, yaw: p.yaw, lean: p.lean, pitch: p.pitch, crouching: p.crouching, alive: p.alive });
   }
 
   // ---- Networking helpers -----------------------------------------------------

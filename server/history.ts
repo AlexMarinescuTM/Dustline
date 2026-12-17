@@ -17,6 +17,7 @@ export interface PastPose {
   pos: Vec3;
   yaw: number;
   lean: number;
+  pitch: number;
   crouching: boolean;
   alive: boolean;
 }
@@ -54,6 +55,7 @@ export class PoseHistory {
       pos: [a.pos[0] + (n.pos[0] - a.pos[0]) * u, a.pos[1] + (n.pos[1] - a.pos[1]) * u, a.pos[2] + (n.pos[2] - a.pos[2]) * u],
       yaw: a.yaw + angleDiff(a.yaw, n.yaw) * u,
       lean: a.lean + (n.lean - a.lean) * u,
+      pitch: a.pitch + (n.pitch - a.pitch) * u,
       crouching: u < 0.5 ? a.crouching : n.crouching,
       alive: true,
     };
