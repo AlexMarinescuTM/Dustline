@@ -9,9 +9,9 @@ export default defineConfig({
   // 3D models (the BR-7's worn look, rifleLook.ts) are files the game fetches, like pictures
   assetsInclude: ['**/*.glb'],
   build: {
-    // three.js on its own is about 630 kB minified (one library, it can't usefully be split); the
+    // three.js on its own is about 700 kB minified (one library, it can't usefully be split); the
     // warning still catches any chunk that grows past that, the game's own code included
-    chunkSizeWarningLimit: 700,
+    chunkSizeWarningLimit: 750,
     rolldownOptions: {
       output: {
         // The libraries in chunks of their own, apart from the game's code: they change far less

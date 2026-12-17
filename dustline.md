@@ -225,7 +225,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 
 ```
 index.html            Vite entry HTML
-vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001; the build puts three.js, React and the soldiers' head data (`headMesh.ts`) in chunks of their own (`codeSplitting`), with the size warning at 700 kB
+vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001; the build puts three.js, React and the soldiers' head data (`headMesh.ts`) in chunks of their own (`codeSplitting`), with the size warning at 750 kB
 vitest.config.ts      unit tests: tests/**/*.test.ts, in Node (no React plugin, no dev server)
 tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server, tests
 .github/workflows/
@@ -415,6 +415,16 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-17 · `chore/chunk-warning-limit`
+**Status:** merged into `dev` (PR #114), after the required Test Run check passed.
+
+The owner pasted the build's "(!) Some chunks are larger than 700 kB after minification" warning and asked whether anything there needed fixing. The chunk was `three` (three.js alone): 700.67 kB minified, 177 kB gzipped, just past the 700 kB limit set in `chore/split-vendor-chunks`. It was the same, byte for byte, on `dev` before `fix/soldier-gun-ads`. The game's own code (413 kB) and the head data (316 kB) were already in chunks of their own. The owner: "yes, raise the limit to 750".
+
+- `vite.config.ts`: `chunkSizeWarningLimit` from 700 to 750 kB, and its comment updated (three.js is now about 700 kB, not 630). The warning still fires for any chunk past 750 kB, the game's own code included.
+- No §7 item: nothing is left open.
+
+Files: `vite.config.ts`, `dustline.md` (§6 file map, this entry).
 
 ### 2026-12-17 · `perf/soldier-stutter`
 **Status:** merged into `dev` (PR #112), after the required Test Run check passed.
