@@ -423,7 +423,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-17 · `fix/butt-pad-flush`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #118), after the required Test Run check passed.
 
 The owner asked to fix the butt pad tipping off the chest for all guns (§7 item 56).
 
