@@ -46,9 +46,10 @@ const BALL: Sdf = (x, y, z) => Math.hypot(x, y, z) - R - 0.0015;
 export const LEFT_HOOK_AT: V3 = [-0.017, 0.004, 0.013];
 
 // The soldier's rifle (Soldier.ts) is the player's own (rifleModel.ts): where its body's origin
-// sits in the soldier's shoulder space, the butt pad against the shoulder and the bore 9 cm below it.
-// His hands close round its grip and handguard, moved there.
-export const SOLDIER_RIFLE: V3 = [0.1, -0.032, -0.333];
+// sits, in the soldier's shoulder space, as his hands are posed round its grip and handguard. Soldier.ts
+// moves the rifle, hands and all, to where he holds it: aiming, the butt in the pocket in front of his
+// right shoulder and the sight line at his right eye (rifleAimAt); at the ready, the muzzle down.
+export const SOLDIER_RIFLE: V3 = [0.05, 0.206, -0.518];
 /** A shape in the rifle's body space, moved to where the soldier holds it. */
 const onSoldier = (f: Sdf): Sdf => (x, y, z) => f(x - SOLDIER_RIFLE[0], y - SOLDIER_RIFLE[1], z - SOLDIER_RIFLE[2]);
 const toSoldier = (p: V3): V3 => [p[0] + SOLDIER_RIFLE[0], p[1] + SOLDIER_RIFLE[1], p[2] + SOLDIER_RIFLE[2]];
@@ -361,10 +362,13 @@ const POSES = {
     curlThumb(p, grip, { aim: toSoldier([-0.026, -0.118, 0.082]) });
     return p;
   },
-  /** ...and his left hand under the handguard, the fingers up its right side, the thumb up its left. */
+  /**
+   * ...and his left hand under the back of the handguard, close to the receiver (his arm reaches no
+   * further with the rifle up at his eye), the fingers up its right side, the thumb up its left.
+   */
   soldierLeft: () => {
     const guard = onSoldier(handguardSdf());
-    const p = handPose(-1, [0.062, -0.131, -0.52], [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
+    const p = handPose(-1, toSoldier([-0.038, -0.099, -0.137]), [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
     seat(p, guard, 0.0008);
     for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: [-0.07, 0, 0.04, 0.08][i] });
     curlThumb(p, guard);
