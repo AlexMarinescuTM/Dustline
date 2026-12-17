@@ -418,7 +418,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-17 · `feat/mp5`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #115), after the required Test Run check passed.
 
 The owner asked for a new weapon, the H&K MP5, researched first and made in Blender. After the research they chose: start fresh, the MP5A3 (retractable stock), modelled by hand in a script (not bought from TurboSquid, whose page refused automated access), and later a third primary in the game. An earlier MP5 file made by another session (a fixed-stock, MP5A2-style model, never committed) was "horrible"; they asked for it to be reworked "to look like a real one". This branch is the Blender model only: the game doesn't use it yet.
 
