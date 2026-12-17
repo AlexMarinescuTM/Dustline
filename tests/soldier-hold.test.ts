@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
 import * as THREE from 'three';
 import { AIM, elbowAt, GUN, READY, rifleAimAt } from '../src/game/Soldier';
 import { SOLDIER_RIFLE } from '../src/game/handPoses';
@@ -22,10 +23,27 @@ function points(shapes: ReadonlyMap<string, THREE.BufferGeometry>, at: readonly 
   return out;
 }
 const SNIPER_AT = [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] + 0.023, SOLDIER_RIFLE[2] - 0.1]; // SOLDIER_SNIPER
+const MP5_AT = [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] - 0.055, SOLDIER_RIFLE[2] + 0.1437]; // SOLDIER_MP5
+
+/** Every vertex of the MP5's .glb (its meshes sit unmoved in the gun's space), moved by `at`. */
+function glbPoints(file: string, at: readonly number[]) {
+  const b = fs.readFileSync(file);
+  const len = b.readUInt32LE(12);
+  const gltf = JSON.parse(b.toString('utf8', 20, 20 + len));
+  const bin = 20 + len + 8;
+  const out: THREE.Vector3[] = [];
+  for (const m of gltf.meshes)
+    for (const prim of m.primitives) {
+      const a = gltf.accessors[prim.attributes.POSITION], view = gltf.bufferViews[a.bufferView];
+      const off = bin + (view.byteOffset ?? 0) + (a.byteOffset ?? 0), stride = view.byteStride ?? 12;
+      for (let i = 0; i < a.count; i++) out.push(new THREE.Vector3(b.readFloatLE(off + i * stride) + at[0], b.readFloatLE(off + i * stride + 4) + at[1], b.readFloatLE(off + i * stride + 8) + at[2]));
+    }
+  return out;
+}
 
 describe("a soldier's rifle hold", () => {
   it('knows where each rifle has its butt pad and sight', () => {
-    for (const [gun, pts] of [['rifle', points(rifleGeometry(), SOLDIER_RIFLE)], ['sniper', points(sniperGeometry(), SNIPER_AT)]] as const) {
+    for (const [gun, pts] of [['rifle', points(rifleGeometry(), SOLDIER_RIFLE)], ['sniper', points(sniperGeometry(), SNIPER_AT)], ['mp5', glbPoints('src/game/models/mp5_submachine_gun.glb', MP5_AT)]] as const) {
       const back = Math.max(...pts.map((p) => p.z));
       const pad = pts.filter((p) => p.z > back - 0.01);
       const low = Math.min(...pad.map((p) => p.y)), high = Math.max(...pad.map((p) => p.y));
@@ -36,6 +54,7 @@ describe("a soldier's rifle hold", () => {
     // the battle rifle's sight line is its gun space's y = 0; its body hangs RIFLE_BODY_Y below that
     expect(GUN.rifle.sight[1]).toBeCloseTo(SOLDIER_RIFLE[1] - RIFLE_BODY_Y, 6);
     expect(GUN.sniper.sight[1]).toBeCloseTo(SNIPER_AT[1], 6); // the scope's axis
+    expect(GUN.mp5.sight[1]).toBeCloseTo(MP5_AT[1] + 0.04, 6); // its iron sights, 40 mm over the bore
   });
 
   it('aims with the right eye on the sight line and the butt in the pocket in front of his right shoulder, every face', () => {
@@ -45,7 +64,7 @@ describe("a soldier's rifle hold", () => {
       expect(eye.x).toBeGreaterThan(0); // (the right eye)
       // where the head puts that eye, aiming
       const e = eye.clone().applyEuler(new THREE.Euler(AIM.head.pitch, 0, AIM.head.roll)).add(v(AIM.head.at));
-      for (const gun of ['rifle', 'sniper'] as const) {
+      for (const gun of ['rifle', 'sniper', 'mp5'] as const) {
         const at = rifleAimAt(eye, gun, new THREE.Vector3());
         const g = GUN[gun];
         // the sight line (along -z) through the eye, the eye behind the sight
@@ -55,7 +74,10 @@ describe("a soldier's rifle hold", () => {
         // (0.215 m out), level with it, and its back at the pocket's depth
         const butt = v(g.butt).add(at);
         expect(Math.abs(butt.x - AIM.pocket[0]), `${gun} face ${i}`).toBeLessThan(0.02);
-        expect(Math.abs(butt.y - AIM.pocket[1]), `${gun} face ${i}`).toBeLessThan(0.025);
+        // (the MP5's stock is in line with its bore, its sights low over it: with the eye on them
+        // its butt rides up to 9 cm higher, on top of the shoulder)
+        if (gun === 'mp5') expect(butt.y - AIM.pocket[1], `${gun} face ${i}`).toBeGreaterThan(0);
+        expect(Math.abs(butt.y - AIM.pocket[1]), `${gun} face ${i}`).toBeLessThan(gun === 'mp5' ? 0.09 : 0.025);
         expect(butt.z).toBeCloseTo(AIM.pocket[2], 6);
         expect(butt.z).toBeGreaterThan(e.z); // the eye is forward of the butt, over the stock
       }

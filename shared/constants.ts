@@ -174,13 +174,13 @@ export function impactOf(cause: HitCause, damage = 0): number {
 // Weapons. Every player carries a primary (their loadout's: the battle rifle or the sniper rifle)
 // and the pistol. Medium and Hard bots draw the pistol when the primary runs dry in a fight
 // (server/bot.ts, manageWeapons), and Hard bots carry the sniper rifle; Easy bots only use the rifle.
-export type WeaponId = 'rifle' | 'pistol' | 'sniper';
+export type WeaponId = 'rifle' | 'pistol' | 'sniper' | 'mp5';
 /** The weapons a loadout can take as its primary (the pistol is always carried as well). */
-export type PrimaryId = 'rifle' | 'sniper';
-export const PRIMARIES: readonly PrimaryId[] = ['rifle', 'sniper'];
+export type PrimaryId = 'rifle' | 'sniper' | 'mp5';
+export const PRIMARIES: readonly PrimaryId[] = ['rifle', 'mp5', 'sniper'];
 export const DEFAULT_PRIMARY: PrimaryId = 'rifle';
 /** True only for a weapon a loadout can take as its primary. */
-export const isPrimaryId = (v: unknown): v is PrimaryId => v === 'rifle' || v === 'sniper';
+export const isPrimaryId = (v: unknown): v is PrimaryId => v === 'rifle' || v === 'sniper' || v === 'mp5';
 
 export interface WeaponStats {
   readonly name: string;
@@ -204,6 +204,13 @@ export interface WeaponStats {
   readonly recoil: number; // camera kick upwards per shot (radians)...
   readonly recoilRandom: number; // ...plus a random extra of up to this much
   readonly bloom: number; // extra spread per shot (radians), fades when you stop firing
+  /**
+   * Damage falls off with distance (a pistol round slows fast): full out to `from` metres, then down
+   * in a straight line to `least` × damage at `to` and beyond. Without it, full damage to `range`.
+   */
+  readonly falloff?: { readonly from: number; readonly to: number; readonly least: number };
+  /** How quickly the gun comes up to the eye (the aim's rate, 1/s; 14 if not given). */
+  readonly adsRate?: number;
 }
 
 export const RIFLE = {
@@ -276,10 +283,47 @@ export const SNIPER = {
   recoilRandom: 0.015,
   bloom: 0,
 } as const satisfies WeaponStats;
+/**
+ * The submachine gun, after the Heckler & Koch MP5A3 in 9×19 mm: roller-delayed blowback from a
+ * closed bolt, 800 rounds a minute, a 30-round magazine, iron sights (a rotary drum and a hooded
+ * post). Light and short: the best from the hip and on the move, quick to the eye and to reload,
+ * with little kick; its pistol rounds lose their punch past 25 m (falloff).
+ */
+export const MP5 = {
+  name: 'MP5A3 Submachine Gun',
+  caliber: '9x19',
+  auto: true,
+  damage: 22, // 5 body hits kill up close (4 with a headshot among them)
+  headshotMultiplier: 2,
+  fireInterval: 0.075, // 800 rpm
+  magSize: 30,
+  reserveAmmo: 120,
+  reloadTime: 1.8, // a light magazine, pushed straight in
+  emptyReloadTime: 2.4, // and the cocking handle pulled and slapped down
+  range: 150,
+  hipSpread: 0.011, // the best from the hip
+  adsSpread: 0.004,
+  moveSpread: 0.012,
+  airSpread: 0.04,
+  recoil: 0.008, // a 9 mm round in a 2.5 kg gun: it barely moves
+  recoilRandom: 0.006,
+  bloom: 0.0035,
+  falloff: { from: 25, to: 50, least: 0.68 }, // 15 at 50 m and beyond: 7 body hits
+  adsRate: 20,
+} as const satisfies WeaponStats;
+
+/** A hit's damage from `w` at `distance` (m), before the headshot multiplier: see WeaponStats.falloff. */
+export function damageAt(w: WeaponStats, distance: number): number {
+  const f = w.falloff;
+  if (!f || distance <= f.from) return w.damage;
+  const k = Math.min(1, (distance - f.from) / (f.to - f.from));
+  return w.damage * (1 - k * (1 - f.least));
+}
+
 /** The sniper rifle's scope: what each press of the aim button steps through (×, from the hip view). */
 export const SCOPE_ZOOMS = [4, 8] as const;
 
-export const WEAPONS: Record<WeaponId, WeaponStats> = { rifle: RIFLE, pistol: PISTOL, sniper: SNIPER };
+export const WEAPONS: Record<WeaponId, WeaponStats> = { rifle: RIFLE, pistol: PISTOL, sniper: SNIPER, mp5: MP5 };
 /** The weapons a player with `primary` carries: that primary and the pistol. */
 export const carried = (primary: PrimaryId): readonly WeaponId[] => [primary, 'pistol'];
 export const WEAPON_SWITCH_TIME = 0.35; // seconds to raise the other weapon (no firing meanwhile)

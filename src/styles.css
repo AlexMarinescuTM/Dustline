@@ -1795,7 +1795,7 @@ kbd {
 
 .loadout-cards {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr)); /* PRIMARIES: one card each */
   gap: 10px;
 }
 

@@ -9,7 +9,7 @@ import type { Vec3 } from '../../shared/math';
 import { grenadeMats, spoonGeometry } from './grenadeModel';
 import { FINE_SHADOW_LAYER } from './shadowCascade';
 
-export type DebrisKind = 'rifle' | 'pistol' | 'sniper' | 'rifleMag' | 'pistolMag' | 'sniperMag' | 'spoon';
+export type DebrisKind = 'rifle' | 'pistol' | 'sniper' | 'mp5' | 'rifleMag' | 'pistolMag' | 'sniperMag' | 'mp5Mag' | 'spoon';
 
 const GRAVITY = 9.8;
 const RESTITUTION = 0.35; // how much of the speed into a surface comes back out
@@ -29,9 +29,11 @@ const KINDS: Record<DebrisKind, KindInfo> = {
   rifle: { cap: 80, life: 20, rest: 0.0048, shadows: 'fine' },
   pistol: { cap: 60, life: 20, rest: 0.0049, shadows: 'fine' },
   sniper: { cap: 30, life: 20, rest: 0.0075, shadows: 'fine' },
+  mp5: { cap: 80, life: 20, rest: 0.0049, shadows: 'fine' }, // 9 mm, as the pistol's
   rifleMag: { cap: 8, life: 30, rest: 0.014, shadows: 'all' },
   pistolMag: { cap: 8, life: 30, rest: 0.013, shadows: 'all' },
   sniperMag: { cap: 6, life: 30, rest: 0.0115, shadows: 'all' },
+  mp5Mag: { cap: 8, life: 30, rest: 0.0125, shadows: 'all' },
   spoon: { cap: 6, life: 30, rest: 0.006, shadows: 'fine' },
 };
 
@@ -67,7 +69,9 @@ function geometry(kind: DebrisKind): THREE.BufferGeometry {
       a.dispose(); b.dispose();
       return g;
     }
-    case 'pistol': {
+    case 'pistol':
+    case 'mp5': {
+      // 9×19 mm case (the pistol's and the MP5's)
       const pts = [[0, 0], [0.0049, 0], [0.0049, 0.019], [0, 0.019]];
       return new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 10).translate(0, -0.0095, 0);
     }
@@ -76,6 +80,15 @@ function geometry(kind: DebrisKind): THREE.BufferGeometry {
       const a = new THREE.BoxGeometry(0.028, 0.1, 0.08).translate(0, 0.045, 0);
       const b = new THREE.BoxGeometry(0.028, 0.09, 0.082).rotateX(0.08).translate(0, -0.045, -0.006);
       const c = new THREE.BoxGeometry(0.031, 0.005, 0.088).rotateX(0.08).translate(0, -0.092, -0.01);
+      const g = mergeGeometries([a, b, c]);
+      a.dispose(); b.dispose(); c.dispose();
+      return g;
+    }
+    case 'mp5Mag': {
+      // the MP5's (mp5Model.ts): a slim steel magazine, curved forward towards its foot, a floor plate across it
+      const a = new THREE.BoxGeometry(0.025, 0.09, 0.034).translate(0, 0.04, 0);
+      const b = new THREE.BoxGeometry(0.025, 0.08, 0.034).rotateX(-0.3).translate(0, -0.042, -0.011);
+      const c = new THREE.BoxGeometry(0.028, 0.005, 0.04).rotateX(-0.3).translate(0, -0.083, -0.024);
       const g = mergeGeometries([a, b, c]);
       a.dispose(); b.dispose(); c.dispose();
       return g;
@@ -138,9 +151,11 @@ export class Debris {
       rifle: new Pool('rifle', brass),
       pistol: new Pool('pistol', brass),
       sniper: new Pool('sniper', brass),
+      mp5: new Pool('mp5', brass),
       rifleMag: new Pool('rifleMag', mag),
       pistolMag: new Pool('pistolMag', mag),
       sniperMag: new Pool('sniperMag', mag),
+      mp5Mag: new Pool('mp5Mag', mag),
       spoon: new Pool('spoon', grenadeMats().paint),
     };
     for (const p of Object.values(this.pools)) scene.add(p.mesh);

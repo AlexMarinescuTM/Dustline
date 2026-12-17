@@ -34,12 +34,13 @@ const MAX_HRTF = 24; // HRTF-panned sounds playing at once
  * Which gun's sounds each weapon uses: the sniper rifle has no recordings or synthesized voice of
  * its own yet, so it plays the battle rifle's, deeper, louder and carrying further (SHOT_VOICE).
  */
-const SOUND_OF: Record<WeaponId, 'rifle' | 'pistol'> = { rifle: 'rifle', pistol: 'pistol', sniper: 'rifle' };
+const SOUND_OF: Record<WeaponId, 'rifle' | 'pistol'> = { rifle: 'rifle', pistol: 'pistol', sniper: 'rifle', mp5: 'pistol' };
 /** Each gun's report: its pitch (playback rate), loudness and how far off it is still heard (m). */
 const SHOT_VOICE: Record<WeaponId, { pitch: number; loud: number; range: number }> = {
   rifle: { pitch: 1, loud: 1, range: 400 },
   pistol: { pitch: 1, loud: 1, range: 400 },
   sniper: { pitch: 0.74, loud: 1.3, range: 600 }, // a .338 magnum: a deeper, heavier boom
+  mp5: { pitch: 0.94, loud: 0.92, range: 350 }, // the pistol's 9 mm from a longer barrel: a little deeper, a little quieter
 };
 const MAX_ECHOES = 48; // echoes playing at once, before other soldiers' shots stop adding theirs
 const SHOT_ECHOES = 3; // the strongest few echoes of another soldier's shot (yours and blasts: 6)
@@ -608,6 +609,19 @@ export class GameAudio {
     const pistol = weapon === 'pistol';
     const magOut: ReloadPart = pistol ? 'pistolMagRelease' : 'magRelease';
     const magIn: ReloadPart = pistol ? 'pistolMagIn' : 'magIn';
+    if (weapon === 'mp5') {
+      // As Weapon.ts' buildMp5 times it: the magazine pulled out (0.12), the pouch (0.27), the new
+      // one seated (0.53), and from empty the cocking handle pulled back (0.7) and let fly (0.785)
+      this.cancelReload();
+      const parts: [ReloadPart, number, number][] = empty
+        ? [[magOut, 0.12, 0.5], ['pouch', 0.27, 0.4], [magIn, 0.53, 0.55], ['chargeBack', 0.7, 0.5], ['boltHome', 0.785, 0.6], ['chargeHome', 0.79, 0.3]]
+        : [[magOut, 0.15, 0.5], ['pouch', 0.35, 0.4], [magIn, 0.68, 0.55], ['tap', 0.75, 0.4]];
+      for (const [part, when, gain] of parts) {
+        const lead = this.recorded.has(`reload.${part}`) ? (SOUND_LEADS[`reload.${part}`] ?? 0) : part === magIn ? MAG_SEAT : 0;
+        this.reloadSounds.push(this.local(this.pick(r[part]), gain, { at: t0 + Math.max(0, T * when - lead), wet: 0.06, rate: rnd(1.02, 1.08) }));
+      }
+      return;
+    }
     if (weapon === 'sniper') {
       // Its magazine pulled out (0.12) and dropped, the pouch (0.27), the new one seated (0.5), and
       // from empty the bolt worked (RELOAD_BOLT)

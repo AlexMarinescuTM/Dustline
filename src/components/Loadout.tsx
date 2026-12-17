@@ -7,6 +7,7 @@ import { GUN_ICON_BOX, GUN_ICONS } from './gunIcons';
 
 const ROLE: Record<PrimaryId, string> = {
   rifle: 'Automatic · all ranges',
+  mp5: 'Automatic · close quarters',
   sniper: 'Bolt action · 4× / 8× scope',
 };
 

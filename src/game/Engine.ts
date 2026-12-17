@@ -16,6 +16,7 @@ import {
   MAX_HP,
   PISTOL,
   RESPAWN_TIME,
+  MP5,
   RIFLE,
   SCOPE_ZOOMS,
   SNIPER,
@@ -119,6 +120,7 @@ const WALL_REACH: Record<WeaponId, { reach: number; raised: number }> = {
   rifle: { reach: 1.0, raised: 0.45 }, // the battle rifle's muzzle, 1.09 m long
   pistol: { reach: 0.62, raised: 0.38 },
   sniper: { reach: 1.25, raised: 0.5 }, // the sniper rifle's brake, 1.15 m out
+  mp5: { reach: 0.75, raised: 0.4 }, // the MP5's muzzle, under half a metre in front of the sights
 };
 /** Raised this far (0..1) or more, the gun can't fire or aim down sights. */
 const WALL_BLOCKED = 0.75;
@@ -131,8 +133,14 @@ const fullLoadout = (): Record<WeaponId, GunAmmo> => ({
   rifle: { ammo: RIFLE.magSize, reserve: RIFLE.reserveAmmo },
   pistol: { ammo: PISTOL.magSize, reserve: PISTOL.reserveAmmo },
   sniper: { ammo: SNIPER.magSize, reserve: SNIPER.reserveAmmo },
+  mp5: { ammo: MP5.magSize, reserve: MP5.reserveAmmo },
 });
-const coldBarrels = (): Record<WeaponId, BarrelHeat> => ({ rifle: new BarrelHeat(), pistol: new BarrelHeat(), sniper: new BarrelHeat() });
+const coldBarrels = (): Record<WeaponId, BarrelHeat> => ({ rifle: new BarrelHeat(), pistol: new BarrelHeat(), sniper: new BarrelHeat(), mp5: new BarrelHeat() });
+const WEAPON_IDS: readonly WeaponId[] = ['rifle', 'pistol', 'sniper', 'mp5'];
+/** The old magazine each gun drops (debris.ts). */
+const MAG_DEBRIS: Record<WeaponId, DebrisKind> = { rifle: 'rifleMag', pistol: 'pistolMag', sniper: 'sniperMag', mp5: 'mp5Mag' };
+/** A spent case's speed out of the port (m/s): the 9 mm guns' slower, the magnum's slower still (worked by hand). */
+const casingSpeed = (w: WeaponId) => (w === 'pistol' || w === 'mp5' ? 2.4 + Math.random() * 1 : w === 'sniper' ? 2.2 + Math.random() * 0.8 : 3 + Math.random() * 1.2);
 
 export interface EngineOptions {
   sensitivity: number;
@@ -1201,7 +1209,7 @@ export class Engine {
     // (the sniper rifle comes off the eye while its bolt is worked, and back up to the scope after)
     const boltOff = this.weaponId === 'sniper' && this.boltCycling;
     const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting && !this.switching && !this.nadeOut && !this.wallBlocked && !boltOff ? 1 : 0;
-    this.adsT += (adsTarget - this.adsT) * (1 - Math.exp(-dt * 14));
+    this.adsT += (adsTarget - this.adsT) * (1 - Math.exp(-dt * (this.stats.adsRate ?? 14)));
   }
 
   private startReload() {
@@ -1235,7 +1243,7 @@ export class Engine {
    * when aiming, so it doesn't hide the target) and from other soldiers' within 45 m.
    */
   private updateBarrelSmoke(dt: number) {
-    for (const w of ['rifle', 'pistol', 'sniper'] as const) this.barrels[w].cool(dt, w);
+    for (const w of WEAPON_IDS) this.barrels[w].cool(dt, w);
     const own = this.barrels[this.weaponId];
     const n = own.wisps(dt);
     // Only with the gun up: not while a grenade is out or the gun is still being drawn
@@ -1268,7 +1276,7 @@ export class Engine {
   private ejectCasing() {
     this.camera.updateMatrixWorld();
     const e = this.weapon.getEjection(this.camera);
-    const speed = this.weaponId === 'pistol' ? 2.4 + Math.random() * 1 : this.weaponId === 'sniper' ? 2.2 + Math.random() * 0.8 : 3 + Math.random() * 1.2;
+    const speed = casingSpeed(this.weaponId);
     const vel = e.dir.multiplyScalar(speed).add(new THREE.Vector3(this.body.vel[0], this.body.vel[1], this.body.vel[2]));
     this.effects.debris.spawn(this.weaponId, e.pos, vel, e.quat);
   }
@@ -1283,14 +1291,14 @@ export class Engine {
     const vel = new THREE.Vector3(this.body.vel[0], Math.min(0, this.body.vel[1]) - 0.4, this.body.vel[2]).addScaledVector(fwd, 0.3);
     const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, yaw, 0.2, 'YXZ'));
     const spin = new THREE.Vector3((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 6);
-    this.effects.debris.spawn(id === 'pistol' ? 'pistolMag' : id === 'sniper' ? 'sniperMag' : 'rifleMag', pos, vel, quat, spin);
+    this.effects.debris.spawn(MAG_DEBRIS[id], pos, vel, quat, spin);
   }
 
   /** Clinks and thuds of casings, magazines and grenade levers landing, by what they land on. */
   private onDebrisImpact = (kind: DebrisKind, at: THREE.Vector3) => {
     const p: Vec3 = [at.x, at.y, at.z];
     const surface = surfaceAt(p, [0, 1, 0]);
-    if (kind === 'rifleMag' || kind === 'pistolMag' || kind === 'sniperMag') this.audio.magDrop(p);
+    if (kind === 'rifleMag' || kind === 'pistolMag' || kind === 'sniperMag' || kind === 'mp5Mag') this.audio.magDrop(p);
     else if (kind === 'spoon') this.audio.spoonLand(p, surface);
     else this.audio.casing(p, kind, surface);
   };
@@ -1622,7 +1630,7 @@ export class Engine {
       rb.heat.shot(m.weapon);
       if (from.distanceTo(this.camera.position) < 30) {
         const e = s.getEjection();
-        const speed = m.weapon === 'pistol' ? 2.4 + Math.random() * 1 : m.weapon === 'sniper' ? 2.2 + Math.random() * 0.8 : 3 + Math.random() * 1.2;
+        const speed = casingSpeed(m.weapon);
         this.effects.debris.spawn(m.weapon, e.pos, e.dir.multiplyScalar(speed), e.quat);
       }
       // The flash lights up the area around the shooter, unless your own shot has the light
