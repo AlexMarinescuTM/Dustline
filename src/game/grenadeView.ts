@@ -8,9 +8,12 @@
 // and follows through down and away. Weapon.update poses it every frame.
 import * as THREE from 'three';
 import { GRENADE, type ThrowStyle } from '../../shared/constants';
-import { buildM67, type M67 } from './grenadeModel';
+import type { M67 } from './grenadeModel';
+import { wornM67 } from './grenades';
+import { rotationAt } from './rotationCurve';
 import { PartBuilder, type V3 } from './parts';
-import { armMesh, bake, CUFF, gloveHand, handGroup, type Arm, type Materials } from './viewParts';
+import { bake, gloveHand, handGroup, ViewArm, type Materials } from './viewParts';
+import { palmOf } from './armShape';
 import { LEFT_HOOK_AT, posedHand } from './handPoses';
 
 export type GrenadeStage = 'idle' | 'pin' | 'ready' | 'throw';
@@ -54,25 +57,38 @@ interface Key extends Pose {
   t: number;
 }
 
-/** Hand keys ready to interpolate (eased between keys). */
+/** Hand keys ease between stance poses; throw tracks use cubic interpolation through their keys. */
 class Track {
-  private t: number[];
+  private keys: Key[];
   private pos: THREE.Vector3[];
   private quat: THREE.Quaternion[];
   private elbow: THREE.Vector3[];
-  constructor(keys: Key[]) {
-    this.t = keys.map((k) => k.t);
+  constructor(keys: Key[], continuous = false) {
+    this.keys = keys;
     this.pos = keys.map((k) => new THREE.Vector3(...k.p));
     this.quat = keys.map((k) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...k.r, ORDER)));
     this.elbow = keys.map((k) => new THREE.Vector3(...k.e));
+    this.continuous = continuous;
   }
+  private continuous: boolean;
   at(t: number, pos: THREE.Vector3, quat: THREE.Quaternion, elbow: THREE.Vector3) {
     let i = 0;
-    while (i < this.t.length - 2 && t >= this.t[i + 1]) i++;
-    const u = smooth((t - this.t[i]) / (this.t[i + 1] - this.t[i]));
-    pos.lerpVectors(this.pos[i], this.pos[i + 1], u);
-    quat.slerpQuaternions(this.quat[i], this.quat[i + 1], u);
-    elbow.lerpVectors(this.elbow[i], this.elbow[i + 1], u);
+    while (i < this.keys.length - 2 && t >= this.keys[i + 1].t) i++;
+    const dt = this.keys[i + 1].t - this.keys[i].t;
+    const raw = Math.min(1, Math.max(0, (t - this.keys[i].t) / dt));
+    const u = this.continuous ? raw : smooth(raw);
+    const point = (points: THREE.Vector3[], axis: 'x' | 'y' | 'z') => {
+      const a = points[i][axis], b = points[i + 1][axis];
+      if (!this.continuous) return a + (b - a) * u;
+      const m0 = i === 0 ? 0 : (points[i + 1][axis] - points[i - 1][axis]) / (this.keys[i + 1].t - this.keys[i - 1].t) * dt;
+      const m1 = i + 1 === points.length - 1 ? 0 : (points[i + 2][axis] - points[i][axis]) / (this.keys[i + 2].t - this.keys[i].t) * dt;
+      const u2 = raw * raw, u3 = u2 * raw;
+      return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + raw) * m0 + (-2 * u3 + 3 * u2) * b + (u3 - u2) * m1;
+    };
+    pos.set(point(this.pos, 'x'), point(this.pos, 'y'), point(this.pos, 'z'));
+    if (this.continuous) rotationAt(this.keys, this.quat, i, u, quat);
+    else quat.slerpQuaternions(this.quat[i], this.quat[i + 1], u);
+    elbow.set(point(this.elbow, 'x'), point(this.elbow, 'y'), point(this.elbow, 'z'));
   }
 }
 const still = (p: Pose) => new Track([{ t: 0, ...p }, { t: 1, ...p }]);
@@ -93,6 +109,8 @@ const SWING: Pose = { p: [0.415, -0.086, -0.32], r: [0.07, 1.3, 0.39], e: [0.735
 const COCKED: Pose = { p: [0.286, 0.039, -0.42], r: [-0.37, 0.74, 1.77], e: [0.571, 0.104, -0.201] };
 // Short throw: held low, to swing up underhand
 const LOW: Pose = { p: [0.11, -0.19, -0.25], r: [-0.45, 0.05, 0.15], e: [0.22, -0.45, 0] };
+// The underhand toss loads a little behind the hip before swinging forward
+const LOW_COCKED: Pose = { p: [0.125, -0.255, -0.19], r: [-0.65, 0.14, 0.24], e: [0.22, -0.49, 0.035] };
 const at = (t: number, p: Pose): Key => ({ t, ...p });
 
 /** The right hand while the pin is drawn: it turns the ring to the left hand, then makes ready to throw. */
@@ -107,8 +125,8 @@ const pinTrack = (style: ThrowStyle) =>
 
 /** The right hand settling into the throw's stance (the ready stage's progress); it holds there after. */
 const READY_TRACKS: Record<ThrowStyle, Track> = {
-  far: new Track([at(0, DIP), at(0.45, SWING), at(1, COCKED)]),
-  near: still(LOW),
+  far: new Track([at(0, DIP), at(0.45, SWING), at(1, COCKED)], true),
+  near: new Track([at(0, LOW), at(1, LOW_COCKED)]),
 };
 
 const RELEASE = GRENADE.releaseAt;
@@ -124,15 +142,16 @@ const THROWS: Record<ThrowStyle, Track> = {
     at(0.58, { p: [0.106, -0.082, -0.43], r: [-0.13, 0.18, 1.61], e: [0.222, -0.11, -0.085] }),
     at(0.8, { p: [0.156, -0.292, -0.38], r: [-0.06, 0.41, 1.3], e: [0.323, -0.359, -0.062] }),
     at(1, { p: [0.172, -0.47, -0.36], r: [-0.06, 0.41, 1.3], e: [0.339, -0.537, -0.042] }),
-  ]),
+  ], true),
   // Underhand: back past the hip, then swung forward and up, palm up as it lets go
   near: new Track([
-    at(0, LOW),
-    at(0.2, { p: [0.13, -0.27, -0.16], r: [-0.65, 0.1, 0.2], e: [0.2, -0.5, 0.05] }),
+    at(0, LOW_COCKED),
+    at(0.2, { p: [0.13, -0.29, -0.16], r: [-0.65, 0.1, 0.2], e: [0.2, -0.5, 0.05] }),
     at(RELEASE, { p: [0.045, -0.1, -0.44], r: [0.35, 0, 0], e: [0.18, -0.31, -0.15] }),
     at(0.65, { p: [0.025, -0.03, -0.48], r: [0.6, 0, 0], e: [0.17, -0.25, -0.18] }),
+    at(0.82, { p: [0.04, -0.22, -0.45], r: [0.42, 0.04, 0.05], e: [0.18, -0.42, -0.12] }),
     at(1, { p: [0.06, -0.43, -0.4], r: [0.2, 0, 0], e: [0.2, -0.52, -0.1] }),
-  ]),
+  ], true),
 };
 const IDLE_TRACK = still(IDLE);
 /** A throw starts from wherever the hands are (the stance may not have settled yet), blending into its track over this share. */
@@ -209,13 +228,13 @@ export class GrenadeView {
   private closed: THREE.Group;
   private open: THREE.Group;
   private m67: M67;
-  private rightArm: Arm;
+  private rightArm: ViewArm;
   private rightWrist: THREE.Vector3; // where the forearms start, in their hands' space
   private leftWrist: THREE.Vector3;
   private left = new THREE.Group(); // the left hand, hooked or open (origin: the inside of the hook)
   private leftHook: THREE.Group;
   private leftOpen: THREE.Group;
-  private leftArm: Arm;
+  private leftArm: ViewArm;
   private pinTracks: Record<ThrowStyle, Track> = { far: pinTrack('far'), near: pinTrack('near') };
   private rightElbow = new THREE.Vector3();
   private leftElbow = new THREE.Vector3();
@@ -229,7 +248,7 @@ export class GrenadeView {
 
   constructor(mats: Materials) {
     this.group.position.copy(GRENADE_HIP).negate();
-    this.m67 = buildM67();
+    this.m67 = wornM67();
     this.m67.group.quaternion.setFromAxisAngle(Y_AXIS, GRENADE_TURN).premultiply(GRIP_TILT);
     this.m67.group.updateMatrix();
     const closed = rightHand(mats, false);
@@ -237,13 +256,13 @@ export class GrenadeView {
     this.open = rightHand(mats, true).hand;
     this.rightWrist = closed.wrist;
     this.right.add(this.m67.group, this.closed, this.open);
-    this.rightArm = armMesh(mats);
+    this.rightArm = new ViewArm(mats, 1, palmOf(posedHand('grenadeRight').geo.skeleton));
     const left = leftHand(mats, false);
     this.leftHook = left.hand;
     this.leftOpen = leftHand(mats, true).hand;
     this.leftWrist = left.wrist;
     this.left.add(this.leftHook, this.leftOpen);
-    this.leftArm = armMesh(mats);
+    this.leftArm = new ViewArm(mats, -1, palmOf(posedHand('grenadeLeft').geo.skeleton));
     this.group.add(this.right, this.rightArm.group, this.left, this.leftArm.group);
     this.pose({ stage: 'idle', t: 0, style: 'far' });
   }
@@ -255,16 +274,13 @@ export class GrenadeView {
 
   /** Points on the hands and grenade, for lighting tests: the grenade, the right hand, the left hand (when out) and the right wrist. */
   probes(): THREE.Object3D[] {
-    return [this.m67.group, this.right, this.left.visible ? this.left : this.right, this.rightArm.group];
+    return [this.m67.group, this.right, this.left.visible ? this.left : this.right, this.rightArm.wristMark];
   }
 
-  /** Lays a forearm from a hand's wrist (`wrist`: hand space) to its elbow (view space). */
-  private layArm(arm: Arm, hand: THREE.Object3D, wrist: THREE.Vector3, elbow: THREE.Vector3) {
-    arm.group.position.copy(wrist).applyQuaternion(hand.quaternion).add(hand.position);
-    this.v2.subVectors(elbow, arm.group.position);
-    const len = this.v2.length();
-    arm.group.quaternion.setFromUnitVectors(Y_AXIS, this.v2.divideScalar(len));
-    arm.sleeve.scale.set(1, Math.max(0.01, len - CUFF), 1);
+  /** Lays an arm from a hand's wrist (`wrist`: hand space) towards its elbow (view space). */
+  private layArm(arm: ViewArm, hand: THREE.Object3D, wrist: THREE.Vector3, elbow: THREE.Vector3) {
+    const start = this.v.copy(wrist).applyQuaternion(hand.quaternion).add(hand.position);
+    arm.lay(start, this.v2.subVectors(elbow, start), hand.quaternion);
     arm.group.visible = hand.visible;
   }
 
@@ -330,6 +346,7 @@ export class GrenadeView {
         const u = smooth(t / HOOKED);
         this.ringAt(0, this.v);
         left.position.lerpVectors(this.v2.set(...LEFT_REST.p), this.v, u);
+        left.position.y += 0.022 * Math.sin(Math.PI * u);
         left.quaternion.slerpQuaternions(this.q.setFromEuler(new THREE.Euler(...LEFT_REST.r, ORDER)), LEFT_HOOK, u);
         this.leftElbow.set(...LEFT_REST.e).lerp(LEFT_HOOK_ELBOW, u);
       } else if (t < PIN_OUT) {

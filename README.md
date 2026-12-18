@@ -2,7 +2,7 @@
 
 A simple browser military FPS. There is one mode: **free-for-all against 1–8 bots**. The first player to 20 kills wins, or whoever leads when the 5-minute timer runs out. You choose how many bots there are, how hard each one is, the time limit (1–30 minutes) and the kill limit (5–100). Friends who join take a bot's place, so you can play alone or with friends.
 
-Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image files: the textures are drawn on canvases. The guns' sounds are real recordings (The Free Firearm Sound Library, CC0, in `public/sounds/`); every other sound is synthesized in code. All are played with the Web Audio API.
+Built with **React + TypeScript (.tsx)**, **Three.js**, and a small **Node WebSocket server**. There are no image files: the textures are drawn on canvases. The guns' sounds are real recordings (The Free Firearm Sound Library, CC0, in `public/sounds/`); every other sound is synthesized in code. The soldiers' heads start from MakeHuman's base mesh and face shapes (CC0; `tools/head/`). All are played with the Web Audio API.
 
 ## Run it
 
@@ -78,10 +78,14 @@ Examples: `BOTS=6 BOT_SKILL=hard npm start` (macOS/Linux) or `set BOTS=6&& set B
 |--------------|--------------|
 | Play Offline | Joins the game server on this computer or your local network. Choose the time limit (1–30 minutes), the kill limit (5–100), 1–8 bots and each bot's difficulty. |
 | Play Online  | Joins a game server at an address you type in |
-| Options      | Controls (remap any key or mouse button), Mouse Sensitivity, Field of View (60°–120°, default 90°), Crosshair (type: Cross, the default, Cross + Dot, T, Circle, Circle + Dot or Dot; color: White, the default, Green, Yellow, Cyan, Red, Pink or any custom color; size from 33%, a third, to 100%, the default; with a preview; and the hitmarker: show it or not, its sound on or off, and red or white on headshots), Graphics (VSync, and an FPS counter and a frame time counter in the top-left corner during a match) and Volume. Changes are saved automatically. |
+| Options      | Controls (remap any key or mouse button), Mouse Sensitivity, Field of View (60°–120°, default 90°), Crosshair (type: Cross, the default, Cross + Dot, T, Circle, Circle + Dot or Dot; color: White, the default, Green, Yellow, Cyan, Red, Pink or any custom color; size from 33%, a third, to 100%, the default; with a preview; and the hitmarker: show it or not, its sound on or off, and red or white on headshots), Graphics (VSync, FPS with 1% lows, frame time with P99 and slow-frame counts, ambient occlusion, bloom, and motion blur, off by default) and Volume. Changes are saved automatically. |
 | Exit         | Closes the tab if the browser allows it; otherwise asks you to close it |
 
 Use the mouse, or the Up and Down arrows and Enter.
+
+### Frame counters
+
+Under **Options → Graphics**, enable **Show FPS counter** for average FPS and the 1% low. Enable **Show frame time** for average, P99 and maximum frame time and the number of frames over 33 and 50 ms. The averages update every half second. The other measurements use up to 600 recent frames and reset when tab visibility changes. The 1% low uses the average duration of the slowest 1% of frames. The counters measure time between game frames, including visible stalls.
 
 ## Controls
 
@@ -98,12 +102,14 @@ Default keys:
 | C           | Crouch           |
 | Q / E       | Lean left / right |
 | R           | Reload           |
-| 1 / 2       | Rifle / Pistol   |
+| 1 / 2       | Primary weapon / Pistol |
 | 3           | Grenade          |
 | G           | Quick throw grenade |
 | X           | Switch weapon    |
 | Tab         | Scoreboard       |
 | Esc         | Release mouse    |
+
+With the sniper rifle, **right click goes up to the scope and back down**, and **the mouse wheel switches between 4× and 8×** while you look through it (up zooms in). While you look through it, **hold Left Shift to hold your breath** and steady the reticle.
 
 With the grenade in hand (3), **left click throws it far** (overhand) and **right click lobs it close** (underhand): press to pull the pin, hold to keep it ready (for a far throw your free hand reaches out towards where you aim), let go to throw. **G** throws one far straight from your gun and brings the gun back.
 
@@ -113,25 +119,31 @@ Switch weapon used to be on Q. If you saved your keys before leaning was added, 
 
 ## Gameplay
 
-- Two weapons, and you spawn with the rifle:
+- **The join screen:** when a match loads you aren't in it yet. The match carries on below you, seen from above, with the number of soldiers fighting, the kill limit and the time left. Nobody can shoot you until you click **Join match** (or press Enter); then you spawn with spawn protection as usual. **Leave match** takes you back to the menu.
+- **Loadout:** pick your primary weapon in **Loadout** on the main menu, on the join screen or on the pause screen: the BR-7 battle rifle, the MP5A3 submachine gun, the Remington 870 shotgun or the AWM sniper rifle. You always carry the pistol and two grenades as well. A change on the join screen applies when you join; during a match it comes with your next spawn.
+- **AWM sniper rifle** (1, if picked) with a 4×/8× scope that magnifies the world inside its lens. Bolt action (about 1.35 s between shots while you work the bolt), 5-round magazine, chambered in .338 Lapua Magnum: **100 damage to the head** (a kill from full health) and **75 to the body**. From the hip it is wildly inaccurate; scoped and standing still it puts the round on the red dot. The reticle sways while you look through the scope, less crouched and more on the move, and holding your breath steadies it for up to 4 s (then it sways harder until your breath is back). From 15 m away and further, its scope glints at the soldier it points at, so a sniper can be spotted at range. Reload 2.7 s with rounds left (5 + 1), 3.6 s from empty, when you work the bolt to chamber a round.
+- **MP5A3 submachine gun** (1, if picked) with iron sights: a hooded front post seen through the rear drum's aperture (the drum fades as it comes up to your eye). Full auto at 800 rpm, 30-round magazine, chambered in 9×19 mm: **22 damage** to the body and 44 to the head up to 25 m, falling off to 15 (30) from 50 m on. It is the steadiest gun from the hip, the quickest to come up to the sights and the quickest to reload (1.8 s with rounds left, 30 + 1; 2.4 s from empty, when you pull the cocking handle back and let it fly), and its kick is light. It needs more hits than the BR-7, so it wins up close and on the move.
+- **870 Wingmaster shotgun** (1, if picked), a pump-action 12 gauge with a bead on its vent rib: each shell throws **8 pellets of 00 buckshot, 19 damage each** (×1.5 to the head). Up close every pellet strikes and one shell to the chest kills out to 12 m (about half the time at 15 m); the pattern opens and the pellets slow with distance, so further out it takes two or more, and past 30 m each pellet does 4.75. You work the pump after every shot (about 0.8 s a shot; the fore-end comes back, the hull flies out, and it goes home). It holds 4 in the tube and 1 in the chamber, and you reload it **a shell at a time** (0.5 s each, through the loading port under the receiver). From empty, the first shell goes in and you pump it into the chamber before loading the rest, so you can fire again after about 1.5 s. Pressing fire stops a reload after the shell in your hand and fires as soon as the gun is ready.
+- Your weapons:
   - **M4 carbine** (1) with a red-dot sight. Full auto, 30-round magazine, 600 rpm, 30 damage per body hit, 60 per headshot (100 HP).
   - **M9 pistol** (2) with iron sights. One shot per click, 12-round magazine, 25 damage per body hit, 50 per headshot.
+- **Health comes back when it's low:** at 30 or under, it climbs 5 a second until it reaches 50, even if you're hit again on the way up. Above 30 it doesn't come back on its own. This applies to bots too.
 - Two **M67 frag grenades** per life, refilled when you respawn. Throw far with left click or lob close with right click; holding the pin out doesn't start the fuse, which burns for **3 s** once the grenade leaves your hand. It bounces off whatever it hits (a little in sand, a lot off steel), and its blast kills out to about 3 m and wounds out to 8 m. Cover blocks it, and your own grenade can hurt you. You can't switch away while the pin is out.
 - Reload before you run dry. With rounds left, a reload is quicker (rifle 1.9 s, pistol 1.3 s) and you keep the round in the chamber, so you end up with 30 + 1 or 12 + 1. From empty it is slower (rifle 2.6 s, pistol 1.8 s), because you have to chamber a round: you pull the rifle's charging handle, or rack the pistol's slide, and let it slam home. Bots play by the same rules.
 - A hit shoves the body: soldiers flinch, twist and stagger where the bullet strikes, and a headshot snaps the head back. The rifle's 5.56 mm round hits harder than the pistol's 9 mm. Damage is still set per gun for now.
 - Switching weapons (1, 2 or X) takes 0.35 s, during which you can't fire. Switching in the middle of a reload cancels it, and switching while aiming down sights stops aiming: the new gun comes up at the hip, and you press aim again to use its sights. Taking out a grenade does the same.
 - Bullets spread more when you move or jump and less when you aim down sights. Recoil climbs while you hold the trigger.
-- Hold Q or E to lean left or right around a corner. Your view moves about 35 cm to that side, from the hips, and tilts slightly. Leaning works standing or crouched, walking and while aiming down sights. If you hold both keys, the one you pressed last wins. Sprinting ends a lean. You can't lean through a wall: next to one, you lean only as far as the gap allows. Other players see you lean, and your head and upper body really move, so they can hit what they see (and bots can spot a head leaning out from cover).
+- Hold Q or E to lean left or right around a corner. Your view moves about 35 cm to that side, from the hips, and tilts slightly. Leaning works standing or crouched, walking and while aiming down sights. If you hold both keys, the one you pressed last wins. Sprinting ends a lean. You can't lean through a wall: next to one, you lean only as far as the gap allows. Other players see you lean, and your head and upper body really move, so they can hit what they see (and bots can spot a head leaning out from cover). Looking up or down, soldiers bend at the hips with their gun (bowing over to aim down, leaning back to aim up), and their head's hitbox moves with them.
 - Walk up close to a wall or other cover and your gun pulls back and tilts up, so the barrel never pokes into it. The closer you are, the further it comes back. Once it is fully raised (almost touching) you can't fire or aim down sights until you step back, or lean out past the wall's edge. Other soldiers raise their rifles the same way.
 - Press C to crouch: hold it, or set crouch to Toggle and tap it. Your view drops by half a metre, you move at about half walking speed, you can't sprint, and your shots spread 20% less. Your hitbox shrinks too, so behind sandbags only your head shows. Other players see you crouch.
-- Each kill gives you a spare magazine for each gun, but never more spare rounds than you spawn with: 120 for the rifle, 48 for the pistol.
+- Each kill gives you a spare magazine for each gun, but never more spare rounds than you spawn with: 120 for the rifle and the MP5, 24 shells for the shotgun, 48 for the pistol.
 - You respawn 5 s after dying (meanwhile your body lies where it fell, as a ragdoll), at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
 - Bots fight everyone, each other included. They sprint when they have far to go (and don't shoot while sprinting, like you). They duck behind low cover such as sandbags to reload, and Medium and Hard bots also shoot over it crouched and may kneel in a long fight in the open. Difficulty is set per bot:
   - **Easy** isn't meant to be a challenge: poor aim, slow reactions, and it doesn't dodge or chase you.
-  - **Medium** is a fair fight. When its rifle runs dry in a fight, or you catch it reloading, it draws its pistol, and it reloads the rifle only once it's in the clear.
-  - **Hard** aims fast and well, handles its pistol like Medium, and fights with tactics: it hears gunfire, goes after whoever killed it or whoever is leading, flanks, backs off to cover when it is losing and waits for whoever follows. It also learns between matches: where players tend to be (each player by name), where fights are won and lost, and which fighting style works best. Learning is new, so expect it to be tuned after real games.
+  - **Medium** uses the same weapons and handling as Hard: rifle, MP5, 870 shotgun and AWM, with pistol switches, cover reloads and weapon-specific ranges. Its tactical tuning is 62.5% of Hard: slower decisions, shorter awareness and memory, and less effective flanking and route planning. Aim precision and tracking speed are 85% of Hard. These are tuning ratios, not a promised win rate.
+  - **Hard** uses the full tactical controller. It steadies scoped shots, draws its pistol when an enemy gets too close to the AWM, hears gunfire, hunts the leader or its last killer, flanks, and retreats into cover. It learns where players fight and which strategies succeed between matches. Medium uses these learned strategies with its tactical limits.
 - The lobby holds the number of bots + 1. Each friend who joins takes a bot's place, and the bot comes back when they leave.
-- The guns are recorded: an AR-15 and a Walther PPQ, your own shots from behind the gun and other players' from close, mid and far, with every reload step, the dry fire and the trigger resetting as you let go. Everything else is synthesized. Sounds come from where they happen: panned around your head, quieter and duller with distance, late by the speed of sound, muffled behind cover, echoing off the walls, containers and crates around them. Footsteps, bullet impacts and grenade bounces sound like the surface they hit, you can hear other players' footsteps, and a grenade going off close leaves your ears ringing.
+- The guns are recorded: an AR-15 and a Walther PPQ (the MP5 plays the pistol's 9 mm, a little deeper, and the shotgun the rifle's shot, much deeper and louder, with its pump synthesized), your own shots from behind the gun and other players' from close, mid and far, with every reload step, the dry fire and the trigger resetting as you let go. Everything else is synthesized. Sounds come from where they happen: panned around your head, quieter and duller with distance, late by the speed of sound, muffled behind cover, echoing off the walls, containers and crates around them. Footsteps, bullet impacts and grenade bounces sound like the surface they hit, you can hear other players' footsteps, and a grenade going off close leaves your ears ringing.
 - The map is symmetric: shipping containers, sandbags, jersey barriers and crates, with a walled compound in the middle. Crate "stairs" next to the middle containers let you climb on top of them.
 
 ## Project layout
@@ -146,13 +158,13 @@ shared/            code used by both client and server
 server/
   index.ts         HTTP + WebSocket server, game loop
   game.ts          FFA match logic, hit detection, respawns
-  bot.ts           bot AI (roam, hunt, fight) for Easy and Medium
-  hardBot.ts       the Hard bot: tactics, and what it learns
+  bot.ts           Easy AI and shared movement, aiming and weapons
+  tacticalBot.ts   shared Medium/Hard tactics, with difficulty tuning
   brain.ts         what Hard bots learn, shared and saved to data/
   nav.ts           grid path finding (A*), cover and free spots for bots
 src/
   App.tsx          menu <-> game screens, saved settings
-  components/      MainMenu (with MenuDust, its drifting dust), GameView, Hud, Scoreboard (.tsx)
+  components/      MainMenu (with MenuDust, its drifting dust), Loadout (the primary weapon picker), GameView, Hud, Scoreboard (.tsx)
   game/
     Engine.ts      renderer, input, movement, shooting, net handling
     controls.ts    actions, default keys, remapping, hold/toggle (sprint, crouch, aim), key names
@@ -165,7 +177,11 @@ src/
     Soldier.ts     other players' models (camouflage, gear), their walk, run and sprint, and how hits shove them; also your own body, seen when you look down
     soldierHead.ts the soldiers' sculpted heads and faces, helmets and headsets, each soldier's look from their name
     ragdoll.ts     dead bodies: ragdoll physics against the level
-    Weapon.ts      first-person rifle, pistol and grenade
+    Weapon.ts      first-person rifle, MP5, shotgun, sniper rifle (and its scope's picture), pistol and grenade
+    mp5Model.ts    the MP5A3: loads its Blender model (models/mp5_submachine_gun.glb) with its moving parts
+    shotgunModel.ts the Remington 870: loads its Blender model (models/remington_870_shotgun.glb), its fore-end and bolt, and its shells
+    sniperModel.ts the AWM-style sniper rifle model and its scope
+    boltCycle.ts   the sniper rifle's bolt cycle: when the bolt lifts, comes back, goes home and turns down
     viewParts.ts   materials, hands and forearms shared by the first-person views
     sdfMesh.ts     builds smooth organic models (hands, boots) from blended shapes
     hand.ts        the gloved hand: its shape, and fingers posed round what they hold
@@ -192,6 +208,7 @@ src/
 tests/             unit tests (npm test): shared code, the server's match rules, settings, sounds, hands and boots
 public/sounds/    the recorded gun sounds (The Free Firearm Sound Library, CC0; see CREDITS.md there)
 tools/sounds/     rebuilds the recorded sounds from downloaded recordings (needs ffmpeg)
+tools/head/       builds the soldiers' head data (src/game/headMesh.ts) from MakeHuman's files (CC0)
 .github/workflows/
   test.yml         Test Run: type check, build and tests on every pull request
 ```

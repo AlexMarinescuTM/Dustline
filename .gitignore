@@ -3,4 +3,7 @@ dist
 *.log
 # What Hard bots have learned (server/brain.ts); local to each server
 data/
+# Blender's backups of the saved .blend files (dustline_blender/ itself is in the repository)
+*.blend1
+*.blend2
 .DS_Store

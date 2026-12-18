@@ -21,6 +21,7 @@ import {
   parseMatchRules,
   type BotSkill,
   type MatchRules,
+  type PrimaryId,
 } from '../../shared/constants';
 import {
   ACTIONS,
@@ -55,6 +56,7 @@ import type { HitmarkerSettings } from '../game/hitmarker';
 import { playMenuSound, sleepMenuSound } from '../game/menuSound';
 import { Crosshair } from './Hud';
 import { MenuDust } from './MenuDust';
+import { LoadoutPicker } from './Loadout';
 
 export interface Settings {
   name: string;
@@ -79,6 +81,8 @@ export interface Settings {
   toggles: Toggles;
   /** VSync and the FPS / frame time counters. */
   graphics: GraphicsSettings;
+  /** The loadout's primary weapon (the Loadout screen). */
+  primary: PrimaryId;
 }
 
 const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
@@ -90,7 +94,7 @@ const SKILL_LABELS: Record<BotSkill, string> = { easy: 'Easy', medium: 'Medium',
 export type PlayMode = 'offline' | 'online';
 
 type OptionView = 'controls' | 'sensitivity' | 'fov' | 'crosshair' | 'graphics' | 'volume';
-type View = PlayMode | OptionView | 'exit';
+type View = PlayMode | 'loadout' | OptionView | 'exit';
 
 const OPTIONS: { view: OptionView; label: string }[] = [
   { view: 'controls', label: 'Controls' },
@@ -107,6 +111,7 @@ const GRAPHICS_SWITCHES: { key: keyof GraphicsSettings; label: string }[] = [
   { key: 'showFrameTime', label: 'Show frame time' },
   { key: 'ambientOcclusion', label: 'Ambient occlusion' },
   { key: 'bloom', label: 'Bloom' },
+  { key: 'motionBlur', label: 'Motion blur' },
 ];
 
 const HITMARKER_SWITCHES: { key: keyof HitmarkerSettings; label: string }[] = [
@@ -119,7 +124,7 @@ interface Props {
   settings: Settings;
   /** The play mode used last. The menu opens on it, and `error` is shown there. */
   mode: PlayMode;
-  connecting: boolean;
+  connecting: string;
   error?: string;
   /** Called on every settings change, so options are saved straight away. */
   onChange: (s: Settings) => void;
@@ -607,8 +612,8 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
           <MatchSetup rules={settings.match} onChange={(match) => set({ match })} />
           <BotSetup bots={settings.bots} onChange={(bots) => set({ bots })} />
           {errorBox}
-          <button className="btn" type="submit" disabled={connecting}>
-            {connecting ? 'Connecting…' : 'Deploy'}
+          <button className="btn" type="submit" disabled={!!connecting}>
+            {connecting || 'Deploy'}
           </button>
         </form>
       );
@@ -628,8 +633,8 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             />
           </label>
           {errorBox}
-          <button className="btn" type="submit" disabled={connecting || !settings.server.trim()}>
-            {connecting ? 'Connecting…' : 'Connect'}
+          <button className="btn" type="submit" disabled={!!connecting || !settings.server.trim()}>
+            {connecting || 'Connect'}
           </button>
           <div className="info">
             <h3>Playing with friends</h3>
@@ -644,6 +649,18 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
             </p>
           </div>
         </form>
+      );
+      break;
+    case 'loadout':
+      panel = (
+        <div className="panel menu-panel">
+          <h2>Loadout</h2>
+          <p className="lead">
+            Choose your primary weapon. Changes are saved automatically; in a match, the join and pause screens can
+            change it too, from your next spawn.
+          </p>
+          <LoadoutPicker value={settings.primary} onChange={(primary) => set({ primary })} />
+        </div>
       );
       break;
     case 'controls':
@@ -806,7 +823,13 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
       <div className="menu-inner">
         <header>
           <div className="logo">
-            <span>DUST</span>LINE
+            <span className="logo-word">
+              <span className="logo-dust">DUST</span>
+              <span className="logo-sheen" aria-hidden="true">
+                <span>DUST</span>
+              </span>
+            </span>
+            LINE
           </div>
           <div className="subtitle">
             FREE FOR ALL · UP TO {MAX_PLAYERS} PLAYERS · FIRST TO {settings.match.killLimit} KILLS OR{' '}
@@ -817,10 +840,13 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <div className="menu-main">
           <nav className="menu-nav" aria-label="Main menu" onKeyDown={arrowNav}>
             <button type="button" className={itemClass('offline')} onClick={() => setView('offline')}>
-              Play Offline
+              <span>Play Offline</span>
             </button>
             <button type="button" className={itemClass('online')} onClick={() => setView('online')}>
-              Play Online
+              <span>Play Online</span>
+            </button>
+            <button type="button" className={itemClass('loadout')} onClick={() => setView('loadout')}>
+              <span>Loadout</span>
             </button>
             <button
               type="button"
@@ -828,16 +854,16 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
               aria-expanded={optionsOpen}
               onClick={() => setView('controls')}
             >
-              Options
+              <span>Options</span>
             </button>
             {optionsOpen &&
               OPTIONS.map((o) => (
                 <button key={o.view} type="button" className={itemClass(o.view, ' sub')} onClick={() => setView(o.view)}>
-                  {o.label}
+                  <span>{o.label}</span>
                 </button>
               ))}
             <button type="button" className={itemClass('exit', ' exit')} onClick={exit}>
-              Exit
+              <span>Exit</span>
             </button>
           </nav>
 

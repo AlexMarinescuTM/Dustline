@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { BotSkill } from '../../shared/constants';
 import { hex } from './util';
 
@@ -18,7 +19,8 @@ interface Props {
   embedded?: boolean;
 }
 
-export function Scoreboard({ players, myId, embedded }: Props) {
+/** Memoised: it redraws only when its rows change (the engine keeps the same array until they do). */
+export const Scoreboard = memo(function Scoreboard({ players, myId, embedded }: Props) {
   const rows = [...players].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
   return (
     <div className={embedded ? 'scoreboard embedded' : 'scoreboard'}>
@@ -53,4 +55,4 @@ export function Scoreboard({ players, myId, embedded }: Props) {
       </table>
     </div>
   );
-}
+});

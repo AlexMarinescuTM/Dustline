@@ -13,6 +13,7 @@ import {
   PLAYER_RADIUS,
   STEP_HEIGHT,
   eyeHeight,
+  hingeShift,
   leanDrop,
   leanPivot,
   leanShift,
@@ -142,6 +143,41 @@ export function rayBox(o: Vec3, d: Vec3, min: Vec3, max: Vec3, maxT: number): Ra
   return { t: tmin, normal };
 }
 
+/** Whether the ray hits the box within `maxT` (as rayBox, without working out where: nothing allocated). */
+export function rayHitsBox(o: Vec3, d: Vec3, min: Vec3, max: Vec3, maxT: number): boolean {
+  let tmin = 0;
+  let tmax = maxT;
+  for (let a = 0; a < 3; a++) {
+    if (Math.abs(d[a]) < 1e-9) {
+      if (o[a] < min[a] || o[a] > max[a]) return false;
+      continue;
+    }
+    const inv = 1 / d[a];
+    let t1 = (min[a] - o[a]) * inv;
+    let t2 = (max[a] - o[a]) * inv;
+    if (t1 > t2) {
+      const tmp = t1; t1 = t2; t2 = tmp;
+    }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether anything (a box or the ground) is within `maxT` along the ray: raycastWorld's answer to
+ * "is it blocked?", stopping at the first hit instead of looking for the nearest.
+ */
+export function rayBlocked(o: Vec3, d: Vec3, maxT: number, boxes: Box[]): boolean {
+  if (d[1] < -1e-6) {
+    const t = -o[1] / d[1];
+    if (t >= 0 && t < maxT) return true;
+  }
+  for (const b of boxes) if (rayHitsBox(o, d, b.min, b.max, maxT)) return true;
+  return false;
+}
+
 export function raySphere(o: Vec3, d: Vec3, c: Vec3, r: number, maxT: number): number | null {
   const ox = o[0] - c[0], oy = o[1] - c[1], oz = o[2] - c[2];
   const b = ox * d[0] + oy * d[1] + oz * d[2];
@@ -178,7 +214,8 @@ export function raycastWorld(o: Vec3, d: Vec3, maxT: number, boxes: Box[]): RayH
  * Ray vs a soldier's hitboxes (lower when crouching). Returns the distance and whether it was a
  * headshot. A leaning soldier (`lean`, with the view `yaw` that says which way is right) has the
  * head and the upper body moved sideways by leanShift (the head dipping by leanDrop); the legs
- * stay where they are.
+ * stay where they are. Looking up or down (`pitch`), the head moves with the hinge at the hips
+ * (hingeShift): forward and down looking down, back looking up.
  */
 export function rayPlayer(
   o: Vec3,
@@ -188,13 +225,16 @@ export function rayPlayer(
   crouching = false,
   yaw = 0,
   lean = 0,
+  pitch = 0,
 ): { t: number; head: boolean } | null {
   const headY = crouching ? CROUCH_HEAD_CENTER_Y : HEAD_CENTER_Y;
   const bodyH = crouching ? CROUCH_BODY_HEIGHT : BODY_HEIGHT;
   const [rx, rz] = rightOf(yaw);
   const hs = leanShift(lean, headY, crouching);
-  const hy = headY - leanDrop(lean, headY, crouching);
-  const headT = raySphere(o, d, [feet[0] + rx * hs, feet[1] + hy, feet[2] + rz * hs], HEAD_RADIUS, maxT);
+  const [hf, hd] = hingeShift(pitch, headY, crouching);
+  const hy = headY - leanDrop(lean, headY, crouching) - hd;
+  const fx = -Math.sin(yaw) * hf, fz = -Math.cos(yaw) * hf; // forward along the view
+  const headT = raySphere(o, d, [feet[0] + rx * hs + fx, feet[1] + hy, feet[2] + rz * hs + fz], HEAD_RADIUS, maxT);
   const box = (y0: number, y1: number, s: number) =>
     rayBox(
       o,

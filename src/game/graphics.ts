@@ -4,21 +4,30 @@ export interface GraphicsSettings {
   vsync: boolean;
   /** Frames per second, in the top-left corner during a match. */
   showFps: boolean;
-  /** Average and slowest frame time in milliseconds, in the top-left corner during a match. */
+  /** Average, P99 and maximum frame time, plus counts of slow frames. */
   showFrameTime: boolean;
   /** Ambient occlusion: creases, corners and the foot of walls darken (postFx.ts). */
   ambientOcclusion: boolean;
   /** Bloom: a soft glow round muzzle flashes, blasts and the sun (postFx.ts). */
   bloom: boolean;
+  /** Motion blur: the world smears as you turn and move, as in a camera's exposure (postFx.ts). Off by default: it costs clarity in a fast turn. */
+  motionBlur: boolean;
 }
 
-export const DEFAULT_GRAPHICS: GraphicsSettings = { vsync: true, showFps: false, showFrameTime: false, ambientOcclusion: true, bloom: true };
+export const DEFAULT_GRAPHICS: GraphicsSettings = { vsync: true, showFps: false, showFrameTime: false, ambientOcclusion: true, bloom: true, motionBlur: false };
 
 /** Saved graphics settings, with anything missing or not a true/false value set to its default. */
 export function parseGraphics(saved: unknown): GraphicsSettings {
   const s = saved && typeof saved === 'object' ? (saved as Record<string, unknown>) : {};
   const flag = (k: keyof GraphicsSettings) => (typeof s[k] === 'boolean' ? (s[k] as boolean) : DEFAULT_GRAPHICS[k]);
-  return { vsync: flag('vsync'), showFps: flag('showFps'), showFrameTime: flag('showFrameTime'), ambientOcclusion: flag('ambientOcclusion'), bloom: flag('bloom') };
+  return {
+    vsync: flag('vsync'),
+    showFps: flag('showFps'),
+    showFrameTime: flag('showFrameTime'),
+    ambientOcclusion: flag('ambientOcclusion'),
+    bloom: flag('bloom'),
+    motionBlur: flag('motionBlur'),
+  };
 }
 
 const IN_FLIGHT = 4; // uncapped: frames that may wait for the graphics card at once
@@ -33,13 +42,16 @@ const IN_FLIGHT = 4; // uncapped: frames that may wait for the graphics card at 
  *
  * Uncapped, at most a few frames may be waiting for the graphics card (`gl`, a fence after each
  * frame). Without a limit, frames the card hadn't drawn yet piled up until the browser stopped the
- * page for a whole refresh to catch up, about 40 times a second.
+ * page for a whole refresh to catch up, about 40 times a second. While that many wait, the loop
+ * checks again after a short timer instead of at once, so it doesn't spin a CPU core polling the
+ * card: the frames still queued keep the card busy meanwhile.
  */
 export class FrameLoop {
   private raf = 0;
   private channel: MessageChannel | null = null;
   private stopped = false;
   private fences: WebGLSync[] = [];
+  private timer = 0;
 
   constructor(
     private frame: () => void,
@@ -57,6 +69,7 @@ export class FrameLoop {
   stop() {
     this.stopped = true;
     cancelAnimationFrame(this.raf);
+    clearTimeout(this.timer);
     this.channel?.port1.close();
     for (const f of this.fences) this.gl?.deleteSync(f);
     this.fences = [];
@@ -64,14 +77,17 @@ export class FrameLoop {
 
   private tick = () => {
     if (this.stopped) return;
-    this.schedule();
     const gl = this.gl;
-    if (this.channel && gl) {
-      // Let go of the frames the card has drawn (in order), then skip this turn if too many are
+    if (this.channel && gl && !document.hidden) {
+      // Let go of the frames the card has drawn (in order), then wait a little if too many are
       // still waiting. A fence's state only changes between tasks, so this can't spin within one.
       while (this.fences.length && gl.clientWaitSync(this.fences[0], 0, 0) !== gl.TIMEOUT_EXPIRED) gl.deleteSync(this.fences.shift()!);
-      if (this.fences.length >= IN_FLIGHT) return;
+      if (this.fences.length >= IN_FLIGHT) {
+        this.timer = window.setTimeout(this.tick, 1);
+        return;
+      }
     }
+    this.schedule();
     this.frame();
     if (this.channel && gl && !document.hidden) {
       const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -90,37 +106,63 @@ export interface FrameReport {
   fps: number;
   /** Average time between frames, in milliseconds. */
   frameMs: number;
-  /** The slowest frame in the same window: a spike here is a stutter. */
+  /** Tail metrics cover the last 600 visible frames, up to the most recent report. */
   maxMs: number;
+  p99Ms: number;
+  lowFps: number;
+  over33: number;
+  over50: number;
 }
 
-/** Frame rate and frame times over half-second windows. */
+const HISTORY = 600;
+
+/** Refresh twice a second. Keep spikes across reporting boundaries and skip hidden time explicitly. */
 export class FrameStats {
-  /** The last finished window, or null until the first one finishes. */
   report: FrameReport | null = null;
   private start = -1;
   private last = -1;
   private count = 0;
-  private worst = 0;
+  private history = new Float64Array(HISTORY);
+  private sorted = new Float64Array(HISTORY);
+  private cursor = 0;
+  private size = 0;
 
-  /** Call once per frame with the current time in seconds. */
+  reset() {
+    this.start = this.last = -1;
+    this.count = this.size = this.cursor = 0;
+    this.report = null;
+  }
+
   frame(now: number) {
-    const gap = now - this.last;
-    this.last = now;
-    // The first frame, or the first after a pause (a hidden tab): start a new window
-    if (this.start < 0 || gap > 0.5) {
-      this.start = now;
-      this.count = 0;
-      this.worst = 0;
+    if (this.last < 0) {
+      this.start = this.last = now;
       return;
     }
+    const gap = (now - this.last) * 1000;
+    this.last = now;
+    this.history[this.cursor] = gap;
+    this.cursor = (this.cursor + 1) % HISTORY;
+    this.size = Math.min(HISTORY, this.size + 1);
     this.count++;
-    this.worst = Math.max(this.worst, gap);
     const span = now - this.start;
     if (span < 0.5) return;
-    this.report = { fps: this.count / span, frameMs: (span * 1000) / this.count, maxMs: this.worst * 1000 };
+
+    const gaps = this.sorted.subarray(0, this.size);
+    gaps.set(this.history.subarray(0, this.size));
+    gaps.sort();
+    const tail = Math.ceil(this.size / 100);
+    let slow = 0, over33 = 0, over50 = 0;
+    for (let i = this.size - 1; i >= 0; i--) {
+      if (i >= this.size - tail) slow += gaps[i];
+      if (gaps[i] > 33) over33++;
+      if (gaps[i] > 50) over50++;
+    }
+    this.report = {
+      fps: this.count / span, frameMs: span * 1000 / this.count,
+      maxMs: gaps[this.size - 1], p99Ms: gaps[Math.ceil(this.size * 0.99) - 1],
+      lowFps: 1000 * tail / slow, over33, over50,
+    };
     this.start = now;
     this.count = 0;
-    this.worst = 0;
   }
 }

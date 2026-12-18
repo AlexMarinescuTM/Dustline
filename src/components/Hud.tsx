@@ -1,10 +1,12 @@
-import type { MouseEvent } from 'react';
+import { memo, type MouseEvent } from 'react';
 import { ACTIONS, actionName, keyLabel, type Bindings, type Toggles } from '../game/controls';
 import { crosshairParts, crosshairStyle, type CrosshairType } from '../game/crosshair';
 import type { GraphicsSettings } from '../game/graphics';
 import type { HitmarkerSettings } from '../game/hitmarker';
 import type { HudState } from '../game/hud';
+import type { PrimaryId } from '../../shared/constants';
 import { hex } from './util';
+import { LoadoutPicker } from './Loadout';
 import { Scoreboard } from './Scoreboard';
 
 const fmtTime = (s: number) => {
@@ -25,9 +27,13 @@ interface Props {
   crosshairColor: string;
   crosshairSize: number;
   onLeave: () => void;
+  /** The join screen's button: into the match. */
+  onJoin: () => void;
+  /** A new loadout picked on the join or pause screen (it comes with the next spawn). */
+  onLoadout: (primary: PrimaryId) => void;
 }
 
-export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType, crosshairColor, crosshairSize, onLeave }: Props) {
+export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType, crosshairColor, crosshairSize, onLeave, onJoin, onLoadout }: Props) {
   const me = hud.players.find((p) => p.id === hud.myId);
   const others = hud.players.filter((p) => p.id !== hud.myId);
   const best = others.reduce((m, p) => Math.max(m, p.kills), 0);
@@ -37,6 +43,11 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
     e.stopPropagation();
     onLeave();
   };
+  const join = (e: MouseEvent) => {
+    e.stopPropagation();
+    onJoin();
+  };
+  const fighting = hud.players.filter((p) => !p.waiting).length;
 
   return (
     <div className="hud">
@@ -78,6 +89,21 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
       {hud.alive && !hud.ads && (
         <Crosshair type={crosshairType} color={crosshairColor} size={crosshairSize} spreadGap={hud.crosshairGap} />
       )}
+      {hud.scopeZoom !== null && (
+        <div className="scope-info">
+          <span>
+            {hud.scopeZoom}× <small className="scope-hint">scroll to zoom</small>
+          </span>
+          {hud.breath && (
+            <>
+              <span className={`scope-breath${hud.breath.gasping ? ' gasping' : ''}`}>
+                <span style={{ transform: `scaleX(${hud.breath.left})` }} />
+              </span>
+              <small>{hud.breath.gasping ? 'Out of breath' : `Hold ${keyLabel(bindings.sprint)} to steady`}</small>
+            </>
+          )}
+        </div>
+      )}
       {hitmarker.show && hud.hitMarker && (
         <div
           key={hud.hitMarker.key}
@@ -107,7 +133,7 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
           <div className="health">
             <div className="label">HEALTH</div>
             <div className="bar">
-              <div className={`fill ${hud.hp <= 30 ? 'low' : ''}`} style={{ width: `${hud.hp}%` }} />
+              <div className={`fill ${hud.hp <= 30 ? 'low' : ''}`} style={{ transform: `scaleX(${hud.hp / 100})` }} />
             </div>
             <div className="hp-num">{Math.ceil(hud.hp)}</div>
           </div>
@@ -136,7 +162,7 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
               </div>
             ) : hud.reloading ? (
               <div className="reload">
-                <div style={{ width: `${hud.reloadProgress * 100}%` }} />
+                <div style={{ transform: `scaleX(${hud.reloadProgress})` }} />
                 <span>RELOADING</span>
               </div>
             ) : hud.ammo === 0 && hud.reserve === 0 ? (
@@ -150,7 +176,7 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
       {hud.shielded && <div className="shield-note">SPAWN PROTECTION</div>}
 
       {/* Death */}
-      {!hud.alive && hud.phase === 'playing' && !hud.matchEnd && (
+      {hud.deployed && !hud.alive && hud.phase === 'playing' && !hud.matchEnd && (
         <div className="death">
           {hud.killedBy ? (
             <div className="death-title">
@@ -187,10 +213,38 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
         </div>
       )}
 
-      {!hud.locked && !hud.matchEnd && (
+      {!hud.deployed && !hud.matchEnd && (
+        <div className="overlay join">
+          <div className="panel">
+            <div className="eyebrow">FREE FOR ALL</div>
+            <h2>JOIN MATCH</h2>
+            <div className="join-info">
+              {hud.phase === 'playing' ? (
+                <>
+                  {fighting} {fighting === 1 ? 'soldier' : 'soldiers'} fighting · first to {hud.killLimit} kills · {fmtTime(hud.timeLeft)} left
+                </>
+              ) : (
+                <>Next match in {fmtTime(hud.timeLeft)}</>
+              )}
+            </div>
+            <LoadoutPicker value={hud.loadout} onChange={onLoadout} compact />
+            <button className="btn join-btn" autoFocus onClick={join}>
+              Join match
+            </button>
+            <Controls bindings={bindings} toggles={toggles} />
+            <button className="btn ghost" onClick={leave}>
+              Leave match
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hud.deployed && !hud.locked && !hud.matchEnd && (
         <div className="overlay pause">
           <div className="panel">
             <h2>{hud.alive ? 'CLICK TO PLAY' : 'CLICK TO RESUME'}</h2>
+            <LoadoutPicker value={hud.loadout} onChange={onLoadout} compact />
+            <p className="loadout-note">A new loadout comes with your next spawn.</p>
             <Controls bindings={bindings} toggles={toggles} />
             <button className="btn ghost" onClick={leave}>
               Leave match
@@ -221,12 +275,13 @@ function FrameCounters({ hud, graphics }: Pick<Props, 'hud' | 'graphics'>) {
     <div className="frame-counters">
       {graphics.showFps && (
         <div>
-          <b>{f ? Math.round(f.fps) : '–'}</b> FPS
+          <b>{f ? Math.round(f.fps) : '–'}</b> FPS <span>· 1% low {f ? Math.round(f.lowFps) : '–'}</span>
         </div>
       )}
       {graphics.showFrameTime && (
         <div>
-          <b>{f ? f.frameMs.toFixed(1) : '–'}</b> ms <span>· max {f ? f.maxMs.toFixed(1) : '–'}</span>
+          <b>{f ? f.frameMs.toFixed(1) : '–'}</b> ms <span>· P99 {f ? f.p99Ms.toFixed(1) : '–'} · max {f ? f.maxMs.toFixed(1) : '–'}</span>
+          <div>&gt;33 ms {f?.over33 ?? '–'} · &gt;50 ms {f?.over50 ?? '–'}</div>
         </div>
       )}
     </div>
@@ -258,7 +313,7 @@ export function Crosshair({
 }
 
 /** The current key for every action (read-only; they are changed in Options > Controls). */
-export function Controls({ bindings, toggles }: { bindings: Bindings; toggles: Toggles }) {
+export const Controls = memo(function Controls({ bindings, toggles }: { bindings: Bindings; toggles: Toggles }) {
   const rows: [string, string][] = [
     ['Mouse', 'Look around'],
     ...ACTIONS.map(({ id }): [string, string] => [keyLabel(bindings[id]), actionName(id, toggles)]),
@@ -274,4 +329,4 @@ export function Controls({ bindings, toggles }: { bindings: Bindings; toggles: T
       ))}
     </div>
   );
-}
+});

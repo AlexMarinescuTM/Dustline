@@ -13,12 +13,13 @@
 // versions. Desert wind blows under everything. A limiter keeps the loudest moments clean.
 // A grenade going off close leaves your ears ringing and the world muffled for a few seconds, as
 // does dying.
-import type { ThrowStyle, WeaponId } from '../../shared/constants';
+import { shellStages, type ThrowStyle, type WeaponId } from '../../shared/constants';
 import type { Vec3 } from '../../shared/math';
 import { MAG_SEAT, synthesize, type Mono, type ReloadPart, type SoundSamples } from './audioSynth';
 import type { Reflection } from './reflections';
 import { SOUND_FILES, SOUND_GAINS, SOUND_LEADS } from './soundFiles';
 import type { Surface } from './surfaces';
+import { BOLT_PHASES, RELOAD_BOLT } from './boltCycle';
 
 const SPEED_OF_SOUND = 343; // m/s
 const MAX_DELAY = 0.45; // the longest a sound waits for its trip to you (s)
@@ -29,6 +30,19 @@ const UNMUFFLED = 20000; // the world's low-pass when your hearing is fine (Hz)
 // rifle on full auto can have a hundred voices ringing: past these many at once, sounds are panned
 // the cheap way (equal power), and another soldier's shot plays without its echoes.
 const MAX_HRTF = 24; // HRTF-panned sounds playing at once
+/**
+ * Which gun's sounds each weapon uses: the sniper rifle has no recordings or synthesized voice of
+ * its own yet, so it plays the battle rifle's, deeper, louder and carrying further (SHOT_VOICE).
+ */
+const SOUND_OF: Record<WeaponId, 'rifle' | 'pistol'> = { rifle: 'rifle', pistol: 'pistol', sniper: 'rifle', mp5: 'pistol', shotgun: 'rifle' };
+/** Each gun's report: its pitch (playback rate), loudness and how far off it is still heard (m). */
+const SHOT_VOICE: Record<WeaponId, { pitch: number; loud: number; range: number }> = {
+  rifle: { pitch: 1, loud: 1, range: 400 },
+  pistol: { pitch: 1, loud: 1, range: 400 },
+  sniper: { pitch: 0.74, loud: 1.3, range: 600 }, // a .338 magnum: a deeper, heavier boom
+  mp5: { pitch: 0.94, loud: 0.92, range: 350 }, // the pistol's 9 mm from a longer barrel: a little deeper, a little quieter
+  shotgun: { pitch: 0.66, loud: 1.25, range: 450 }, // a 12 gauge: the battle rifle's report, a deep, heavy boom
+};
 const MAX_ECHOES = 48; // echoes playing at once, before other soldiers' shots stop adding theirs
 const SHOT_ECHOES = 3; // the strongest few echoes of another soldier's shot (yours and blasts: 6)
 
@@ -454,10 +468,11 @@ export class GameAudio {
   private shotLayers(weapon: WeaponId, d: number): [AudioBuffer, number, number][] {
     const b = this.bank!;
     const [near, mid, far] = distanceMix(d);
+    const src = SOUND_OF[weapon];
     const out: [AudioBuffer, number, number][] = [];
-    if (near > 0.01) out.push([this.pick(b.gunshot[weapon]), 1.1 * near, 0]);
-    if (mid > 0.01) out.push([this.pick(b.gunshotMid[weapon]), 1.15 * mid, 0.1]);
-    if (far > 0.01) out.push([this.pick(b.gunshotFar[weapon]), 1.2 * far, 0.2]);
+    if (near > 0.01) out.push([this.pick(b.gunshot[src]), 1.1 * near, 0]);
+    if (mid > 0.01) out.push([this.pick(b.gunshotMid[src]), 1.15 * mid, 0.1]);
+    if (far > 0.01) out.push([this.pick(b.gunshotFar[src]), 1.2 * far, 0.2]);
     return out;
   }
 
@@ -479,19 +494,84 @@ export class GameAudio {
   shot(weapon: WeaponId, from: Vec3 | null) {
     if (!this.live) return;
     const b = this.bank!;
+    const src = SOUND_OF[weapon];
+    const { pitch, loud, range } = SHOT_VOICE[weapon];
     if (!from) {
-      this.local(this.pick(b.gunshotOwn[weapon]), weapon === 'rifle' ? 0.9 : 0.78, { rate: rnd(0.97, 1.03), wet: 0.4 });
+      this.local(this.pick(b.gunshotOwn[src]), weapon === 'pistol' ? 0.78 : 0.9 * loud, { rate: rnd(0.97, 1.03) * pitch, wet: weapon === 'sniper' ? 0.55 : 0.4 });
       // The recording from behind the gun has its action in it; the synthesized shot needs it added
-      if (!this.recorded.has(`gunshotOwn.${weapon}`)) this.local(this.pick(b.action[weapon]), 0.3, { rate: rnd(0.96, 1.04) });
+      // (the sniper rifle's bolt and the shotgun's pump are worked by hand afterwards: boltCycle, pump)
+      if (weapon !== 'sniper' && weapon !== 'shotgun' && !this.recorded.has(`gunshotOwn.${src}`)) this.local(this.pick(b.action[src]), 0.3, { rate: rnd(0.96, 1.04) });
       // Your own shot slapping back off the walls round you (as loud as another soldier's at your side)
-      this.echoes(this.ears, weapon === 'rifle' ? 1 : 0.85, 4, 400, (d) => this.shotLayers(weapon, d));
+      this.echoes(this.ears, weapon === 'pistol' ? 0.85 : loud, 4, range, (d) => this.shotLayers(weapon, d));
       return;
     }
     const d = this.distance(from);
     const blocked = this.blockedAt(from, d);
-    for (const [buf, g, wet] of this.shotLayers(weapon, d)) this.at(buf, from, { gain: g, ref: 4, range: 400, wet, blocked });
+    for (const [buf, g, wet] of this.shotLayers(weapon, d)) this.at(buf, from, { gain: g * loud, ref: 4, range, wet, blocked, rate: rnd(0.98, 1.02) * pitch });
     // Under heavy fire the echoes already ringing fill in for the ones this shot would add
-    if (this.echoing < MAX_ECHOES) this.echoes(from, 1, 4, 400, (dist) => this.shotLayers(weapon, dist), SHOT_ECHOES);
+    if (this.echoing < MAX_ECHOES) this.echoes(from, loud, 4, range, (dist) => this.shotLayers(weapon, dist), SHOT_ECHOES);
+  }
+
+  /**
+   * The sniper rifle's bolt worked by hand (boltCycle.ts), starting `delay` seconds from now and
+   * taking `T`: the handle turned up, the bolt drawn back and pushed home, the handle turned down.
+   * Made from the reload's parts, slower and deeper (a heavy bolt).
+   */
+  boltCycle(T: number, delay = 0) {
+    if (!this.live) return;
+    const r = this.bank!.reload;
+    const t0 = this.ctx!.currentTime + delay;
+    const { lift, back, forward, down } = BOLT_PHASES;
+    const parts: [ReloadPart, number, number, number][] = [
+      ['chargeHome', lift[0] + 0.02, 0.32, 0.8], // unlocked
+      ['slideBack', back[0], 0.45, 0.72], // drawn back, the case flicked out
+      ['slideHome', forward[0] + 0.04, 0.5, 0.75], // pushed home on a new round
+      ['chargeHome', down[0] + 0.03, 0.38, 0.85], // locked
+    ];
+    for (const [part, when, gain, rate] of parts) {
+      this.reloadSounds.push(this.local(this.pick(r[part]), gain, { at: t0 + T * when, wet: 0.06, rate: rate * rnd(0.97, 1.03) }));
+    }
+  }
+
+  /**
+   * The shotgun's pump worked (Weapon.ts' pumpAt), over `T` seconds starting `delay` from now: the
+   * fore-end pulled back (the hull flicked out), and pushed home on a fresh shell.
+   */
+  pump(T: number, delay = 0) {
+    if (!this.live) return;
+    const r = this.bank!.reload;
+    const t0 = this.ctx!.currentTime + delay;
+    const parts: [ReloadPart, number, number, number][] = [
+      ['slideBack', 0.08, 0.55, 0.8], // pulled back
+      ['chargeHome', 0.36, 0.3, 0.7], // the action bars at the end of their travel
+      ['slideHome', 0.62, 0.6, 0.78], // pushed home
+      ['boltHome', 0.84, 0.45, 0.85], // the bolt locks
+    ];
+    for (const [part, when, gain, rate] of parts) {
+      this.reloadSounds.push(this.local(this.pick(r[part]), gain, { at: t0 + T * when, wet: 0.06, rate: rate * rnd(0.97, 1.03) }));
+    }
+  }
+
+  /**
+   * A shell-at-a-time reload's sounds (shellStages, Weapon.ts' stages), from `since` seconds into
+   * it: for each shell the hand at the belt, then the shell clicking into the tube; from empty the
+   * pump worked after the first.
+   */
+  shellReload(s: { enter: number; each: number; exit: number; rack: number }, shells: number, empty: boolean, since: number) {
+    if (!this.live) return;
+    const r = this.bank!.reload;
+    const t0 = this.ctx!.currentTime - since;
+    const parts: [ReloadPart, number, number, number][] = [];
+    for (const step of shellStages(s, shells, !empty)) {
+      const at = step.start, T = step.time;
+      if (step.stage === 'shell') parts.push(['pouch', at + 0.1 * T, 0.25, 1.15], ['magIn', at + 0.74 * T - MAG_SEAT, 0.4, 1.45]);
+      else if (step.stage === 'rack') parts.push(['slideBack', at + 0.47 * T, 0.55, 0.8], ['slideHome', at + 0.75 * T, 0.6, 0.78], ['boltHome', at + 0.86 * T, 0.45, 0.85]);
+    }
+    const now = this.ctx!.currentTime;
+    for (const [part, when, gain, rate] of parts) {
+      if (t0 + when < now - 0.01) continue; // already heard
+      this.reloadSounds.push(this.local(this.pick(r[part]), gain, { at: Math.max(now, t0 + when), wet: 0.06, rate: rate * rnd(0.97, 1.03) }));
+    }
   }
 
   /** A bullet passing close to you, at its closest point: the supersonic crack. */
@@ -571,6 +651,31 @@ export class GameAudio {
     const pistol = weapon === 'pistol';
     const magOut: ReloadPart = pistol ? 'pistolMagRelease' : 'magRelease';
     const magIn: ReloadPart = pistol ? 'pistolMagIn' : 'magIn';
+    if (weapon === 'mp5') {
+      // As Weapon.ts' buildMp5 times it: the magazine pulled out (0.12), the pouch (0.27), the new
+      // one seated (0.53), and from empty the cocking handle pulled back (0.7) and let fly (0.785)
+      this.cancelReload();
+      const parts: [ReloadPart, number, number][] = empty
+        ? [[magOut, 0.12, 0.5], ['pouch', 0.27, 0.4], [magIn, 0.53, 0.55], ['chargeBack', 0.7, 0.5], ['boltHome', 0.785, 0.6], ['chargeHome', 0.79, 0.3]]
+        : [[magOut, 0.15, 0.5], ['pouch', 0.35, 0.4], [magIn, 0.68, 0.55], ['tap', 0.75, 0.4]];
+      for (const [part, when, gain] of parts) {
+        const lead = this.recorded.has(`reload.${part}`) ? (SOUND_LEADS[`reload.${part}`] ?? 0) : part === magIn ? MAG_SEAT : 0;
+        this.reloadSounds.push(this.local(this.pick(r[part]), gain, { at: t0 + Math.max(0, T * when - lead), wet: 0.06, rate: rnd(1.02, 1.08) }));
+      }
+      return;
+    }
+    if (weapon === 'sniper') {
+      // Its magazine pulled out (0.12) and dropped, the pouch (0.27), the new one seated (0.5), and
+      // from empty the bolt worked (RELOAD_BOLT)
+      this.cancelReload();
+      const parts: [ReloadPart, number, number][] = empty ? [[magOut, 0.12, 0.5], ['pouch', 0.27, 0.4], [magIn, 0.5, 0.55]] : [[magOut, 0.15, 0.5], ['pouch', 0.33, 0.4], [magIn, 0.68, 0.55], ['tap', 0.75, 0.4]];
+      for (const [part, when, gain] of parts) {
+        const lead = this.recorded.has(`reload.${part}`) ? (SOUND_LEADS[`reload.${part}`] ?? 0) : part === magIn ? MAG_SEAT : 0;
+        this.reloadSounds.push(this.local(this.pick(r[part]), gain, { at: t0 + Math.max(0, T * when - lead), wet: 0.06, rate: rnd(0.9, 0.95) }));
+      }
+      if (empty) this.boltCycle(T * (RELOAD_BOLT[1] - RELOAD_BOLT[0]), T * RELOAD_BOLT[0]);
+      return;
+    }
     const rack: [ReloadPart, number, number][] =
       this.recorded.has('reload.rack') && Math.random() < 0.5
         ? [['rack', 0.88, 0.65]]
@@ -632,6 +737,12 @@ export class GameAudio {
     this.local(this.pick(weapon === 'pistol' ? r.pistolDry : r.dry), 0.5, { wet: 0.05 });
   }
 
+  /** The sniper scope's power ring turned (a step of zoom), or the gun brought up to the eye. */
+  scopeClick() {
+    if (!this.live) return;
+    this.local(this.pick(this.bank!.reload.triggerReset), 0.2, { wet: 0.02, rate: rnd(1.25, 1.35) });
+  }
+
   /** The trigger let go after firing: it resets with a small click under your finger. */
   triggerReset(weapon: WeaponId) {
     if (!this.live) return;
@@ -672,7 +783,7 @@ export class GameAudio {
   casing(at: Vec3, gun: WeaponId, surface: Surface) {
     if (!this.live) return;
     const b = this.bank!;
-    this.at(this.pick(surface === 'sand' ? b.casingSand : b.casing[gun]), at, { gain: 0.35, ref: 1, range: 14 });
+    this.at(this.pick(surface === 'sand' ? b.casingSand : b.casing[SOUND_OF[gun]]), at, { gain: 0.35, ref: 1, range: 14, ...(gun === 'sniper' ? { rate: rnd(0.72, 0.8) } : gun === 'shotgun' ? { rate: rnd(0.5, 0.58), gain: 0.28 } : {}) });
   }
 
   /** A magazine landing at `at`. */

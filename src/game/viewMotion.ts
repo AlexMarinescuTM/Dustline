@@ -4,10 +4,14 @@
  * so each movement eases in and out and settles the same at any frame rate.
  */
 
+import { spring } from './footwork';
+
 export interface MotionInput {
   /** Your speed over the ground (m/s) */
   speed: number;
   onGround: boolean;
+  /** Phase of the legs, one cycle per pair of steps. */
+  stridePhase?: number;
   /** 0 hip .. 1 aiming down the sights */
   ads: number;
   sprinting: boolean;
@@ -16,17 +20,42 @@ export interface MotionInput {
   lookDY: number;
 }
 
-/** A critically damped spring: no overshoot, eases in and out. `halflife` (s) sets its speed. */
-function damp(s: { x: number; v: number }, target: number, halflife: number, dt: number) {
-  const y = (2 * Math.LN2) / Math.max(halflife, 1e-5);
-  const j0 = s.x - target;
-  const j1 = s.v + j0 * y;
-  const e = Math.exp(-y * dt);
-  s.x = e * (j0 + j1 * dt) + target;
-  s.v = e * (s.v - j1 * y * dt);
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+// Recoil is a velocity impulse. A critically damped return peaks after 24 ms,
+// so even a short burst carries the previous shot's motion into the next.
+export class Recoil {
+  private rise = { x: 0, v: 0 };
+  private side = { x: 0, v: 0 };
+
+  get kick() { return this.rise.x; }
+  get yaw() { return this.side.x; }
+
+  fire(strength = 1) {
+    const impulse = 90 * strength;
+    this.rise.v += impulse;
+    this.side.v += impulse * (Math.random() * 2 - 1);
+  }
+
+  update(dt: number) {
+    spring(this.rise, 0, 0.033, dt);
+    spring(this.side, 0, 0.033, dt);
+  }
+
+  reset() {
+    this.rise.x = this.rise.v = this.side.x = this.side.v = 0;
+  }
 }
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+/** The sprint carry's springs (half-lives, s): the gun comes up out of it quicker than it goes down */
+const SPRINT_IN = 0.07;
+const SPRINT_OUT = 0.045;
+/**
+ * The gun fires only once the sprint carry is below this, so a shot never leaves a gun still
+ * turned for running. Out of a full sprint that is about 0.11 s after the sprint ends: the
+ * sprint-to-fire time.
+ */
+export const SPRINT_FIRE_READY = 0.15;
 
 /** The sway's spring: a little under-damped, so the gun swings back past centre once, like a weight */
 const SWAY_FREQ = 11; // rad/s
@@ -56,23 +85,31 @@ export class ViewMotion {
   private sprintS = { x: 0, v: 0 };
   private swayV = [0, 0];
   private dipV = 0;
-  private wasGround = true;
+  private airborne = 0;
+  private breathPhase = 0;
+  breath = 0;
+  cameraY = 0;
 
   step(dt: number, f: MotionInput) {
-    damp(this.sprintS, f.sprinting ? 1 : 0, 0.07, dt);
+    spring(this.sprintS, f.sprinting ? 1 : 0, f.sprinting ? SPRINT_IN : SPRINT_OUT, dt);
     this.sprint = clamp(this.sprintS.x, 0, 1);
 
-    if (f.onGround && !this.wasGround) this.dipV += LAND_KICK;
-    this.wasGround = f.onGround;
+    // Small steps down barely disturb the hands. A jump or a long drop loads the arms fully.
+    if (!f.onGround) this.airborne += dt;
+    else if (this.airborne > 0) {
+      this.dipV += LAND_KICK * clamp((this.airborne - 0.04) / 0.26, 0, 1);
+      this.airborne = 0;
+    }
 
-    // Bob: up and down twice a step and across once, smooth at the top and bottom (a cos², where
-    // a |cos| had a sharp corner at every footfall). Its size eases in and out with your speed,
-    // and with leaving and landing on the ground.
-    damp(this.bobAmt, f.onGround ? Math.min(1, f.speed / 5.5) : 0, 0.06, dt);
-    const moving = Math.max(0, this.bobAmt.x);
-    if (moving > 0.01) this.bob += dt * (6 + f.speed * 1.2);
+    spring(this.bobAmt, f.onGround ? Math.min(1, f.speed / 5.5) : 0, 0.06, dt);
+    const moving = clamp(this.bobAmt.x, 0, 1);
+    // Follow the feet through changes of speed. The hands lag slightly behind the head.
+    if (f.stridePhase !== undefined) this.bob = f.stridePhase * 2 * Math.PI;
+    else if (moving > 0.01) this.bob += dt * (6 + f.speed * 1.2);
+    this.breathPhase += dt * (1.8 + moving * 0.6);
+    this.breath = Math.sin(this.breathPhase) * (1 - moving) * (1 - f.ads);
     const amt = moving * (1 - f.ads * 0.85) * (1 + this.sprint * 0.8);
-    const c = Math.cos(this.bob);
+    const c = Math.cos(this.bob - 0.35);
     this.bx = Math.sin(this.bob) * 0.012 * amt;
     this.by = -c * c * 0.012 * amt;
 
@@ -93,7 +130,8 @@ export class ViewMotion {
     }
     this.swayX = clamp(this.swayX, -0.05, 0.05);
     this.swayY = clamp(this.swayY, -0.05, 0.05);
-    this.roll = this.swayX * SWAY_ROLL;
+    this.roll = this.swayX * SWAY_ROLL + 0.009 * amt * Math.sin(this.bob - 0.4);
+    this.cameraY = (-0.018 * moving * Math.cos(2 * this.bob - 0.45) - 0.022 * this.dip) * (1 - 0.8 * f.ads);
   }
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { GameView } from './components/GameView';
 import { MainMenu, type PlayMode, type Settings } from './components/MainMenu';
 import { DEFAULT_BINDINGS, DEFAULT_TOGGLES, parseBindings, parseToggles } from './game/controls';
@@ -14,7 +14,12 @@ import { FOV_DEFAULT, parseFov } from './game/fov';
 import { DEFAULT_GRAPHICS, parseGraphics } from './game/graphics';
 import { DEFAULT_HITMARKER, parseHitmarker } from './game/hitmarker';
 import { Network, type Welcome } from './game/Network';
-import { DEFAULT_BOTS, DEFAULT_RULES, parseBotList, parseMatchRules, type BotSkill } from '../shared/constants';
+import { handPartCount, prewarmHands } from './game/handPoses';
+import { loadWeaponLooks } from './game/rifleLook';
+import { loadMp5Look } from './game/mp5Model';
+import { loadShotgunLook } from './game/shotgunModel';
+import { loadSoldierLook } from './game/soldierLook';
+import { DEFAULT_BOTS, DEFAULT_PRIMARY, DEFAULT_RULES, isPrimaryId, parseBotList, parseMatchRules, type BotSkill } from '../shared/constants';
 
 const STORAGE_KEY = 'dustline-settings';
 const DEFAULTS: Settings = {
@@ -32,6 +37,7 @@ const DEFAULTS: Settings = {
   bindings: { ...DEFAULT_BINDINGS },
   toggles: { ...DEFAULT_TOGGLES },
   graphics: { ...DEFAULT_GRAPHICS },
+  primary: DEFAULT_PRIMARY,
 };
 
 function loadSettings(): Settings {
@@ -52,6 +58,7 @@ function loadSettings(): Settings {
       crosshairSize: parseCrosshairSize(saved?.crosshairSize),
       hitmarker: parseHitmarker(saved?.hitmarker),
       graphics: parseGraphics(saved?.graphics),
+      primary: isPrimaryId(saved?.primary) ? saved.primary : DEFAULT_PRIMARY,
     };
   } catch {
     return DEFAULTS;
@@ -71,7 +78,14 @@ type Screen = { kind: 'menu'; error?: string } | { kind: 'game'; net: Network; w
 export default function App() {
   const [screen, setScreen] = useState<Screen>({ kind: 'menu' });
   const [settings, setSettings] = useState(loadSettings);
-  const [connecting, setConnecting] = useState(false);
+  // Weapon and soldier finishes (rifleLook.ts, soldierLook.ts) load while you're in the menu; a match waits for them
+  useEffect(() => {
+    void loadWeaponLooks();
+    void loadMp5Look();
+    void loadShotgunLook();
+    void loadSoldierLook();
+  }, []);
+  const [connecting, setConnecting] = useState('');
   const [mode, setMode] = useState<PlayMode>('offline');
 
   const changeSettings = (s: Settings) => {
@@ -82,17 +96,22 @@ export default function App() {
   const deploy = async (s: Settings, m: PlayMode) => {
     changeSettings(s);
     setMode(m);
-    setConnecting(true);
+    setConnecting('Preparing…');
     try {
+      await Promise.all([
+        prewarmHands((n) => setConnecting(n === handPartCount ? 'Preparing…' : `Preparing ${Math.floor(100 * n / handPartCount)}%`)),
+        loadWeaponLooks(), loadMp5Look(), loadShotgunLook(), loadSoldierLook(),
+      ]);
+      setConnecting('Connecting…');
       // Offline always uses the page's own host; the saved address is only for Play Online.
       // Bot and match choices go with Play Offline only; an online server keeps its own setup.
-      const { net, welcome } =
-        m === 'online' ? await Network.connect(s.name, s.server) : await Network.connect(s.name, '', s.bots, s.match);
+      const joining = m === 'online' ? Network.connect(s.name, s.server, undefined, undefined, s.primary) : Network.connect(s.name, '', s.bots, s.match, s.primary);
+      const { net, welcome } = await joining;
       setScreen({ kind: 'game', net, welcome });
     } catch (e) {
       setScreen({ kind: 'menu', error: e instanceof Error ? e.message : String(e) });
     } finally {
-      setConnecting(false);
+      setConnecting('');
     }
   };
 
@@ -117,7 +136,9 @@ export default function App() {
           toggles: settings.toggles,
           graphics: settings.graphics,
           hitmarker: settings.hitmarker,
+          primary: settings.primary,
         }}
+        onLoadout={(primary) => changeSettings({ ...settings, primary })}
         crosshairType={settings.crosshairType}
         crosshairColor={settings.crosshairColor}
         crosshairSize={settings.crosshairSize}

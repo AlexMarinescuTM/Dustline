@@ -9,10 +9,10 @@ For how to install, run and play the game, see [README.md](README.md).
 ## 1. Workflow rules
 
 1. `dev` is the main development branch.
-2. Every code change goes on a **new branch based on `dev`**.
-3. When the work is done, the files are **staged only** for review. Nothing is committed.
-4. Committing, pushing and opening the PR happen only when the owner says so.
-5. Pull requests **always target `dev`**.
+2. Start each change on a **new branch based on the latest `dev`**. Keep unrelated work out of the branch.
+3. Unless the owner requests a different stopping point, run `npm run build` and `npm test`, stage the relevant files, review the staged diff, commit and push the branch.
+4. Open a pull request targeting **`dev`**. Follow rule 8, then merge the PR with a merge commit and verify the merge on GitHub.
+5. Fast-forward the local `dev` to the merged commit when the working tree is clean. Releases from `dev` to `main` are a separate step requested by the owner.
 6. The `/code-review` skill runs only when the owner asks for it.
 7. Every change is recorded in this file (`dustline.md`) so it can be traced.
 8. A pull request into `dev` or `main` can be merged only after the **Test Run** check passes, on a branch that is up to date with its base. Test Run is a GitHub Actions workflow (`.github/workflows/test.yml`) that runs the type check, the production build and the unit tests (`npm test`). The GitHub ruleset `require-test-run` enforces this, with no bypass. When another PR lands first, update the branch from its base (GitHub's "Update branch" button, or a merge of `dev`) and let Test Run pass again. Run `npm test` before staging.
@@ -46,7 +46,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | **Win condition** | First to 20 kills, or the leader when the 5-minute timer ends. A Play Offline host can choose 1–30 minutes and 5–100 kills. |
 | **Repository** | `origin` → GitHub `AlexMarinescuTM/Dustline` |
 | **Branches** | `main`, `dev` (the development base and the target for every PR), both on `origin` |
-| **Assets** | Textures are drawn on canvases. The guns' sounds (shots near, mid and far, your own shot, magazines, the charging handle and bolt, slide, dry fire, the trigger resetting) are real recordings from The Free Firearm Sound Library (CC0), in `public/sounds/` (credits in `public/sounds/CREDITS.md`); every other sound is synthesized in code (`audioSynth.ts`). All are played with the Web Audio API. |
+| **Assets** | Textures are drawn on canvases. The guns' sounds (shots near, mid and far, your own shot, magazines, the charging handle and bolt, slide, dry fire, the trigger resetting) are real recordings from The Free Firearm Sound Library (CC0), in `public/sounds/` (credits in `public/sounds/CREDITS.md`); every other sound is synthesized in code (`audioSynth.ts`). All are played with the Web Audio API. The soldiers' heads start from MakeHuman's base mesh and face shapes (hm08, CC0 1.0; `tools/head/build.ts` turns them into `src/game/headMesh.ts`). |
 
 ---
 
@@ -78,6 +78,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | `npm run typecheck` | `tsc --noEmit` (covers `tests/` and `tools/` too) |
 | `npm test` | Runs the unit tests once (`vitest run`, about 1 s, no browser needed). `npx vitest` keeps them running and reruns them on every save. |
 | `npx tsx tools/sounds/build.ts <downloads> [--scan]` | Not an npm script: rebuilds the recorded sounds in `public/sounds/` from downloaded recordings, as `tools/sounds/recipe.json` says (needs ffmpeg); `--scan` lists every file in the folder with where its sounds start |
+| `npx tsx tools/head/build.ts <folder>` | Not an npm script: rebuilds the soldiers' head data (`src/game/headMesh.ts`) from MakeHuman's files, downloaded from `makehumancommunity/makehuman` (`makehuman/data/3dobjs/base.obj`, and each target the tool's `MORPHS` and macro lists name, saved as `targets/<part>_<name>.target`) |
 
 ### Server environment variables
 
@@ -112,7 +113,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 - **The server owns everything else**: HP, hit detection, kills, respawns, the match clock and the bots. It runs a fixed 30 Hz tick and broadcasts a `state` snapshot every tick.
 - **Other soldiers are drawn 100 ms in the past** (`src/game/interp.ts`). Every `state` carries the server's clock (`time`). Each client keeps the last second of snapshots per soldier and draws them between the two either side of "server time minus 100 ms" (snapshot interpolation), so they move at an even speed however unevenly packets arrive. The client's estimate of the server's clock is averaged over the packets and eases to new values, so the drawn time never jerks. When snapshots run out it carries on for at most 100 ms, then waits. Your own body is not delayed.
 - **Lag compensation** (`server/history.ts`). The server records everyone's position, facing, lean, crouch and alive state every tick for 1 s. A `shoot` carries `view`, the server time the shooter was seeing the others at; the server checks the shot against where they were then (no more than 0.5 s back, `MAX_UNLAG`), so you hit what you see. A soldier who was dead at that moment can't be hit there. Bots shoot at the present. The `hit` message's `at` is moved onto the victim's body where it is now, so the hit reaction lands on the right spot.
-- **Shots:** the client sends `shoot` (weapon, origin, direction, view time) and draws a predicted impact right away, against the soldiers as drawn. The server raycasts the shot against the level boxes and the player hitboxes with that weapon's range and damage, then broadcasts `shot` (which names the weapon, so other clients play the right sound), `hit` and `kill`.
+- **Shots:** the client sends `shoot` (weapon, origin, direction, view time) and draws a predicted impact right away, against the soldiers as drawn. The server raycasts the shot against the level boxes and the player hitboxes with that weapon's range and damage, then broadcasts `shot` (which names the weapon, so other clients play the right sound), `hit` and `kill`. A shotgun shot also sends a `seed`: client and server both work out its 8 pellets from it (`pelletDirs`), the server traces each, adds up the pellets that strike a body into one `hit` for that body, and broadcasts one `shot` with the other pellets' ends in `pellets`.
 - **Grenades:** the client sends `throw` (style, hand position, view direction, its own velocity) when the grenade leaves the hand. The server checks it, works out the start (from the hand, pulled back from a wall right in front) and the throw velocity, rounds both to 1 mm and 1 mm/s, and broadcasts `grenade`. The server and every client then fly it with the same fixed steps (`stepGrenade` in `shared/grenade.ts`, 1/120 s, plain arithmetic only), so they agree on every bounce and where it stops without sending positions. The thrower's own client shows it flying at once from the same numbers and lines up with the server's copy when it arrives. After the 3 s fuse the server broadcasts `explode`, then `hit` and `kill` for everyone it reaches.
 - **Server-side checks:**
   - **Message shape.** Anything that isn't a JSON object is ignored. `pos`, `origin` and `dir` must each be exactly 3 finite numbers (`isVec3` in `shared/math.ts`), and `dir` can't be zero. `weapon` must be a real weapon id (`isWeaponId` in `shared/constants.ts`, which uses `Object.hasOwn`). Message handling is wrapped in try/catch, and every socket has an `error` listener, so one bad client can't crash the server.
@@ -128,50 +129,51 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 
 | Direction | Messages |
 |---|---|
-| Client → Server | `join {name, bots?, rules?}` · `input {pos, yaw, pitch, crouch, lean?, seq}` · `shoot {weapon, origin, dir, seq, view?}` · `throw {style, origin, dir, carry, seq}` |
-| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {time, players, timeLeft, phase}` · `spawn {pos, yaw, seq}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit {attacker, victim, damage, head, from, at, cause}` · `kill {killer, victim, head, grenade?}` · `grenade {id, owner, pos, vel, fuse, style}` · `explode {id, pos}` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+| Client → Server | `join {name, bots?, rules?, primary?}` · `deploy` (into the match, from the join screen) · `loadout {primary}` (the primary weapon for the next spawn) · `input {pos, yaw, pitch, crouch, lean?, scoped?, seq}` · `shoot {weapon, origin, dir, seq, view?}` · `throw {style, origin, dir, carry, seq}` |
+| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {time, players, timeLeft, phase}` · `spawn {pos, yaw, seq, primary?}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit {attacker, victim, damage, head, from, at, cause}` · `kill {killer, victim, head, grenade?}` · `grenade {id, owner, pos, vel, fuse, style}` · `explode {id, pos}` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
 
-Each player in a `state` snapshot carries `crouching` (false while dead) and `lean` (−1 left .. 1 right, 0 while dead), so other clients can show the pose and predict hits on the moved hitbox. The server clamps a client's `lean` to −1..1 and to the walls beside it (`leanLimit`); a client that sends no `lean` never leans. A `hit`'s `cause` is the round (`'5.56x45'`, `'9x19'`) or `'frag'` for a grenade, and sets how hard the hit shoves the body (`impactOf`). For a grenade, `from` is where it went off.
+Each player in a `state` snapshot carries `crouching` (false while dead) and `lean` (−1 left .. 1 right, 0 while dead), so other clients can show the pose and predict hits on the moved hitbox. The server clamps a client's `lean` to −1..1 and to the walls beside it (`leanLimit`); a client that sends no `lean` never leans. **Loadout:** each player has a primary weapon (`PrimaryId`: `'rifle'` or `'sniper'`) and always carries the pistol as well (`carried`). It is set by `join`'s `primary` and changed by `loadout`, which applies at the next spawn (`spawn`'s `primary` says which it is); the server refuses shots from a gun the player doesn't carry. Snapshots carry `primary` (left out for the rifle) and `scoped` (looking through the sniper's scope: the server keeps it only with the sniper in hand and alive), which other clients use for the soldier's gun and the scope's glint. A `hit`'s `cause` is the round (`'7.62x51'`, `'.338LM'`, `'9x19'`) or `'frag'` for a grenade, and sets how hard the hit shoves the body (`impactOf`). For a grenade, `from` is where it went off.
 
 ### Match flow (`server/game.ts`)
 
 - The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`) and the match rules (`{minutes, killLimit}`, 1–30 and 5–100, checked with `parseMatchRules`), and it resets the match. Anyone else's bot list and rules are ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`); without rules, 5 minutes and 20 kills. `welcome` sends the lobby's kill limit.
+- **The join screen:** a human who joins the lobby waits outside the match, watching from above, until their client sends `deploy` (the join screen's button). Then they spawn on the next tick, or when the next match starts. Until then they aren't alive, nothing they send counts, a new match doesn't spawn them, and snapshots mark them `waiting` (clients draw no soldier for them).
 - **Lobby size = bot count + 1** (4 humans with `BOTS=off`). Each bot has a fixed slot (its name and difficulty). Each human who joins takes the place of the highest-numbered bot, and that bot comes back when they leave. A human who would go over the lobby size gets `full {max}`. When the last human leaves, every bot is removed, so the next host's list applies cleanly.
 - Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires or throws a grenade. A protected player still stops bullets, but takes no damage (from grenades either) and shows no blood. Every spawn comes with 2 grenades.
 - The match ends at the lobby's kill limit (default 20) or when its time runs out (default 5 minutes). If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
-### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
+### Bots (`server/bot.ts`, `server/tacticalBot.ts`, `server/brain.ts`, `server/nav.ts`)
 
 - Bots run on the server. They roam, react to being shot by heading toward the shooter, and fight anything in view, bots included (free-for-all), checking line of sight against the map boxes.
-- A soldier leaning out from cover is seen where their chest really is; when only the head shows past the cover (|lean| ≥ 0.3), bots see and shoot at the head (`sightOf` in `server/bot.ts`). Bots don't lean themselves.
+- A soldier leaning out from cover is seen where their chest really is; when only the head shows past the cover (|lean| ≥ 0.3), bots see and shoot at the head (`sightOf` in `server/bot.ts`). Bots also lean within the wall limit when doing so opens a shot around cover.
 - Navigation uses a 1 m grid over the arena with A* path finding. The grid is built at startup from map boxes lower than 1 m, so map edits need no extra work.
 - Each bot has its own difficulty (`SKILLS` in `server/bot.ts`):
 
 | Skill | Spread | Reaction (s) | Turn (rad/s) | View (m) | Burst pause (s) | Initial aim error | Dodges / chases | Sprints / pistol |
 |---|---|---|---|---|---|---|---|---|
 | easy | 0.10 | 1.1–1.8 | 2.4 | 30 | 0.9–1.6 | 0.55 | no / no (and moves at 80%) | yes / no |
-| medium | 0.0462 | 0.495–0.99 | 3.78 | 45 | 0.44–0.99 | 0.33 | yes / yes | yes / yes |
+| medium | 0.03294 | 0.48–0.96 | 4.675 | 37.5 | 0.25–0.6 | 0.35294 | yes / yes | yes / yes |
 | hard | 0.028 | 0.3–0.6 | 5.5 | 60 | 0.25–0.6 | 0.30 | yes / yes | yes / yes |
 
-- **Movement:** bots walk at 4.6 m/s (`BOT_SPEED`) and sprint at about 7.1 m/s (`BOT_SPRINT_SPEED`: as much faster as a player's sprint, 5.5 → 8.5). Easy moves at 80% of both. Like a player, a sprinting bot faces where it runs and doesn't shoot. Easy and Medium sprint along a path of 15 m or more when wandering, or 6 m or more when chasing where an enemy was last seen or heard. Hard bots: see their tactics below.
+- **Movement:** bots walk at 4.6 m/s (`BOT_SPEED`) and sprint at about 7.1 m/s (`BOT_SPRINT_SPEED`: as much faster as a player's sprint, 5.5 → 8.5). Easy moves at 80% of both. Like a player, a sprinting bot faces where it runs and doesn't shoot. Easy sprints along a path of 15 m or more when wandering. Medium and Hard use the tactical travel and retreat rules below.
 - **Moving like a person** (`Bot.step` and `turnTowards` in `server/bot.ts`). The AI decides a wanted velocity each tick; the body then follows it at 12/s (`BOT_ACCEL`, a player's is 14/s), so a bot speeds up and slows down over about a quarter of a second instead of in one tick. Turning speeds up and brakes at 45 rad/s² (`BOT_TURN_ACCEL`) up to the skill's turn rate, and brakes in time to stop on the aim, never past it. A dead bot stops at once and starts from standing after respawning.
-- **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries both guns, with endless reserve ammo and the players' reload rules (`reloadPlan`, tactical vs empty).
-  - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the rifle runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the rifle (2.6 s). Shot while reloading the rifle (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
-  - *In the clear* (neither of those): back to the rifle, and only now is the rifle reloaded. When it is also quiet (Hard: nothing seen or heard for 2 s, or holding in cover after a retreat), they top up the pistol below half a magazine once the rifle is loaded.
+- **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries its primary and the pistol. Easy uses the rifle; Medium and Hard share a four-slot rotation: MP5, sniper rifle, rifle and 870 shotgun. Bots use the players' reload plans (tactical vs empty) and endless reserve ammo. With the sniper rifle a bot holds its aim on the target for 0.45–0.9 s (`SNIPER_SETTLE`) before each shot, then fires one round with a base spread of 0.004 rad (`SNIPER_BOT_SPREAD`, more while moving), scoped, and waits out the bolt (`SNIPER.fireInterval` + up to 0.25 s). Medium and Hard draw the pistol for an enemy within 8 m and go back to the sniper rifle past 14 m (`PISTOL_WITHIN`, `PISTOL_UNTIL`); both reload in cover early below 3 sniper rounds (the rifle below 10, the MP5 below 14, the shotgun below 3). With the MP5 a bot fires its skill's bursts half as long again, at the gun's own rate (`fireInterval`); with the shotgun one shot at a time, a pump apart. Medium and Hard may also switch to the pistol with one primary round left when a nearby low-health target is more likely to fall to the pistol than the primary. Bots seek nearby cover during combat reloads. Shot spread is 20% wider and aim error settles 20% more slowly than before.
+  - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the primary runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the primary. Shot while reloading the primary (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
+  - *In the clear* (neither of those): back to the primary, and only now is it reloaded. When it is also quiet (Hard: no contact for 2 s; Medium: 1.25 s; or holding in cover after a retreat), they top up the pistol below half a magazine once the primary is loaded.
   - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (25 per hit, 100 m).
 - **Crouching** (`postureFor` in `server/bot.ts`):
   - *Low cover:* the bot's spot is low cover when a crouched body (0.9 m) is hidden from every enemy it knows about, but standing (chest at 1.2 m) it can see over to at least one of them.
   - *In low cover:* every bot crouches and holds still there while it can't shoot (reloading, switching, empty), facing the threat. Medium and Hard also fight from it, crouched, when the target can be seen from a crouch (eyes at 1.12 m), and stand up to shoot otherwise.
-  - *Kneeling:* in a fight at 25 m or more in the open, not under fire, with the target visible from a crouch, a bot may kneel for that target (Medium 35% of targets, Hard 60%, Easy never). It stands again under 21 m.
+  - *Kneeling:* in a fight at 25 m or more in the open, not under fire, with the target visible from a crouch, a bot may kneel for that target (Medium 37.5% of targets, Hard 60%, Easy never). It stands again under 21 m.
   - Crouched, a bot holds still and its spread is 20% less, like a player's. It stands up to walk a path.
   - A crouch lasts at least 0.8 s, and the posture is rechecked at most every 0.7 s (Easy), 0.4 s (Medium) or 0.25 s (Hard).
-  - *Hard:* when backing off, it takes low cover instead of full cover if that is under half as far. There it reloads early (below 10 rounds) crouched. When holding an angle with nobody in view, it crouches behind low cover facing the spot it watches.
+  - *Medium and Hard:* when backing off, it takes low cover instead of full cover if that is under half as far. There it reloads early (below 10 rounds) crouched. When holding an angle with nobody in view, it crouches behind low cover facing the spot it watches.
 
-- **Hard** has the old `hard` numbers above, plus tactics and learning (`HardBot` in `server/hardBot.ts`, which extends `Bot`). Easy and Medium bots are plain `Bot`s and behave as before.
-- **Medium** is the old `normal` with every number 10% worse. Over 100 simulated matches it got **18% fewer kills** head-to-head against the old `normal`, matching the "about 20% weaker" target. Making every number 20% worse compounded to about 35% fewer kills, which was too much.
+- **Medium and Hard** share `TacticalBot` in `server/tacticalBot.ts`. Hard uses full tactical strength; Medium uses **62.5%** (`TACTICAL_STRENGTH`): decision and cover-search rates, reaction speed, view/hearing range, contact/grudge memory, threat weighting, flanking probability, danger avoidance and search effort. Weapon decisions and burst cadence use the same code and thresholds.
+- **Medium aim** has **85% proficiency** (`MEDIUM_AIM`): turning and aim-settling rates ×0.85; initial angular error and shot spread ÷0.85 (17.65% wider). The spread factor applies to every weapon, including the sniper and movement penalties, with the same crouch reduction. Pre-aiming improves aim equally at both levels, while Medium receives less reaction benefit. These are tuning ratios, not measured intelligence or a guaranteed hit/kill ratio.
 - **Easy** is meant to be no real challenge. In simulation it took a median **11–12 s** to kill a player standing still in its view at 15 m (old easy: 3.6 s, medium: 2.6 s, hard: 1.7 s). Its K/D against medium and hard bots was 0.10.
 
-**Hard bot tactics (`server/hardBot.ts`).** It thinks 10 times a second.
+**Shared tactical controller (`server/tacticalBot.ts`).** The numbers below are Hard’s baseline. Medium scales the planning factors above to 62.5%: a 160 ms decision interval versus Hard’s 100 ms (quantized to server ticks), 28.125 m hearing, 7.5 s contact memory and 10 vantage candidates versus 16.
 - *Awareness:* hears gunfire within 45 m, through walls (`Game.noises`, kept for 3 s). Remembers each enemy's last sighting or shot for 12 s, with an estimate of how they were moving.
 - *Target choice by threat:* nearest first, but favours whoever just shot it, enemies at 50 HP or less, enemies busy shooting someone else, and the player who killed it last.
 - *Fighting:* leads its aim (lower on a crouched target), stands still while firing a burst and strafes between bursts. A target that appears where it was already looking (within 0.3 rad) gets a faster, steadier first shot (reaction and aim error × 0.4). When it is losing, it backs off to the nearest spot no enemy can see (`coverNear` in `nav.ts`), shooting as it goes, or turning to sprint when it can't shoot (reloading, raising the pistol, or empty). It tops up there once no enemy is in sight and holds the angle for whoever follows, then commits to the fight. It reloads early, below half a magazine, when nobody has been seen or heard for 2 s.
@@ -179,7 +181,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 - *Hunting:* goes after whoever killed it (for 60 s), otherwise the leader (2 or more kills). First it goes where they were last noticed, aiming for where they should be by now, and stops to hold the angle once that spot is in view. Without a lead, it picks a **vantage point** 10–28 m from the places they (or anyone) usually are, one that sees as many of them as possible, and watches from there. It does not walk into those places. It may flank, looks towards the hunted player's usual spot while walking, and its paths avoid ground where fighters keep dying.
 - *Free-for-all:* Hard bots hunt and fight each other too.
 
-**What Hard bots learn (`server/brain.ts`).** One `BotBrain` is shared by every Hard bot on the server.
+**What Hard bots learn (`server/brain.ts`).** One `BotBrain` supplies strategies to Medium and Hard bots. Only Hard lives update style rewards, so Medium’s handicap cannot bias Hard training.
 - *Heat maps* on 4 m cells (15 × 15): where players are (sampled twice a second), where fights are won, and where they are lost.
 - *Each human, by name:* where they tend to be, where they stood when they killed a Hard bot, and how often they beat Hard bots. Against a player who wins more than 60% of the time, Hard bots fight from 6 m further away. At most 64 names are kept; the one unseen for longest is forgotten first.
 - *Fighting styles:* 6 sets of tactics (engage range, health at which to back off, flank chance, how long to hold an angle, aggression, and aim height, chest to head). Each life a bot plays one style, chosen by UCB1. The reward is kills + damage dealt/100 − damage taken/100 − 1 for dying, where damage is the health actually taken (no credit for overkill). A life cut short by a match restart, or by the bot leaving the lobby, still counts, without the −1. A life whose style was replaced while it was being played counts for nothing. A new style starts with its parent's score, counted as 8 lives. Every 60 lives, the worst style that has 30 or more lives is replaced by a variation of the best one, but only if it scores at least 0.25 below the best. A single life says very little, so judging is deliberately slow.
@@ -194,20 +196,26 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 |---|---|
 | Lobby | 1–8 bots (default 3), bot count + 1 players (9 max), 30 Hz tick and input rate |
 | Body | radius 0.4 m, height 1.8 m, eyes at 1.62 m (1.12 m crouched), steps up to 0.45 m |
-| Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² |
-| Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m |
-| Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down at rate 14 (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
-| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · Q/E lean left/right · left click fire · right click aim · R reload · 1 rifle · 2 pistol · 3 grenade · G quick throw grenade · X switch (Q until `feat/lean-wall-pullback`; an old save's Q moves to X if X is free; from the grenade: back to your gun) · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
+| Movement | walk 5.5 · sprint 8.5 · aiming 3.2 · crouched 2.6 m/s · jump 7.2 m/s · gravity 20 m/s² · firing ends a sprint, and the first shot waits until the gun is up out of the sprint carry (about 0.11 s after a full sprint, `SPRINT_FIRE_READY` in `viewMotion.ts`) |
+| Hitboxes | body box half-width 0.36 m, height 1.45 m (1.0 m crouched) · head sphere at 1.6 m (1.1 m crouched), radius 0.24 m · looking up or down the head sphere moves with the hinge at the hips (`hingeShift`: at 1 rad down about 34 cm forward and 36 cm lower; at 0.6 up about 23 cm back and 14 cm lower), as the soldier you see bows or leans back; the body box stays |
+| Crouch | hold to crouch, or tap with Toggle on (a setting) · no sprinting while crouched (jumping is allowed) · spread ×0.8 · the camera eases down on a critically damped spring (about 0.2 s) · collision height is unchanged, since the map has no overhangs · bots aim at the chest: 1.2 m standing, 0.8 m crouched |
+| Controls | defaults W/A/S/D move · Left Shift sprint · Space jump · C crouch · Q/E lean left/right · left click fire · right click aim (with the sniper rifle: up to the scope and back down; the mouse wheel switches 4× and 8× while scoped) · R reload · 1 primary weapon · 2 pistol · Left Shift while scoped: hold breath · 3 grenade · G quick throw grenade · X switch (Q until `feat/lean-wall-pullback`; an old save's Q moves to X if X is free; from the grenade: back to your gun) · Tab scoreboard · Esc releases the mouse and can't be bound. Every other action can be remapped to one key or mouse button (`src/game/controls.ts`). Sprint, crouch and aim are each Hold (default) or Toggle: a tap turns it on until the next tap, and respawning turns it off. A toggled sprint also turns off when the sprint ends (stopping, aiming, firing, crouching, pausing). |
 | Lean | hold Q/E (hold only) · the body tips from the hips (0.9 m, 0.4 m crouched): eyes 0.35 m sideways and 7 cm down at a full lean, head 0.34 m, mid-torso 0.13 m, legs stay · eases in 0.15 s · view tilts 0.14 rad · the last key pressed wins · sprinting, pausing and dying end it · stops 0.22 m short of a wall (`leanLimit`, checked by the server too) · the head sphere and the torso box move with it (`leanShift`, `leanDrop`) |
 | Wall pull-back | rays from the eyes (and the barrel at the hip) along the aim, against the level only · rifle from 1.0 m to fully raised at 0.45 m, pistol 0.62 → 0.38 m · raised 0.75 or more: no firing or aiming down sights · other soldiers' rifles come up from 0.95 m to 0.4 m from their shoulders |
 | View | field of view 60°–120°, default 90° (Options → Field of View): horizontal on a 16:9 screen, with the vertical FOV kept for other screen shapes ("Hor+"; 90° is 58.7° vertical) · aiming down sights zooms ×1.65 (as 75° → 50° vertical always did) · the first-person gun has its own camera at 75° vertical (50° when aiming), whatever the setting · until this setting the view was fixed at 75° vertical, 107.5° horizontal on 16:9 |
-| Match | 100 HP · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills (a Play Offline host can pick 5–100) · 5 min (1–30) · intermission 10 s |
+| Match | 100 HP · health comes back at 5 a second once it is 30 or under, up to 50 (`HEALTH_REGEN`) · respawn 5 s (3 s until `feat/ragdolls`) · protection 1.5 s · 20 kills (a Play Offline host can pick 5–100) · 5 min (1–30) · intermission 10 s |
 | BR-7 Battle Rifle (key 1) | full auto · 40 damage (×2 headshot: 3 body hits or 2 headshots kill) · about 670 rpm · 20-round mag · 80 reserve · reload 2.1 s with rounds left (keeps the chambered round: 20 + 1) or 2.8 s from empty (20) · 250 m range (the M4 Carbine until `feat/battle-rifle`) |
 | BR-7 spread (rad) | hip 0.016 · aiming 0.003 · moving +0.025 · in the air +0.055 · recoil 0.017 + up to 0.009 per shot |
+| MP5A3 Submachine Gun (key 1, if picked) | full auto · 22 damage (×2 headshot: 5 body hits or 3 headshots kill) up to 25 m, falling off in a straight line to 68% from 50 m on (15 / 30; `falloff`, `damageAt`, the server's hit uses the distance along the shot) · 800 rpm (`fireInterval` 0.075 s) · 30-round mag · 120 reserve · reload 1.8 s with rounds left (30 + 1) or 2.4 s from empty (the cocking handle pulled and let fly) · 150 m range · aims in faster than the others (`adsRate` 20, the rest 14) · 9×19 mm (`feat/mp5-in-game`) |
+| MP5 spread (rad) | hip 0.011 (the best of the primaries) · aiming 0.004 · moving +0.012 · in the air +0.04 · recoil 0.008 + up to 0.006 per shot, bloom 0.0035 · barrel heat 0.035 a shot, cools at 6 |
+| 870 Wingmaster Shotgun (key 1, if picked) | pump action · 12 gauge 00 buckshot: 8 pellets a shell (`pellets`, `pelletDirs`), 19 damage each (×1.5 headshot; 15 until `fix/shotgun-reload-damage`): 152 when all strike, so a shell to the chest always kills out to 12 m and about half the time at 15 m · each pellet falls off from 6 m to a quarter at 30 m (4.75) · one shot every 0.8 s (`fireInterval`: the pump worked from 0.12 s after the shot for 0.5 s, the hull thrown out 45% of the way, `action`) · 4 in the tube + 1 in the chamber, and it spawns full (`fullLoad`) · 24 reserve · reloaded a shell at a time (`shells`, `shellStages`): 0.3 s up, 0.5 s a shell, 0.3 s down; from empty, as with a real 870, the first shell in, the pump worked to chamber it (0.65 s; it can fire from 1.45 s in), then up again for the other four: 4.05 s to fill it from empty · pressing fire stops a reload after the shell in hand (from empty, not before the first is chambered), and the shot goes as soon as the gun is ready · 80 m range · `adsRate` 13 · 12 gauge (`feat/remington-870-in-game`) |
+| 870 spread (rad) | the pattern: 0.03 round the aim (about 60 cm across at 10 m), one pellet near its middle · the aim itself: hip 0.02 · aiming 0.004 · moving +0.015 · in the air +0.04 · recoil 0.055 + up to 0.015 a shot, no bloom · barrel heat 0.08 a shot, cools at 7 |
+| AWM Sniper Rifle (key 1, if picked) | bolt action · 75 damage to the body, 100 to the head (×4/3: a headshot kills from full health, two body hits kill) · one shot every 1.35 s (`fireInterval`; the bolt is worked from 0.12 s after the shot for 1.1 s, `boltCycle.ts`) · 5-round mag · 20 reserve · reload 2.7 s with rounds left (5 + 1) or 3.6 s from empty (the bolt worked at the end) · 300 m range · scope 4× and 8× (`SCOPE_ZOOMS`); mouse sensitivity divided by the zoom while scoped; the world round the scope softly blurred while scoped (with the post effects on, `SCOPE_BLUR`) |
+| AWM spread and sway | hip 0.09 rad · scoped 0.0003 · moving +0.07 · in the air +0.12 · no bloom · recoil 0.06 + up to 0.015 · scope sway 0.0035 rad (×0.55 crouched, up to ×3.5 moving), on the view and the shot alike; holding breath (sprint key) cuts it to a tenth for up to 4 s, then ×2.2 until 60% of the breath is back (5 s for all of it) · the scope glints at a soldier it points at (within about 10°, brightest straight on), small (3.5% of the screen's height) and only from 15 m, full from 30 m |
 | M9 Pistol (key 2) | semi-auto (one shot per click) · 25 damage (×2 headshot) · at most 300 rpm · 12-round mag · 48 reserve · reload 1.3 s with rounds left (12 + 1) or 1.8 s from empty (12) · 100 m range. Placeholder numbers until the gunplay update. |
 | M9 spread (rad) | hip 0.012 · aiming 0.004 · moving +0.018 · in the air +0.045 · recoil 0.02 + up to 0.01 per shot |
-| Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): BR-7 7.62×51 mm NATO impact 1.25 (1 = the 5.56 mm round the M4 fired) · M9 9×19 mm Parabellum impact 0.7 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
-| Weapons | spawn with the rifle · switching (1, 2 or X) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off; taking out a grenade does the same) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 80, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
+| Calibers | each gun fires a round, and the round sets how hard a hit shoves the body (`CALIBERS`, `impactOf`): BR-7 7.62×51 mm NATO impact 1.25 (1 = the 5.56 mm round the M4 fired) · M9 and MP5 9×19 mm Parabellum impact 0.7 · 870 12 gauge 00 buckshot impact 1.8 (for the whole shell's hit) · AWM .338 Lapua Magnum impact 2 · it scales other players' hit reactions and death falls, and your own view's flinch when you are hit · damage is still set per gun (caliber-based damage is planned) |
+| Weapons | spawn with your primary (picked in Loadout: the BR-7, the MP5, the 870 or the AWM; a change comes with the next spawn) and the pistol · switching (1, 2 or X) takes 0.35 s, with no firing, aiming or reloading meanwhile, cancels a reload in progress and ends aiming (the new gun comes up at the hip; a held aim key needs a new press, a toggled aim is switched off; taking out a grenade does the same) · a kill adds one magazine to each gun's reserve, but never past the starting reserve (rifle 80, pistol 48) · bots carry both guns with the same switch time and reload rules (`reloadPlan`); Medium and Hard draw the pistol when the rifle runs dry in a fight (§4, Bots) |
 | M67 Frag grenade (key 3, or G) | 2 per life, refilled at every spawn (kills don't give grenades) · **left click (fire) throws far** (overhand: 19 m/s, 0.14 rad, about 8°, above the aim; about 17 m aiming level, 38 m aiming 30° up) · **right click (aim) lobs close** (underhand: 7 m/s, 0.42 rad, about 24°, above the aim; about 6 m aiming level, 3.5 m aiming 30° down) · pressing pulls the pin (0.5 s), holding keeps it ready, letting go throws (0.45 s, the grenade leaves the hand 42% of the way through); a tap throws as soon as the pin is out · **fuse 3 s from the throw** (the lever flies off then; holding it ready doesn't burn the fuse) · it keeps the thrower's velocity (capped at sprint and jump speed) · after a throw the next grenade comes up in 0.35 s · **G** quick throw: up in 0.25 s, pin, thrown far on release, then back to the gun · no switching while the pin is out; no firing, aiming down sights or reloading with the grenade in hand · server: at least 0.8 s between throws |
 | Grenade flight (`shared/grenade.ts`) | fixed 1/120 s steps · real gravity 9.81 m/s² · drag 15% of the speed per second · 32 mm radius · per surface, the speed kept into / along it and the rolling friction: sand 0.22 / 0.55 / 6 m/s² · sandbags 0.12 / 0.4 / 7 · crates 0.3 / 0.72 / 2.5 · containers 0.42 / 0.78 / 1.6 · concrete, barriers and walls about 0.35 / 0.75 / 2 |
 | Grenade blast | damage = 180 × (1 − distance / 9 m)^1.4 × exposure: kills (100+) out to about 3 m, wounds out to 8 m, nothing past 9 m · exposure: the share of the legs, chest and head in line of sight of the blast (cover blocks it), and the distance is to the nearest part in the open · your own grenade hurts and can kill you (a death, no kill) · a protected player takes no damage · the hit shoves the body with impact 2.8 (2.8 of the 5.56 mm round's; about 2.2 of the battle rifle's 7.62 mm) at full damage, scaled with the damage down to a quarter of that (`FRAG_IMPACT`, `impactOf`) · camera shake within 30 m · deafened and ringing ears within 14 m |
@@ -221,7 +229,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 
 ```
 index.html            Vite entry HTML
-vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001
+vite.config.ts        dev server on 5173, LAN host, /ws proxy to 3001; the build puts three.js, React and the soldiers' head data (`headMesh.ts`) in chunks of their own (`codeSplitting`), with the size warning at 750 kB
 vitest.config.ts      unit tests: tests/**/*.test.ts, in Node (no React plugin, no dev server)
 tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, server, tests
 .github/workflows/
@@ -229,6 +237,8 @@ tsconfig.json         strict, ES2022, bundler resolution; covers src, shared, se
 tests/                unit tests (Vitest, npm test)
   math.test.ts        isVec3, angles, yaw/pitch, normalize, the spread cone
   constants.test.ts   blastDamage, impactOf, reloadPlan, the network id checks, parseMatchRules, parseBotList, lean geometry, tables that must line up
+  mp5-look.test.ts    the MP5's .glb: its parts, at rest, one material, no animations, its size; the stand-in's parts; splitRearSight
+  shotgun-look.test.ts the 870's .glb: its parts (body, slide, bolt, trigger), at rest, one material, no animations, its size, the fore-end and bolt where the game moves them; the stand-in's parts
   physics.test.ts     stepBody (landing, walls, sliding, step-up, ceilings, long frames), rays, hitboxes (crouch, lean), leanLimit, line of sight
   grenade.test.ts     stepGrenade (deterministic, pinned resting spots on the real map, rests, throw distances, bounce per surface, no passing through walls or ground), throwVelocity, keepCarry, throwOrigin, blastReach
   controls.test.ts    parseBindings (the Q → X move, new actions' defaults, duplicates, broken keys), rebind, toggles, key labels
@@ -241,74 +251,104 @@ tests/                unit tests (Vitest, npm test)
   reflections.test.ts the echoes off the level: reflection point and delay, nothing from behind a face, past its edge or round a box, soft faces quieter, the strongest in sight kept, fewer is the start of the full list, on the real map
   muzzle-light.test.ts MuzzleLight as the shots' and the blasts' one light: a blast's set-up and fade, back to a shot's, both lit at once, warm-ups
   particles.test.ts   the effects' particles: idle with none alive, only the slots in use sent, colours only after an emit, the step itself
+  soldier-look.test.ts the soldiers' worn look: the cloth's shader hook (triplanar maps, the dirt uniform), its sheen, the soldiers' rifle merged in the body's space
+  soft-shapes.test.ts  the soldiers' soft shapes: closed, facing out, the size asked for (the pouch, the limb's domes and profile, the belt's ring)
+  soldier-hold.test.ts how the soldiers hold the rifle: each rifle's butt pad and sight where the hold expects them, the sight line through the right eye and the butt in the shoulder pocket for every face, the low ready pointing down, the arms' two-bone IK
+  soldier-face.test.ts the faces: textures made once and shared, creases darker and lips redder than the cheek, ears thin, hair where it grows by style, the head on its own layout with a beard's shells only below the brows, faces that differ yet stay anchored at the eyes and under the helmet, the shemagh's and glasses' odds, the skin and fur shaders
+  rifle-look.test.ts  the BR-7's worn look (.glb) against the code-built rifle: every gun mesh under its part, the same size and place; the parts' places; size and WebP; only gun meshes dressed
   sound-files.test.ts the recorded sounds: each replaces a list in the synthesized bank, the files match the list and the recipe within 2 MB, every recording CC0 and credited; distanceMix
+dustline_blender/
+  weapons/            the guns as Blender files (br7_battle_rifle, m9_pistol, awm_sniper_rifle .blend; glb/: the same as glTF; previews/: renders), exported from the game's own models (`chore/blender-export`); the game doesn't use them
+                      awm_sniper_rifle_worn.blend: the AWM with worn, procedural Cycles materials (`feat/awm-blender-look`), its renders in previews/awm_sniper_rifle_worn_*.png; scripts/awm_worn_look.py makes them
+                      m9_pistol_worn.blend: the M9 with worn, procedural Cycles materials and very worn walnut grip panels (`feat/m9-blender-look`), its renders in previews/m9_pistol_worn_*.png; scripts/m9_worn_look.py makes them
+                      br7_battle_rifle_worn.blend: the BR-7 with worn steel and walnut (Cycles materials) and its previews; scripts/br7_worn_look.py makes them, scripts/br7_bake.py bakes them into textures/ and the game's .glb (`feat/br7-blender-look`)
+                      remington_870_field.blend: the Remington 870 Wingmaster (12 ga, 26 in vent rib, walnut), modelled from its real sizes and a measured photograph, its moving parts under named empties (slide, bolt, trigger, safety, action bar lock), and the shared field-wear layer on its steel and walnut; scripts/remington_870_model.py makes it, its renders (previews/remington_870_field_*.png), its GLB (glb/remington_870_field.glb) and previews/remington_870_field_viewer.html (`art/remington-870-remodel`, `art/remington-870-wear`); the game doesn't use it; scripts/remington_870_game_bake.py bakes it into textures/remington_870_shotgun_*.png and the game's src/game/models/remington_870_shotgun.glb (the safety and the action bar lock joined into the body), and scripts/remington_870_icon.py traces the loadout icon from it (`feat/remington-870-in-game`)
+                      mp5_submachine_gun.blend: the H&K MP5A3, modelled from its real sizes with worn Cycles materials, its moving parts under named empties and two reload actions (tactical, empty); scripts/mp5_model.py makes it and its renders, previews/mp5_submachine_gun_*.png (`feat/mp5`); scripts/mp5_bake.py bakes it into textures/mp5_submachine_gun_*.png and the game's src/game/models/mp5_submachine_gun.glb, and scripts/mp5_icon.py traces the loadout icon from it (`feat/mp5-in-game`)
+  soldiers/           a soldier as a Blender file (soldier.blend, imported from glb/soldier.glb, exported from Soldier.ts); soldier_worn.blend: a darker, worn camouflage (textures/camo_tile.png, seamless) and cloth, gear and skin that don't look like plastic, its renders in previews/ (with the untouched soldier's); scripts/soldier_worn_look.py makes them (`feat/soldier-blender-look`); scripts/soldier_pose_renders.py renders a posed soldier's .glb from the game in that look (side, front, eye level), its renders in previews/hold_*.png (`fix/soldier-gun-ads`); the game uses its camouflage tile (src/game/models/camo_tile.webp) and copies its materials (soldierLook.ts)
 public/favicon.svg
 public/sounds/        the recorded sounds (AAC .m4a, mono), named by their place in the sound bank (gunshotOwn.rifle-0.m4a); CREDITS.md: each source and its license
+tools/head/
+  build.ts            builds src/game/headMesh.ts from MakeHuman's base mesh and targets (CC0): the head and neck, a young man's shape, eyes and eyelash cards, face shapes anchored at the eyes (8-bit offsets), crease shadow baked per vertex, the head's radius by azimuth and height
 tools/sounds/
   build.ts            builds public/sounds/ and src/game/soundFiles.ts from downloaded recordings: cuts, high-passes, limits, levels and encodes each take, writes the credits (needs ffmpeg; --scan lists a folder's files and where their sounds start)
   recipe.json         every recorded take: its source file, start, length and microphone (and its own limiter amount, if it differs); per sound the limiter, the gain trim and the sync point; the sources and their licenses
 shared/
-  constants.ts        every gameplay number, including the calibers (impact per round), the lean geometry (leanShift, leanDrop, leanPivot, rightOf) and the grenade (GRENADE, blastDamage)
+  constants.ts        every gameplay number, including the calibers (impact per round), the hinge at the hips looking up or down (hingeHips, hingeShift), the lean geometry (leanShift, leanDrop, leanPivot, rightOf) and the grenade (GRENADE, blastDamage)
   map.ts              level boxes, quadrant rotation, spawn points
-  physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player (with a lean); line of sight; leanLimit (how far a lean can go beside a wall); bodyPoint (a point on a leaning body)
+  physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player (with a lean, and the head moved by the hinge at the hips); rayBlocked and rayHitsBox (whether anything is in the way: the first hit, nothing allocated); line of sight; leanLimit (how far a lean can go beside a wall); bodyPoint (a point on a leaning body)
   math.ts             Vec3, angles, yaw/pitch → direction, spread cone
   protocol.ts         ClientMsg and ServerMsg types
   grenade.ts          grenade flight in fixed steps (bounce, slide, roll per surface; the same on server and clients), throw velocity and start, keepCarry, blastReach (how much of a soldier a blast reaches past cover)
 server/
   index.ts            HTTP static server for dist/, WebSocket /ws, 30 Hz loop, heartbeat
   game.ts             Player and Game classes: join/leave, bot top-up, combat (shots checked against where the shooter saw the targets), grenades (throws, flight, blasts), respawn, match flow
-  history.ts          PoseHistory: each player's last second of positions, for lag compensation (MAX_UNLAG)
-  bot.ts              bot AI and skill presets (Easy and Medium use Bot as is); step() eases speed and turning like a person's
-  hardBot.ts          HardBot: the Hard bot's tactics (extends Bot)
+  history.ts          PoseHistory: each player's last second of positions (and yaw, lean, pitch, crouch), for lag compensation (MAX_UNLAG)
+  bot.ts              Easy AI, skill presets and shared movement, aiming and weapons
+  tacticalBot.ts     TacticalBot: shared Medium/Hard tactics (extends Bot)
   brain.ts            BotBrain: what Hard bots learn, shared; saved to and loaded from a JSON file
   nav.ts              nav grid and A* (MinHeap) with optional extra cost, cover search, free spots
 data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines); starts building the hands in the background (prewarmHands)
   App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type, color and size, hitmarker options, and graphics) saved to localStorage ("dustline-settings") on every change
-  components/         MenuDust (the main menu's drifting dust, on a canvas), MainMenu (Play Offline with bot setup / Play Online / Options with the controls editor, the crosshair type picker, size slider and preview, the hitmarker switches, and the graphics switches (both through one Off / On switch list, `Switches`) / Exit), GameView, Hud (including the crosshair, also used by the Options preview, the hitmarker as its settings ask, and the FPS and frame time counters), Scoreboard, util
+  components/         MenuDust (the main menu's drifting dust, on a canvas, none behind the open panel), MainMenu (Play Offline with bot setup / Play Online / Loadout / Options with the controls editor, the crosshair type picker, size slider and preview, the hitmarker switches, and the graphics switches (both through one Off / On switch list, `Switches`) / Exit), Loadout (`LoadoutPicker`: the primary weapon cards with icons and stat bars, on the menu's Loadout page and, compact, on the join and pause screens), gunIcons (the cards' gun icons, traced from the real models in three tones), GameView, Hud (including the crosshair, the scope's zoom and breath readout, also used by the Options preview, the hitmarker as its settings ask, and the FPS and frame time counters), Scoreboard, util
   game/
     controls.ts       actions (lean left and right on Q/E), default bindings, parseBindings (validates saved keys; moves an old save's Switch weapon from Q to X), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
     crosshair.ts      crosshair settings: CROSSHAIR_TYPES (Cross, Cross + Dot, T, Circle, Circle + Dot, Dot, each a list of parts: four lines, a circle, a dot), parseCrosshairType; color: CROSSHAIR_COLORS (6 presets), any "#rrggbb" as a custom color, parseCrosshairColor, crosshairColorName; size (33–100% of the full size) with limits and parseCrosshairSize (the parsers validate saved values); crosshairStyle (line length, gap and circle radius, dot size, and the fill and outline colors as CSS variables)
     hitmarker.ts      hitmarker settings (Options → Crosshair): show the X, the tick sound, red on headshots; DEFAULT_HITMARKER (all on) and parseHitmarker (validates saved values)
-    graphics.ts       graphics settings (VSync, FPS and frame time counters, ambient occlusion, bloom) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences); waits while the tab is hidden); FrameStats (FPS, average and slowest frame time per half second)
-    Engine.ts         renderer (compiles every shader while the match loads, the first-person view by drawing it once (Weapon.warmUp), and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, lean (updateLean), the gun's pull-back near walls (updateWallBlock), shooting, recoil, grenades (draw, pin, throw, quick throw, blasts and camera shake), network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
+    graphics.ts       graphics settings (VSync, FPS and frame time counters, ambient occlusion, bloom, motion blur: off by default) with parseGraphics; FrameLoop (one frame per refresh, or uncapped with VSync off, with at most 4 frames waiting for the GPU (fences), checking again on a 1 ms timer while that many wait; waits while the tab is hidden); FrameStats (half-second averages and a rolling 600-frame history for 1% lows, P99, maximum and slow-frame counts)
+    Engine.ts         renderer (compiles every shader while the match loads, the first-person view by drawing it once (Weapon.warmUp), every soldier look's from a few sample soldiers (warmUpSoldiers, sampleLooks; their materials kept so the shaders stay, the shared textures sent too), and each soldier's as they join), input (through the bindings), pointer lock, movement, crouch, lean (updateLean), the gun's pull-back near walls (updateWallBlock), shooting, recoil, grenades (draw, pin, throw, quick throw, blasts and camera shake), network handling, HUD output; places your own body (a first-person Soldier) a little behind the camera
     Network.ts        WebSocket wrapper; queues messages until a handler is attached; join handshake
     World.ts          level meshes (merged into one mesh per material: the level never moves; worn textures with relief, weathered in the shader by weathering.ts), lights (sun with contact-hardening soft shadows from a wide map over the arena plus a fine one that follows the player, shadowCascade.ts; sky environment map), the sky dome (a hazy, dusty sky with the sun's disc and drifting clouds; tickSky; CLOUDS) and fog lit by the sun (haze.ts), ground contact shadows, the scenery outside (broken buildings, the town from skyline.ts, far hills); SHADOW_ONLY_LAYER (casts the sun's shadow but isn't drawn)
     grade.ts          the picture's look: a dusty colour grade folded into the tone mapping (useGrade, CustomToneMapping) and a film grain and vignette over the finished frame (FilmOverlay; the same FILM_GLSL in postFx.ts's last pass)
-    postFx.ts         PostFx: the off-screen pipeline when ambient occlusion or bloom is on (the level drawn into a half-float MSAA picture, GTAO ambient occlusion multiplied onto it, the gun drawn over, then a Jimenez bloom chain and one last pass that tone maps, grades and adds grain and vignette); postFxSupported; marks for what was drawn after tone mapping before (markUntoned: the sight's reticle; markLayer: the sight's glass; markBright: the muzzle flash's core); AO, BLOOM
+    postFx.ts         PostFx: the off-screen pipeline when ambient occlusion, bloom or motion blur is on (the level drawn into a half-float MSAA picture, GTAO ambient occlusion multiplied onto it, the camera's motion blur (applyMotionBlur, `MOTION_BLUR`: each pixel's world place from the depth, reprojected with the camera of the frame before, blurred along the difference as a 1/120 s exposure, at most 6% of the height), while scoped the world round the scope blurred (blurWorld, `SCOPE_BLUR`), the gun drawn over, then a Jimenez bloom chain and one last pass that tone maps, grades and adds grain and vignette); postFxSupported; marks for what was drawn after tone mapping before (markUntoned: the sight's reticle; markLayer: the sight's glass; markBright: the muzzle flash's core); AO, BLOOM, SCOPE_BLUR; warmUp draws every pass once while the match loads
     haze.ts           installHaze: patches three's fog once so it glows towards the sun and adds a low dust layer over the ground, mixed as three's fog is on screen either way; SUN_GLOW_GLSL (the sky's glow round the sun, World.ts); DUST
     weathering.ts     weather: grime, run-off streaks, dust on top faces and at the foot, and the contact shade, worked out in a material's shader from the world position (instanced meshes too); normalFromTexture: a normal map from a drawn texture
-    clutter.ts        set dressing, none of it solid: stones, broken concrete, dry grass and litter on the ground (clutterLayout, a fixed seed; instanced; all but the litter cast shadows), barbed wire on the perimeter walls, power poles and wires outside (POWER_LINES), broken concrete ruins (ruinLayout, a fixed seed; addRuins)
+    clutter.ts        set dressing, none of it solid: stones, broken concrete, dry grass and litter on the ground (clutterLayout, a fixed seed; instanced; all but the litter cast shadows, pieces under 6 cm and the grass only in the fine map, `PEBBLE`), barbed wire on the perimeter walls, power poles and wires outside (POWER_LINES), broken concrete ruins (ruinLayout, a fixed seed; addRuins)
     skyline.ts        the town round the arena: townLayout (a fixed seed: 254 buildings on a 15 m street grid 62–180 m out, taller further out so they show over the walls, clear of the ruins and power lines), flat-roofed blocks with rooftop tanks, AC units and dishes, unfinished tops with bare columns, damaged tops, tower blocks, and landmarks (LANDMARKS: a water tower, a crane over an unfinished tower block, a radio mast, a factory); all merged into 4 meshes, no shadows
     softShadows.ts    contact-hardening sun shadows (PCSS) and soft point-light shadows: patches three's shadow shader once, falls back to PCF if it can't; also patches the lights loop to blend the sun's two shadow cascades; penumbraScale
-    shadowCascade.ts  ShadowCascade: the sun's fine shadow map (24 m across), carried by a second light that adds no light, following the player a little ahead of where they look, moved in whole texels so edges don't shimmer; cascadeCentre, lightAxes
+    shadowCascade.ts  ShadowCascade: the sun's fine shadow map (24 m across), carried by a second light that adds no light, following the player a little ahead of where they look, moved in whole texels so edges don't shimmer; FINE_SHADOW_LAYER (what casts only in the fine map); cascadeCentre, lightAxes
     sunlight.ts       sunVisibility: how much sun reaches given points, by rays towards the sun's disc against the level's boxes (shade on the first-person gun)
-    Soldier.ts        models for the other players (a bulky build in worn desert camo ripstop, a plate carrier with MOLLE webbing, pouches, a radio and a drag handle, a pack, a war belt, a drop-leg holster, knee and elbow pads; cloth from clothTextures.ts, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), skin tone from the name, team colour on bands and patch, and the player's own rifle (rifleModel.ts, one shared shape per material, the soldier's own materials so a hit's flash tints it)): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean (crouch, gait, run and sprint blends on springs), feet planted while standing that step to catch up when the body turns (footwork.ts), the rifle raised against a wall in front (updateWallRaise); hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
-    soldierHead.ts    the soldiers' heads: a sculpted face on a parametric grid (brow, eye sockets, nose, cheekbones, lips, jaw), eyes with lids, layers grown over the skin (lips, eyebrows, short hair, stubble or beard), glasses, a headset or ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap); headLook picks each soldier's look from their name
-    clothTextures.ts  the soldiers' cloth: procedural normal, roughness and colour maps for the uniform's ripstop, the gear's Cordura and the plate carrier's MOLLE webbing, made once and tiled in metres; withUniform gives a material the camo ripstop (also your first-person sleeves)
+    Soldier.ts        models for the other players (a bulky build in worn, dark five-colour camo ripstop (the tile from Blender; cloth with a sheen, laid on from three sides, earth from the boots up: soldierLook.ts), a plate carrier with MOLLE webbing, pouches, a radio and a drag handle, a pack, a war belt, a drop-leg holster, knee and elbow pads, the gear padded and the legs smooth (softShapes.ts); cloth from clothTextures.ts, gloved hands on the grip and handguard (handPoses.ts), desert boots (boot.ts), arms shaped like real arms with the sleeve over them (armShape.ts, built once and shared), skin tone from the name, team colour on bands and patch, and the player's own rifle (in the BR-7's worn look once loaded: rifleLook.ts soldierRifle, one shape; else rifleModel.ts, one shared shape per material; the soldier's own materials so a hit's flash tints it)): merged parts per body part, procedural gait (cadence, stride limited by leg reach, flight phase, pelvis bob and roll, sprint carry; two-bone IK legs), crouch, jump, lean (crouch, gait, run and sprint blends on springs), feet planted while standing that step to catch up when the body turns (footwork.ts), the rifle raised against a wall in front (updateWallRaise), the rifle kept up out of the sprint carry for 0.5 s after each shot (`flash`); how he holds it: aiming down the sights while he fires (1.5 s after each shot) or is scoped, the butt in the pocket in front of his right shoulder, the head down on the stock and the sight line through his right eye, and looking up or down he hinges at the hips by the view's pitch, the hips going the other way, so the chest turns with the gun and the butt stays flat in the shoulder (`hingeHips`; aiming, the hinge takes the place of the lean into the run or the crouch) (`AIM`, `rifleAimAt`; the head's pose for each gun, `AIM_HEAD`: lower for the MP5's low sights), else at the low ready, the muzzle down about the butt's toe (`READY`), the torso turned side-on; the arms' elbows by two-bone IK every frame (`elbowAt`, `poseArms`), the shoulder reaching after a hand out of reach; hit reactions (damped springs kicked by each hit, scaled by the round's impact); on death hands the body parts to a ragdoll with a fall worked out from the killing hit, and puts them back on respawn; with `firstPerson`, your own body (`follow`): torso and legs drawn, head, arms and rifle shadow-only, less lean
+    soldierDetail.ts  shares rigid body meshes and switches to simplified geometry for distant soldiers and their shadows
+    sceneResources.ts releases scene materials, geometry and shadow maps at match exit
+    weaponAssets.ts   loads compressed versions from models/gpu with the original GLBs as fallback
+    soldierHead.ts    the soldiers' heads: MakeHuman's head and neck (headMesh.ts) shaped per soldier by blending its face shapes (faceShape, from the name: none is anyone's face), with its eyelashes; eyeballs moved with the shape (eyeCentres); short hair and beards as shells over the skin (furShells; the short hair only below the helmet's rim); the shemagh pulled up over the nose and mouth (on about 2 in 5), wraparound glasses (3 in 5), a headset or bare ears, and the helmet (shell, rim, team band, rails, night-vision mount, chin strap), fitted 7–9 mm clear of every face; headLook picks each soldier's look from their name
+    faceTextures.ts   the faces' skin and hair: textures painted on MakeHuman's layout from the neutral head's shape (headBake; about 2 mm a texel), made once and shared (faceTextures): the colour (zones, mottling, lips, the baked crease shadow), roughness, shine and thinness (the ears), where hair grows (eyebrows, short hair, a clean shave's shadow, stubble, beards); pores, eyebrow hairs and single strands tiled finer; eyelashes; the eyes (per eye colour); withSkin (light wrapped into the shadow side, redder; light through the ears; a dimmer shine) and withFur (shells keeping only the hairs that reach them, thinning hair by hair at their edges)
+    headMesh.ts       generated by tools/head/build.ts from MakeHuman's files (CC0): the head and neck's positions, layout, triangles, baked crease shadow, eyes, eyelash cards, face shapes and radius map, as base64 arrays
+    clothTextures.ts  the soldiers' cloth: procedural normal, roughness and colour maps for the uniform's ripstop, the gear's Cordura and the plate carrier's MOLLE webbing, made once and tiled in metres; withUniform gives a material the camo ripstop (soldierLook.ts camoTexture; also your first-person sleeves)
     ragdoll.ts        Ragdoll: the dead body as 20 points (Verlet, links, one-way knees and elbows, friction, collision with the ground and the level's boxes, a speed limit); muscle tone that holds the limbs in their pose for the first moments; places the body parts from the points
-    Weapon.ts         first-person rifle (rifleModel.ts: a 7.62 mm battle rifle at its real size with a holographic sight on its top cover's rail, rounds showing on top of the magazine; held as close as the pistol), pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol's slides out of the grip and falls, in view); the pistol's new magazine goes straight up the well; the left hand changes shape through a reload (`handShapes`, swapped at the wrist: the rifle's opens as it lets go; the pistol's opens, holds the new magazine by its foot, drives it home with the palm and racks the slide overhand with the whole hand); the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle (on its left) is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty (the pistol's slide on a timed cycle of its full travel, its barrel tipping to unlock, its hammer rocked back, and its slide stop rising as it locks back; the barrel's hood shows in its cut-through ejection port, and the guide rod in front of it when it is back; a magazine dropped from empty has no round on top, the rifle's as the pistol's); casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
+    Weapon.ts         first-person sniper rifle (sniperModel.ts with the hands; the bolt worked after each shot and at the end of a reload from empty (boltCycle.ts), the right hand changing shape onto the knob; the scope's picture drawn by renderScope into a 768² render target from the eye at the zoom, shown on the rear lens by a shader with the duplex reticle, a lit red dot, the rim and the eye box's shadow), first-person rifle (rifleModel.ts: a 7.62 mm battle rifle at its real size with a holographic sight on its top cover's rail, rounds showing on top of the magazine; held as close as the pistol), pistol and grenade (grenadeView.ts) with hands (hip, aiming, sprint, weapon-switch and raised-against-a-wall poses, and a cant with a lean), lit by a shadow-casting key light that follows the sun's direction and dims, with the sky light, when you stand in shade; keyframed reloads with a free left hand (and a forearm that keys may aim) and keyframed gun moves; both guns turn in the right hand at the wrist and have weight (a spring carries the gun, so it overshoots and settles, jolted as the magazine seats and as the bolt or slide slams home), and the old magazine flies free (the rifle flicks it out; the pistol's slides out of the grip and falls, in view); the pistol's new magazine goes straight up the well; the left hand changes shape through a reload (`handShapes`, swapped at the wrist: the rifle's opens as it lets go; the pistol's opens, holds the new magazine by its foot, drives it home with the palm and racks the slide overhand with the whole hand); the pistol's right forearm is apart from the gun so it barely turns with it; from empty the rifle's charging handle (on its left) is pulled and the pistol's slide racked; the pistol's slide and the rifle's bolt carrier (seen in the ejection port) cycle with each shot and lock back when empty (the pistol's slide on a timed cycle of its full travel, its barrel tipping to unlock, its hammer rocked back, and its slide stop rising as it locks back; the barrel's hood shows in its cut-through ejection port, and the guide rod in front of it when it is back; a magazine dropped from empty has no round on top, the rifle's as the pistol's); casing ejection point; warmUp draws every part once while the match loads, clipped to nothing, with a gun out and with a grenade out
     footwork.ts       spring (a critically damped spring, for blends that ease in and out) and Footwork (feet that stay planted while a soldier stands, stepping to catch up when it turns or shifts)
     interp.ts         snapshot interpolation: ServerClock (the server's clock, eased) and PoseTrack (a soldier's recent snapshots, sampled 100 ms in the past)
-    viewMotion.ts     ViewMotion: the first-person gun's bob, sway (with a roll into the turn), landing dip and sprint carry, on springs; handShapeAt: which hand shape shows during a reload, and the one dissolving out
+    rotationCurve.ts  timed wrist rotations through reload and throw poses, stopping at held poses
+    viewMotion.ts     Recoil (shot impulses for hands and soldiers) and ViewMotion: camera and gun bob in step with the boots, idle breathing, sway (with a roll into the turn), landing dip and sprint carry, on springs (the gun comes up out of the carry faster than it goes down, and `SPRINT_FIRE_READY` is how far up it must be before it fires); handShapeAt: which hand shape shows during a reload, and the one dissolving out
     muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light, and a grenade blast's flash without a shadow (blast), so the level lights one point light: with both lit, the one brighter where you stand; warmUp draws its shadow once, dark, with two invisible stand-ins, one textured and one not, so all its shadow shaders and the sun's compile ahead of the first shot)
-    parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres), with a choice per material of which meshes cast shadows
+    parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres; a part with `userData.ownUVs` keeps its own), with a choice per material of which meshes cast shadows
+    sniperModel.ts    the AWM-style sniper rifle's model (a .338 Lapua Magnum bolt action at real size, 1230 mm: a round action on a black chassis, a thumbhole stock of two olive polymer halves (its top dipping behind the action, under the bolt's travel; the butt level with the bore, with a flat black cheek pad), an ejection port cut through the receiver's upper right side, a 27" heavy barrel with a muzzle brake, a big trigger guard, the fluted bolt with its round knob, a 5-round box magazine, and a 34 mm scope with a 56 mm objective, turrets and a power ring in two tall rings on a rail, 70 mm over the bore) and its materials: buildSniperParts builds it for the first-person view (Weapon.ts adds the hands, moves the bolt and magazine, and puts the scope's picture on the rear lens `eyepiece`); sniperGeometry merges it once for the soldiers; SCOPE, the muzzle, the ejection port and the magazine's place
+    boltCycle.ts      the sniper rifle's bolt cycle on one 0..1 clock (BOLT_DELAY, BOLT_TIME, BOLT_PHASES: reach, lift, back, forward, down, return; BOLT_EJECT; RELOAD_BOLT, the span of a reload from empty in which the bolt is worked): boltAt (the bolt's lift and travel) and handOnBolt
     rifleModel.ts     the rifle's model (a 7.62 mm battle rifle at real size, 1093 mm: one tall receiver under a top cover with a rail, the ejection port over the magazine well, the charging handle on the left, a fixed stock, a 21" barrel bare above its handguard out to the gas block and front sight, a long slotted flash hider, a 20-round steel magazine, a holographic sight) and its materials: buildRifleParts builds it with every part at rest for the first-person view (Weapon.ts adds the hands and moves the bolt, charging handle and magazine); rifleGeometry merges it into one shape per material, once, shared by every soldier
-    viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim, brass and copper for the pistol's rounds, the pistol's slide, frame and stippled grip), shape shortcuts, gloveHand (adds a posed hand) and forearms
+    rifleLook.ts      the BR-7's worn look from Blender (models/br7_battle_rifle.glb, baked by dustline_blender/weapons/scripts/br7_bake.py): loadRifleLook (once, before a match, at most 15 s), dressRifle swaps the first-person rifle's gun meshes for the baked ones; wholeRifle and soldierRifle give the soldiers' rifles the look as one shape
+    mp5Model.ts       the MP5A3 from Blender (models/mp5_submachine_gun.glb, baked by mp5_bake.py; its parts body, bolt, mag with its top round, puller, selector, stock, trigger, all in one worn material): loadMp5Look (once, before a match, at most 15 s), splitRearSight (the rear sight's drum cut out of the body as `rear_sight`, so the first-person view can fade it as the sight comes to the eye), buildMp5Parts (a copy for the first-person view, or plain boxes with the same parts if the file can't be had), soldierMp5 (one merged shape for the soldiers); the muzzle, ejection port and bolt travel
+    shotgunModel.ts   the Remington 870 Wingmaster from Blender (models/remington_870_shotgun.glb, baked by remington_870_game_bake.py; its parts body, slide (the fore-end, its action bars and the magazine cap's ring), bolt, trigger, in one worn material): loadShotgunLook (once, before a match, at most 15 s), buildShotgunParts (a copy for the first-person view, or plain boxes with the same parts), soldierShotgun (one merged shape for the soldiers), the shell (a red hull and its brass head: the one in the hand, and the spent hull as debris); the muzzle and the ejection port
+    viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim, brass and copper for the pistol's rounds, the pistol's slide, frame and stippled grip), shape shortcuts, gloveHand (adds a posed hand) and ViewArm (a first-person arm, shoulder to wrist: armShape.ts, laid each frame from its hand to a shoulder fixed to the camera, rebuilt only when it moved)
+    soldierLook.ts    the soldiers' worn look from Blender: loadSoldierLook (the camouflage tile, models/camo_tile.webp), camoTexture (the tile worn in: grime, bleaching, dust), withSoldierCloth (the cloth's shader: maps laid on from three sides in the part's space, dark earth from the ground up), clothMaterial (a sheen, little shine)
+    softShapes.ts     the soldiers' soft shapes, each made once and handed out as copies: soft (a padded box: rounded edges, faces puffed out, smooth normals), smoothLimb (a limb as one lathe along a radius profile, domed at both joints), softBand (the belt's oval padded band), ease
+    armShape.ts       the arm, shoulder to wrist, shared by the first-person arms and the soldiers: a loft of measured cross-sections (ANSUR II sizes; BARE, radiiAt), the sleeve over it (sleeveRadius, cuffRadius, bandRadius), ArmRig (posed by shoulder, elbow, wrist and the palm's facing: rings blended across the elbow, twist spread down the forearm, the crook kept from folding) and ArmLoft (the surface, UVs in metres round and down the arm)
     sdfMesh.ts        the shape modeller for organic models: signed-distance shapes (round cones, ellipsoids, rounded boxes) with smooth blends, SdfScene (a base and blended groups), meshSdf (surface nets, vertices moved onto the true surface, folded creases fixed)
     hand.ts           the anatomical gloved hand: skeleton, the glove's shape (tapered fingers, knuckles, pads, palm), poses fitted to a held shape (curlFinger and curlThumb, each with an optional tip aim and its weight; seat), the knuckle guard and seams as raised layers; buildHand
-    handPoses.ts      every hand pose (first person: rifle, pistol and grenade hands, the rifle's open left hand, the grenade's open left hand, and the pistol's left hand open, holding a magazine, pushing it home and racking the slide; the soldiers' two hands on the player's rifle, moved to where they hold it (`SOLDIER_RIFLE`)), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up, keeping each as it arrives
+    handPoses.ts      every hand pose (first person: rifle, sniper rifle (the right hand round the thumbhole grip and on the bolt knob, the left under the fore-end, open, and holding a magazine), pistol and grenade hands, the rifle's open left hand, the grenade's open left hand, and the pistol's left hand open, holding a magazine, pushing it home and racking the slide; the soldiers' two hands on the player's rifle, moved to where they hold it (`SOLDIER_RIFLE`)), the cache of built hands (posedHand), and prewarmHands, which builds them all and the boot in a worker while the menu is up, keeping each as it arrives
     handWorker.ts     the Web Worker that runs handPoses' buildEach, sending each hand and then the boot as soon as it is built
-    gunShapes.ts      the grip, handguard (a deep half under the barrel, 290 mm long, the barrel bare above it) and pistol frame (traced from a side view of the UDP Compact) and trigger guard outlines, the rifle's trigger frame, trigger guard and trigger and the pistol's trigger, and the pistol's slide and magazine measurements and the rifle's charging handle (`RIFLE_CHARGER`), shared by the gun models and the hand fitting
+    gunShapes.ts      the sniper rifle's outlines and measurements (`SNIPER_*`: stock with its thumbhole, fore-end, trigger guard, trigger, grip, magazine, the bolt's knob and throw), the grip, handguard (a deep half under the barrel, 290 mm long, the barrel bare above it) and pistol frame (traced from a side view of the UDP Compact) and trigger guard outlines, the rifle's trigger frame, trigger guard and trigger and the pistol's trigger, and the pistol's slide and magazine measurements and the rifle's charging handle (`RIFLE_CHARGER`), shared by the gun models and the hand fitting
     boot.ts           the soldiers' desert boot (upper, laces with eyelets, lugged sole), built with sdfMesh
     grenadeModel.ts   the M67 grenade model (body, band, fuze, safety lever, pin and ring) at real size; the lever's swept shape (also used for the flying lever)
     grenadeView.ts    the grenade in your hands: keyframed poses for the hold (the left hand resting), the pin pull (the left hand hooks the ring and draws it), holding ready (for the far throw: cocked high on the right, the open left hand reaching out), and the overhand (far) and underhand (near) throws, with the hand opening on release; a throw blends in from wherever the hands are
     grenades.ts       grenades in the world: flown with the shared steps from the server's message (your own shown at once from your numbers, then lined up with the server's), tumbling as they fly; reports bounces for their sound; a hidden one in the scene so the load-time compile covers its shaders
-    gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs and a choice of which edges stay crisp, turned parts, rails, slotted panels) and procedural surface maps (normal and roughness, including a painted steel one for the grenade, a nitrided slide and a grip's stippled dots)
-    debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level; all cast shadows
-    Effects.ts        tracers, particles, impacts by material (sparks, chips, dust), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); grenade blasts (flash, fireball, fragments, dust ring, smoke, grit, a scorch mark that fades after 45 s; the light is MuzzleLight's); particle pools that do nothing while none are alive; owns the debris
+    gunParts.ts       shape helpers for the first-person guns (rounded extrusions with cut-outs and a choice of which edges stay crisp, turned parts, rails, slotted panels) and procedural surface maps, tiled once per repeat and shared (tiledShared) (normal and roughness, including a painted steel one for the grenade, a nitrided slide and a grip's stippled dots)
+    debris.ts         spent casings, dropped magazines and grenade levers: instanced, with bounce physics against the level; all cast shadows (casings and levers only in the fine map); each pool draws only up to its last piece
+    Effects.ts        tracers, particles (discs, soft glows, and ragged smoke puffs from a noise atlas), impacts by material (sparks, chips, dust puffs), bullet holes (one instanced mesh, the oldest reused first), gun smoke; blood (drops, soft mist, lit wall and floor splatters stretched by the hit's angle, which dry, spread into pools and drip down walls, and fade after 30 s); grenade blasts (flash, fireball, fragments, dust ring, smoke, grit, a scorch mark that fades after 45 s; the light is MuzzleLight's); particle pools that do nothing while none are alive; owns the debris
+    barrelHeat.ts     BarrelHeat: a gun's barrel heat (each shot adds a share of what is left to 1; it cools exponentially) and the smoke it gives off (BARREL_HEAT per gun, WISPS: from what heat wisps rise, how many and for how long)
     surfaces.ts       what a bullet hit: the level box under a point and its material (masonry, stone, metal, wood, sand)
     Audio.ts          the sound mix: places each sound in the world (HRTF panning close by, up to 24 at once, equal power for echoes and far sounds; distance loss of 6 dB per doubling (bullet impacts at full loudness within 3 m and heard to 60 m, as `fix/performance-findings` tuned them), air absorption, the speed-of-sound delay, muffling behind cover, reverb) and plays it; gunshots from close, mid and far recordings crossfaded by distance (distanceMix), and gunshots and blasts echoing off the level (reflections.ts; 3 echoes for another soldier's shot, none added past 48 playing); swaps in the recorded sounds as they decode (soundFiles.ts), their gain trims applied as they play; keeps the synthesized and decoded sounds for the next match; wind; deafening and ringing ears after a close blast, muffled while dead; a limiter and a soft clip on the output
     audioSynth.ts     every sound synthesized sample by sample, standing in for the recorded ones until they load and for good for the rest (gunshots near and far, bullet cracks, ricochets, impacts and footsteps per material, body hits, reload parts, casings, grenade pin, lever, swish, bounces and blasts, wind, the reverb's echo), in several variants each
@@ -316,7 +356,7 @@ src/
     reflections.ts    the echoes of a sound off the level's upright faces (image-source method): where each is heard from, its path, and how much and how brightly each kind of box sends it back; ranked first, then checked for visibility strongest first until enough are found
     soundFiles.ts     written by tools/sounds/build.ts: which sounds have recordings and how many, their gain trims, and where a magazine's seating click or a bolt's or slide's slam falls in them
     menuSound.ts      the main menu's synthesized click (buttons, sliders) and the heavier clack for Deploy and Connect; suspended during a match
-    textures.ts       canvas-drawn textures (the level's worn, rusty, cracked and stained surfaces, the ruins' windows, the town's plaster walls with rows of windows (townTexture), dry grass, 4 blood splatter shapes, a blood drip, the soldiers' desert camouflage with grime, fading and dust, and the blast scorch mark)
+    textures.ts       canvas-drawn textures (the level's worn, rusty, cracked and stained surfaces, the ruins' windows, the town's plaster walls with rows of windows (townTexture), dry grass, 4 blood splatter shapes, a blood drip, and the blast scorch mark; the soldiers' camouflage is soldierLook.ts's)
     hud.ts            HudState types
   styles.css
 ```
@@ -362,11 +402,12 @@ src/
 | 33 | Leftovers from `feat/pistol-hands-reload`: the shapes swap from one frame to the next, not blended, so the fingers snap open or closed; the right hand still doesn't move (its thumb doesn't press the magazine release, and its fingers don't shift as the gun cants); the hand is fitted to the magazine and slide only, so at the very end of the push and on the slide it can touch the right hand's fingers; the rifle's left hand still holds its magazine and charging handle in its handguard grip (only the pistol got the new shapes); the press check seen in the video (1:44–1:48) wasn't added; the hip hold is closer than before, which blocks a little more of the view at the bottom right; other players still show no reload (item 10). Not play-tested by hand. | Open |
 | 34 | Leftovers from `feat/ffsl-remaining-sounds`: **not listened to by the person who built it** (checked by measurement and in a real match in headless Chrome); the close rifle shots from beside the shooter are picked at random with the ones from in front, not by where you stand relative to the shooter's muzzle, and all are levelled alike (a real muzzle blast is loudest in front); the full rack is a single take; the trigger reset follows any release after firing, so after a quick tap it lands under the shot's ring, and other soldiers' guns make none; the pistol's slide is still separate pull and release takes (the library's full slide cycles weren't downloaded); `X_32` (a clipped, noisy pistol shot at mid distance) and the two revolver files stay unused in the downloads. Not play-tested by hand. | Open |
 | 35 | Leftovers from `feat/rifle-proportions`: the receivers' lengths and the grip are unchanged (they are close to real, a few centimetres long); the red dot is smaller, so the window through it is the same size only because the rifle is held nearer when aiming; the hip pose was moved straight towards the eye, not re-posed (you still see mostly the top of the gun at the hip); not play-tested by hand. (The other soldiers' rifle, a separate and blockier model, was replaced by the player's own in `feat/soldiers-same-rifle`.) | Open |
-| 36 | Leftovers from `feat/soldiers-same-rifle`: each soldier's rifle is now about 19,000 triangles (the old one was about 1,300), some 18,000 more for each of up to 8 bots, and its big parts are drawn into the sun's shadow map. The geometry is shared, but the triangles are still drawn for every soldier; there is no simpler model for far away. The left arm reaches further, to the player's handguard (92% of its length, the elbow at about 135°). Checked in renders only, not play-tested by hand; the frame rate in a full match was not measured. | Open |
+| 36 | Distant soldiers and their rifles now use lighter geometry, including for shadows. Verify the left hand on the handguard and the detail transition by eye during play. | Partly resolved |
 | 37 | Leftovers from `feat/bulkier-soldiers`: the camouflage is projected onto each part from the side it faces most, so where a round limb turns from facing front to facing sideways the pattern mirrors itself (it did before too); the dust and grime are spread evenly over the cloth, not gathered where they would be (knees, cuffs, seat); the holster is empty, its shape a box (the soldiers still carry only the rifle, item 29); the ragdoll's collision sizes are unchanged, so a body lies a few millimetres into the ground or a wall; each soldier is about 2,000 triangles and 4 meshes more. Checked in renders only, not play-tested by hand. | Open |
 | 38 | Leftovers from `feat/gritty-environment`: the clutter isn't solid, so you can walk through a stone or a tuft, and bullets don't hit it (it is all under 0.35 m, so it can't hide anyone); the film grain and vignette are always on (there is no option to turn them off yet); the weathering's dust and streaks follow simple rules (dust on anything facing up, streaks on any wall), not where the boxes' tops and edges really are; the concrete's pockmarks and tie holes repeat with its 3 m texture; bullet holes and blood don't get the weathering; the menu and other screens drawn outside three.js keep their colours; the barbed wire and power lines are 1-pixel lines, so they shimmer a little far away; about 26,000 more triangles and 9 more draw calls for the level, and a few more noise lookups per pixel, not measured on a real GPU. Not play-tested by hand. | Open |
 | 39 | Leftovers from `feat/bot-motion`: a bot that sprints one way and then the other still reverses in about a tenth of a second (about 2 sharp turns per bot-minute, against 20 before), and bumping a wall still stops it at once; aiming at a target that moves sideways fast now trails it a little more while the turn builds up; the easing is the server's, so what other players see still depends on the network smoothing (`feat/net-interpolation`). Measured in simulation only, not play-tested by hand. | Open |
-| 40 | Leftovers from `feat/net-interpolation`: other soldiers are drawn 100 ms behind (plus the network's delay), while shots, hits, kills and footsteps arrive as soon as they happen, so a death or a sound can come a tenth of a second before the body gets there; a victim can be hit up to half a second after reaching cover, if the shooter saw them before it (the usual price of lag compensation, kept short by `MAX_UNLAG`); a client could send an older `view` than it saw (up to 0.5 s back), which is not checked (the game isn't cheat-proof); grenades aren't compensated (they fly on the server). Measured on recorded packets from a local match and in simulation, not over a real internet connection and not play-tested by hand. | Open |
+| 40 | Leftovers from `feat/health-regen`: the climb starts the moment health reaches 30, with no wait after the last hit; there is no sound or effect of its own for it (the health bar, the number and the vignette show it); bots don't take it into account when they choose to back off or push. Not play-tested by hand. | Open |
+| 40 | Leftovers from `feat/net-interpolation`: other soldiers are drawn 100 ms behind (plus the network's delay), while shots, hits and kills arrive as soon as they happen (footsteps now follow the rendered boots), so a death or a sound can come a tenth of a second before the body gets there; a victim can be hit up to half a second after reaching cover, if the shooter saw them before it (the usual price of lag compensation, kept short by `MAX_UNLAG`); a client could send an older `view` than it saw (up to 0.5 s back), which is not checked (the game isn't cheat-proof); grenades aren't compensated (they fly on the server). Measured on recorded packets from a local match and in simulation, not over a real internet connection and not play-tested by hand. | Open |
 | 41 | Leftovers from `feat/soldier-footwork`: a very quick turn on the spot (180° in under a second) still slides the boots a little (13 cm over the turn), as a leg turns at most 57° and trails at most 30 cm before its foot is dragged along; the hips don't turn ahead of the shoulders when turning on the spot; your own body's feet are planted too, which shows only when you look down; checked in renders and numbers from the real `Soldier`, not play-tested by hand. | Open |
 | 42 | Leftovers from `feat/fp-motion`: the hand-shape dissolve is dithered (alphaHash), so for its 0.06 s the outgoing shape shows as a speckled ghost (clear in a still frame, a few frames in motion; `HAND_FADE = 0` in `Weapon.ts` turns it off); the hand shapes now have their own copies of the glove materials (a few more materials, the same look at rest: renders at rest are identical); the gun's sway swings back past centre once (by about 4%) when the mouse stops, which some players may not like; not play-tested by hand. | Open |
 | 43 | Leftovers from `feat/pistol-guard-port-sight`: the rifle's trigger guard (`RIFLE_GUARD` with its hole `RIFLE_GUARD_HOLE` in `gunShapes.ts`, both clockwise) had the same see-through walls the pistol's had; **done:** fixed in `feat/rifle-fal-holo`, which merged second (the hole passed reversed in `rifleModel.ts`, which has room for it; its walls now face into the opening, 34 of 34); the pistol's frame is now drawn from both sides, a little more drawing work for one small mesh; the black front post is harder to find against dark ground than the orange one was, with only its green dot to catch the eye; checked in renders only, not in the game's first-person view or play-tested by hand. | Open |
@@ -374,12 +415,1173 @@ src/
 | 45 | Leftovers from `feat/hands-shorter-fingers` and `feat/hands-fingers-shorter-2`: the soldiers' hands (third person) use the same hand, so their fingers are 20% shorter too (the thumb 10%); that was checked by the tests (fingers round the grip, on the trigger, through nothing), not in renders; where the wrist bends sharply (the rifle's left hand under the handguard), the sleeve's rim is square to the forearm, so on the back of the wrist a little more glove shows than on the palm side; the rifle's left hand is hidden behind its own forearm at the hip (as before); the shapes of the palm and the knuckle guard are unchanged. Checked in renders of the game's first-person view and the 3D viewer, not play-tested by hand. | Open |
 | 46 | Leftovers from `feat/post-effects`: the effects cost about +2.3 ms a frame at 1440×860 on one Mac in headless Chrome (ambient occlusion about +1.3 ms), not measured on a weaker GPU (item 18), and both are on by default; with either on, the frame has no MSAA on the screen itself (the level is drawn with 4× MSAA off-screen, the final pass is not); the ambient occlusion is at half resolution and taken from depth only, so thin things (wire, grass blades) get little of it; the muzzle flash's glow is a little wider and redder with the effects on (it is blended in linear light); the haze changes the far side of the arena only a little (`DUST` in `haze.ts`); the effects apply from the next match (item 16). Checked in renders of the game's own level in headless Chrome, not in a real match or play-tested by hand. | Open |
 | 47 | Leftovers from `feat/background-sky`: the town is scenery only: it can't be reached, has no collision and casts no shadows (it is outside the sun's shadow maps), and its buildings have no interiors behind the windows; the sun's disc is drawn about 4.5 times its real size; the clouds drift but don't change shape, cast no shadows on the ground, and are not in the sky lighting (the environment map is the cloudless sky, so reflections show no clouds); the fog now reaches full strength at 280 m (was 210 m), which changes the arena itself by under 1%; checked in renders of the game's own level in headless Chrome (about +0.1–0.2 ms a frame), not in a real match or play-tested by hand. | Open |
+| 48 | Leftovers from `feat/barrel-smoke`: the smoke is unlit (the same pale colour in sun and shade), so it shows most against dark things in shade and barely against the sky; the wisps rise straight up (no wind); other soldiers' heat is kept on your side from the shots you see, so it can differ from theirs; you can't cool a barrel faster (no overheating or other effect on how the gun shoots); checked in renders of the game's first-person view (one shot, a 10-round burst, a full magazine, moving, aiming), other soldiers' smoke only in the tests and code, not play-tested by hand. | Open |
+| 49 | Leftovers from `feat/join-match`: a player on the join screen still takes a place in the lobby (a bot's), and stays on the scoreboard with no kills; there is no limit on how long they can wait; the join screen's camera circles the middle of the arena on a fixed path, so it can look through a tall wall at times; the overview camera and joining were checked in a render of the HUD and by the server tests, not in a running game. Not play-tested by hand. | Open |
+| 50 | Leftovers from `feat/sniper-rifle`: the sniper uses the rifle's recorded shots, pitched down and louder (no recording of its own yet), and the bolt's sounds are synthesized; the scope draws the scene a second time (a 768² picture with 4× MSAA) while you look through it, the main cost of scoping, not measured on a weak GPU (item 18); what the scope shows has no post effects (ambient occlusion, bloom); the glint is seen by other players but bots don't react to it; only Hard bots carry the sniper (Easy and Medium the rifle); a loadout picked mid-match comes only with the next spawn; in the reload the left hand works low in the view, mostly below the gun; the right hand on the bolt is big in the view, as it comes close to the eye; checked in renders of the first-person view (hip, scoped at 4× and 8×, bolt and reload) and by the server tests, not play-tested by hand. | Open |
+| 51 | Leftovers from `fix/loadout-gun-pictures`: the loadout's gun icons (`src/components/gunIcons.ts`) are traced once from the models, not drawn from them live, so a change to a gun's outline needs a new trace. `tests/gun-icons.test.ts` fails when a model's length or height no longer matches its icon, but not for a change inside the outline. The tracer (a small Vite page that renders each model side on in flat tones and traces the pixels) lives in the session scratchpad, not the repo, like the weapon viewers. A new primary weapon needs its own trace too. |
+| 52 | Leftovers from `feat/realistic-arms`: the first-person shoulders (`SHOULDER_R` in `Weapon.ts`) are not tied to the body you see in shadow, and a long gun's right shoulder follows the butt however far the gun swings (up to about 30 cm in the reload and the sprint carry, further than a real shoulder moves), so the upper arm stays clear of it; in every pose rendered the upper arm and elbow stayed out of view, so the shoulder's place is unchecked by eye; on the sniper the right wrist's last 9 cm of sleeve sits inside the thumbhole stock's frame: the wrist's place comes from the hand's pose on the grip, which this branch doesn't change, and swinging the elbow out doesn't clear it; as before, the soldiers' arms keep the rifle pose (built once and shared), and move only as whole pieces at the shoulder and elbow (hit reactions, the ragdoll); each first-person arm is about 5,000 triangles (only the shown weapon's two are drawn) and is rebuilt (about 2,700 points) in frames where it moves; each soldier's arms are about 2,200 triangles together; checked in renders of the real first-person views and soldiers, not play-tested by hand. | Open |
+| 53 | Leftovers from `feat/motion-blur`: only the camera's motion blurs (no per-object velocities), so other soldiers, grenades and debris moving across a still view stay sharp; a point that comes out from behind something blurs only from what is in front, since the picture has no colour behind it; the recoil's kick of the view blurs a little with each shot; the scope's lens picture (drawn after) is not blurred while the world round it is; off by default, and it applies from the next match (item 16); timed on one laptop's GPU (+0.2 ms a frame), not on a weaker one (item 18); checked in renders of the real level, not in a real match or play-tested by hand. | Open |
+| 54 | Leftovers from `feat/realistic-faces`: a head is about 15,100–30,200 triangles (median 20,500; was about 11,600–12,100), the most with a full beard's shells, with no lower-detail version for far soldiers; the face's textures take about 0.4 s to make, once, as the first soldier is made (as a match loads), and about 10 MB of video memory with their mipmaps; the head data adds a 316 kB chunk (188 kB gzipped) to the download; the eyes look straight ahead and never blink, and the face has no expressions; the fur's edges are dithered per pixel far off, which may shimmer a little as a soldier moves; regenerating `headMesh.ts` needs MakeHuman's files downloaded (they are not in the repo); checked in renders of the real soldiers and in the viewer, not in a real match or play-tested by hand. | Open |
+| 55 | Leftovers from `fix/soldier-gun-ads`: aiming, the cheek and beard touch the stock (1–3 mm; 7 mm on the sniper's cheek riser), the cheek weld; the right sleeve's cuff overlaps the grip by about 3 cm (as on `dev`) and the left glove's cuff is about 9 mm into the handguard; the sniper's scope sits about 30 cm in front of the eye (its rings are placed for the first-person view), though the eye is on its axis; the eyes don't turn in the head, so aiming they look along the head, tipped 17° down, not up the sight line; the head moves up to 7 cm from where it stands (the server's head sphere, 0.24 m, doesn't move); other soldiers aim only when they fire or scope (the snapshot has no aiming flag), so one who aims without firing is shown at the low ready; the hold was checked by rays in 21 poses and in renders (Blender and the game's own), not in a real match or play-tested by hand. | Open |
+| 56 | Leftovers from `feat/mp5-in-game`: the MP5's balance is a first guess (5 body hits, about 0.3 s, against the BR-7's 3), not tested in real fights; the soldiers hold the MP5 with the rifle's hand pose moved (its butt sat 6.3 cm high on the shoulder until `fix/soldier-mp5-butt`); (aiming steeply up or down, the butt pad tipped off the chest, 5 cm at 0.5 rad and 9 cm at 1 rad, until `fix/butt-pad-flush`); aimed, the receiver's top fills the bottom of the view; the left hand's cocking shape looks a little clawed; the loadout's Accuracy bar uses the aimed spread, so the MP5's hip-fire lead doesn't show; it uses the pistol's recorded 9 mm shot, pitched down; not play-tested by hand. | Open |
+| 58 | Leftovers from `feat/remington-870-in-game`: the shotgun's balance is a first guess (after `fix/shotgun-reload-damage`, one shell kills to 12 m, half the time at 15 m), not tested in real fights; other soldiers don't work the pump or load shells (their hull comes out with the shot, not with the pump), and their hands use the rifle's pose moved to the 870 (`SOLDIER_SHOTGUN`, `LEFT_ON_SHOTGUN`); the shot is the rifle's recording pitched down and louder, and the pump and the shells going in are synthesized; aiming, the eye is 7 mm above the rib (`SG_EYE_HIGH`), so the beads sit 0.4° under the screen's middle, where the pattern centres; the first-person right hand's back shows below the receiver when aiming; not play-tested by hand. | Open |
+| 57 | Leftovers from `perf/frame-pacing-and-resources`: the compressed weapon copies are 34 MB to download against 9.4 MB for the WebP exports, so a first load takes longer on a slow connection; not tested on a lower-end GPU, a device without compressed textures, or a real context loss; the switch to simpler distant soldiers was not looked at in play; not play-tested by hand. | Open |
 
 ---
 
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-18 · `feat/medium-bot-tactics`
+
+**Status** · [Pull request and merge history](https://github.com/AlexMarinescuTM/Dustline/pulls?q=is%3Apr+head%3Afeat%2Fmedium-bot-tactics)
+
+- Medium and Hard now share `TacticalBot` (renamed from `HardBot`): all four primaries, pistol finishes, close-range sniper switches, burst cadence, early cover reloads and weapon-specific engagement ranges. Easy retains its simple controller.
+- Medium tactical strength is 0.625: slower decisions/reactions, shorter awareness/memory, weaker threat priorities, reduced flanking and danger avoidance, and fewer vantage candidates. Hard remains at 1. Medium can use learned styles, but only Hard lives train style scores.
+- Medium aiming proficiency is 0.85: 15% slower turning/settling and inverse precision scaling for angular error/spread, including scoped and moving shots. Pre-aimed accuracy uses the same relative factor independently of tactical reaction bonuses. Ratios describe tuning, not measured intelligence or win rates.
+- Added 37 deterministic difficulty and weapon-handling regressions, and updated the lobby loadout test and current documentation.
+
+**Simulation** · Twelve server-only runs (four each with eight Medium, eight Hard, or four of each), 120 simulated seconds per run, seeds 7501–7504 and no rendered client. Mixed lobbies swapped difficulty assignments across weapon slots: Medium scored 111 kills and Hard 155. Every configuration fired all four primaries plus the pistol; all player states remained finite. Local tick p99 was 0.253 ms (Medium), 0.202 ms (Hard) and 0.190 ms (mixed), against a 33.3 ms server tick budget. These short simulations do not measure client frame time or guarantee a win-rate ratio.
+
+**Verification** · Production build and all 500 tests across 44 files passed locally. The game was not opened.
+
+### 2026-12-18 · `test/animation-regressions`
+
+**Status** · [Pull request and merge history](https://github.com/AlexMarinescuTM/Dustline/pulls?q=is%3Apr+head%3Atest%2Fanimation-regressions)
+
+- Added 23 regression cases for the animation update: recoil onset, burst momentum, strength, reset and frame-rate independence; wrist keyframes, quaternion sign equivalence, angular velocity continuity and held poses; stride-driven camera/hand movement, phase wrapping, landing strength and aiming suppression.
+- Smoke tests compare motion, growth and opacity at 30/60/144/240 FPS and through a slow frame. Muzzle-flash tests cover slow-frame visibility, normal expiration and switching away/back. Ragdoll tests exercise the real solver and bound scene objects to check interpolation between physics steps, matching poses across frame rates and immediate display of settled bodies.
+- Temporarily removed six behaviors individually (burst momentum accumulation, shared stride phase, wrist tangent continuity, analytic smoke drift, first-frame flash protection and ragdoll interpolation). Each was caught by assertions; all production code was restored. The burst check was strengthened after the first mutation exposed a weak assertion.
+
+**Verification** · Production build and all 463 tests across 43 files passed locally. Tests run in Node without opening the game. Canvas stubs cover texture painting only; these tests check animation state and transforms, not visual quality or GPU/display frame pacing.
+
+### 2026-12-18 · `feat/animation-continuity`
+
+**Status** · [Pull request and merge history](https://github.com/AlexMarinescuTM/Dustline/pulls?q=is%3Apr+head%3Afeat%2Fanimation-continuity)
+
+- The legs drive the camera bob, weapon movement and footstep sounds. Boots carry their heel height, toe angle and speed into the swing. Soldiers shorten their steps when reversing direction, tuck their legs through a jump and absorb the landing with their knees.
+- Crouching, leaning and bringing up the sights use springs. The weapon camera now follows the sights even when the AWM keeps the world view wide. The death camera starts from the last live view. Falling bodies interpolate between the solver's 120 Hz steps.
+- Guns lower before a switch and rise along an arc. Visible recoil builds from an impulse and recovers between shots. Reloads and throws carry wrist rotation through intermediate poses. A thrown grenade starts at the release pose with the orientation it had in the hand.
+- Smoke drifts and rises consistently across frame rates. Tracers cover the distance travelled during a frame and flashes survive a slow first frame. Casings and magazines ease into their resting angles.
+- Menu dust enters from the edges. Menu labels and HUD bars move with transforms. Reduced motion uses fades for HUD notifications.
+
+**Verification** · Production build and all 440 existing tests passed locally. Reviewed selected frames of the menu, BR-7 to M9 switch, BR-7 reload and M67 throw in headless Chrome with simulated pointer lock. These captures cover individual poses and do not measure display frame pacing.
+
+### 2026-12-18 · `feat/bot-weapon-tactics`
+**Status:** merged into `dev` ([PR #129](https://github.com/AlexMarinescuTM/Dustline/pull/129)), after the required Test Run check passed.
+
+Reworked bot combat decisions around the full primary roster and added practical cover and peeking behavior.
+
+- Hard bots now rotate evenly through the BR-7, MP5, 870 and AWM by lobby slot. Their existing weapon-specific ranges remain in place: the MP5 closes to 12 m, the 870 to 9 m, and the AWM keeps its close-range pistol transition.
+- Medium and Hard can draw the pistol with one primary round left when a close, low-health target is likely to die within two pistol hits and the primary's remaining shot is unlikely to finish them. This avoids starting a long reload at the wrong moment.
+- During a fight reload, bots look for nearby cover and move behind it if one is reachable, then crouch and wait for the reload to finish. Existing Hard retreat and early reload behavior remains active.
+- Bots now use the game's wall-limited lean only when it opens a line of sight around an obstruction, and return upright when the view is clear or combat ends.
+- Bot shot spread is 20% wider and aim error settles 20% more slowly, reducing aiming skill without changing player weapon damage or fire rate.
+- Research into shooter AI emphasizes situation-based decisions around ammunition, exposure and cover, and a peek/fire/return loop. This change applies those ideas within Dustline's existing A* navigation, cover checks and state logic; it does not add squad coordination. References: [Guerrilla Games' layered FPS bot system](https://www.guerrilla-games.com/media/News/Files/VUA07_Verweij_Hierarchically-Layered_MP-Bot_System.pdf), [cover and peek behavior tutorial](https://plasmatechdev.co.uk/Tutorial_FpsGruntAdvanced.html).
+
+Files: `server/bot.ts`, `server/hardBot.ts`, `tests/server-game.test.ts` (Hard primary roster), `dustline.md` (§4, this entry).
+
+*Verification:* `npm run build` passes; `npm test` passes (440 tests); GitHub Test Run passed on the PR.
+
+### 2026-12-18 · `fix/shotgun-reload-damage`
+**Status:** merged into `dev` (PR #128), after the required Test Run check passed.
+
+The owner played the 870 (`feat/remington-870-in-game`) and found two problems. The reload didn't work like a real pump gun: from empty it loaded all four shells and only then pumped, so you couldn't fire until it was done. They asked for the first shell to be pumped into the chamber before the rest go in. And the damage was too low: they asked for at least 25% more.
+
+**The reload** (`shared/constants.ts`: `shellStages`, `shellStepAt`, `fullLoad`, `reloadPlan`, `shellReloadTime`):
+- From empty: up, the first shell into the tube, back to the fore-end and the pump worked to chamber it, then up again for the rest, and down. You can fire from 1.45 s in.
+- With rounds left nothing changed: up, the shells into the tube, down.
+- A shell gun now always fills to 4 + 1 and spawns that way (players and bots). Before, it spawned with 4 and a reload from empty stopped at 4, so only a top-up reached 5.
+- Pressing fire stops the reload after the shell in hand (from empty, not before the first shell is chambered), and the click is kept: the shot goes as soon as the reload has ended (`Engine.ts`, `shotAfterReload`). Before, the click only stopped the reload and you had to click again.
+- The first-person stages (`Weapon.ts`), the shells counted as they go in (`Engine.ts`) and the sounds (`Audio.ts`) all follow `shellStages`.
+
+**Damage:** 19 per pellet, up from 15 (+27%): 152 a shell when all strike. Simulated against the server's hitbox, aimed at the chest: one shell always kills out to 12 m and about half the time at 15 m (before: 10 m and half the time at 12 m). Past 30 m a pellet does 4.75.
+
+**Tests:** `constants.test.ts`: the reload's steps (from empty: a shell, the pump, then the rest), `fullLoad`, the shell reload plan from empty (5 shells, 4.05 s). 440 tests pass.
+
+*Checked:* the type check, the build and the tests pass. Renders of every step of the reload from empty, the fore-end pulled back mid-pump. In a real offline match, read off the ammo counter: it spawns with 5; from empty the first shell goes in at 0.3 s, the count holds at 1 through the pump, then the other four go in 0.5 s apart, ending at 5; with 4 left it tops up to 5; firing during the pump of a reload from empty fires the moment the pump is home; firing during a later shell loads that shell and then fires. No console errors. Not play-tested by hand.
+
+Files: `shared/constants.ts`, `server/bot.ts`, `src/game/Engine.ts`, `src/game/Weapon.ts`, `src/game/Audio.ts`, `tests/constants.test.ts`, `README.md`, `dustline.md` (§5, §7 item 58, this entry).
+
+### 2026-12-18 · `feat/remington-870-in-game`
+**Status:** merged into `dev` (PR #127), after the required Test Run check passed.
+
+The owner asked for the Remington 870 (`remington_870_field.blend`, as remodelled in `art/remington-870-remodel` and worn in `art/remington-870-wear`) to go into the game as a primary. It is the fourth, picked in Loadout like the others.
+
+**The gun's numbers** (`shared/constants.ts`, §5): `SHOTGUN`, `'shotgun'` in `WeaponId`, `PrimaryId` and `PRIMARIES` (BR-7, MP5, 870, AWM), and the caliber `'12ga'`. `WeaponStats` gains three optional fields: `pellets` (how many a shell throws and how wide the pattern is), `shells` (reloaded a shell at a time: the times up, per shell, down and to pump from empty) and `action` (the pump after each shot). `reloadPlan` now also says how many shells a shell reload loads (as many as fit, no more than the reserve) and times it (`shellReloadTime`). `pelletDirs` gives a shot's pellets from a seed: one near the middle and the rest in a ring, every other one nearer the middle.
+
+**Server** (`server/game.ts`, `shared/protocol.ts`): `shoot` carries the seed, `shot` the other pellets' ends (`PelletEnd`); `fire` traces every pellet and sends one `hit` per body struck, with its pellets' damage added up (§4). **Bots** (`server/bot.ts`, `server/hardBot.ts`): Medium bots in slots 3 and 7 and a Hard bot in slot 4 carry the 870; with it they close to 9 m (`SHOTGUN_RANGE`), fire one shot at a time, reload in cover below 3 and count 1 as low.
+
+**The model in the game.**
+- `dustline_blender/weapons/scripts/remington_870_game_bake.py` (new): bakes the .blend's worn Cycles materials into three 2048² textures (`textures/remington_870_shotgun_{basecolor,roughness_metalness,normal}.png`) and exports `src/game/models/remington_870_shotgun.glb` (3.0 MB, 19,410 faces): the parts body (with the safety and the action bar lock), slide (the fore-end), bolt and trigger, in the gun's own space, the receiver's back at the origin, the bore on z. The model itself is unchanged.
+- `src/game/models/gpu/remington_870_shotgun.glb`: its compressed copy (`tools/compress-weapons.py`).
+- `src/game/shotgunModel.ts` (new): loads it before a match, as the MP5 does (plain boxes stand in if it can't be had), and makes the shells.
+- `remington_870_icon.py` (new) traces the loadout icon; the loadout has four cards (`styles.css`), the 870's "Pump action · buckshot, close range · 4 + 1 shells", its damage bar for the whole shell.
+
+**First person** (`src/game/Weapon.ts`, `handPoses.ts`, `gunShapes.ts`, `Engine.ts`).
+- The right hand round the stock's pistol grip, the index finger's pad on the trigger (`shotgunRight`; low on the grip so it stays under the comb), the left under the fore-end, the fingers up its right side and the thumb up its left (`shotgunLeft`).
+- Aiming puts the eye 22 cm behind the receiver and 7 mm over the rib (`SG_EYE`, `SG_EYE_HIGH`): the front bead on the target over the rib and the receiver's top.
+- After each shot the left hand pulls the fore-end back and pushes it home, and the bolt goes with it (`PumpRig`, `pumpAt`); the hull flies out at 45% of the stroke (red, with its brass head, `debris.ts` `shotgun`). A reload asked for meanwhile waits for the pump.
+- The reload, a shell at a time: the gun comes up and rolls right, the loading port towards the left hand, which takes a shell from the belt, pushes it up through the port into the tube, and goes back for the next (`shotgunOpen`, `shotgunShell`); the rounds count up as each shell goes in. From empty it pumps the action at the end to chamber one. A fresh press of fire stops it after the shell in hand.
+- The pellets: your own shot predicts all 8 impacts, with tracers and impact sounds for the first three; others' shots draw every pellet's impact.
+- Barrel heat and smoke (`barrelHeat.ts`), a bigger muzzle flash, kick 1.5.
+
+**Sound** (`Audio.ts`): the rifle's recorded shot pitched down to 66% and 25% louder, heard to 450 m; the pump (back and home) and each shell going in are synthesized, timed to the animation.
+
+**Soldiers** (`Soldier.ts`): other players and bots carrying it show it in its Blender look. The trigger sits where the rifle's is (`SOLDIER_SHOTGUN`), the left hand moves forward to the fore-end (`LEFT_ON_SHOTGUN`), and aiming the head comes down to its rib (`AIM_HEAD.shotgun`): the recoil pad's toe sits where the BR-7's is, within 4 mm at every aim angle and crouched, flat on the chest. Until the model has loaded they show the BR-7.
+
+**Tests** (all passing):
+- `tests/shotgun-look.test.ts` (new).
+- `constants.test.ts`: the shell reload plan, `pelletDirs`, `isPrimaryId`.
+- `server-game.test.ts`: the pellets follow the seed, one hit per body (a shell to the chest at 5 m kills), the pump's rate; which bots carry what.
+- `hands.test.ts`: the 870's poses build, and the trigger finger rests on the trigger.
+- `soldier-hold.test.ts`: the soldiers' 870 butt and rib.
+- `gun-icons.test.ts`: the 870's icon, its size from the model.
+
+*Checked:* the type check, the production build and the tests pass. Pictures of the first-person view (hip, aimed, the pump, every stage of the reload, close-ups of each hand) and of soldiers holding it from the side, front and close. A real offline match against bots: picked the 870 in Loadout, aimed, fired, pumped and reloaded (5 / 21 after loading 3), with no console errors. It has not been play-tested by hand. §7 item 58 lists what is left.
+
+Files: `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `server/bot.ts`, `server/hardBot.ts`, `src/game/shotgunModel.ts` (new), `src/game/models/remington_870_shotgun.glb` (new), `src/game/models/gpu/remington_870_shotgun.glb` (new), `src/game/Weapon.ts`, `src/game/handPoses.ts`, `src/game/gunShapes.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `src/game/Audio.ts`, `src/game/debris.ts`, `src/game/barrelHeat.ts`, `src/App.tsx`, `src/components/gunIcons.ts`, `src/components/Loadout.tsx`, `src/styles.css`, `dustline_blender/weapons/scripts/remington_870_game_bake.py` (new), `remington_870_icon.py` (new), `textures/remington_870_shotgun_*.png` (new, 3), `tests/shotgun-look.test.ts` (new), `tests/constants.test.ts`, `tests/server-game.test.ts`, `tests/hands.test.ts`, `tests/soldier-hold.test.ts`, `tests/gun-icons.test.ts`, `README.md`, `dustline.md` (§4, §5, §6, §7 item 58, this entry).
+
+### 2026-12-18 · `art/remington-870-wear`
+**Status:** committed as `16be5a6`.
+
+Matched the Wingmaster's Blender materials to the shared wear used on the other Dustline weapons. The receiver, barrel, bolt, trigger-group alloy and vent rib now receive the shared chipped finish, fine scratches, roughened rubs and grime; walnut stock and fore-end receive scuffs, dirt in cuts, and the same packed scratch pattern. The common `field_wear.py` now recognizes the 870's alloy and rib materials too. Saved a pre-wear render for comparison and refreshed the 3D viewer; its clean 870 below is the prior scene, for material comparison.
+
+Files: `dustline_blender/weapons/remington_870_field.blend`, `dustline_blender/weapons/scripts/remington_870_model.py`, `dustline_blender/weapons/scripts/field_wear.py`, `dustline_blender/weapons/glb/remington_870_field.glb`, `dustline_blender/weapons/previews/remington_870_field_*`, `dustline.md` (§6 file map, this entry).
+
+### 2026-12-18 · `art/remington-870-remodel`
+**Status:** merged into `dev` (PR #125), after the required Test Run check passed.
+
+The owner asked for the Remington 870 in `remington_870_field.blend` to be modelled correctly, after some research. The PR #124 prop was a block receiver with flat plates stuck on, a wire trigger guard hanging low, a straight fat stock with no grip or comb, a short round fore-end and a thin magazine tube. It is replaced by a new model of the 870 Wingmaster, 12 gauge, with a walnut stock and a 26 in vent-rib barrel.
+
+**The research.**
+- **Overall figures** for a Wingmaster: 46.5 in long with a 26 in barrel, a 14–14.25 in length of pull, and the comb 1.5 in and the heel 2.5 in below the rib. It has a vent rib with a white front bead and a silver mid bead, a crossbolt safety, a 4-round tube magazine, polished blue and satin walnut. Sources: the Gun Tests Wingmaster review (specification table), Sportsman's Warehouse's 26 in listing, Wikipedia's Remington Model 870 article and Remington's 870 page.
+- **Proportions.** Nobody publishes the receiver's size, so the proportions were measured off a square-on photograph of an 870 field gun: [Remington 870 Fieldmaster](https://commons.wikimedia.org/wiki/File:Remington_870_Fieldmaster.jpg), Burnyburnout, CC BY-SA 4.0. It was scaled by the gun's 46.5 in length (0.30 mm a pixel).
+- **Checks.** The photograph's barrel (26.0 in to the breech face) and length of pull (14.3 in) agree with the specification. A second photograph, of an older 870 with the action shut ([Remington 870 Wmaster](https://commons.wikimedia.org/wiki/File:Remington_870_Wmaster.jpg), same author and licence), puts the fore-end's rear 3.4 in ahead of the receiver, which is the pump's stroke. Its receiver shape matches the first photograph's.
+
+**The model** (`dustline_blender/weapons/scripts/remington_870_model.py`, new; it replaces `remington_870_prop.py`). It is 1176 × 181 × 46 mm, in millimetres, with the bore on the Y axis and y = 0 at the receiver's front face. Its parts:
+- **Receiver:** milled steel, 189 × 60 × 36 mm. It has flat sides with a crease low down, a rounded top swept down into the stock, the ejection port on the right only (75 × 19.5 mm) with the polished bolt in it, and the loading port and carrier (with its U cut-out) underneath. The two trigger plate pins go through it, and REMINGTON / WINGMASTER / MODEL 870 is marked on the left.
+- **Trigger group:** an alloy trigger plate and guard with the long front sweep, the trigger, the crossbolt safety behind it (its red band on the left, set to fire), and the action bar lock at the guard's left front.
+- **Barrel:** 660 mm (26 in) from the breech face, 22 mm thick at the receiver and 20.3 mm at the muzzle. It has a Rem Choke tube, a vent rib on posts every 2 in, a white front bead and a silver mid bead.
+- **Magazine:** a 7/8 in tube 30.5 mm under the bore, with the barrel's ring over it and the magazine cap.
+- **Fore-end:** walnut, 177 mm, on the twin action bars. A channel runs along its top for the barrel, and it has a pointed checkered panel on each side.
+- **Stock:** walnut, with the comb, the pistol grip (its end cut square, with a black cap fitted to it) and checkering on both sides of the grip. Its outline was checked against the photograph. There is a 19 mm black recoil pad.
+- **Materials:** procedural Cycles: blued steel, satin walnut with its grain, 20-lines-an-inch checkering, and a serrated rib top.
+- **Moving parts:** objects under named empties: `slide` (fore-end, action bars; 86 mm of travel, in the root's `slide_travel_mm`), `bolt`, `trigger`, `safety`, `action_bar_lock`.
+- **Running it** makes the .blend, nine previews (side, left, hero, receiver right and left, underneath, the fore-end and cap, stock, down the rib) and the GLB (flat PBR colours for the viewer). It reports the length, the length of pull and the drops: 46.3 in, 14.4 in, 1.57 in and 2.46 in.
+
+**Also:**
+- `previews/remington_870_field_before.png` is now the PR #124 prop, for comparison.
+- `previews/remington_870_field_viewer.html` is the §1 rule 9 viewer. The old prop shows below it, and it moves the pump, trigger, safety and action bar lock.
+- The PR #124 entry below is marked merged.
+
+The 870 is still only a Blender model; the game doesn't use it.
+
+Files: `dustline_blender/weapons/remington_870_field.blend`, `dustline_blender/weapons/scripts/remington_870_model.py` (new), `dustline_blender/weapons/scripts/remington_870_prop.py` (removed), `dustline_blender/weapons/glb/remington_870_field.glb`, `dustline_blender/weapons/previews/remington_870_field_*` (9 renders, 6 of them new, the before render and the viewer), `dustline.md` (§6 file map, this entry, the PR #124 entry).
+
+### 2026-12-18 · `art/remington-870-reference`
+**Status:** merged into `dev` (PR #124).
+
+Rebuilt the Remington 870 prop from the owner's supplied [Varuste product photo](https://varuste.net/tiedostot/1/kuva/tuote/alkuperainen/5309155.jpg). Replaced the synthetic furniture with a sculpted walnut stock and pump, black recoil pad, compact rounded receiver, long blued barrel and low vent rib; adjusted the proportions to the reference. Re-rendered the Blender scene and GLB and updated the standalone viewer. The old synthetic-stock render is saved beside the new views for comparison. This remains a visual prop and is not connected to gameplay.
+
+Files: `dustline_blender/weapons/remington_870_field.blend`, `dustline_blender/weapons/scripts/remington_870_prop.py`, `dustline_blender/weapons/glb/remington_870_field.glb`, `dustline_blender/weapons/previews/remington_870_field_*`.
+
+### 2026-12-18 · `feat/remington-870-prop`
+**Status:** merged into `dev` (PR #123), after the required Test Run check passed.
+
+Researched the Remington 870's exterior profile from Remington's [870 series page](https://remington-arms.com/870-series/) and a [left-side reference photo](https://teamhcso.com/getattachment/75a78f41-7754-4eb9-aee7-9d97d2069466/bid-2-19-q-a.pdf#page=8). Built a non-functional synthetic-stock field prop in Blender, with a solid receiver, long barrel and tube silhouette, ribbed fore-end, simple sights and a fixed stock. The ~890 mm overall length is this prop's design choice, not a quoted 870 specification. It intentionally has no internals or working action.
+
+Saved the editable scene, Blender build script, GLB export, three rendered views and a standalone interactive 3D viewer. This is a model design deliverable; it is not wired into the game's weapon or gameplay code.
+
+Files: `dustline_blender/weapons/remington_870_field.blend`, `dustline_blender/weapons/scripts/remington_870_prop.py`, `dustline_blender/weapons/glb/remington_870_field.glb`, `dustline_blender/weapons/previews/remington_870_field_*`.
+
+### 2026-12-17 · `docs/defer-network-backpressure`
+**Status:** merged into `dev` (PR #122), after the required Test Run check passed.
+
+The owner set the performance review's seventh item, network backpressure (what the server does when a client can't keep up), aside as not a priority for now. It is no longer listed as a leftover in §7 item 57, and the `perf/frame-pacing-and-resources` entry says it was set aside. No code changes.
+
+Files: `dustline.md` (§7 item 57, the `perf/frame-pacing-and-resources` entry, this entry).
+
+### 2026-12-17 · `perf/frame-pacing-and-resources`
+**Status:** merged into `dev` (PR #121), after the required Test Run check passed.
+
+The owner asked for a performance review (frame times, 1% lows, stutters, loading and resources), then for its fixes. A first session (Codex) wrote the review's first six items and ran out of tokens before the checks and the commit. Claude checked the work, tested it in the browser, completed this entry and committed it. The seventh item, network backpressure, is not in this branch: the owner set it aside on 2026-12-17 as not a priority for now (`docs/defer-network-backpressure`).
+
+**1. Stability: resources and renderer failure.**
+- A failed WebGL start or a lost graphics context returns to the menu with a message (`GameView.tsx`).
+- The match's materials, geometry, sights, scope target, soldier rigs and shadow maps are released when the match ends (`sceneResources.ts`, `Engine.dispose`, `Weapon.dispose`). Shared asset data stays for the next match.
+- The renderer's listeners are removed.
+
+**2. Loading: no duplicate hand building.**
+- Deploying waits on the same worker the menu started for the hands and boot (`prewarmHands`), with progress on the button ("Preparing 40%").
+- If the worker fails or stalls for 15 s, only the missing parts are built, one per task, so the page keeps responding.
+
+**3. 1% lows: soldier rigs pooled.**
+- The soldiers built to compile shaders while the match loads are kept and handed to the first players who join (`Soldier.reuse`). Departing players' rigs go back to the pool before new ones are made.
+- Reuse swaps the name-specific head and name tag, and resets the animation, gun effects, interpolation and ragdoll state.
+
+**4. Diagnostics: frame counters.**
+- The FPS counter adds the 1% low. The frame time counter adds P99, the maximum, and how many frames took over 33 and 50 ms.
+- These use the last 600 frames (`FrameStats`), keep long visible stalls, and reset when the tab is hidden or shown.
+
+**5. GPU memory: compressed weapon textures.**
+- Each weapon has a copy in `src/game/models/gpu/` with its textures as mipmapped KTX2 (Basis UASTC), loaded by `weaponAssets.ts` through three.js's transcoder (bundled by Vite).
+- Devices without a supported compressed format, or a failed or slow (10 s) decode, fall back to the Blender export.
+- `tools/compress-weapons.py` makes the copies (it needs `dwebp` and Basis Universal 1.16.3). The test checks each copy was made from the current export (its SHA-256), with the same nodes, meshes and materials.
+- The trade-off: the copies are 34 MB to download in all, against 9.4 MB for the WebP exports, in return for much less GPU memory (about 61 MiB of compressed mips on ASTC hardware, by the first session's measurement).
+
+**6. GPU: distant soldiers and shadows.**
+- The soldiers' rigid body parts share one geometry between soldiers (`soldierDetail.ts`).
+- Past 15 m (back under 12 m), scaled by the view's magnification (aiming, the scope), each part and the gun switch to a simplified index buffer (meshoptimizer, at most 4 mm error) over the same vertices. Small shadow casters (belt pouches, soles) stop casting.
+- Faces, your own view and close soldiers are unchanged.
+
+*Checked:*
+- The type check, the production build and the tests: 426 in 38 files (new: `tests/frame-pacing.test.ts`, `tests/weapon-compression.test.ts`).
+- In Chrome on this branch (an offline match against Medium bots, with the counters on): all five compressed copies and the transcoder loaded, the WebP exports were not downloaded, and there were no warnings or errors. Deploying showed "Preparing 7%" up to 92%, then "Connecting…", and reached the join screen in 8.4 s.
+- The counters read "60 FPS · 1% low 48 | 16.7 ms · P99 17.7 · max 36.8 | >33 ms 1 · >50 ms 0" (one hitch caught).
+- Leaving with "Leave match" and deploying again: the join screen in 1.1 s, 60 FPS, 1% low 56, no errors.
+- The guns rendered with the compressed and with the original textures (the compressed copies blocked, so the loader fell back): no visible difference, even at 2×; the mean difference is under 1/255 per pixel for every gun.
+- Not checked: a lower-end GPU, a device without compressed texture support, a real context loss, and play by hand. The detail switch for distant soldiers was not looked at in play.
+
+Files: `src/game/sceneResources.ts`, `src/game/soldierDetail.ts`, `src/game/weaponAssets.ts`, `src/game/meshopt.d.ts`, `src/game/models/gpu/*.glb` (5), `tools/compress-weapons.py` (all new); `src/App.tsx`, `src/main.tsx`, `src/components/GameView.tsx`, `src/components/Hud.tsx`, `src/components/MainMenu.tsx`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `src/game/Weapon.ts`, `src/game/graphics.ts`, `src/game/handPoses.ts`, `src/game/mp5Model.ts`, `src/game/rifleLook.ts`, `src/game/muzzleFlash.ts`, `src/game/postFx.ts`, `vite.config.ts` (a `compression` chunk); `tests/frame-pacing.test.ts`, `tests/weapon-compression.test.ts` (new); `README.md` (frame counters), `dustline.md` (§6 file map, §7 items 36 and 57, this entry).
+
+### 2026-12-17 · `art/weapon-wear`
+
+[PR #120](https://github.com/AlexMarinescuTM/Dustline/pull/120) tracks the merge into `dev` and the required Test Run.
+
+Added scratches, chipped edges and uneven roughness to the BR-7, MP5A3, M9, AWM and M67 in Blender. The walnut has lighter scuffs and darker cuts. The stock and grips retain their grain. The shared Blender script `field_wear.py` generates the scratch pattern and packs it into the models.
+
+The game now loads baked finishes for the M9, AWM and M67 alongside the refreshed BR-7 and MP5. The existing moving parts, scope glass and sight dots stay independent. The five model downloads total about 9.85 MB, up about 6.06 MB.
+
+Checked the first-person models in Chrome, regenerated the Blender previews and verified the production build and all 414 tests. Added coverage for the new baked materials and moving parts.
+
+Updated §1 to record the full branch, pull request and merge workflow and linked it from `AGENTS.md` for future sessions.
+
+### 2026-12-17 · `fix/butt-pad-flush`
+**Status:** merged into `dev` (PR #118), after the required Test Run check passed.
+
+The owner asked to fix the butt pad tipping off the chest for all guns (§7 item 56).
+
+**Why it tipped.** Aiming up or down, only the head, arms and gun turned with the aim. The chest, plate carrier and shoulders (the trunk) stayed upright, and the gun turned about one end of its butt pad: the toe aiming down, the top aiming up. That end stayed on the chest, but the other tipped off it, 5 cm at 0.5 rad and 9 cm at 1 rad, on every gun. Crouched aiming level it was off by 2 cm, because the crouch leans the trunk forward and the gun stayed level.
+
+**The fix.** Looking up or down, the soldier hinges at the hips by the view's pitch, as people do (as far as 1 rad, as the aim already went), so his chest turns with the gun.
+- The hips go the other way, back looking down and forward looking up (0.3 m × the sine of the hinge), to keep his weight over his feet. They drop a little so the legs still reach the planted feet (two-bone IK, `solveLeg` with the hips moved).
+- While aiming, the hinge takes the place of the trunk's lean into the run or the crouch, so the chest is square to the gun.
+- Your own body (seen looking down) doesn't hinge.
+- One shared function, `hingeHips` and `hingeShift` in `shared/constants.ts`, gives the hinge, the hips' shift and drop, and how far a point over the hips moves.
+
+**The head's hitbox follows**, as it already does with leaning, so the head you see is the head the server hits. The hinge moves the head: at 1 rad down about 34 cm forward and 36 cm lower; at 0.6 rad up about 23 cm back and 14 cm lower. So `rayPlayer` now takes the pitch and moves the head sphere by `hingeShift`.
+- The server passes each player's pitch, and keeps it in the lag-compensation history (`PoseHistory`, interpolated like the lean).
+- The client's predicted hits pass the soldier's drawn pitch (`drawnPose`).
+- The body box stays where it was (it is 72 cm wide).
+- Your own camera and the point shots leave from don't move.
+
+**Measured** on live soldiers in the browser (one with the BR-7, one with the MP5, in the open):
+- The butt pad's top and bottom are within 0.07 cm of the same depth on the chest at every aim from 1 rad down to 1 rad up, standing and crouched. Before, the free end was 3–9 cm off.
+- The head you see is 15.5–22 cm from the server's head sphere at every pitch, as at level aim. Before, it was 14–36 cm, growing with the pitch; with the sphere left fixed it would have been up to 65 cm.
+
+**Tests** (411, all passing):
+- `tests/physics.test.ts`: the hinge does nothing looking level and stops at 1 rad; it bends as far as the view pitches, with the hips the other way and the legs as long as before; nothing below the hips moves. A soldier looking down is hit in the head lower and further forward (and not over where his head was); looking up, further back.
+- `tests/net-smoothing.test.ts`: the pose history interpolates the pitch.
+
+*Checked:* the type check, the build and the tests. Renders of both guns before and after, aiming 0.7 rad down, level and 0.6 rad up, whole body and close on the chest. A real offline match against Medium bots: the bots fought and hit (a kill, and me shot to 25 health), with no errors.
+
+*Gameplay note:* a soldier aiming steeply down now bows over, so his head is lower and further forward, and the server's head sphere moves with it. Aiming up he leans back.
+
+Files: `shared/constants.ts`, `shared/physics.ts`, `server/game.ts`, `server/history.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `tests/physics.test.ts`, `tests/net-smoothing.test.ts`, `README.md`, `dustline.md` (§5 Hitboxes, §6 file map, §7 item 56, this entry).
+
+### 2026-12-17 · `fix/soldier-mp5-butt`
+**Status:** merged into `dev` (PR #117), after the required Test Run check passed.
+
+The owner asked to fix the soldiers' MP5 butt sitting too high (§7 item 56), and then that it should be the same as the battle rifle's, always fixed to the shoulder when aiming down the sights.
+
+**Why it sat high.** A soldier aiming puts his right eye on the gun's sight line, and the gun's height follows from it. The butt's height then depends on how far below the sight line it is. That is 13.8 cm on the BR-7 and the AWM, but only 7.45 cm on the MP5: its iron sights are 40 mm over the bore, and its stock is in line with the bore. With the same head pose, the MP5's butt sat 6.3 cm above the shoulder pocket for every face, up on the collarbone by the chin. The others sit 4 mm below it.
+
+**The fix** (`src/game/Soldier.ts`). Each gun has its own aiming head pose (`AIM_HEAD`). The BR-7 and the AWM keep the old one (`AIM.head`). For the MP5, the head comes further forward and down onto the stock, as people shoot low-sighted guns: pitch −0.45 instead of −0.3 (about 9° more) and 4.4 cm lower, with the same roll (from a search over pitch, drop and roll across the 40 test faces). The MP5's butt pad now sits just where the BR-7's does, within 1 mm: its middle and its toe, so it also turns the same way aiming up or down. `rifleAimAt` and the soldier's pose use the gun shown.
+
+**Tests:** `tests/soldier-hold.test.ts` works out the eye with each gun's head pose, and holds the MP5 to the same limit as the others (the butt within 2.5 cm of the pocket; it was allowed 9 cm, and had to be above it). A new check: the MP5's butt pad is within 2 mm of the BR-7's, and its toe within 5 mm, for every face.
+
+*Checked:* the type check, the build and the tests pass. Measured on live soldiers (one with each gun, in the open), against the trunk (the chest and shoulders, which don't turn with the aim): aiming level, 0.5 and 1 rad down and up, crouched and leaning, the MP5's butt pad sits where the BR-7's does, within about 1 cm and mostly a few millimetres. Renders of a soldier aiming the MP5 before and after, from the side, front and close: the butt pad is now in the pocket in front of the right shoulder, the cheek on the stock's strut and the eye behind the rear sight, with no part of the face in the gun. Both guns side by side aiming down, level and up.
+
+Left as it was, for both guns: aiming steeply, the gun turns about one end of the butt pad (the toe aiming down, the top aiming up), which stays on the chest, while the other end tips 5 cm off it at 0.5 rad and 9 cm at 1 rad (§7 item 56).
+
+Files: `src/game/Soldier.ts`, `tests/soldier-hold.test.ts`, `dustline.md` (§6 file map, §7 item 56, this entry).
+
+### 2026-12-17 · `feat/mp5-in-game`
+**Status:** merged into `dev` (PR #116), after the required Test Run check passed.
+
+The owner asked for the MP5 to go into the game as a third primary, next to the BR-7 and the AWM. Their choices: 9×19 mm, 800 rounds a minute full auto, 30 rounds; about 22 damage, falling off past about 25 m; quick to aim and reload, and the best from the hip; carried by Medium and Hard bots too.
+
+**The gun's numbers** (`shared/constants.ts`, §5): `MP5`, `WEAPONS.mp5`, and `'mp5'` in `WeaponId`, `PrimaryId` and `PRIMARIES` (BR-7, MP5, AWM). `WeaponStats` gains two optional fields: `falloff` (full damage up to `from`, a straight line down to `least` of it at `to`; `damageAt`), which the server applies by the hit's distance (`server/game.ts`), and `adsRate`, how fast the gun comes up to the sights (the others keep 14).
+
+**Bots** (`server/bot.ts`, `server/hardBot.ts`, §4): `Bot.primary` is now set for every bot by `choosePrimary(slot)`: Medium bots in odd slots carry the MP5, and Hard bots in every third slot (0, 3, 6) carry it instead of the AWM. A Hard bot with the MP5 keeps its fighting style's engage range to 12 m at most (`SMG_RANGE`). Bursts are half as long again with the MP5, and shots come at the gun's own rate. Early reload in cover below 14 rounds, low ammo at 6.
+
+**The model in the game.**
+- `dustline_blender/weapons/scripts/mp5_model.py`: two changes to the model. The rear drum's aperture is 2.4 mm across (it was a pinhole that hid the front sight), and the trigger and its guard moved 15 mm back, to where the finger reaches from the grip. The .blend and its seven previews were made again.
+- `scripts/mp5_bake.py` (new): bakes the worn Cycles materials into three 2048² textures (`textures/mp5_submachine_gun_{basecolor,roughness_metalness,normal}.png`) and exports `src/game/models/mp5_submachine_gun.glb` (2.2 MB): the parts body, bolt, mag (with its top round), puller (the cocking handle), selector, stock and trigger, in the gun's own space, the bore on z, the sight line 40 mm above it.
+- `src/game/mp5Model.ts` (new): loads it once before a match, as the BR-7's look does (at most 15 s, never failing: plain boxes with the same parts stand in). `splitRearSight` cuts the rear drum out of the body as its own mesh.
+- `scripts/mp5_icon.py` (new) traces the loadout icon (`gunIcons.ts`) from the model's side. The loadout shows three cards (`styles.css`, `Loadout.tsx`: "Automatic · close quarters").
+
+**First person** (`src/game/Weapon.ts`, `handPoses.ts`, `gunShapes.ts`).
+- The gun is held like the BR-7, at its real size: the right hand round the pistol grip with the finger on the trigger (`mp5Right`, fitted to the grip's outline `MP5_GRIP`), the left under the slim handguard (`mp5Left`).
+- Aiming puts the eye 60 mm behind the drum. The drum fades as it comes to the eye (to 7%: `PEEP_FADE`), so you look through its ring at the hooded front post, as with a real peep sight.
+- The bolt cycles with each shot and stays forward when empty (the MP5 has no hold-open).
+- The reload: from empty, the magazine is pulled and dropped (it falls and bounces, `debris.ts` `mp5Mag`), a fresh one comes from the pouch and is pushed home, then the left hand goes up to the cocking handle, pulls it back and slaps it down so the bolt flies home. With rounds left there is no cocking (30 + 1). The left hand changes shape through it (`mp5Open`, `mp5Mag`, `mp5Charge`), and the gun rolls and jolts as the magazine seats and the bolt slams.
+- Its casings are the pistol's 9 mm ones, thrown at the pistol's speed. It has its own barrel heat and smoke (`barrelHeat.ts`), a smaller muzzle flash, and wall pull-back from 0.75 m.
+
+**Sound** (`Audio.ts`): the pistol's recorded 9 mm shot, pitched down 6% and a touch quieter, heard to 350 m; the reload's steps (magazine out, pouch, in, cocking handle back, bolt home) timed to the animation.
+
+**Soldiers** (`Soldier.ts`): other players and bots carrying the MP5 show it, in its Blender look, aimed with the sight line through the right eye and the butt in the shoulder. The hands use the rifle's pose, moved to the MP5 (`SOLDIER_MP5`, `LEFT_ON_MP5`). Until the model has loaded they show the BR-7.
+
+**The 3D viewer** (§1 rule 9): `mp5-game-3d.html` (outside the repo, 7.2 MB, opens from disk), built from the game's own code (`new Weapon(...)`, the MP5 with its hands). It has the views (with through the sights), the moving parts, numbered parts (the trigger, the guard and the rear sight marked as changed), and the model before this change shown below it.
+
+**Tests** (406 in 36 files, all passing):
+- `tests/mp5-look.test.ts` (new).
+- `constants.test.ts`: the MP5's numbers against the others; the falloff.
+- `server-game.test.ts`: 22 damage up close, 15 past 50 m, only its carrier can fire it; which bots carry what.
+- `hands.test.ts`: the MP5's poses build, and the trigger finger rests on the trigger.
+- `soldier-hold.test.ts`: the soldiers' MP5 butt and sights.
+- `gun-icons.test.ts`: the MP5's icon, its size from the model.
+
+*Checked:* the type check, the production build (no size warning) and the tests pass. Pictures of the first-person view (hip, aimed, every step of both reloads, close-ups of each hand), of soldiers holding it from the side and front, and of the loadout. A real offline match against bots: picked the MP5, aimed, fired a burst (8 rounds in 0.6 s) and reloaded, with no console errors. It has not been play-tested by hand. §7 item 56 lists what is left.
+
+Files: `shared/constants.ts`, `server/game.ts`, `server/bot.ts`, `server/hardBot.ts`, `src/game/mp5Model.ts` (new), `src/game/models/mp5_submachine_gun.glb` (new), `src/game/Weapon.ts`, `src/game/handPoses.ts`, `src/game/gunShapes.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `src/game/Audio.ts`, `src/game/debris.ts`, `src/game/barrelHeat.ts`, `src/App.tsx`, `src/components/gunIcons.ts`, `src/components/Loadout.tsx`, `src/styles.css`, `dustline_blender/weapons/scripts/mp5_model.py`, `scripts/mp5_bake.py` (new), `scripts/mp5_icon.py` (new), `textures/mp5_submachine_gun_*.png` (new, 3), `mp5_submachine_gun.blend` and its previews, `tests/mp5-look.test.ts` (new), `tests/constants.test.ts`, `tests/server-game.test.ts`, `tests/hands.test.ts`, `tests/soldier-hold.test.ts`, `tests/gun-icons.test.ts`, `README.md`, `dustline.md` (§4, §5, §6, §7 item 56, this entry).
+
+### 2026-12-17 · `feat/mp5`
+**Status:** merged into `dev` (PR #115), after the required Test Run check passed.
+
+The owner asked for a new weapon, the H&K MP5, researched first and made in Blender. After the research they chose: start fresh, the MP5A3 (retractable stock), modelled by hand in a script (not bought from TurboSquid, whose page refused automated access), and later a third primary in the game. An earlier MP5 file made by another session (a fixed-stock, MP5A2-style model, never committed) was "horrible"; they asked for it to be reworked "to look like a real one". This branch is the Blender model only: the game doesn't use it yet.
+
+**The research** (Wikipedia, Small Arms Survey, NRA Museum, H&K's brochure, American Rifleman, IMFDb and others): 9×19 mm, roller-delayed blowback from a closed bolt, about 800 rounds a minute; a 225 mm barrel; 660 mm long with the A3's stock out, 50 mm wide; a rotary drum rear sight (four apertures) and a hooded front post, the sight line 40 mm over the bore; the cocking handle in a slot on the left of the tube over the barrel, at 45°; the selector (S-E-F) on the left over the grip; a curved 30-round steel magazine; the ejection port on the right, over the magazine well.
+
+**The model** (`dustline_blender/weapons/scripts/mp5_model.py`, Blender 5.3; the command is at its top). Built in millimetres from those sizes: 664 × 277 × 50 mm.
+- The receiver: a stamped tube, its top round and its sides flat, with the stock's channels, the claw mount's recesses, spot welds and push pins; the end cap with the stock's latch; the cocking lever tube and its slot; the ejection port, the bolt showing through it.
+- The barrel with its three lugs and threaded muzzle; the front sight (hooded post, sling loop); the rear sight's drum in its bracket; the slim handguard, widening forward, with narrow grooves and a lip.
+- The magazine well (markings "MP5A3", "Kal. 9mm x19" and a serial; no H&K logo), the paddle and button releases; the curved magazine (ribbed, a floorplate, a round on top).
+- The trigger housing and guard, the trigger, the selector with its letters; the pistol grip, set back 20°, rounded, with a palm swell and three finger grooves, in worn walnut.
+- The A3 stock: two steel struts bent down into a yoke, a grooved rubber butt pad, a sling loop.
+- Worn procedural Cycles materials (the BR-7's `worn_steel` helpers): satin black steel worn bright on the edges, scratched, grimy in corners, dusty on top; black polymer; rubber; the walnut's grain turned to run down the raked grip.
+- The moving parts are objects of their own under named empties, for the game: `cocking_handle`, `bolt`, `magazine`, `trigger`, `selector`, `stock`.
+- Reload actions (30 fps), each part's own: tactical (frames 1–54: the magazine out, a fresh one, `magazine_reload_new`, in; the handle stays forward) and empty (1–75: the same, then the cocking handle and the bolt pulled back about 45 mm and let go).
+- Seven Cycles renders (160 samples, denoised, the BR-7's and AWM's studio light): `previews/mp5_submachine_gun_{side,left,hero,receiver,front,sights,stock}.png`. Running the script again gives the same file and renders.
+
+**The 3D viewer** (§1 rule 9): `mp5-3d.html`, outside the repo, built from the .blend exported as GLB (the MP5 isn't in the game's code yet, so it can't be built from it): the views (with through the sights), numbered parts, the moving parts (handle pulled, magazine out, stock collapsed, trigger, the selector on S, E or F), the old MP5 file below. Plain colours there; the worn look is in the renders. No hands until the game has the gun.
+
+Files: `dustline_blender/weapons/mp5_submachine_gun.blend` (new), `dustline_blender/weapons/scripts/mp5_model.py` (new), `dustline_blender/weapons/previews/mp5_submachine_gun_*.png` (new, 7), `dustline.md` (§6 file map, this entry).
+
+### 2026-12-17 · `chore/chunk-warning-limit`
+**Status:** merged into `dev` (PR #114), after the required Test Run check passed.
+
+The owner pasted the build's "(!) Some chunks are larger than 700 kB after minification" warning and asked whether anything there needed fixing. The chunk was `three` (three.js alone): 700.67 kB minified, 177 kB gzipped, just past the 700 kB limit set in `chore/split-vendor-chunks`. It was the same, byte for byte, on `dev` before `fix/soldier-gun-ads`. The game's own code (413 kB) and the head data (316 kB) were already in chunks of their own. The owner: "yes, raise the limit to 750".
+
+- `vite.config.ts`: `chunkSizeWarningLimit` from 700 to 750 kB, and its comment updated (three.js is now about 700 kB, not 630). The warning still fires for any chunk past 750 kB, the game's own code included.
+- No §7 item: nothing is left open.
+
+Files: `vite.config.ts`, `dustline.md` (§6 file map, this entry).
+
+### 2026-12-17 · `perf/soldier-stutter`
+**Status:** merged into `dev` (PR #112), after the required Test Run check passed.
+
+The owner asked for a code review of the latest PRs focused on performance (frame times, frame rate, stutters), then: "yes, fix them, open the PR and merge to dev". The review measured the soldiers' new look (PRs #103, #107, #108, #111) against the code at PR #100 and found four things to fix. Numbers are from headless Chrome on an Apple M4 Pro, the game's own soldier code in a test scene (a ground and a sun casting shadows; no level, no post effects).
+
+**1. Each new soldier sent shared textures to the graphics card again (`Soldier.ts`, `gunParts.ts`, `clothTextures.ts`, `faceTextures.ts`, `rifleLook.ts`).** In three.js, a texture's clone() marks the image it shares as changed, so the whole image (and its mipmaps) is uploaded again. Each soldier cloned the BR-7's baked colour map (about 29 ms alone), his face, eye and lash maps, and every cloth and surface map.
+- The face's, eyes' and lashes' maps and the rifle look's are now used as they are, marked `userData.shared`; `Soldier.dispose` leaves shared maps alone.
+- The cloth and surface maps (each repeated at its own size) are made once per texture and repeat and shared by every material (`tiledShared`).
+
+**2. The same padded shapes were made again for every soldier (`softShapes.ts`).** The pouches, pads, pack and belt (`soft`, `softBand`: a rounded box, its seams welded, each face puffed out) cost about 15 ms a soldier. Each is now made once and handed out as a copy.
+
+**3. A soldier with a look not seen before compiled shaders mid-match (`Engine.ts`, `Soldier.ts`, `muzzleFlash.ts`).** Shaders were compiled as each soldier joined. The first one with a scarf (two-sided cloth) or another new look stalled the frame he first showed in by 37–226 ms. The first soldier drawn also sent all the soldiers' shared textures then.
+- While the match loads, `warmUpSoldiers` builds a few soldiers who between them wear every look (`sampleLooks`: glasses or not, scarf or not, headset or not, each kind of facial hair), shows every part (the sniper rifle, the shield, the glint, the muzzle flash too), compiles them with the scene's lights and sends their shared textures (`initTexture`).
+- Their shapes are then freed but not their materials (`Soldier.dispose(true)`, `MuzzleFlash.dispose(true)`): three.js deletes a shader when the last material using it is disposed, so throwing them away would have deleted the shaders just made. They go with the renderer when the match ends.
+- This also moves the soldiers' one-off setup (the face textures, about 0.7 s the first time) out of the start of the match, where it was a freeze, into the loading.
+- A soldier's look now comes from `lookOf(name)`.
+
+**4. The cloth's three-sided maps (`soldierLook.ts`).** Each cloth pixel read its colour, normal and roughness maps three times (once per side). A side whose share of the blend is under 2% is now dropped (the others scaled back up to the whole) and not read at all, so most pixels read one side instead of three. The reads are in a branch, so the mipmap's slopes are taken before it (`textureGrad`).
+
+**Measured (dev → this branch)**
+- A soldier joining, after the first: built in about 30 → 13 ms, first drawn in about 38 → 9 ms (worst 45 → 13 ms). No shader compiled mid-match: on `dev`, 2 of 15 joining soldiers compiled one.
+- The first soldier seen: about 810 ms (17 shaders, all the shared textures) → about 34 ms (1 shader, the shadow pass's, which the level's own shadows compile in the game). The warm-up takes about 0.8 s while the match loads; from Deploy to the join screen still took about 8.3 s on both.
+- Eight soldiers filling a 1080p screen: 7.1 → 6.5 ms a frame.
+- **Picture:** the same close-up on `dev` and the branch differs by 0.005 of 255 on average, at most 11 of 255 on a few pixels where two sides of the cloth's maps meet (PSNR 71 dB).
+- **In the game:** two browsers on the built game. Player A played, and player B deployed and joined mid-match. On `dev`, one of two runs had a 67 ms frame on A's screen as B joined. On the branch, no frame over 25 ms in two runs, and no errors.
+
+*Checked:*
+- New `tests/soldier-stutter.test.ts` (4): a tiled texture is made once per repeat, marked shared, and asking again doesn't flag its image; two materials of a surface share their maps; soft shapes come as copies with the same shape that the caller can change and dispose; the sample looks cover every look.
+- `npx tsc --noEmit`, `npm test` (395) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/Engine.ts`, `src/game/Soldier.ts`, `src/game/muzzleFlash.ts`, `src/game/softShapes.ts`, `src/game/gunParts.ts`, `src/game/clothTextures.ts`, `src/game/faceTextures.ts`, `src/game/rifleLook.ts`, `src/game/soldierLook.ts`, `tests/soldier-stutter.test.ts` (new), `dustline.md` (§6 file map, this entry).
+
+### 2026-12-17 · `fix/soldier-gun-ads`
+**Status:** merged into `dev` (PR #111), after the required Test Run check passed.
+
+The owner asked, under "[Soldiers - Gun Position - Blender]": "The guns clip through the soldier when they ar eholding it. I would like for that to be fixed. - When a soldier is shooting i would for him to aim down sights." On a first version (the butt up on the shoulder, by the neck) they said: "it looks very bad. please do research about gun positions and how it should look. some key features: - when aiming down hip the the head should be at an angle and the right eyes should align with the sight - in the resting position the weapon should be down but the weapon should not clip with the soldier", then "also please keep in mind that when aiming the but of the weapons should be placed in fron of the shoulder", and "always use blender for the 3d models".
+
+**What was wrong.** On `dev` the soldiers held the rifle with its butt pad 7 cm *behind* the front of the shoulders, so the stock went through the chest and the plate carrier. The arms were built once around that pose and only turned as whole pieces, so the forearms were squashed (15.6 cm) to reach. The sight line was nowhere near an eye.
+
+**How a rifle is held (research).** Rifle drills (low ready and shouldering, cheek weld) agree on these points:
+- **Aiming.** The butt goes in the shoulder pocket, the hollow under the collarbone in front of the shoulder joint. The cheek comes down onto the stock, the head tipped forward and over, until the eye is on the sight line.
+- **Low ready.** The butt stays in the pocket and the muzzle drops, about 30–45°, toward the ground a few metres ahead.
+- **Body armour.** The plate carrier pushes the butt forward onto its shoulder strap. The torso is turned side-on (bladed) and the head comes forward.
+
+**The hold** (`Soldier.ts`)
+- **Aiming down the sights.** He aims while he fires and for 1.5 s after each shot (`AIM_HOLD`), and while he looks through a scope. The rifle comes up and down on a spring (about 0.2 s), and not while he sprints.
+  - The butt pad's middle sits in the pocket in front of his right shoulder: 13 cm right of the middle, level with the shoulder joint, just in front of the carrier's strap (`AIM.pocket`).
+  - The head tips forward 17° and over 23° onto the stock, and comes 6 cm forward, 3 cm down and 2 cm right (`AIM.head`).
+  - The rifle's height and side come from his right eye, for each face (`rifleAimAt`, from `eyeCentres`). The sight line (the holographic sight's window, or the scope's axis) goes exactly through the eye, aiming level, up or down. Measured: 0.00 cm off, with the line along the aim.
+  - Aiming up or down, the rifle and head turn about the pocket, so the butt stays in it: about the butt's toe aiming down and its heel aiming up, as the other end would swing back into the chest or the strap.
+  - The torso is turned side-on (−0.6 rad) and the left shoulder rolled 8 cm forward, so the left hand reaches the handguard.
+- **Low ready** (not firing). The butt stays in the pocket, the head comes up, and the muzzle drops 29° (0.5 rad) about the butt's toe. About anything higher, the bottom of the butt swings back into the chest (it went 6 cm into the front plate in a first try). Sprinting, the carry is as before, turned about the pocket and carried 6 cm forward. Against a wall, the rifle is raised about the pocket and lifted off it.
+- **Arms.** The arms are a tall man's (32.5 and 27 cm), and two-bone IK places the elbows every frame (`elbowAt`), so the hands stay on the rifle wherever it goes. When a hand is out of reach, the shoulder reaches after it, by up to 7 cm (`REACH_MORE`). The gloves sit in the forearms, posed from the rifle, and the ragdoll starts from the solved joints.
+- `handPoses.ts`: `SOLDIER_RIFLE` (where the hands are posed round the rifle) moved to the aiming place. The left hand moved 5 cm back on the handguard, near the receiver, as the arm reaches no further with the rifle at the eye.
+- Your own body (`firstPerson`) keeps its torso square (no blade).
+
+**Checked** in the game's own soldier (a Vite page in the session's scratchpad: headless Chrome, a ray test of every rifle vertex against the body's closed shapes) in 21 poses: ready, aiming level, up and down, ready up and down, walking, running, run-aim, sprint, crouch, crouch-aim, leaning both ways, and the sniper scoped and ready.
+- **The body.** No rifle point goes into the torso, plate carrier, pouches or head in any pose (on `dev`: the chest, the plate and the pouches). Both hands reach in every pose.
+- **What still touches:**
+  - **The cheek weld.** Aiming, the cheek and beard touch the stock by 1–3 mm (sniper: 7 mm, its cheek riser is higher).
+  - **The right forearm and the grip.** The right sleeve's cuff overlaps the grip by about 3 cm, as on `dev`.
+  - **The left wrist.** The left glove's cuff is about 9 mm into the handguard.
+- **Cost.** One soldier's `update()` takes about 0.003–0.004 ms, against 0.002–0.0025 ms on `dev`: about 0.0015 ms more a soldier (the IK), timed in headless Chrome on one Mac.
+
+**Renders in Blender** (`dustline_blender/soldiers/scripts/soldier_pose_renders.py`, new)
+- The script imports a `.glb` of one soldier exported from the game, gives him the worn look (`soldier_worn_look.py`'s materials, light and render settings, by running it up to its own cameras) and renders him in Cycles. The views are his right side, front-right, and close up from the right at eye height (aiming, the eye and the sight on one level line). It uses the Metal GPU on a Mac.
+- `dev` and this branch were exported aiming, at low ready and scoped with the sniper rifle: six `.glb` files, from the scratchpad page with three.js's GLTFExporter, the materials named by role as in `glb/soldier.glb`. The renders are `previews/hold_{before,after}_{aim,ready,sniper}_{side,front,eye}.png` (Cycles at 1600×1200, kept at 1200×900). The `.glb` files stay in the scratchpad, as before.
+
+**Tests:** `tests/soldier-hold.test.ts` (new):
+- Each rifle's butt pad and sight in the hold match its shapes.
+- For 40 faces, the sight line goes through the right eye, and the butt's middle is within 2 cm of the pocket, its back at the pocket's depth and behind the eye.
+- The ready pose points down.
+- The IK puts the elbow on both bones, bent the pole's way, and reports the shortfall when out of reach.
+
+Files: `src/game/Soldier.ts`, `src/game/handPoses.ts`, `tests/soldier-hold.test.ts` (new), `dustline_blender/soldiers/scripts/soldier_pose_renders.py` (new), `dustline_blender/soldiers/previews/hold_*.png` (new), `dustline.md` (§6 file map, §7 item 55, this entry, the release entry below).
+
+Checks: `npx tsc --noEmit` clean; `npm test` 391 passed (34 files); `npm run build` OK.
+
+### 2026-12-16 · release: `dev` into `main`
+**Status:** merged into `main` (PR #85, at `7467b6d`), after the required Test Run check passed; `dev` fast-forwarded to the same commit.
+
+The owner: "please set merge dev into main, check if both of them are the same and then delete all of the unsued wortrees and the brnaches that we don't use anymore." After the merge, `main` and `dev` point at the same commit. The merged branches' worktrees and branches were deleted, locally and on `origin`. The worktrees of work still open were kept. No files changed, so this entry rides with the next change.
+
+### 2026-12-16 · `feat/soldier-blender-look`
+**Status:** committed; PR to `dev` (the owner: "when it's done please commit the PR and then merge to dev").
+
+The owner asked: "can you please do the same for the soldiers models ? import them to blender and do a more realsitic rendering. make them look more real and less plastic. Their uniforms should lookmore realistic, a bit darker, have more camo a bit worn." As with the BR-7, step 1 is the look in Blender, shown as renders. The softer shapes asked for afterwards change the game too (below), and step 2 brings the look into the game (below).
+
+**The export** (`dustline_blender/soldiers/`)
+- `glb/soldier.glb`: one soldier as the game builds him (after the softer shapes below) (`Soldier.ts`, the name "Rook", the blue team), standing with his rifle after 1.5 s of idle. Built in headless Chrome with the game's own modules and saved with three.js's GLTFExporter. Left out: the name tag, the scope glint, the spawn bubble, the muzzle flash, the lights and the hidden sniper rifle. 57 meshes, about 117,000 triangles (100,000 before the softer shapes), 1.73 m tall. Materials are named after their role in `Soldier.ts` (`uniform_shirt`, `uniform_trousers`, `plate_carrier_molle`, `plate_carrier`, `gear_cordura`, `helmet_cover`, `shemagh`, `glove`, `boot_suede`, `boot_sole`, `skin`, `hair`, `eye`, `team_band`, `rifle_*`, ...). The textures keep their tiling, and the UVs are in metres, as the game lays them.
+- `soldier.blend`: that `.glb` imported into Blender 5.3, untouched.
+
+**The look** (`soldier_worn.blend`, made by `scripts/soldier_worn_look.py`; Cycles, procedural)
+- Uniform: a new five-colour camouflage, darker than the game's tan desert pattern: a brown-khaki ground with olive, earth brown, dark umber and a few pale sand strokes. It is baked once into a seamless 1024 px tile of 0.84 m (the game's `CAMO_TILE`; `textures/camo_tile.png`, drawn with noise on a torus so its edges meet). It is laid on from three sides and blended where they meet (box projection in each part's own space). The game's UVs are projected from one side per face and stretch on rounded parts, so the camouflage smeared down the sides of the legs; laid on this way, it doesn't.
+- On the cloth: a soft sheen and little specular, in place of a plastic shine. A fine weave and folds in its relief. Sun-bleached, rubbed patches. Grime in the creases. Dark earth rising from the boots (higher on the trousers). A film of dust.
+- Plate carrier, pouches, belt, pack: darker coyote nylon, keeping the game's own weave and MOLLE maps, dusty and scuffed the same way. Helmet cover: the same camouflage. Gloves, boots, shemagh: suede and cotton, darker, dusty.
+- Skin: light under it (subsurface scattering), a little oil, no gloss. Hair: the game's stacked shells made mostly see-through.
+- The rifle: the BR-7's worn steel and walnut, taken from `weapons/br7_battle_rifle_worn.blend`.
+- `previews/soldier_worn_{full,chest,legs,back}.png` and `previews/soldier_before_{...}.png` (the untouched soldier with the same lights and cameras): Cycles, 1200x1500, the city HDRI, a low warm sun, a grey backdrop.
+- Not solved yet: the beard still reads as a dark block. The game draws it as stacked shells, and making them see-through isn't enough.
+
+**Softer shapes (in the game too)**
+
+The owner, on the renders: "looks good but can you get rid of that blocky look the soldiers have ?" Asked which blockiness, they answered: "The body shapes". The soldier's gear was boxes with one bevel on each edge (`rbox`, a `RoundedBoxGeometry` of 1 segment: a chamfer). His thighs and shins were straight capsules, and a cylinder sat round the top of each boot. The geometry is code, so this changes the soldiers in the game as well as in the renders.
+- `softShapes.ts` (new):
+  - `soft(w, h, d, r, puff)`: a padded box. Its edges are well rounded (at least a quarter of its thinnest side; 2–3 segments by size) and its faces are puffed out in the middle like stuffed nylon. The normals are shared, so it has no hard edge.
+  - `smoothLimb(length, radius(s))`: a limb as one lathe, its radius following a profile down its length, with a dome at each joint.
+  - `softBand(w, d, h, thick)`: an oval padded band with rounded edges, for the belt.
+  - `ease`: a smoothstep.
+- `Soldier.ts`:
+  - The pouches, plates, carrier, cummerbund, pack, radio, holster, drag handle, knee pads and leg straps use `soft` in place of `rbox`. The plates in their carrier are puffed more (0.22). The buckle, the flap tabs and the team patch stay crisp.
+  - The belt is a `softBand` round the waist, in place of a flat box.
+  - Thigh: a `smoothLimb` that tapers from 10 cm to 8.3 cm toward the knee.
+  - Shin: the calf narrows to the ankle, the trousers blouse over the boot top, then tuck in. The separate cylinder at the boot top is gone.
+  - More segments on the hips, waist and chest capsules, the shoulders, the round pouch, the shemagh and its knot, and the elbow pads, so their outlines are smooth.
+- Cost: a soldier (body, head and rifle) is about 117,000 triangles, up from about 100,000 (+17%). A first try with more segments on the padded boxes reached 134,000 and looked no rounder.
+- `tests/soft-shapes.test.ts` (new): each shape is closed and faces outwards (its volume is positive and about right), and has the size asked for. The limb has its dome at each joint and the profile's radius halfway down, and the belt is a ring, not a disc.
+- The export, `soldier.blend`, `soldier_worn.blend` and the `soldier_worn_*` renders were made again from the softer soldier. The `soldier_before_*` renders still show the old, blocky one.
+
+**Step 2: the look in the game.** The owner: "go ahead with step 2 on the soldiers". The soldiers are built in code (each with his own face, skin tone, team colour and gear), animated and turned into a ragdoll, so a Blender model of one can't stand in for them. What comes from Blender is the camouflage tile, baked to an image. Its colours, wear and cloth settings are copied from the Blender materials, and its shader work is redone in the game's shaders.
+- `soldierLook.ts` (new):
+  - `loadSoldierLook()`: loads the tile (`src/game/models/camo_tile.webp`, 1024 px, 55 kB, from `dustline_blender/soldiers/textures/camo_tile.png`) once. It never fails and waits at most 15 s. The menu starts it, and a match waits for it with the rifle's look.
+  - `camoTexture(dust)`: the tile worn in. Over it go grime and sweat stains, sun-bleached and rubbed patches, and dust in drifts and grains (more on the trousers). It replaces the old tan desert `camoTexture` in `textures.ts`, which is removed. If the tile hasn't loaded, the same five colours are drawn in blotches; `withUniform` (`clothTextures.ts`) draws it again once the tile is there.
+  - `withSoldierCloth(m, look)`: the cloth's shader. The colour, normal and roughness maps are laid on from three sides in the part's own space and blended where they meet (triplanar), in place of the box-projected UVs. Those smear across every rounded edge of the soft shapes, as each corner of a triangle can take a different side's projection. Dark earth rises from the ground (`dirtUp` metres, `dirt` 0..1, its edge ragged with noise); the soldier sets the ground's height to his feet each frame. Two programs in all (triplanar or not), shared by every soldier.
+  - `clothMaterial()`: a `MeshPhysicalMaterial` with a warm sheen and 0.4 specular, as Blender's cloth.
+- `Soldier.ts`:
+  - Shirt, trousers and helmet cover: the new camouflage (the helmet cover used to be plain tan cloth). Trousers dirty up to 0.55 m.
+  - Plate carrier and its straps darker (`0x625544`, was `0x786849`). Gear `0x52493c` (was `0x5d523e`), dirty up to 0.5 m.
+  - Shemagh `0x9b8f76` (was `0xb7a37b`). Gloves `0x423f36` (was `0x5c5847`).
+  - Boots: dark coyote suede `0x5b4e3e` (was `0x88725a`), scuffed with earth; soles `0x3a3026`.
+  - All of them with the sheen. The first-person sleeves (`Weapon.ts`) get the new camouflage on their own UVs (their shape changes as they move, so no triplanar).
+- The soldiers' rifles: the BR-7's worn look (`rifleLook.ts`: `wholeRifle` merges the look's meshes at rest into the rifle body's space, once; `soldierRifle()`). One shape and one draw per soldier, the look's material copied per soldier so a hit's flash tints it. Without the look, the code-built rifle as before.
+- `server/index.ts`: serves `.webp` as `image/webp`.
+- `App.tsx`: loads the soldiers' look in the menu, and a match waits for it with the rifle's.
+- `tests/soldier-look.test.ts` (new): the shader hook replaces three.js's map, roughness and normal chunks with the triplanar ones, and hands back the dirt uniform. The boots keep their UVs and use a program of their own. The cloth has a sheen and little shine. `wholeRifle` puts each part's meshes, at rest, in the body's space.
+- Checked in the game's own renderer (the world, sun, sky light and post effects of a match, in a preview page in the session's scratchpad), against `dev`: the soldiers are darker and worn, with earth on the boots and lower trousers and walnut on their rifles, and the camouflage runs on across the rounded shapes with no seam or smear.
+- Not done: no skin changes (Blender's light under the skin has no cheap match in the game). The beard is still a dark block. Triplanar costs 9 texture reads per cloth pixel in place of 3; not measured on low-end hardware.
+
+The export page (a small Vite page with the game's modules) is in the session's scratchpad, like the guns'.
+
+Files: `src/game/softShapes.ts` (new), `src/game/soldierLook.ts` (new), `src/game/models/camo_tile.webp` (new), `src/game/Soldier.ts`, `src/game/clothTextures.ts`, `src/game/textures.ts`, `src/game/rifleLook.ts`, `src/App.tsx`, `server/index.ts`, `tests/soft-shapes.test.ts` (new), `tests/soldier-look.test.ts` (new), `dustline_blender/soldiers/` (new: `soldier.blend`, `soldier_worn.blend`, `glb/soldier.glb`, `previews/` (8), `textures/camo_tile.png`, `scripts/soldier_worn_look.py`), `dustline.md` (§6 file map, this entry; the `feat/br7-blender-look` entry marked merged).
+
+Checks: `npx tsc --noEmit` clean; `npx vitest run` 387 passed (33 files); `npm run build` OK (the tile ships as `dist/assets/camo_tile-*.webp`).
+
+### 2026-12-16 · `feat/br7-blender-look`
+**Status:** merged into `dev` (PR #107), after the required Test Run check passed.
+
+The owner asked: "is it possible to make the weapons look better with the help of blender ? for example i was wondering if we could add to the battle riflle a bit more of a scruffy look to it. A more metalic feel to it and the wood to look more realistic." The plan offered two steps: first the look in Blender alone, shown as renders; then, if it is liked, bake it to textures and have the game load the gun from a `.glb`. The owner: "go ahead with step 1 on the BR-7". So this is step 1 only: nothing in the game changes, and the original `br7_battle_rifle.blend` is untouched. The BR-7 had no wood (its stock, handguard and grip were tan polymer); here they become walnut.
+
+**The look** (Cycles materials, all procedural: no textures and no UV maps yet)
+- Steel: fully metallic, worn to bright metal on the sharp edges (Bevel node against the true normal, broken up by noise), fine scratches in patches, darker grime in the corners (inverted ambient occlusion), dust settled on the upward faces, and smudges that change the shine. Three finishes: the receiver, the top cover and the sight body; the blued barrel and small steel parts (shinier); the dark parts (butt plate, flash hider).
+- Walnut: long, irregular streaks along the gun (noise stretched along it, plus faint rings), dark heartwood tones, pores and a thin oil sheen, bare lighter wood worn through on the edges, a few dents, grime in the corners.
+- Magazine: black paint on steel, worn to metal on its edges, with dust and scratches.
+- The imported normals blended across flat faces (soft blotches): they are cleared and the meshes set smooth by angle (35°), so flats stay flat and the barrel round (found by the session doing the AWM).
+
+**Files**
+- `dustline_blender/weapons/br7_battle_rifle_worn.blend`: the gun with the worn materials, renamed after them (`receiver_steel`, `barrel_blued`, `dark_steel`, `walnut_stock`, `walnut_grip`, `magazine_painted`, `sight_glass`), Cycles set as the renderer.
+- `previews/br7_battle_rifle_worn_{side,receiver,stock}.png`: Cycles renders, 1600×900, studio "city" light with a grey backdrop.
+- `scripts/br7_worn_look.py`: makes the file and the renders from `br7_battle_rifle.blend` (the command is at its top; mode `before` renders the untouched gun with the same lights and cameras). Running it again gives the same renders. It makes its paths absolute first: Blender reads a relative render path from the drive's root (`C:\dustline_blender\...`), not the working folder.
+
+**Step 2: the look in the game.** After the renders the owner said: "go ahead with step 2 on the BR-7", then "just commit, push, open the PR and merge to dev".
+- `scripts/br7_bake.py` (Blender) bakes the worn look into textures and exports `src/game/models/br7_battle_rifle.glb` (1.6 MB). It joins the meshes' corners (three.js had every face apart, so each triangle would unwrap alone), unwraps every mesh into one 2048² texture sheet at the same texel density, and bakes base colour, roughness and metalness (through an emission shader, 64 samples, so the bevel and occlusion masks come out smooth) and a tangent-space normal map. One material for the whole gun: base colour, roughness/metalness packed the glTF way, normal map; WebP pictures. The PNGs are kept in `dustline_blender/weapons/textures/`.
+- The `.glb` is named for the game: an empty per part, after `RifleParts`' fields (`gun`, `body`, `bolt`, `puller`, `knob`, `mag`), and a mesh per part and material, `<part>_<material>` with `rifleMaterials`' keys (not a dot: three.js's loader drops dots from names). The rounds and the sight's glass stay out: the game draws its own.
+- `src/game/rifleLook.ts`: `loadRifleLook` loads the `.glb` once (the menu starts it; a match waits for it, at most 15 s, and never fails: if it can't be had, the rifle keeps its code-built look). `dressRifle` swaps each part's gun meshes for the baked shape and material.
+- `Weapon.ts` (`buildRifle`): the first-person BR-7 is still built in code and dressed in the look before its hands and moving parts are set up. So the hands, the reload, the bolt, the charging handle and knob, the magazine (and the one that drops) work as before. The soldiers' rifles keep the code-built look for now.
+- `App.tsx`: starts loading the look in the menu and waits for it with the connection when you deploy. `vite.config.ts`: `.glb` files are assets. `server/index.ts`: serves `.glb` as `model/gltf-binary`.
+- `tests/rifle-look.test.ts`: the `.glb` holds every gun mesh of the code-built rifle, under its part, the same size and place (within 0.1 mm); its parts sit where the rifle's are (the bolt, the folded knob, the magazine); it is under 4 MB with WebP pictures; `dressRifle` swaps only the gun meshes (not the rounds, nor a glove baked into the body). If the rifle's shapes change in `rifleModel.ts`, this fails until the gun is exported and baked again.
+- Checked in the first-person preview with the game's own modules: from the hip (walnut handguard, worn sight and rail) and mid-reload (worn steel receiver, walnut stock, painted magazine, the hands and rounds in place).
+
+Files: `dustline_blender/weapons/` (new: `br7_battle_rifle_worn.blend`, its three previews, `scripts/br7_worn_look.py`, `scripts/br7_bake.py`, `textures/`), `src/game/models/br7_battle_rifle.glb` (new), `src/game/rifleLook.ts` (new), `src/game/Weapon.ts`, `src/App.tsx`, `vite.config.ts`, `server/index.ts`, `tests/rifle-look.test.ts` (new), `dustline.md` (§6 file map, this entry; the `chore/blender-export` entry marked merged).
+
+### 2026-12-16 · `feat/m9-blender-look`
+**Status:** merged into `dev` (PR #106).
+
+After the AWM's worn look (`feat/awm-blender-look`) the owner asked: "do the same worn look for the pistol, but on the pistol please also add a like a vvery worn wood on the sides of the grip." So this is the same step 1 for the M9: the look made in Blender only, with renders to approve. The game doesn't change, and the original `m9_pistol.blend` stays as it was.
+
+**What is new**
+- `dustline_blender/weapons/m9_pistol_worn.blend`: the M9 with procedural Cycles materials:
+  - **grip panels** (`grip_walnut`): very worn walnut. The oil finish is rubbed off in patches drawn out along the grain and on every edge, the bare wood dried and greyed, dirt packed into the open grain and worked in black along the panel's border, scratched across the face, dented, chipped on the edges and cracked along the grain. Where the finish is left the walnut is dark, as with years of hands. In the model the panels were the stippled black inserts: they share a mesh with the back strap and the frame's grooves, so the script gives the wood to the panel's faces outside the frame's sides and leaves the rest black;
+  - **slide** (`slide_nitrided`): dark nitrided steel worn bright on its edges, scratched, grimy (the BR-7's worn steel);
+  - **frame** (`frame_polymer`): black polymer scuffed pale and chalky on the edges; the **back strap** (`backstrap_stippled`) stippled;
+  - **barrel, hammer, pins and sights** (`small_steel`), the **slide release** (`levers_black`, worn anodising), **serrations, trigger and magazine base** (`dark_polymer`);
+  - the sights' **green dots** and the **red ready-to-fire dot** glow (`sight_dots`, `ready_dot`); the round's brass and copper as on the AWM.
+  The imported meshes are loose triangles: the script welds them and smooths by angle (30°), so curves are round and flats flat. The pistol is small, so its wear patterns run twice as fine as the rifles'.
+- `dustline_blender/weapons/previews/m9_pistol_worn_{side,grip,grip_left,slide,hero}.png`: Cycles renders (160 samples, denoised) in the city studio light with an area light, the same as the BR-7's and the AWM's.
+- `dustline_blender/weapons/scripts/m9_worn_look.py`: makes the file and the renders from `m9_pistol.blend` (the command is at its top; mode `before` renders the untouched gun with the same lights and cameras). Its helpers and the steel, polymer, rubber and anodised materials are the AWM script's (the helpers and `worn_steel` the BR-7's); the walnut's grain is the BR-7's, turned to run down the grip; the worn walnut, its scratches (lines only across the panel's face) and the glowing dots are new.
+
+**Known:** the frame's moulded stipple (in the game's texture) is a fine procedural texture here; the lit right panel shows the wear most, the left one in shadow more of the dark finish. Step 2 (the game loading a baked version) isn't started.
+
+Files: `dustline_blender/weapons/m9_pistol_worn.blend` (new), `dustline_blender/weapons/previews/m9_pistol_worn_*.png` (new, 5), `dustline_blender/weapons/scripts/m9_worn_look.py` (new), `dustline.md` (§6 file map, this entry; the `feat/awm-blender-look` entry marked merged).
+
+### 2026-12-16 · `feat/awm-blender-look`
+**Status:** merged into `dev` (PR #105).
+
+The owner asked the other session to give the battle rifle "a bit more of a scruffy look to it. A more metalic feel to it and the wood to look more realistic" with Blender (`feat/br7-blender-look`), then asked here: "Take a look at what the other session is doing in blender and please do it for the sniper rifle." So this is the same step 1 for the AWM: the look made in Blender only, with renders to approve. The game doesn't change, and the original `awm_sniper_rifle.blend` stays as it was.
+
+**What is new**
+- `dustline_blender/weapons/awm_sniper_rifle_worn.blend`: the AWM with procedural Cycles materials, by part (the AWM has no wood: its stock is olive polymer):
+  - **chassis, rail, rings and scope** (`chassis_anodized`): black hard-anodised aluminium worn through to silver on the edges, faint light scratches, oily handling smudges, grime in the corners;
+  - **action and barrel** (`action_nitrided`): dark nitrided steel, worn bright on the edges, scratched, grimy (the BR-7's worn steel, with fainter scratches);
+  - **bolt** (`bolt_steel`): bare machined steel, polished along its length, oily, darker towards its face;
+  - **stock** (`stock_olive`) and **grip panels** (`grip_stippled`): olive polymer with a moulded texture (the grips stippled), scuffed pale and chalky on the edges, polished a little shiny where hands rest, grime in the corners;
+  - **pads, slots and bolt knob** (`rubber_black`): matte black rubber and polymer, greyer where rubbed;
+  - **magazine** (`magazine_painted`): black-painted steel worn through on the edges (the BR-7's);
+  - **lenses** (`objective_lens`, `ocular_lens`): dark coated glass with the coating's purple-green sheen (a thin film);
+  - **the round** (`brass_case`, `copper_bullet`): metal, a little tarnished;
+  - fine tan desert dust settles on everything that faces up.
+  The meshes' normals are recalculated by angle (25°), as the imported ones blended across flat faces.
+- `dustline_blender/weapons/previews/awm_sniper_rifle_worn_{side,action,stock,scope}.png`: Cycles renders (160 samples, denoised) in Blender's city studio light with an area light, the same as the BR-7's.
+
+- `dustline_blender/weapons/scripts/awm_worn_look.py`: makes the file and the renders from `awm_sniper_rifle.blend` (the command is at its top; mode `before` renders the untouched gun with the same lights and cameras). It makes its paths absolute, as Blender reads a relative render path against the drive's root.
+
+**How:** the script's node helpers (the Bevel-node edge mask, the inverted-AO grime mask, the scratches), `worn_steel` and `painted_mag` are the BR-7 script's; the anodised aluminium, bolt, polymer, rubber, lens and dust materials are new.
+
+**Known:** a faint diagonal across the stock's flat side is in the model itself (the original preview shows it too). Step 2 (the game loading a baked version) isn't started.
+
+Files: `dustline_blender/weapons/awm_sniper_rifle_worn.blend` (new), `dustline_blender/weapons/previews/awm_sniper_rifle_worn_*.png` (new, 4), `dustline_blender/weapons/scripts/awm_worn_look.py` (new), `dustline.md` (§6 file map, this entry; the `chore/blender-export` entry marked merged).
+
+### 2026-12-16 · `chore/blender-export`
+**Status:** merged into `dev` (PR #104).
+
+The owner asked whether the guns could be imported into Blender, saved under `E:\Projects\dustline\dustline_blender`, then: "go ahead, add it to gitignore and only export to blender". After the export they changed their mind, to work on the models from other computers too:
+
+> actually i would like for the blender folder with the weapons to be included in git because will probaly do work on another stations also.
+
+So `dustline_blender/` is in the repository (about 16 MB: 9 files), and `.gitignore` only leaves out Blender's backup copies (`*.blend1`, `*.blend2`). Then: "also please add them under a weapons folder in blender", so the guns are in `dustline_blender/weapons/`, leaving room for other kinds of model beside them. Nothing in the game changes: the guns are still built in code. Blender doesn't feed back into the game.
+
+**What is in `dustline_blender/weapons/`**
+- `br7_battle_rifle.blend`, `m9_pistol.blend`, `awm_sniper_rifle.blend`: each gun alone, at rest, in metres (Blender's Z up; the muzzle points along +Y).
+- `glb/`: the same guns as glTF binaries (what the `.blend` files were imported from).
+- `previews/`: a render of each from Blender.
+
+**How it was made**
+- The game's own first-person view (`Weapon.ts`) was built in headless Chrome, and each gun's group was taken from it, the way the game has it. Gone are the hands, the arms and sleeves, the gloves baked into the gun (matched by their materials), the falling magazine, the muzzle flash, the red dot and the lights.
+- The moving parts stay separate objects, named: `body`, `magazine` (with its `round`), `slide` (pistol), `charging_handle` and its knob and `bolt_carrier` (rifle), `bolt` (sniper). Two empties mark the muzzle and the ejection port. Materials keep the game's names (`metal`, `steel`, `polymer`, ...).
+- The surface maps the game makes as raw pixels were turned into images, and the scene was saved with three.js's GLTFExporter. Blender 5.3.1 imported each `.glb` and saved it as a `.blend`, then rendered the preview.
+- Size: the BR-7 is 1.093 m long (16,860 triangles), the M9 0.200 m (11,330), the AWM 1.395 m (20,752).
+- Not carried over: the scope's lens picture and reticle (drawn live by the game; the lens is dark glass here), the shading the game adds in its shaders (the sun on the gun, shade), the M67 grenade (not asked for).
+
+The export scripts (a small Vite page and a Blender script) are in the session's scratchpad, not the repository, like the weapon viewers.
+
+Files: `dustline_blender/weapons/` (new: the three `.blend` files, `glb/` and `previews/`), `.gitignore` (Blender's backups), `dustline.md` (§6 file map, this entry; the `feat/realistic-faces` entry marked merged).
+
+### 2026-12-12 · `feat/realistic-faces`
+**Status:** merged into `dev` (PR #103), after the required Test Run check passed.
+
+The owner said the soldiers' faces looked "too doll like and too plastic" and asked for research, then for all five of its suggestions, with "a .html model for me at the end so i can check it out first." The first version (procedural textures and skin shading on the old code-built head) was turned down: "The eyes look too round, the face still looks plastic, the lips look weird and the beards looks like someone used microsoft paint. Try again." The owner then chose to start from MakeHuman's head, and added: "you can cover the faces a bit more, don't need to actually create a real face that has any resemblance to anyone."
+
+**Findings (why they looked like dolls):**
+- One flat colour and one shine over the whole face. Real skin is redder on the nose, cheeks and ears, darker in its creases, and oilier on the forehead and nose than on the cheeks.
+- No light under the skin: shadows on skin have soft, warm edges, and thin parts (ears) glow when lit from behind.
+- Eyes with no white, iris or catchlight; facial hair as solid raised layers with stair-stepped edges.
+- A smooth, simplified shape: a face built from a handful of curves in code has a low ceiling, however it is painted.
+- How much of this a player sees: at the game's 90° field of view on a 1080p screen a head is about 77 pixels tall at 3 m, 46 at 5 m and 23 at 10 m; through the 8× scope a face at 40 m is about 50.
+
+**1. MakeHuman's head (`tools/head/build.ts`, `src/game/headMesh.ts`).** MakeHuman's base mesh (hm08) and its targets were released under CC0 1.0 in 2020. The tool takes:
+- the head and neck (the body cut below the neck: 4,557 points, 9,056 triangles) and MakeHuman's own layout (UVs) for it;
+- a young adult man's shape (the macro targets, a little more muscle than average, a third of each of the three ethnic shapes);
+- 38 shapes as morphs: the ethnic shapes (as two differences, since their weights add up to nothing), nose (width, hump, tip, length, flare, height), chin, head shape (square, oval, round, lean, full), mouth and lips, cheeks, brows, eyes, forehead and muscle. Each is **anchored at the eyes**: the macro shapes also change the body's height, which moved the whole head by centimetres under its helmet and away from its eyeballs, so that is taken out. Each also records how far it moves the eyeballs;
+- the creases' shadow (ambient occlusion, 64 rays within 3.5 cm, with the eyeballs) and cavity, baked per point;
+- the eyelash cards, and a map of the head's radius by azimuth and height (to fit the scarf, strap, glasses and microphone).
+The data is 310 KB of base64 (offsets as 8-bit numbers with a scale per shape), in a chunk of its own (`vite.config.ts`).
+
+**2. Faces that are nobody's (`faceShape`, `headLook`).** Each soldier's face is a blend of the shapes, picked from their name: the ethnic mix from the skin tone (with some spread), then every shape by a random amount. No face is modelled on a person. Faces are also covered more:
+- the shemagh pulled up over the nose and mouth on about 2 soldiers in 5 (it hides a beard; the strap and microphone go over it);
+- wraparound glasses on 3 in 5 (was 45%).
+
+**3. Skin (`faceTextures.ts`).** Textures painted on MakeHuman's layout (512², about 2 mm a texel), from each texel's place on the neutral head (`headBake`), made once and shared:
+- colour, as a multiplier of the skin tone: redder nose, cheeks, ears, chin and lids, a yellower forehead, a cooler beard zone, mottling and faint freckles, muted rose lips, and the baked crease shadow kept warm;
+- roughness, shine and thinness: an oilier forehead and nose, drier cheeks, wet lips, rougher stubble, less shine in the creases; the ears (and a little the nose's tip) let light through;
+- fine pores (a tiled bump map).
+The skin shading (`withSkin`): light wraps round into the shadow side (furthest in red), light through the ears when the sun is behind, and a dimmer shine than plastic's (F0 0.025) with a second, sharper lobe.
+
+**4. Eyes.** One eyeball each, at MakeHuman's eye, moved with the face's shape, looking ahead and a little down into the lids' opening. The texture (`eyeTexture`, per eye colour, all five made at load): a pupil, an iris (5.9 mm across its radius) streaked out from it, lighter round the pupil with a dark ring at its edge, a white that's never pure white and pinker in the corners, and the upper lid's shadow. Glossy, so it catches the sky. MakeHuman's eyelash cards carry thin lashes (`lashTexture`): upper lashes curling out, fewer and fainter lower ones. The eyes' narrowing shape is milder (up to 0.35), so the iris shows.
+
+**5. Hair.** Where hair grows is a texture per facial-hair style (`hairTexture`: eyebrows, short hair, beard). Hair you see close up is drawn hair by hair from small textures tiled finer than the face's (about 0.2 mm a hair):
+- eyebrows as short strokes lying along the brow, thick by the nose and tapering out;
+- a clean shave's shadow, and stubble as specks of single hairs over a faint shadow;
+- short hair and the short and full beards as shells over the skin (`withFur`, 3 to 7 layers, 3 to 7 mm): each keeps only the hairs that reach it, and towards an edge there are fewer hairs, and shorter, so a beard thins out instead of ending in a line. Far off, where the hairs blur together, a per-pixel dither keeps that thinning (only there: close up the hairs themselves do it). Each hair is darker at its root and lighter at its tip, some hairs lighter than others, with a sheen. Short hair is only grown below the helmet's rim.
+- The darkest hair colours are a little lighter (black hair still catches the light).
+
+**The helmet and the rest.** The helmet is refitted to the new head (centre 18 mm up and 6 mm forward, 130 mm tall, 122 mm to the front): 7–9 mm clear of every face's forehead, more elsewhere, checked over ten faces; its mount and velcro sit on the new shell; the headset's cups are moved out clear of the ears. MakeHuman's neck replaces the old neck cylinder. `PartBuilder`'s flag for a part that keeps its own UVs is now `ownUVs` (was `metreUVs`).
+
+**Cost:**
+- A head is about 15,100–30,200 triangles (median 20,500; was about 11,600–12,100): 9,056 skin, the eyes and lashes, the helmet, and the hair shells (the most with a full beard).
+- The textures take about 0.4 s to make, once, as the first soldier is made (as the match loads), so no soldier joining later stalls a frame; about 10 MB of video memory with mipmaps.
+- Building a head takes about 12 ms (the first one about 60 ms, decoding the data).
+- The download grows by 316 kB (188 kB gzipped), in its own chunk; the game's own chunk is 399 kB (142 kB gzipped).
+
+**The viewer:** `dustline-faces-3d.html` (one file, opens from disk), built from the game's own `Soldier` for both versions: today's from a worktree of `dev`, the new one from this branch. It shows them side by side or one at a time; eight soldiers covering the five skin tones, the facial-hair styles, the shemagh, the headset, bare ears and glasses, or any name typed in; four lights (sun in front, from the side, behind, from above); and sizes as in the game (a close-up, 3 m, 5 m, 10 m, and the 8× scope at 40 m).
+
+Files: `tools/head/build.ts` (new), `src/game/headMesh.ts` (new, generated), `src/game/soldierHead.ts`, `src/game/faceTextures.ts` (new), `src/game/Soldier.ts`, `src/game/parts.ts`, `vite.config.ts`, `tests/soldier-face.test.ts` (new, 7 tests: the textures are made once; creases darker, lips redder and shinier than the cheek, the ears thin; hair on the chin and brows but not the forehead or lips, by style; the head on its own layout, with a beard's shells only on the chin and jaw; faces that differ yet keep the eyes in place and fit under the helmet; the shemagh's and glasses' odds; the skin and fur shaders), `README.md`, `dustline.md` (this entry; §2 assets, §3 commands, §6 file map, §7 item 54; the `revert/real-sounds` entry marked merged).
+
+*Verification:* the type check, the production build (no size warning) and the unit tests (`npm test`: 375 of 375 in 30 files, after merging `dev` with the sound revert) pass (one earlier full run under heavy load timed out the hand worker's test, `tests/hands.test.ts`, which this branch doesn't touch; it passed alone and on the rerun). Checked in renders of the real soldiers in headless Chrome with the game's light (close-ups of eight soldiers from the front and side, the eyes, the beards and the hairline) and in the viewer. Not checked in a real match or play-tested by hand.
+
+### 2026-12-16 · `revert/real-sounds`
+**Status:** merged into `dev` (PR #102).
+
+The owner listened to `fix/real-sounds` (PR #101) and wrote:
+
+> honestly i tihkn the older sounds sounded a bit better. Can you please revert ?
+
+So PR #101 is reverted whole (`git revert -m 1 2877479`): the code, the build recipe and `public/sounds/` are back to `dev` as it was before it (`0c44924`), byte for byte. This file keeps PR #101's entry below, for the record. §2, §6 and §7 are back to what they said before it.
+
+What comes back with the older sounds: the output's `DynamicsCompressorNode` (threshold -8 dB, ratio 14) and the soft clip that doubles the mix, the build's 6–16 dB of limiting on the shots, the AR-15's shots for the battle rifle and the sniper (pitched down to 74% for the sniper), and the bolt made from the rifle's and pistol's parts. The AK-47 and Tikka T3 recordings and the look-ahead limiter are gone from the repo. They can be had again from PR #101's commit (`018544b`) and the library (the recipe in that commit lists every take).
+
+*Verification:* the tree differs from `0c44924` only in this file; `npm test`, the type check and `npm run build` pass.
+
+Files: everything PR #101 changed, back to before it (`src/game/Audio.ts`, `src/game/audioSynth.ts`, `src/game/soundFiles.ts`, `tools/sounds/recipe.json`, `public/sounds/` (31 files removed, 42 restored), `README.md`; `src/game/peakLimiter.ts` and `tests/peak-limiter.test.ts` removed), `dustline.md` (§2, §6, §7 back to before PR #101; this entry; the `fix/real-sounds` entry marked merged and reverted).
+
+### 2026-12-12 · `fix/real-sounds`
+**Status:** merged into `dev` (PR #101), then reverted whole by PR #102 (`revert/real-sounds`).
+
+The owner wrote:
+
+> The sounds still sound cartoony to me. Can you do research on the sounds and update them? You sure that the soudns form the sound folder have been added? I asked a few times regarding this and the sounds form the folder seem way diferent that what we actually have. Can you please double check and if not please start on what i said at the begining.
+
+**The check: the recordings were in the game, but the game changed them.** The library's files were downloaded again (the `~/Downloads/dustline-sounds/ffsl` folder is gone). Rebuilding the old recipe from them gives `public/sounds/` byte for byte. The main folder's built game (`dist/sounds/`) holds the same 65 files. Then the game's own `GameAudio` was run in headless Chrome, rendering offline (an `OfflineAudioContext`) at one spot in the level, and the output was measured against the original files. Your own rifle shot, the loudest 30 ms against 150–600 ms after it (the ring after the bang):
+
+| | Bang over its ring |
+|---|---|
+| The library's file (AR-15, behind the shooter) | 34 dB |
+| `public/sounds/` (after the build's limiter) | 21 dB |
+| What the game played | 7.5 dB |
+
+The bang was flattened and its ring lifted by about 26 dB: that is the squashed, "cartoony" sound. Four things did it:
+1. **The output's limiter, `DynamicsCompressorNode`** (threshold -8 dB, ratio 14). On a steady tone Chrome's compressor is mild, but it answers a gunshot's first millisecond by pulling the next fifth of a second down by 10 dB or more. Measured on one shot: it took the peak from 0.80 to 0.22.
+2. **A doubled mix.** The soft clip's curve was laid out for inputs -2 to 2, but a wave shaper always reads its curve across -1 to 1. Everything was played 6 dB louder than written, straight into the compressor and the clip. A rifle 30 m away came out at full scale.
+3. **The build's limiter, 6–16 dB off every shot's peak** (`recipe.json` `limits`), then 5–13 dB of gain at play (`trims`), to win back the loudness.
+4. **The reverb on your own shot** (a send of 0.4; 0.55 for the sniper), over a recording that already has the range's open air in it.
+
+Also, the sniper was the AR-15's recording played at 74% speed (a pitch-down a real gun never makes), its bolt was the rifle's and pistol's parts slowed down, and the BR-7 (7.62×51) used 5.56 mm recordings.
+
+**Research.** A game gun is built in layers: the close report, the mechanics, a low thump, and distance versions with their own tails, chosen by distance. The tail is handled apart from the bang, not squashed into it ([Splice on gun sound layers](https://splice.com/blog/?p=16617); GTA IV's audio team described about ten layers placed by distance, in a GamesRadar interview). Games after realism (Hunt: Showdown, in an 80.lv article on its sound) use real recordings and realistic falloff, and let the shot's dynamics carry it. So: keep the recordings as made, pick them by distance (as the game already did), and limit only real overloads.
+
+**What changed**
+- **Output (`Audio.ts`, `peakLimiter.ts` new).** The compressor is replaced by a look-ahead peak limiter run as an AudioWorklet. It sees 3 ms ahead and turns the gain down before a peak instead of after (ceiling 0.89, release 0.12 s), so it touches nothing under full scale. The soft clip now really covers -2 to 2 (the signal halved into it) and is linear up to 0.9. The mix goes in at 1.4× (`MASTER_GAIN`): your own shot's first instant goes about 2 dB over and is rounded off there. Everything else is about 3 dB quieter than before (1.4× instead of the accidental 2×). Where an AudioWorklet can't run (a LAN address over plain http is not a secure page), only the soft clip guards the output.
+- **The build (`recipe.json`).** Shots now lose 4 dB at most (your own), 3 (near), 2 (mid), 0 (far), instead of 16/16/10/6. Gain at play: none on your own shots, +4 dB near, +8 dB mid and far (a recording levelled to full scale, then quieter by distance in the game).
+- **Your own shot.** Reverb send 0.12 (was 0.4; 0.55 sniper). Every shot's pitch varies by ±1% (was ±2–3%), so takes don't repeat exactly without sounding tuned.
+- **New recordings, same library (The Free Firearm Sound Library, CC0):**
+  - **BR-7: AK-47** (7.62 mm, the nearest it has to 7.62×51), replacing the AR-15's shots: 7 from behind the shooter (`C_39`, `C_42`), 10 near (`C_25`, `C_28`, one microphone each), 4 mid (`C_31`, `C_37`, `C_38`), 4 far (`C_17`, `C_23`, `C_24`). The rifle's reload keeps the AR-15's magazine and charging-handle recordings.
+  - **AWM: Tikka T3** (.30-06 bolt action, the nearest it has to .338): 4 from behind (`W_26`, `W_28`), 6 near (`W_27`, `W_29`), 4 mid (`W_22`, `W_24`), 4 far (`W_23`, `W_25`). No pitch change.
+  - **The AWM's bolt: the Tikka's own.** The handle turned up (`W_6`), the bolt drawn back to its stop (`W_9`), pushed home and locked (`W_12`). Each is timed by its loudest moment (`leads`): the click at the start of the lift, the stop at the end of the draw, home at the end of the push.
+  - **The AWM's magazine: the Tikka's** (`W_3`, `W_5` out; `W_4` in, timed by its seating click).
+- **The sound bank (`audioSynth.ts`).** The sniper has its own shot lists (`ShotSound`); until its recordings load they hold the rifle's synthesized shots. New synthesized stand-ins for the bolt's three parts and the sniper's magazine, timed like the recordings. They are made after every other sound, so all 169 earlier synthesized sounds come out the same (compared sample by sample with `dev`).
+- 94 files, 1,062 KB (was 65 and 614 KB). The pistol keeps the Walther PPQ, re-cut with the lighter limiting.
+
+**Measured (the game's own audio code, rendered offline at one spot in the level with its wall echoes; bang over ring as above)**
+
+| | `dev` | Now | The recording |
+|---|---|---|---|
+| Your rifle | 7.5 dB | 28.8 dB | 36.8 dB (AK-47) |
+| Your sniper | 6.7 dB | 29.1 dB | 36.7 dB (Tikka) |
+| Another rifle, 6 m | 24.0 dB | 34.3 dB | |
+| 8-shot burst | -0.1 dB (all one roar) | 4.8 dB | |
+
+The rest of the gap to the recordings is the level's echoes and the reverb, as intended. In `dev` every case peaked at full scale, a rifle at 30 m included. Now your own shot peaks at the ceiling, another rifle at 6 m about 3 dB under it, and one at 30 m about 8 dB under.
+
+*Verification:*
+- `npm test` (372, 4 new: the limiter never passes its ceiling, passes anything under it unchanged and only late, turns down ahead of a peak and lets go, and runs as the worklet's source on its own), the type check and `npm run build` pass.
+- The built game on the real server, headless Chrome on the GPU, a match with the sniper against bots: all 94 recordings fetched and decoded, the limiter worklet made, 96 sounds played, no console errors or warnings.
+- **Not listened to by the person who built it.** A listening page for the owner, with the original file, `dev` and this branch side by side, was made in the session's scratchpad.
+
+Files:
+- New: `src/game/peakLimiter.ts`, `tests/peak-limiter.test.ts`; 31 files in `public/sounds/` (`gunshot*.sniper-*`, `gunshotOwn.rifle-5` and `-6`, `reload.boltUp`, `reload.boltBack`, `reload.boltForward`, `reload.sniperMagRelease`, `reload.sniperMagIn`).
+- Rebuilt: every other `gunshot*` file in `public/sounds/` (the rifle's from the AK-47; the pistol's re-cut).
+- Changed: `src/game/Audio.ts`, `src/game/audioSynth.ts`, `src/game/soundFiles.ts`, `tools/sounds/recipe.json`, `public/sounds/CREDITS.md`, `README.md`, `dustline.md` (§2 assets, §6 file map, §7 items 30, 50 and 54, this entry; the `perf/review-fixes` entry marked merged).
+
+### 2026-12-12 · `perf/review-fixes`
+**Status:** merged into `dev` (PR #100), after the required Test Run check passed.
+
+The owner asked for a code review of the whole project, focused on "performance optimization without compromising detail", then: "fix all of them, generate a PR and merge to dev." The review found ten things. Each fix keeps the picture as it was.
+
+**1. Shaders compiled for the wrong picture (`Engine.ts`, `compileShaders`).** The match compiled every shader while loading, so nothing would stall the first time it's drawn. three.js builds a different shader for a picture drawn off screen (linear colour, no tone mapping) than for the screen. With the post effects on (the default), every frame is drawn off screen, but the shaders were compiled for the screen. So they all compiled again in the first frames of play, and each soldier's again when he first appeared.
+- Now the world, your own body and each soldier are compiled with the post effects' picture bound, and the first-person view is warmed up the same way.
+- Without the post effects they're also compiled off screen (a 1×1 picture, `offscreenProbe`), as the sniper scope's picture draws the world.
+
+**2. Shadows drawn twice while scoped (`Engine.ts`, `frame`).** The scope's picture and the frame each drew both of the sun's 4096² shadow maps, from the same place. Now the frame uses the maps the scope's picture has just drawn (`shadowMap.autoUpdate` off for the world's draw only; the gun's own light still draws its map).
+
+**3. The first look through the scope stalled.**
+- The scope's picture is now made while the match loads (`Weapon.scopePicture`, called from `warmUp`).
+- The post effects draw every pass once while the match loads (`PostFx.warmUp`): ambient occlusion, the motion blur, the scope blur and bloom. Their shaders and pictures are made then.
+
+**4. Small things in the wide shadow map (`shadowCascade.ts`, `clutter.ts`, `debris.ts`, `World.ts`).** Pebbles, grass tufts and casings were meant to cast the sun's shadow only in the fine map round the player, since the wide map's texels (about 2 cm, blurred over a few) are as big as they are. They were drawn into the wide map every frame too.
+- They are now on a layer of their own (`FINE_SHADOW_LAYER`) that only the camera and the fine map see: stones and rubble under 6 cm (`PEBBLE`; each kind is now two meshes), the grass, the casings and the grenade's lever. The bigger stones, the rubble and the magazines still cast in both maps.
+- Without the soft-shadow shader there is no fine map, and the wide map draws them all as before.
+
+**5. Uncapped frame rate spun a CPU core (`graphics.ts`, `FrameLoop`).** With VSync off and 4 frames waiting for the graphics card, the loop checked again at once, over and over. Now it checks again after a 1 ms timer; the frames still queued keep the card busy meanwhile.
+
+**6. The main menu's panel blur (`styles.css`, `MenuDust.tsx`).** The open panel blurred the screen behind it (`backdrop-filter`), and the drifting dust made the browser redo that every frame.
+- The menu's panels no longer blur what's behind them, and the dust isn't drawn behind the open panel.
+- Only 18% shows through the panel, so it looks the same: in screenshots with the dust in the same places, the panel differs by at most 2 levels of 255.
+- The film grain was left as it is. Its grey isn't the overlay blend's neutral 50% (the SVG filter works in linear colour), so it does show: removing it changed the menu by about 1 level on average.
+
+**7. The HUD redrawn 20 times a second (`Engine.ts`, `emitHud`; `hud.ts`; `GameView.tsx`; `Hud.tsx`; `Scoreboard.tsx`; `Loadout.tsx`).**
+- An unchanged HUD state isn't sent again; it's compared as text.
+- To make that common, the players carry only what the HUD shows (`HudPlayer`: no positions), the time left is in whole seconds (as shown), and the crosshair's gap is to a quarter pixel.
+- The same players array is sent until they change, and the scoreboard, the loadout picker and the controls list are memoised (`memo`), with the game view's callbacks kept the same between renders.
+
+**8. Empty slots still drawn.**
+- Each debris pool draws only up to its last piece in use (`Pool.fit`).
+- Each particle pool steps, sends and draws only up to its last live particle, and starts again at the front when all are gone.
+
+**9. The gun's sunlight test (`sunlight.ts`, `shared/physics.ts`).** It asked for the nearest hit on 20 rays a frame, allocating on every box hit. Now it asks only whether something is in the way (`rayBlocked`, `rayHitsBox`: they stop at the first hit and allocate nothing), with one reused origin.
+
+**10. The menu logo's sheen (`MainMenu.tsx`, `styles.css`).** The sweep moved a gradient's position (`background-position`), which the browser repaints, with both drop shadows, every frame. Now a slanted band slides across "DUST" with a bright copy of the word sliding back inside it (transforms only). The browser's compositor runs it, and the letters and their shadows are painted once. Compared at three moments of the sweep and at rest, it looks the same; only the letters' anti-aliased edges differ (solid colour against a clipped gradient).
+
+Files: `src/game/Engine.ts`, `src/game/postFx.ts`, `src/game/Weapon.ts`, `src/game/World.ts`, `src/game/shadowCascade.ts`, `src/game/clutter.ts`, `src/game/debris.ts`, `src/game/Effects.ts`, `src/game/graphics.ts`, `src/game/hud.ts`, `src/game/sunlight.ts`, `shared/physics.ts`, `src/components/GameView.tsx`, `src/components/Hud.tsx`, `src/components/Scoreboard.tsx`, `src/components/Loadout.tsx`, `src/components/MainMenu.tsx`, `src/components/MenuDust.tsx`, `src/styles.css`, `tests/physics.test.ts`, `tests/particles.test.ts`, `dustline.md` (§6, this entry; the `feat/motion-blur` entry marked merged).
+
+*Verification:* the type check, the production build and the unit tests (`npm test`: 368 of 368 in 29 files) pass. New tests:
+- `rayBlocked` and `rayHitsBox` give the same answers as `raycastWorld` and `rayBox` on 4,000 seeded rays through the level.
+- A particle pool draws only up to its last live particle.
+
+The particle test now expects a fresh start at the front of the pool after all particles are gone.
+
+**Played in the real game:** a production build, served by the game server, in Chrome on the graphics card: an offline match against bots, with the sniper.
+- **Shaders (items 1 and 3):** WebGL programs linked, counted. Before: 127 in all, 8 of them during play (3 at the first look through the scope). After: 81, all while the match loads, none during play.
+- **What was seen:** the ground with pebbles, grass and their shadows round the player; the scope with the world blurred round it and the shadows still there; a scoped shot; the HUD's health, ammo and damage indicator updating. No console errors.
+
+Not play-tested by hand. Frame times were not measured on a weak computer.
+
+### 2026-12-12 · `feat/motion-blur`
+**Status:** merged into `dev` (PR #99).
+
+The owner asked: "Please check if it would be possible to add motion blur in the game. Do research on this and let me know the findings. If all is good you can add it as a setting under Option -> Graphics in the main menu."
+
+**Findings:**
+- **The usual technique.** Games blur with velocities: how far each pixel moved on the screen since the last frame.
+  - The full form (Unity HDRP, Unreal; McGuire et al. 2012) draws every moving mesh a second time to get its own velocity. Fast objects then blur even with a still camera.
+  - The cheap form is the camera's motion blur (GPU Gems 3, ch. 27). It works each pixel's velocity out from the depth picture and the camera's last position, in one full-screen pass, and blurs what turning and moving do to the view.
+- **three.js.** The version used here (0.187) has a motion blur only for its WebGPU renderer (`tsl/display/MotionBlur.js`); the game draws with WebGL. The WebGL passes have none (`AfterimagePass` is a fading trail, not a blur).
+- **What fits.** The game already draws the frame into an off-screen picture with its depth (`postFx.ts`) and draws the gun after the world, so the camera's motion blur fits as one more pass before the gun. The full form would draw the whole scene twice each frame, for soldiers moving across a still view: not worth it.
+- **Shooters** usually offer it as an option, often off by default: it costs clarity in a fast turn, and some players get motion sick.
+
+**Now (`postFx.ts`, `graphics.ts`, `Engine.ts`, `MainMenu.tsx`):**
+- **Options → Graphics → Motion blur**, off by default. It applies from the next match, like the other effects. On its own it turns on the off-screen pipeline too.
+- **How it works.** After the world and its ambient occlusion, each pixel's place in the world comes back from the depth. It is projected the way the camera saw it the frame before, and the pixel is blurred along the line between the two: 12 samples, each pixel starting at a different point along the line (interleaved gradient noise), so the steps don't show.
+- **Frame-rate independent.** The blur is as long as a 1/120 s exposure would make it (a film camera's 180° shutter at 60 FPS), at any frame rate. The same 180°/s turn rendered at 30, 60 and 240 FPS gives about the same blur.
+- **Kept in check:**
+  - a fast flick is capped at 6% of the screen's height;
+  - a change of zoom (aiming, the scope) doesn't blur;
+  - a jump of the camera (a respawn) or a pause doesn't blur;
+  - a point behind the camera the frame before doesn't blur (the known failure of this technique in a fast turn).
+- **The gun and hands** are drawn after it, so they stay sharp, as your eyes follow them. The HUD isn't touched.
+- **With the scope blur (`feat/scope-blur`).** It came into `dev` while this was being made. Both blurs are kept: the motion blur first, then the scope's.
+- **Not blurred:** other soldiers moving across a still view, grenades and debris in flight, and anything else that moves on its own. Only the camera's motion blurs.
+
+Files: `src/game/postFx.ts`, `src/game/graphics.ts`, `src/game/Engine.ts`, `src/components/MainMenu.tsx`, `tests/settings.test.ts` (1 new test: motion blur off by default and in settings saved before it existed; two updated), `README.md` (Options → Graphics), `dustline.md` (§6 `postFx.ts` and `graphics.ts`, §7 item 53, this entry; the `feat/scope-blur` entry marked merged).
+
+*Verification:* the type check, tests and build pass. I rendered the real level through the real `PostFx` in headless Chrome, two frames with the camera moved between them:
+- standing still: the same picture as with the blur off;
+- turning at 180°/s, at 30, 60 and 240 FPS: about the same blur each time;
+- a 600°/s flick: capped;
+- strafing at 6 m/s: the near pole blurs more than the far walls;
+- the first-person rifle stays sharp in every case.
+
+*Cost:* timed on the GPU (an RTX 3070 laptop, Direct3D 11 through ANGLE, at 1424×805): about +0.2 ms a frame (2.73 against 2.53 ms). Not measured on a weaker GPU (item 18). Not play-tested by hand.
+
+### 2026-12-12 · `feat/scope-blur`
+**Status:** merged into `dev` (PR #98).
+
+The owner asked: "[Scope Shaders] Add a bit of background blur when the scope is used."
+
+**Now (`postFx.ts`, `Engine.ts`):**
+- While you look through the sniper's scope, the world round the scope is softly blurred, as it is for an eye focused through the scope. The gun, the hands, the scope and the magnified picture in its lens stay sharp.
+- **When:** the blur comes in as far as the scope is up (`Weapon.scoped`), so it fades in and out with the scope instead of switching.
+- **How (`PostFx.blurWorld`):** after the world and its ambient occlusion are drawn, and before the gun:
+  - the picture is halved;
+  - it is blurred across, then down, with a 9-tap Gaussian (`GAUSS`);
+  - it is laid back over the world (`BLEND`), keeping the picture's marks in its alpha.
+- **How much:** the spread is 0.35% of the screen's height (`SCOPE_BLUR.sigma`; about 4 px at 1080p), at full strength when fully scoped (`SCOPE_BLUR.strength`). It is the same at any resolution.
+- **Cost:** it runs only while scoped: three half-size passes and one full-size pass. Their two half-size pictures are made the first time you scope.
+- **No post effects:** the blur is part of the post effects pipeline. With ambient occlusion and bloom both off, there is no off-screen picture to blur, and the world stays sharp.
+
+Files: `src/game/postFx.ts`, `src/game/Engine.ts`, `dustline.md` (§5 the AWM, §6 `postFx.ts`, this entry; the `feat/realistic-arms` entry marked merged).
+
+*Verification:* the type check, the production build and the unit tests (`npm test`: 365 of 365 in 29 files) pass. Rendered scoped at 4× with the game's post effects, with and without the blur:
+- with it, the world round the scope is soft and still easy to read, and the lens's picture, the reticle and the gun are sharp;
+- a first try at twice the spread was too strong for "a bit".
+
+Not play-tested by hand.
+
+### 2026-12-12 · `feat/realistic-arms`
+**Status:** merged into `dev` (PR #96).
+
+The owner didn't like the arms: "They seem like cylinder tubes with hands coming out of them." I researched how real arms are shaped and showed them a 3D viewer of a new arm (`dustline-arms-3d.html`, outside the repo). They approved it: "looks good. please implement it to both the players and the bots."
+
+**Before:** each forearm was a straight tube from the glove to off-screen, and each soldier's arm was two capsules.
+
+**Now:** the arm is modelled from the shoulder to the wrist, in first person and on every soldier (`src/game/armShape.ts`, new).
+- **The shape.** The arm is a loft of 20 measured cross-sections, each with its own radius in 8 directions. Sizes follow ANSUR II for an average male soldier:
+  - upper arm 31 cm and forearm 26 cm, joint to joint;
+  - forearm 287 mm round at its fullest;
+  - wrist 176 mm round, flat (65 × 48 mm).
+- **What it gives.** The deltoid's cap and the dip where it inserts; the biceps in front and the triceps behind; a bony elbow, wider than it is deep; the full top of the forearm on the thumb side; a flat wrist.
+- **Posing.** It is posed by three joints (shoulder, elbow, wrist) and the way the palm faces:
+  - the cross-sections are rigid rings, blended across the elbow, so bending folds the arm instead of kinking a tube;
+  - the forearm's twist is spread from the elbow to the wrist, as a rig's twist bones do, so turning the hand doesn't wring the wrist;
+  - bent far, the rings in the crook of the elbow would fold back over each other, so the flesh there is squeezed just short of that, as a real crook is.
+- **The sleeve.** The same loft, looser and rounder, since cloth bridges the hollows:
+  - it creases in the crook of the elbow as it bends;
+  - cloth stacks above the cuff;
+  - the cuff closes round the glove's cuff.
+  - The camo runs in metres round the arm, at the same scale as the uniform, and its seam runs down the inside of the arm.
+- **First person** (`viewParts.ts` `ViewArm`, laid by `Weapon.ts` and `grenadeView.ts`):
+  - each arm runs from its hand to a shoulder 30 cm out, 26 cm below and 12 cm behind the eye (`SHOULDER_R`, mirrored for the left), with the elbow worked out from the forearm's direction;
+  - with the rifle or the sniper, the right shoulder moves as the gun's butt moves (aiming, the reload's turn, the sprint carry, the bolt), as a butt stays in the shoulder's pocket, so the upper arm passes beside the butt, never through it. A check of the session working on the sniper's bolt found the first version's upper arm through the butt; a probe of every arm point against every gun mesh now finds none in any pose checked;
+  - it is rebuilt only in frames where the hand or the shoulder moved;
+  - it replaces the old `forearm`/`armMesh` for the rifle, pistol, sniper and grenade, in every pose: hip, aimed, reloads, the sniper's bolt, and the grenade's pin and throw.
+- **Soldiers (bots and other players)** (`Soldier.ts`):
+  - each arm is built once, in the rifle pose, and shared by every soldier, 10% bulkier for their build;
+  - the upper arm and forearm stay separate pieces for the ragdoll;
+  - the armband is now a 4.5 cm band that follows the sleeve;
+  - the elbow pads and gloves are unchanged.
+- **The camo on the soldiers' sleeves.** The soldier's part builder used to give every part box-projected texture coordinates, which streak on a tube. A part can now keep its own (`userData.metreUVs`, `parts.ts`).
+
+Files: `src/game/armShape.ts` (new), `src/game/viewParts.ts`, `src/game/Weapon.ts`, `src/game/grenadeView.ts`, `src/game/Soldier.ts`, `src/game/parts.ts`, `tests/arm-shape.test.ts` (new, 5 tests: the forearm's and wrist's girth; the shoulder, elbow and wrist lie on the posed arm's axis; the sleeve stays over the arm everywhere at any bend; a left arm is the right one mirrored and faces outward; the crook never folds from straight to 150°), `dustline.md` (§6 `armShape.ts`, `viewParts.ts`, `Soldier.ts` and `parts.ts`, §7 item 52, this entry; the `chore/split-vendor-chunks` entry marked merged).
+
+*Verification:* the type check, tests and build pass. I rendered the real `Weapon` and `Soldier` classes from a preview page in headless Chrome, before (`dev`) and after. For each first-person pose, a probe also tested every arm point for being inside a gun mesh (ray parity on three axes). The upper arms are clear of the guns in every pose: the rifle's and the sniper's hip, aim, reload and sprint, every step of the bolt, the pistol, and the grenade's pin and throw. Only the sleeve's last centimetre over the glove's cuff touches the furniture, which the hand covers. The poses rendered:
+- first person: the rifle at the hip, aimed, reloading and sprinting; the pistol at rest and reloading; the sniper at rest and working the bolt; the grenade ready and thrown;
+- a soldier from the back, side, front and close up.
+
+Not play-tested by hand.
+
+### 2026-12-12 · `fix/scope-glint-blend`
+**Status:** merged into `dev` (PR #97).
+
+The owner reported two things about the sniper rifle:
+1. "the scope flare still looks bad ... when a bot uses the sniper and looks through the scope the flare looks like a white ball in a black box."
+2. "when I pull the bolt the hand clips through the gun."
+
+**1. The glint's black box (`Soldier.ts`).** `fix/sniper-glint-scroll` made the glint smaller, dimmer and only shown at range, but not the black box.
+- **The cause:** the glint's sprite was marked `markUntoned` (`postFx.ts`). That mark is for small opaque unlit dots. With the post effects on (the default), it draws the material with no blending and full opacity. So the sprite's whole square was drawn: the white glow in the middle and its black corners, a white ball in a black box. The renders of that fix had no post effects, so they missed it.
+- **Now:** the glint is marked `markBright`, as the muzzle flash is. It is added onto the picture, so its black corners add nothing, and its hot core is brighter with the post effects on. `dispose` unmarks it.
+
+**2. The hand on the bolt (`Weapon.ts`, `poseSniper`).** The right hand turned rigidly with the bolt about the bore as the bolt was lifted, so at the top of the lift the fingers lay over the receiver's top and its rail.
+- **Now:** the hand follows the knob, moved to wherever the knob is. It turns with only 15% of the bolt's lift (`BOLT_HAND_ROLL`), so it stays on the receiver's right side, the fingers hooked round the knob.
+- **The new arm models:** a session working on `feat/realistic-arms` changes the arm lines at the end of `poseSniper` (and `Soldier.ts`'s arms, not the glint). It will keep this change when it merges `dev`.
+
+Files: `src/game/Soldier.ts`, `src/game/Weapon.ts`, `dustline.md` (this entry; the `chore/split-vendor-chunks` entry marked merged).
+
+*Verification:* the type check, the production build and the unit tests (`npm test`: 360 of 360 in 28 files) pass.
+- **The glint:** rendered with the game's post effects on, a scoped sniper soldier facing the camera at 30 m. Before: a white disc in a black square. After: a soft glow, no square.
+- **The bolt:** rendered from outside the gun, at the bolt's lift (0.26 and 0.32 of its cycle). Before: the fingers over the rail. After: the hand on the receiver's right side, its fingers round the knob, clear of the rail and the scope.
+- **With the new arms:** checked again with `feat/realistic-arms` (PR #96) applied as well. The change applies cleanly and the type check passes. Renders and a measurement of the hand's points inside the gun (a ray test, along the bolt's cycle) show the fingers still off the rail and the scope. The palm still sinks a little into the receiver's rear right side while the bolt is back, about a quarter of the overlap without this change, hidden under the hand.
+- Neither was play-tested by hand.
+
+### 2026-12-12 · `chore/split-vendor-chunks`
+**Status:** merged into `dev` (PR #95).
+
+The owner pasted the production build's warning: "Some chunks are larger than 1200 kB after minification."
+
+**Before:** the whole app was one script, 1,214 kB minified (355 kB gzipped): the game's code together with three.js and React. `vite.config.ts` had raised the warning's limit to 1,200 kB for three.js, and the sniper rifle's code took the chunk just past it.
+
+**Now (`vite.config.ts`):**
+- The build puts three.js and React in chunks of their own (`build.rolldownOptions.output.codeSplitting`).
+- The script is now three: the game's code 365 kB (130 kB gzipped), three.js 631 kB (158 kB) and React 218 kB (68 kB). The page loads them in parallel, and the total is the same as before.
+- The libraries change far less often than the game, so after a release a browser that has them cached downloads only the game's chunk again.
+- The warning's limit is now 700 kB. three.js alone is about 630 kB, one library that can't usefully be split, and the warning still catches any chunk that grows past that, the game's own code included.
+
+Files: `vite.config.ts`, `dustline.md` (§6 `vite.config.ts`, this entry; the `fix/sniper-glint-scroll` entry marked merged).
+
+*Verification:* `npm run build` gives no warning, and the type check passes. The production build was served with `vite preview` and opened in headless Chrome: the menu came up, with the three chunks and the hand worker loaded and no errors in the console. A match was not started from it.
+
+### 2026-12-12 · `fix/sniper-glint-scroll`
+**Status:** merged into `dev` (PR #94).
+
+The owner reported two things about the sniper rifle:
+1. "when the bots use the sniper rifle a big bright flash appears in front of them. Easily reproducible with hard bots."
+2. "Switching between 4x and 8x zoom should be done by the scroll wheel. The right click should just cancel the zoom."
+
+**1. The flash was the scope's glint (`Soldier.ts`).** A soldier looking through the sniper's scope (Hard bots do whenever they aim) shows a glint on the scope towards the camera when it points at it.
+- **The cause:** it was drawn at a fixed share of the screen (9% of its height, whatever the distance), four times brighter than white, untoned and additive, and it showed within 20° of dead on. Up close that is a bright disc in front of the soldier, and with bloom on (the default) it spread into a big flash.
+- **Now:**
+  - It shows only at range: it fades in from 15 m and is full from 30 m (`GLINT_RANGE`). Up close you can see the soldier and his rifle anyway.
+  - It is smaller (at most 3.5% of the screen's height, `GLINT_SIZE`) and about a third as bright (1.5× white).
+  - It shows only within about 10° of dead on (it was 20°), and its shimmer is slower and slighter.
+
+**2. The scope's controls (`Engine.ts`, `Hud.tsx`, `styles.css`).**
+- **Right click** goes up to the scope and back down to the hip (`toggleScope`; it used to step hip → 4× → 8× → hip).
+- **The mouse wheel**, while scoped, changes the zoom: up zooms in to 8×, down out to 4× (`onWheel`). There is at most one step per 0.15 s (`WHEEL_STEP`), because a trackpad sends many events for one swipe. Each step clicks.
+- The zoom you picked is kept when you come off the scope and go back up, until your next spawn (4× then).
+- The wheel does nothing else in the game, and nothing while not scoped.
+- The HUD's zoom readout under the scope now says "scroll to zoom".
+
+Files: `src/game/Soldier.ts`, `src/game/Engine.ts`, `src/components/Hud.tsx`, `src/styles.css`, `README.md` (controls, the AWM), `dustline.md` (§5 controls and the AWM's glint, this entry; the `fix/loadout-gun-pictures` entry marked merged).
+
+*Verification:* the type check, the production build and the unit tests (`npm test`: 360 of 360 in 28 files) pass. The glint was checked in renders of a scoped sniper soldier facing the camera: before the fix there was a white flare in front of him at 7 m; after it there is none at 7 m, a small soft glint at 30 m and a small point at 50 m. These renders have no bloom. The wheel and the right click were checked only by the type check, not in a running game or by hand.
+
+### 2026-12-12 · `fix/loadout-gun-pictures`
+**Status:** merged into `dev` (PR #93).
+
+The owner asked: "The image representation on the rifle and the sniper rifle in the choose load-out when entering a game looks wrong. Please adjust it and make it to resemble the real 3d model of the weapons."
+
+**Before:** each loadout card showed a hand-drawn icon, a few rectangles and one outline in `Loadout.tsx`. They looked little like the guns: the rifle had no holographic sight, front sight or real stock, and the sniper had no thumbhole stock or muzzle brake. Both were stretched to the same length.
+
+**Now:**
+- **Traced from the models** (`src/components/gunIcons.ts`, new): each gun's merged geometry (`rifleGeometry()`, `sniperGeometry()`) was rendered from its right side, muzzle to the right, orthographic at 1 mm a pixel, in flat tones. Each tone's outline was then traced along the pixel edges and simplified (Ramer-Douglas-Peucker, 1.6 mm). Loops under 40 mm² were dropped, since they vanish at icon size.
+- **Three tones, as on the real guns:** the whole gun at 40%, the furniture and metal over it, and the furniture (stock, grip, handguard) on top at full strength. So the black rubber and openings show darkest, the metal next, and the tan or olive furniture lightest, all in the card's one colour (muted, sand when chosen).
+- **True scale:** both icons share one view box at 10 mm a unit, so the sniper (1395 mm) shows longer than the rifle (1093 mm). In the main menu the icon fills the card's width (`aspect-ratio`). On the join and pause screens it is at most 34 px tall.
+
+Files: `src/components/gunIcons.ts` (new), `src/components/Loadout.tsx`, `src/styles.css`, `tests/gun-icons.test.ts` (new, 3 tests: every primary has an icon inside the view box; each icon is its model's length and height within 3 mm; the furniture sits inside the gun and the sniper is longer), `dustline.md` (§6 components, §7 item 51, this entry; the `feat/sniper-rifle` entry marked merged).
+
+*Verification:* `npm run build` (type check and production build) passes, and the unit tests (`npm test`) pass: 360 of 360 in 28 files. The real `LoadoutPicker` was rendered with the game's styles in headless Chrome, before and after, in the main menu and the compact join and pause cards. It was compared with a lit side-on render of each model. Not checked in a running game.
+
+### 2026-12-11 · `feat/sniper-rifle`
+**Status:** merged into `dev` (PR #92).
+
+The owner asked for a new gun: "Please introduce the Sniper rifle. Model it after the AWP." After the research they chose: the .338 Lapua Magnum round; 100 damage for a headshot and 75 for a body hit; a shader scope where right click switches the magnification between 4× and 8×; only Hard bots carry it; and a loadout system, "simple and clean like the main menu". They also asked for an HTML viewer of the 3D model, at the quality of the pistol and the rifle.
+
+**1. The loadout (`shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `src/components/Loadout.tsx` (new), `MainMenu.tsx`, `Hud.tsx`, `App.tsx`)**
+- You pick a primary weapon, the BR-7 rifle or the AWM sniper rifle (`PrimaryId`, `PRIMARIES`). The pistol and the two grenades always come with it (`carried`).
+- The picker (`LoadoutPicker`) is two cards: the gun's outline, its name and round, and bars for damage, fire rate, range, handling and magazine. It is a **Loadout** page in the main menu, after Play Online, and a compact version on the join screen and the pause screen. The choice is saved with the settings.
+- The server takes the primary from `join` and from a new `loadout` message. A change applies at the next spawn: on the join screen that is when you join, and mid-match it is your next respawn ("A new loadout comes with your next spawn."). The server refuses shots from a gun you don't carry. Kills top up only the guns you carry.
+
+**2. The AWM sniper rifle (`shared/constants.ts`: `SNIPER`, `SCOPE_ZOOMS`)**
+- Bolt action, .338 Lapua Magnum (impact 2), 75 damage to the body and 100 to the head (a headshot kills from full health), one shot every 1.35 s, a 5-round magazine and 20 in reserve, reload 2.7 s (5 + 1) or 3.6 s from empty, 300 m range.
+- Balance: from the hip it is very inaccurate (0.09 rad); scoped and still it hits the red dot (0.0003 rad); moving adds 0.07 and the air 0.12.
+- The scope's view sways (`SWAY` in `Engine.ts`, less crouched, more moving). The sway moves the view and the shot together, so you see where the round goes. Holding the sprint key while scoped holds your breath: almost still for up to 4 s, then it sways harder until your breath comes back. The HUD shows the zoom and a breath bar.
+- Mouse sensitivity is divided by the zoom while scoped.
+
+**3. The scope (`Weapon.ts`: `renderScope`, `scopeLensMaterial`; `Engine.ts`)**
+- Right click goes hip → 4× → 8× → hip, with a click (`cycleScope`). Switching weapons drops the scope.
+- It is a real lens, not a full-screen overlay. While you look through it, the world is drawn a second time from your eye into a 768² picture, magnified to the zoom, and shown on the scope's rear lens. Around it you still see the world at the normal field of view.
+- The lens's shader draws a duplex reticle (fine cross, mil dots, thick posts from three sides) and a small lit red dot. The picture darkens to the rim, and on one side when the gun bobs or kicks off your eye (the eye box). At the hip the lens is dark coated glass.
+- Your scope glints at the soldiers you point it at (`Soldier.ts`: a sprite on the scope, brightest straight on, gone past about 20°). Snapshots carry `scoped` for this.
+
+**4. The model (`src/game/sniperModel.ts` (new), `gunShapes.ts`)**
+- An AWP-style rifle at real size: 1230 mm, with a 27" heavy barrel and a muzzle brake. It has a round action on a black chassis, with an ejection port in its right side, and a thumbhole stock of two olive polymer halves, with a flat cheek pad on the butt and a butt pad on spacers. It also has a big trigger guard, a 5-round box magazine, and a 34 mm scope with a 56 mm objective, turrets and a power ring, in two tall rings on a rail.
+- The outlines live in `gunShapes.ts` (`SNIPER_*`), shared with the hand fitting.
+- Soldiers who carry it share one merged copy (`sniperGeometry`).
+
+**5. Hands, bolt and reload (`Weapon.ts`, `handPoses.ts`, `src/game/boltCycle.ts` (new))**
+- The right hand holds the thumbhole grip, and the left holds the fore-end from below.
+- After each shot the right hand leaves the grip for the knob, lifts the bolt 60°, pulls it 115 mm back, pushes it home and turns it down, then returns. A casing flies out as the bolt comes back. Meanwhile the gun comes in a little and turns its right side, the bolt's, towards you, so the hand working it is in view.
+- The timing is one clock in `boltCycle.ts`, shared by the view, the casing, the sound and the fire rate. A reload pressed during the bolt waits for it.
+- The reload: the left hand pulls the magazine (it drops and lands with its own sound) and seats a new one. From empty, the bolt is worked at the end.
+- Sounds (`Audio.ts`): the rifle's recorded shots, pitched down and louder, heard further away. Also a synthesized bolt cycle and scope click.
+
+**6. Bots (`server/bot.ts`, `server/hardBot.ts`)**
+- Only Hard bots carry the sniper rifle; Easy and Medium keep the rifle.
+- Before each shot a sniper bot holds its aim on you for 0.45–0.9 s, then fires one scoped round (0.004 rad spread) and waits out the bolt.
+- It draws the pistol for anyone within 8 m and goes back to the sniper rifle past 14 m. In cover it reloads early below 3 rounds.
+
+**7. Model fixes after the owner's look at the viewer** (`sniperModel.ts`, `gunShapes.ts`, with `handPoses.ts`, `Weapon.ts` and `Soldier.ts` following):
+- **The bipod is gone.** Its legs looked unattached under the fore-end; the owner asked for it to be removed entirely. The sling stud under the fore-end stays.
+- **The trigger faced the wrong way.** Its tip curled back towards the shooter; it now hangs from its pivot and curls forward, towards the muzzle (`SNIPER_TRIGGER`, mirrored). The trigger finger is refitted to it.
+- **The open bolt went through the stock.** Drawn back 115 mm, the shroud and cocking piece ran into the comb behind the action. The stock's top now dips below the bolt behind the receiver (16 mm under the bore, from the receiver to just past the bolt's reach) and rises to the comb behind it. The butt and the cheek piece start 2–4 cm further back, and the thumbhole's top is 6 mm lower, to keep the bridge over it. The bolt's body now runs back to the shroud, so the open bolt is one piece behind the receiver instead of the shroud floating behind a gap. The chassis strip ends at the receiver.
+- **The scope was too long in front.** The sunshade is 30 mm instead of 65, and the tube 15 mm shorter in front: 50 mm off the front end in all (the objective lens is now at z −0.285).
+- **The scope sits higher.** It is 70 mm over the bore instead of 62 (`SNIPER_BORE` −0.062 → −0.07), on taller ring bases that reach down to the rail clamps. The scope's axis is still the gun's origin, so the eye and the scope picture are unchanged, and the rest of the gun is 8 mm lower under it. The hands' fitting points and pivots now follow `SNIPER_BORE` instead of fixed numbers, and the soldiers carry the gun 8 mm higher, so its grip stays in their hands.
+
+**8. More model fixes after a second look** (the owner compared it with a reference picture of the AWP):
+- **The cheek piece was too tall.** It stood on posts over a butt whose top was 30 mm above the bore, so its top was 50 mm above the bore, higher than the receiver. On the AWP the butt's top is about level with the bore and the cheek pad lies flat on it. Now the butt's top (with its spacers and rubber pad) is 4 mm above the bore, and the cheek pad is a flat black pad 11 mm thick lying on it, with no posts or height knob.
+- **The ejection port didn't show.** It was a 1 mm dark plate against the round receiver, and the chassis strip along the action covered most of it. Now the port is cut through the receiver's wall (`receiverWall`): open from 10° below its right side to 55° above it, 94 mm long, blackened inside, with a dark floor under the bolt. The bolt shows in it when closed, and the open bolt leaves it empty. Along the action the stock's top is 8 mm lower (4 mm under the bore), and the chassis strip now ends at the fore-end, so the receiver's side shows above the stock. The spent case leaves from the port's middle (`SNIPER_EJECT`).
+- **The trigger is further back** in its guard, by 14 mm (the owner's request), and the trigger finger is refitted to it.
+
+**9. A bug found on the way:** the scope's rear lens was hidden behind the eyepiece. The eyepiece's lathe was closed with a solid disc at its back face, just behind the lens. Its back is now a ring round the lens. Also, the lens shader avoids `smoothstep` with reversed edges, which GLSL leaves undefined (some GPUs give 0, which blacked out the picture).
+
+**Viewer:** `E:\Projects\dustline-preview\awp-model.html`. One self-contained file built from the branch's own `sniperModel.ts`. It has buttons to show the BR-7 beside it, open the bolt and take the magazine out.
+
+Files: `shared/constants.ts`, `shared/protocol.ts`, `server/game.ts`, `server/index.ts`, `server/bot.ts`, `server/hardBot.ts`, `src/game/sniperModel.ts` (new), `src/game/boltCycle.ts` (new), `src/game/gunShapes.ts`, `src/game/handPoses.ts`, `src/game/Weapon.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `src/game/Audio.ts`, `src/game/debris.ts`, `src/game/barrelHeat.ts`, `src/game/controls.ts` (the "1" action is now "Primary weapon"), `src/game/hud.ts`, `src/game/Network.ts`, `src/components/Loadout.tsx` (new), `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/components/MainMenu.tsx`, `src/App.tsx`, `src/styles.css`, `tests/constants.test.ts` (4 new tests: body 75 and head 100, wild from the hip and pin-point scoped with the 4× and 8× steps, `carried`, `isWeaponId`), `tests/server-game.test.ts` (7 new tests: damage to body and head, only carried guns fire, the bolt's fire rate, spawning with the joined loadout and others seeing it, a new loadout at the next spawn and a bad one ignored, `scoped` only with the sniper, Hard bots carry it), `README.md` (controls, gameplay, bots, file list), `dustline.md` (§4 protocol and bots, §5 weapon rows, controls and calibers, §6 file map, §7 item 50, this entry; the `fix/sprint-fire` entry marked merged).
+
+*Verification:* the type check (`tsc --noEmit`) passes, the production build passes, and the unit tests (`npm test`) pass: 357 of 357 in 27 files. Checked in renders of the game's first-person view (a preview page that runs the game's own `Weapon` in the real level, in headless Chrome): the hip, scoped at 4× and 8×, the bolt at three points of its cycle (also from the side, the hand on the knob) and the reload from empty at three points. After the model fixes (sections 7 and 8): the viewer rendered side on, with the bolt open and closed from both sides, and the trigger close up; the first-person hands from both sides, the hip and the scope rendered again; the tests and the type check run again. Not play-tested by hand: the scope's sway and breath, the glint, the loadout screens and the Hard bots with the sniper were checked only by the tests and the type check.
+
+### 2026-12-11 · `fix/sprint-fire`
+**Status:** merged into `dev` (PR #91).
+
+The owner reported a bug: "When you run and start shooting you see the gun start shooting while it's in the run position."
+
+**Before:** pressing fire ends a sprint at once, but the gun swings back out of the sprint carry on a spring that takes about 0.2 s (half-life 0.07 s), and nothing stopped the shots meanwhile. The rifle fired about three rounds, with muzzle flash and tracers, from a gun still turned for running. Other players saw the same from outside: their soldiers pick the sprint pose from speed, and a player who starts firing is still going faster than a walk for a moment.
+
+**Now:**
+- **Your gun** (`viewMotion.ts`, `Weapon.ts`, `Engine.ts`): it comes up out of the sprint carry faster than it goes down (half-life 0.045 s, down still 0.07 s), and it fires only once the carry is below `SPRINT_FIRE_READY` (0.15), read through `Weapon.sprintCarry`. Out of a full sprint that is about 0.11 s, the sprint-to-fire time shooters usually have. A click in that time is kept, so a semi-automatic shot comes as soon as the gun is up, and a held trigger starts firing then. An empty gun's click (and its reload) waits the same way.
+- **Other players' soldiers** (`Soldier.ts`): for 0.5 s after each shot (`SHOT_RAISE`) the rifle stays out of the sprint carry and comes up twice as fast (half-life 0.03 s), so a soldier is never seen firing from the sprint pose.
+
+Files: `src/game/viewMotion.ts`, `src/game/Weapon.ts`, `src/game/Engine.ts`, `src/game/Soldier.ts`, `tests/view-motion.test.ts` (1 new test: the gun is ready to fire 0.08 to 0.14 s after a full sprint ends, at 30, 60, 144 and 240 FPS), `dustline.md` (§5 movement, §6 `viewMotion.ts` and `Soldier.ts`, this entry; the `feat/join-match` entry marked merged).
+
+*Verification:* the type check (`tsc --noEmit`) passes, and the unit tests (`npm test`) pass: 339 of 339 in 27 files. Not play-tested by hand.
+
+### 2026-12-11 · `feat/join-match`
+**Status:** merged into `dev` (PR #90).
+
+The owner asked for a join match option when the game starts, "because you can get killed quick if you are not careful".
+
+**Before:** a human spawned on the server's next tick after connecting, while their screen still showed the "CLICK TO PLAY" overlay. The bots could shoot them before they had clicked in (spawn protection lasts only 1.5 s).
+
+**Now:**
+- **The server** (`server/game.ts`): a human who joins the lobby waits outside the match (`Player.deployed` false, never respawned) until their client sends the new `deploy` message. Then they spawn on the next tick, with spawn protection, or, between matches, when the next match starts. A second `deploy` is ignored. A new match respawns only the players in it, and bots are always in. While they wait they aren't alive, so shots, blasts, bots and the spawn picks ignore them, and anything else they send (input, shots, throws) is ignored too. Each `state` snapshot marks them `waiting: true`.
+- **The protocol** (`shared/protocol.ts`): `deploy` (client → server) and `PlayerSnapshot.waiting`.
+- **The client:**
+  - *The join screen* (`Hud.tsx`, `styles.css`): it opens when the match loads, showing FREE FOR ALL, JOIN MATCH, the soldiers fighting, the kill limit and the time left (or the time to the next match), a **Join match** button, the controls, and **Leave match**. The button has focus, so Enter joins too. The screen is lighter than the pause screen, so the match shows through.
+  - *Joining* (`Engine.deploy`): it sends `deploy` and grabs the mouse with the same click. Clicking elsewhere doesn't join or grab the mouse, and the "DEPLOYING…" and "CLICK TO PLAY" overlays stay hidden until you have joined.
+  - *Behind it*, the camera circles the arena slowly (16 m up, 0.05 rad/s, looking into the middle). The sky and the sun's shadows follow the camera, as always.
+  - *Other players:* clients draw no soldier for a waiting player. One first seen dead would otherwise lie at the middle of the map. Waiting players still appear on the scoreboard.
+  - After a match ends, a player who hasn't joined sees the match-over screen, then the join screen again.
+
+Files: `server/game.ts`, `shared/protocol.ts`, `src/game/Engine.ts`, `src/game/hud.ts`, `src/components/Hud.tsx`, `src/components/GameView.tsx`, `src/styles.css`, `tests/server-game.test.ts` (the `join` helper joins the match unless told not to; 3 new tests: waiting outside the match and not on the map, joining spawns on the next tick and once only, a new match spawns only those in it and one who joins between matches spawns as the next starts), `tests/net-smoothing.test.ts` and `tests/bot-motion.test.ts` (their human joins the match, as before), `README.md` (Gameplay), `dustline.md` (§4 protocol and match flow, §7 item 49, this entry; the `feat/health-regen` entry marked merged).
+
+*Verification:* `npm run build` (type-check and production build) passes, and the unit tests (`npm test`) pass: 338 of 338 in 27 files. The join screen was rendered in headless Chrome from the real `Hud` component. The overview camera and joining were not tried in a running game. Not play-tested by hand.
+
+### 2026-12-11 · `feat/health-regen`
+**Status:** merged into `dev` (PR #89).
+
+The owner asked for a new health mechanic: "Once the players health is <=30 we will gain 5 health / Second untill he reaches 50".
+
+- **The rule** (`HEALTH_REGEN` in `shared/constants.ts`: `below` 30, `rate` 5, `upTo` 50): once a living player's health is 30 or under, it climbs 5 points a second until it reaches 50, then stops. It keeps climbing if a hit on the way leaves it above 30 (say 45 → 35), because the climb started at 30 and only stops at 50. Health above 30 never comes back on its own. It applies to every player, bots included, and only while a match is being played.
+- **On the server**, which owns health (`Game.regenerate` in `server/game.ts`, run each tick for each player): it adds one whole point every 0.2 s, so health stays a whole number. Each player remembers that a climb is under way (`regenerating`) and the part of a point gained so far (`regenCarry`). Dying clears both, and a respawn starts at 100 as before.
+- **On clients nothing changed:** the health in every snapshot already drives the health bar, the number, the red bar at 30 or under and the low-health vignette under 40, so they follow the climb as it happens.
+- From 1 HP it takes about 10 s to reach 50. From 30 it takes 4 s.
+
+Files: `shared/constants.ts`, `server/game.ts`, `tests/server-game.test.ts` (4 tests: the climb from 30 and what clients are sent, the climb from 1 and nothing above 30, a hit on the way up, a real rifle hit starting it and a dead player getting nothing), `README.md` (Gameplay), `dustline.md` (§5 Match, §7 item 40, this entry; the `feat/grenade-throw-animation` entry marked merged).
+
+*Verification:* `npm run build` (type-check and production build) passes, and the unit tests (`npm test`) pass: 335 of 335 in 27 files. Not play-tested by hand.
+
+### 2026-12-11 · `feat/realistic-impact-smoke`
+**Status:** merged into `dev` (PR #88), after the required Test Run check passed.
+
+The owner asked: "The smoke resulting from the bullet impacts on diferent objects look very round. Make it look more realistic."
+
+**Why it looked round:** every puff was a point sprite drawn as a disc with a soft rim. Each hit was a few opaque discs of the same size from one spot, so it read as a white ball; a burst into one spot stacked them into a solid white blob.
+
+**What changed (`src/game/Effects.ts`)**
+- **A smoke atlas:** four ragged puffs, worked out once per pixel from fractal noise warped by more noise, so each has a wispy, uneven outline with tendrils and a patchy inside. It fades out well before the edge of its cell, so a turned puff shows no corner (`smokeAtlasAlpha`, made into a texture once by `smokeAtlas`).
+- **A new particle look, `puff`** (`Particles` takes a `ParticleLook`: `disc`, `soft` or `puff`):
+  - each puff picks one of the four shapes, at its own random turn, and keeps turning slowly;
+  - it is lighter on top than underneath;
+  - it fades in quickly and thins out slowly, and billows out fast at first, then slows.
+- **Impact dust** now uses a new pool of 500 puffs:
+  - the first puffs jet out fast, mostly straight out of the surface; the later ones are slower, wider and bigger, a loose cloud that drifts, rises a little and thins out (sand still falls back);
+  - each is thin (opacity about 0.13–0.34, was fully opaque) and a little darker than before, so a burst into one spot builds up a haze instead of a white ball;
+  - chips, splinters and grit stay small discs in their own pool.
+  - metal throws no dust, only sparks (`fix/metal-impact-sparks`, PR #87, merged in before this branch's PR).
+- **The same puffs** are used for a grenade's smoke cloud, other soldiers' muzzle puffs and the barrel wisps, so they no longer read as round discs either. Puffs are drawn 1.5 times bigger than the discs were, because the atlas leaves a margin round each shape. Blood mist stays a soft round glow.
+
+*Checked:*
+- **Renders:** before (`dev`) and after, in the game's view: eight hits on wood, metal, stone and sand across the level, and a burst of five into a masonry wall from 3 m (0.12, 0.35 and 0.8 s after), and a grenade (0.25, 1 and 2.5 s after).
+- **Tests:** new `tests/impact-smoke.test.ts` (4): the atlas is see-through at the edge of each cell; each puff's outline is ragged (how far it reaches varies by more than 30% with direction, where a disc would not vary at all); it is patchy inside; the four shapes differ.
+- `npx tsc --noEmit`, `npm test` (331, after updating from `dev` with the metal sparks) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/Effects.ts`, `tests/impact-smoke.test.ts` (new), `dustline.md` (§6 file map, this entry).
+
+### 2026-12-11 · `fix/metal-impact-sparks`
+**Status:** merged into `dev` (PR #87), after the required Test Run check passed.
+
+The owner said: "When a bullet hits something mettalic there should be sparks and not smoke."
+
+**Why it smoked:** a bullet on metal (the shipping containers, the level's only metal) threw 9 small sparks and also 2 grey dust puffs. The puffs drift upwards as they grow, so they read as smoke.
+
+**What changed (`src/game/Effects.ts`, `Engine.ts`)**
+- **No dust on metal:** metal's impact settings have no dust puffs at all (`IMPACT_LOOK`, now exported for the test).
+- **Sparks that glance off (`metalSparks`):**
+  - **Direction:** 14 sparks of burning metal, thrown out mostly the way the bullet glanced off: its direction mirrored in the surface. The engine now passes the bullet's direction for your shots and for other soldiers'.
+  - **Look:** fast (4–12 m/s), short-lived (0.12–0.4 s) and falling. Each is between orange and near white, bright enough to bloom with the post effects on, and larger than before so they read at a distance.
+  - **Streaks:** each spark has a dimmer, slower twin behind it, so as they fly apart they read as short streaks.
+- **The flash:** a short, warm flash where it hit (0.03–0.05 s). It is drawn a little back along the bullet's path, so the surface doesn't hide half of it when seen at a slant.
+- **Paint flakes:** 3 dark flakes of paint and rust fall from the hole. They fall; they don't float like smoke.
+- **The other surfaces** (stone, block walls, wood, sand) are unchanged.
+
+*Checked:*
+- **Renders:** bullets hitting a container's side at a slant from 6 m, before (`dev`) and after, at 0.03, 0.08, 0.16 and 0.35 s, with the effects on and off. Before, a grey puff grew and floated up. Now there is a flash and a spray of sparks along the glance that falls away, and nothing is left by 0.35 s.
+- **Tests:** new `tests/impact.test.ts` (2): metal throws sparks (more than any other surface) and never dust or smoke; wood and sand throw dust and no sparks.
+- `npx tsc --noEmit`, `npm test` (327) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/Effects.ts`, `src/game/Engine.ts`, `tests/impact.test.ts` (new), `dustline.md` (this entry).
+
+### 2026-12-11 · `feat/barrel-smoke`
+**Status:** merged into `dev` (PR #86), after the required Test Run check passed.
+
+The owner asked: "Smoke exits the barrel the more you shoot. I would like for it to be discreet and not over the top. The more you shoot the more smoke appears and the longer it stays. Please research a bit about this before starting."
+
+**Research**
+- **Real guns:** barrel smoke after sustained fire is mostly oil and fouling burning off the hot barrel. It follows the barrel's heat, not each shot: a cold barrel barely smokes, and a hot one keeps smoking in thin wisps after the shooting stops, until it cools.
+- **Games and mods:** they keep a heat value that every shot raises and that falls off over time, and let it set how dense the smoke is and how long it lasts.
+- **What players complain about:** in Call of Duty: Vanguard and Warzone 2, barrel smoke hides the target when aiming. So the smoke here stays faint, and your own is fainter still when aiming.
+- **The look players like:** a thin trail that follows the muzzle as it moves (Insurgency is the usual example).
+
+**What changed (`src/game/barrelHeat.ts`, new; `Effects.ts`; `Engine.ts`)**
+- **Barrel heat:** each gun has a heat from 0 (cold) towards 1. Each shot adds a share of what is left (rifle 5%, pistol 6%), so the first shots heat it most and a long burst levels off. It cools exponentially (rifle over about 8 s, pistol about 6 s), also while the gun is put away. A respawn gives cold barrels.
+- **Each shot's puff** grows with the heat:
+  - on a cold barrel, your own puff is fainter than before (one soft puff, opacity 0.1, was two at 0.22);
+  - on a hot barrel there are two, a little thicker, hanging up to 1.8 times as long.
+  - Your own puffs are now soft (fading from the centre), so a burst's puffs blend instead of stacking up as discs in front of you.
+- **Wisps after firing:** above 20% heat, thin, pale bluish-grey smoke rises from the muzzle all the time. It is many faint wisps that blend into a thin trail, following the muzzle as it moves. They grow in number (up to 30 a second at full heat), opacity (0.03 to 0.08) and lifetime (1.2 to 4 s) with the heat.
+- **How long it stays:**
+  - single shots, aimed shots a few seconds apart, and taps of up to about 5 rounds leave no wisps;
+  - a 10-round burst from the rifle leaves wisps for about 5 s;
+  - a full magazine about 10 s;
+  - two magazines about 11 s, thicker.
+- **Aiming:** your own wisps are 65% fainter while aiming down the sight, so they don't hide the target. None rise while a grenade is out or a gun is still being drawn.
+- **Other soldiers:** their guns heat the same way from the shots you see. Their puffs grow with it, and wisps rise from their muzzles within 45 m.
+- **Particles:** the smoke has its own pool of 400 soft particles, so heavy fire can't take the impact dust's slots.
+
+*Checked:*
+- **Renders:** the game's first-person view (the game's own `Weapon`, `Effects` and `BarrelHeat`, over the level, facing a dark container in shade, where smoke shows most), after one shot, a 10-round burst, and a full magazine (0.6 s, 3 s while moving the gun, and 7 s after), and a full magazine fired while aiming.
+- **Tests:** new `tests/barrel-heat.test.ts` (4): single shots and short taps leave no wisps; longer firing gives more smoke for longer (10 rounds 3–8 s, a magazine 8–14 s, two magazines longer still); the heat never reaches 1 and the wisps stay at about 20 a second at most; a barrel cools while put away, the pistol's a little faster.
+- `npx tsc --noEmit`, `npm test` (325) and `npm run build` pass.
+- Not play-tested by hand.
+
+Files: `src/game/barrelHeat.ts` (new), `src/game/Effects.ts`, `src/game/Engine.ts`, `tests/barrel-heat.test.ts` (new), `dustline.md` (§6 file map, §7 item 48, this entry).
 
 ### 2026-12-11 · `feat/background-sky`
 **Status:** merged into `dev` (PR #84), after the required Test Run check passed.
@@ -1236,7 +2438,7 @@ Four new left-hand poses, each solved against the real shape it holds:
 
 Files: `src/game/Weapon.ts`, `src/game/handPoses.ts`, `src/game/gunShapes.ts`, `tests/hands.test.ts` (new test, two time limits), `dustline.md` (§6 file map, §7 items 26, 28 and 33, the `feat/lean-wall-pullback` status, this entry).
 ### 2026-12-09 · `feat/grenade-throw-animation`
-**Status:** committed, pushed, PR open into `dev`.
+**Status:** merged into `dev` (PR #55).
 
 The owner asked for the long throw to look like a reference video (a first-person shooter, 0:20–0:23), paying close attention to how the hands hold the grenade and how they move. The animation is our own: keyframes for our hands and our M67, matched to what the video shows. No footage, models or sounds from it are used.
 

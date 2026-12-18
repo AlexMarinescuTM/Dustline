@@ -17,9 +17,15 @@ import {
   PLAYER_COLOR_NAMES,
   MAX_PLAYERS,
   BOT_NAMES,
+  MP5,
   RIFLE,
+  SCOPE_ZOOMS,
+  SNIPER,
   WEAPONS,
   blastDamage,
+  carried,
+  damageAt,
+  isPrimaryId,
   impactOf,
   isThrowStyle,
   isWeaponId,
@@ -30,6 +36,11 @@ import {
   parseMatchRules,
   reloadPlan,
   type HitCause,
+  SHOTGUN,
+  pelletDirs,
+  shellReloadTime,
+  shellStages,
+  fullLoad,
 } from '../shared/constants';
 
 describe('blastDamage', () => {
@@ -84,11 +95,56 @@ describe('impactOf', () => {
 
 describe('reloadPlan', () => {
   it.each([['rifle', RIFLE], ['pistol', PISTOL]] as const)('%s: a tactical reload keeps the chambered round', (_, w) => {
-    expect(reloadPlan(w, 5)).toEqual({ tactical: true, time: w.reloadTime, capacity: w.magSize + 1 });
+    expect(reloadPlan(w, 5)).toEqual({ tactical: true, time: w.reloadTime, capacity: w.magSize + 1, shells: 0 });
   });
   it.each([['rifle', RIFLE], ['pistol', PISTOL]] as const)('%s: a reload from empty is slower and holds a magazine', (_, w) => {
-    expect(reloadPlan(w, 0)).toEqual({ tactical: false, time: w.emptyReloadTime, capacity: w.magSize });
+    expect(reloadPlan(w, 0)).toEqual({ tactical: false, time: w.emptyReloadTime, capacity: w.magSize, shells: 0 });
     expect(w.emptyReloadTime).toBeGreaterThan(w.reloadTime);
+  });
+  it('the shotgun loads a shell at a time: as many as fit (4 + 1), and no more than the reserve', () => {
+    const s = SHOTGUN.shells!;
+    expect(fullLoad(SHOTGUN)).toBe(SHOTGUN.magSize + 1); // it spawns full: the tube and the chamber
+    expect(fullLoad(RIFLE)).toBe(RIFLE.magSize); // a magazine gun spawns with its magazine only
+    // two left in it (one chambered): the tube takes three more, and the chamber stays loaded
+    expect(reloadPlan(SHOTGUN, 2)).toEqual({ tactical: true, time: s.enter + 3 * s.each + s.exit, capacity: SHOTGUN.magSize + 1, shells: 3 });
+    // from empty: one shell, the pump to chamber it, then the tube's four
+    expect(reloadPlan(SHOTGUN, 0)).toEqual({ tactical: false, time: s.enter + s.each + s.rack + s.enter + 4 * s.each + s.exit, capacity: SHOTGUN.magSize + 1, shells: 5 });
+    // only two shells left to carry in
+    expect(reloadPlan(SHOTGUN, 0, 2).shells).toBe(2);
+    expect(reloadPlan(SHOTGUN, 0, 2).time).toBeCloseTo(shellReloadTime(s, 2, false));
+    // a full gun loads nothing
+    expect(reloadPlan(SHOTGUN, SHOTGUN.magSize + 1).shells).toBe(0);
+  });
+  it('from empty, chambers the first shell with the pump before loading the rest', () => {
+    const s = SHOTGUN.shells!;
+    const steps = (n: number, tactical: boolean) => shellStages(s, n, tactical).map((x) => x.stage + (x.shell ?? ''));
+    expect(steps(5, false)).toEqual(['enter', 'shell0', 'rack', 'enter', 'shell1', 'shell2', 'shell3', 'shell4', 'exit']);
+    expect(steps(1, false)).toEqual(['enter', 'shell0', 'rack']); // one shell: chambered, and the hand stays on the fore-end
+    expect(steps(3, true)).toEqual(['enter', 'shell0', 'shell1', 'shell2', 'exit']); // with rounds left, no pump
+    // each step starts where the last ends
+    const all = shellStages(s, 5, false);
+    for (let i = 1; i < all.length; i++) expect(all[i].start).toBeCloseTo(all[i - 1].start + all[i - 1].time, 9);
+    // the gun can fire again after enter, a shell and the rack: 1.45 s into a reload from empty
+    expect(all[2].start + all[2].time).toBeCloseTo(s.enter + s.each + s.rack, 9);
+  });
+});
+
+describe('pelletDirs (the shotgun pattern both client and server work out)', () => {
+  const dir = [0, 0, -1] as const;
+  it('gives the same pattern for the same seed, and another for another', () => {
+    expect(pelletDirs(dir, 1234, 8, 0.03)).toEqual(pelletDirs(dir, 1234, 8, 0.03));
+    expect(pelletDirs(dir, 1234, 8, 0.03)).not.toEqual(pelletDirs(dir, 99, 8, 0.03));
+  });
+  it('keeps every pellet a unit vector inside the spread, one near the middle', () => {
+    const p = pelletDirs([0.6, 0, -0.8], 7, 8, 0.03);
+    expect(p).toHaveLength(8);
+    const off = p.map((d) => {
+      expect(Math.hypot(...d)).toBeCloseTo(1, 9);
+      return Math.acos(Math.min(1, d[0] * 0.6 + d[2] * -0.8));
+    });
+    for (const a of off) expect(a).toBeLessThanOrEqual(0.03 * 1.15);
+    expect(Math.min(...off)).toBeLessThan(0.03 * 0.25);
+    expect(Math.max(...off)).toBeGreaterThan(0.03 * 0.8);
   });
 });
 
@@ -166,6 +222,56 @@ describe('leaning', () => {
   });
   it('moves a higher point further', () => {
     expect(leanShift(1, 1.4, false)).toBeLessThan(leanShift(1, 1.6, false));
+  });
+});
+
+describe('the sniper rifle and the loadout', () => {
+  it('a body shot does 75, a headshot 100: it kills outright from full health', () => {
+    expect(SNIPER.damage).toBe(75);
+    expect(SNIPER.damage * SNIPER.headshotMultiplier).toBe(MAX_HP);
+    expect(SNIPER.caliber).toBe('.338LM');
+    expect(SNIPER.magSize).toBe(5);
+    expect(SNIPER.auto).toBe(false);
+  });
+  it('is wild from the hip and pin-point through the scope, which steps 4× then 8×', () => {
+    expect(SNIPER.hipSpread).toBeGreaterThan(RIFLE.hipSpread * 4);
+    expect(SNIPER.adsSpread).toBeLessThan(RIFLE.adsSpread / 5);
+    expect([...SCOPE_ZOOMS]).toEqual([4, 8]);
+  });
+  it('a loadout carries its primary and the pistol', () => {
+    expect(carried('rifle')).toEqual(['rifle', 'pistol']);
+    expect(carried('sniper')).toEqual(['sniper', 'pistol']);
+  });
+  it.each([['rifle', true], ['sniper', true], ['mp5', true], ['shotgun', true], ['pistol', false], ['constructor', false], ['', false], [null, false], [1, false]])(
+    'isPrimaryId(%j) is %s',
+    (v, ok) => expect(isPrimaryId(v)).toBe(ok),
+  );
+  it('isWeaponId accepts the sniper rifle', () => expect(isWeaponId('sniper')).toBe(true));
+});
+
+describe('the MP5', () => {
+  it('is a 9 mm automatic: 30 rounds at 800 rounds a minute, 22 a hit', () => {
+    expect(MP5.caliber).toBe('9x19');
+    expect(MP5.auto).toBe(true);
+    expect(MP5.magSize).toBe(30);
+    expect(60 / MP5.fireInterval).toBeCloseTo(800, 0);
+    expect(MP5.damage).toBe(22);
+    expect(carried('mp5')).toEqual(['mp5', 'pistol']);
+    expect(isWeaponId('mp5')).toBe(true);
+  });
+  it('is the steadiest from the hip, the quickest to aim and the quickest to reload', () => {
+    for (const w of [RIFLE, PISTOL, SNIPER]) expect(MP5.hipSpread).toBeLessThan(w.hipSpread);
+    expect(MP5.adsRate).toBeGreaterThan(14); // the others' default
+    expect(MP5.reloadTime).toBeLessThan(RIFLE.reloadTime);
+    expect(MP5.emptyReloadTime).toBeLessThan(RIFLE.emptyReloadTime);
+  });
+  it('falls off past 25 m, to 68% from 50 m on; the other guns do not', () => {
+    expect(damageAt(MP5, 10)).toBe(22);
+    expect(damageAt(MP5, 25)).toBe(22);
+    expect(damageAt(MP5, 37.5)).toBeCloseTo(22 * 0.84, 6);
+    expect(damageAt(MP5, 50)).toBeCloseTo(22 * 0.68, 6);
+    expect(damageAt(MP5, 120)).toBeCloseTo(22 * 0.68, 6);
+    for (const w of [RIFLE, PISTOL, SNIPER]) expect(damageAt(w, 120)).toBe(w.damage);
   });
 });
 

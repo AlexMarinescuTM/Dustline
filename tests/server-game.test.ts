@@ -12,16 +12,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EYE_HEIGHT,
   GRENADE,
+  HEALTH_REGEN,
   INTERMISSION,
   MAX_HP,
+  MP5,
   NO_BOTS_LOBBY,
   PISTOL,
   RESPAWN_TIME,
   RIFLE,
+  SHOTGUN,
+  SNIPER,
   blastDamage,
+  pelletDirs,
   chestHeight,
   type BotSkill,
   type MatchRules,
+  type PrimaryId,
+  type WeaponId,
 } from '../shared/constants';
 import { GRENADE_STEP, blastReach, stepGrenade, type GrenadeState } from '../shared/grenade';
 import { ARENA, MAP_BOXES } from '../shared/map';
@@ -55,10 +62,14 @@ class FakeSocket {
 let game: Game;
 const sockets = new Map<Player, FakeSocket>();
 
-function join(name = 'Tester', rules: MatchRules | null = null, bots: BotSkill[] | null = null) {
+/** A human joins the lobby and (unless `deploy` is false) the match, spawning on the next tick. */
+function join(name = 'Tester', rules: MatchRules | null = null, bots: BotSkill[] | null = null, deploy = true, primary: PrimaryId | null = null) {
   const ws = new FakeSocket();
-  const p = game.addHuman(ws as unknown as WebSocket, name, bots, rules);
-  if (p) sockets.set(p, ws);
+  const p = game.addHuman(ws as unknown as WebSocket, name, bots, rules, primary);
+  if (p) {
+    sockets.set(p, ws);
+    if (deploy) game.handleMessage(p, { t: 'deploy' });
+  }
   return p;
 }
 const socketOf = (p: Player) => sockets.get(p)!;
@@ -82,7 +93,7 @@ const eye = (p: Player): Vec3 => [p.pos[0], p.pos[1] + EYE_HEIGHT, p.pos[2]];
 const aim = (from: Vec3, to: Vec3) => normalize([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
 const up = (feet: Vec3, h: number): Vec3 => [feet[0], feet[1] + h, feet[2]];
 
-function shoot(p: Player, at: Vec3, weapon: 'rifle' | 'pistol' = 'rifle') {
+function shoot(p: Player, at: Vec3, weapon: WeaponId = 'rifle') {
   game.handleMessage(p, { t: 'shoot', weapon, origin: eye(p), dir: aim(eye(p), at), seq: p.spawnSeq });
 }
 /** Throws a grenade straight down from the eyes: it lands at the thrower's feet. */
@@ -159,6 +170,63 @@ describe('joining', () => {
     expect(socketOf(p).of('spawn')).toEqual([expect.objectContaining({ seq: p.spawnSeq })]);
     const me = socketOf(p).of('state').at(-1)!.players.find((s) => s.id === p.id)!;
     expect(me.shielded).toBe(true);
+  });
+});
+
+describe('the join screen', () => {
+  const snapshotOf = (p: Player, of = p) => socketOf(p).of('state').at(-1)!.players.find((s) => s.id === of.id)!;
+
+  it('a human who joins waits outside the match, not on the map, until they join it', () => {
+    const p = join('Waiting', null, null, false)!;
+    run(5);
+    expect(p.alive).toBe(false);
+    expect(socketOf(p).of('spawn')).toHaveLength(0);
+    expect(snapshotOf(p).waiting).toBe(true);
+    // Nothing they send counts while they wait
+    send(p, { t: 'input', pos: OPEN_5, yaw: 0, pitch: 0, crouch: false, seq: p.spawnSeq });
+    expect(p.pos).not.toEqual(OPEN_5);
+  });
+
+  it('joining the match spawns them on the next tick, spawn-protected; asking again does nothing', () => {
+    const p = join('Late', null, null, false)!;
+    run(2);
+    send(p, { t: 'deploy' });
+    expect(p.alive).toBe(false);
+    game.tick(TICK);
+    expect(p.alive).toBe(true);
+    expect(socketOf(p).of('spawn')).toHaveLength(1);
+    expect(snapshotOf(p).shielded).toBe(true);
+    expect(snapshotOf(p).waiting).toBeUndefined();
+    send(p, { t: 'deploy' });
+    run(1);
+    expect(socketOf(p).of('spawn')).toHaveLength(1);
+  });
+
+  it('a new match spawns only those in it; one who joins between matches spawns as the next starts', () => {
+    const shooter = join('Shooter', { minutes: 5, killLimit: 1 })!;
+    const target = join('Target')!;
+    const waiting = join('Waiting', null, null, false)!;
+    game.tick(TICK);
+    place(shooter, OPEN_5);
+    place(target, DROP);
+    target.hp = 1;
+    shoot(shooter, up(DROP, 1.2));
+    expect(game.phase).toBe('ended');
+    run(INTERMISSION + 0.1);
+    expect(game.phase).toBe('playing');
+    expect(waiting.alive).toBe(false);
+
+    shooter.hp = 1;
+    place(target, OPEN_5);
+    target.shieldUntil = 0;
+    place(shooter, DROP);
+    shoot(target, up(DROP, 1.2)); // ends this match too
+    expect(game.phase).toBe('ended');
+    send(waiting, { t: 'deploy' });
+    run(1);
+    expect(waiting.alive).toBe(false); // not during the intermission
+    run(INTERMISSION);
+    expect(waiting.alive).toBe(true);
   });
 });
 
@@ -305,6 +373,242 @@ describe('shooting', () => {
 
   it('ignores an unknown message', () => {
     expect(() => send(shooter, { t: 'teleport', pos: [0, 0, 0] })).not.toThrow();
+  });
+});
+
+describe('the shotgun', () => {
+  let shooter: Player;
+  let target: Player;
+  let clock: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    clock = vi.spyOn(performance, 'now').mockReturnValue(3_000_000);
+    shooter = join('Shotgun', null, null, true, 'shotgun')!;
+    target = join('Target')!;
+    game.tick(TICK);
+    place(shooter, OPEN_5);
+    place(target, DROP);
+  });
+  const fire = (at: Vec3, seed: number) =>
+    game.handleMessage(shooter, { t: 'shoot', weapon: 'shotgun', origin: eye(shooter), dir: aim(eye(shooter), at), seq: shooter.spawnSeq, seed });
+
+  it('fires 8 pellets in one shot message, along the pattern the client works out from the seed', () => {
+    fire(up(DROP, 1.2), 4242);
+    const shot = socketOf(shooter).of('shot').at(-1)!;
+    expect(shot.pellets).toHaveLength(SHOTGUN.pellets!.count - 1);
+    // every pellet's end lies along its own direction from the muzzle
+    const dirs = pelletDirs(aim(eye(shooter), up(DROP, 1.2)), 4242, SHOTGUN.pellets!.count, SHOTGUN.pellets!.spread);
+    const ends = [shot.end, ...shot.pellets!.map((p) => p.end)];
+    ends.forEach((e, i) => {
+      const d = normalize([e[0] - shot.origin[0], e[1] - shot.origin[1], e[2] - shot.origin[2]]);
+      for (let k = 0; k < 3; k++) expect(d[k]).toBeCloseTo(dirs[i][k], 2);
+    });
+  });
+
+  it('adds up the pellets that strike a body into one hit: at 5 m a shell to the chest kills', () => {
+    fire(up(DROP, 1.2), 4242);
+    const shot = socketOf(shooter).of('shot').at(-1)!;
+    const struck = [shot, ...shot.pellets!].filter((p) => p.hitPlayer).length;
+    expect(struck).toBeGreaterThanOrEqual(7);
+    const hits = socketOf(shooter).of('hit').filter((h) => h.victim === target.id);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].damage).toBeGreaterThanOrEqual(struck * SHOTGUN.damage);
+    expect(hits[0].cause).toBe('12ga');
+    expect(target.alive).toBe(false);
+  });
+
+  it('fires only as fast as the pump is worked', () => {
+    for (let i = 0; i < 5; i++) fire([0, 50, 0], i);
+    expect(socketOf(shooter).of('shot')).toHaveLength(3); // the burst allowance, then nothing
+    clock.mockReturnValue(3_000_000 + SHOTGUN.fireInterval * 1000);
+    fire([0, 50, 0], 9);
+    expect(socketOf(shooter).of('shot')).toHaveLength(4);
+  });
+});
+
+describe('the sniper rifle and the loadout', () => {
+  let shooter: Player;
+  let target: Player;
+  let clock: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    clock = vi.spyOn(performance, 'now').mockReturnValue(2_000_000); // (the fire-rate budget runs on the wall clock)
+    shooter = join('Sniper', null, null, true, 'sniper')!;
+    target = join('Target')!;
+    game.tick(TICK);
+    place(shooter, OPEN_5);
+    place(target, DROP);
+  });
+  const shots = () => socketOf(shooter).of('shot');
+
+  it('a body shot does 75 with its .338 round; a headshot kills from full health', () => {
+    shoot(shooter, up(DROP, 1.2), 'sniper');
+    expect(target.hp).toBe(MAX_HP - SNIPER.damage);
+    expect(socketOf(shooter).of('hit').at(-1)).toMatchObject({ damage: 75, head: false, cause: '.338LM' });
+    target.hp = MAX_HP;
+    clock.mockReturnValue(2_005_000); // the bolt worked meanwhile
+    shoot(shooter, up(DROP, 1.6), 'sniper');
+    expect(target.alive).toBe(false);
+    expect(socketOf(shooter).of('kill').at(-1)).toMatchObject({ killer: shooter.id, victim: target.id, head: true });
+  });
+
+  it('only the guns a player carries fire: the sniper and the pistol, not the rifle', () => {
+    shoot(shooter, up(DROP, 1.2), 'rifle');
+    expect(shots()).toHaveLength(0);
+    shoot(shooter, up(DROP, 1.2), 'pistol');
+    expect(shots()).toHaveLength(1);
+    shoot(target, up(OPEN_5, 1.2), 'sniper'); // the target carries the rifle
+    expect(shooter.hp).toBe(MAX_HP);
+  });
+
+  it('can fire only as fast as its bolt is worked', () => {
+    for (let i = 0; i < 5; i++) shoot(shooter, [0, 50, 0], 'sniper');
+    expect(shots()).toHaveLength(3); // the burst allowance (network jitter), then nothing
+    clock.mockReturnValue(2_000_000 + (SNIPER.fireInterval / 2) * 1000);
+    shoot(shooter, [0, 50, 0], 'sniper');
+    expect(shots()).toHaveLength(3);
+  });
+
+  it('spawns with the loadout it joined with, and tells the client so; others see it', () => {
+    expect(socketOf(shooter).of('spawn').at(-1)).toMatchObject({ primary: 'sniper' });
+    expect(socketOf(target).of('spawn').at(-1)).toMatchObject({ primary: 'rifle' });
+    const state = socketOf(target).of('state').at(-1)!;
+    expect(state.players.find((p) => p.id === shooter.id)!.primary).toBe('sniper');
+    expect(state.players.find((p) => p.id === target.id)!.primary).toBeUndefined(); // the rifle is left out
+  });
+
+  it('a new loadout comes with the next spawn, not mid-life; a bad one is ignored', () => {
+    send(target, { t: 'loadout', primary: 'sniper' });
+    send(target, { t: 'loadout', primary: 'railgun' });
+    expect(target.primary).toBe('rifle');
+    shoot(target, up(OPEN_5, 1.2), 'sniper');
+    expect(shooter.hp).toBe(MAX_HP); // still the rifle this life
+    target.hp = 1;
+    shoot(shooter, up(DROP, 1.2), 'pistol');
+    run(RESPAWN_TIME + 0.1);
+    expect(target.alive).toBe(true);
+    expect(target.primary).toBe('sniper');
+    expect(socketOf(target).of('spawn').at(-1)).toMatchObject({ primary: 'sniper' });
+  });
+
+  it('says who is looking through a scope (for the glint), only with the sniper rifle', () => {
+    send(shooter, { t: 'input', pos: OPEN_5, yaw: 0, pitch: 0, crouch: false, scoped: true, seq: shooter.spawnSeq });
+    send(target, { t: 'input', pos: DROP, yaw: 0, pitch: 0, crouch: false, scoped: true, seq: target.spawnSeq });
+    game.tick(TICK);
+    const state = socketOf(target).of('state').at(-1)!;
+    expect(state.players.find((p) => p.id === shooter.id)!.scoped).toBe(true);
+    expect(state.players.find((p) => p.id === target.id)!.scoped).toBeUndefined();
+  });
+
+  it('Easy bots carry the rifle; Medium and Hard use the same four-primary rotation', () => {
+    game = new Game([]);
+    join('Host', null, ['easy', 'medium', 'medium', 'medium', 'hard', 'hard', 'hard', 'hard']);
+    const bots = [...game.players.values()].filter((p) => p.bot);
+    expect(bots.map((b) => [b.bot!.skill, b.primary])).toEqual([
+      ['easy', 'rifle'],
+      ['medium', 'sniper'],
+      ['medium', 'rifle'],
+      ['medium', 'shotgun'],
+      ['hard', 'mp5'],
+      ['hard', 'sniper'],
+      ['hard', 'rifle'],
+      ['hard', 'shotgun'],
+    ]);
+  });
+});
+
+describe('the MP5', () => {
+  let shooter: Player;
+  let target: Player;
+  beforeEach(() => {
+    vi.spyOn(performance, 'now').mockReturnValue(2_000_000);
+    shooter = join('Smg', null, null, true, 'mp5')!;
+    target = join('Target')!;
+    game.tick(TICK);
+  });
+
+  it('does its full 22 up close, with its 9 mm round; a player without it cannot fire it', () => {
+    place(shooter, OPEN_5);
+    place(target, DROP);
+    shoot(shooter, up(DROP, 1.2), 'mp5');
+    expect(target.hp).toBe(MAX_HP - MP5.damage);
+    expect(socketOf(shooter).of('hit').at(-1)).toMatchObject({ damage: 22, head: false, cause: '9x19' });
+    shoot(target, up(OPEN_5, 1.2), 'mp5'); // the target carries the rifle
+    expect(shooter.hp).toBe(MAX_HP);
+  });
+
+  it('does less from further than 25 m: 15 from 50 m on', () => {
+    // Two spots in the open, 50 m or more apart, that see each other
+    let pair: [Vec3, Vec3] | null = null;
+    for (let x = -28; x <= 28 && !pair; x += 2)
+      for (let z = -28; z <= 28 && !pair; z += 2) {
+        const a: Vec3 = [x, 0, -27], b: Vec3 = [x, 0, 27];
+        const clear = (p: Vec3) => !MAP_BOXES.some((m) => p[0] > m.min[0] - 0.5 && p[0] < m.max[0] + 0.5 && p[2] > m.min[2] - 0.5 && p[2] < m.max[2] + 0.5 && m.min[1] < 1.8);
+        if (clear(a) && clear(b) && lineOfSight(up(a, EYE_HEIGHT), up(b, 1.2), MAP_BOXES)) pair = [a, b];
+      }
+    expect(pair).not.toBeNull();
+    place(shooter, pair![0]);
+    place(target, pair![1]);
+    shoot(shooter, up(pair![1], 1.2), 'mp5');
+    expect(target.hp).toBe(MAX_HP - Math.round(MP5.damage * MP5.falloff.least));
+  });
+});
+
+describe('health coming back', () => {
+  let p: Player;
+  beforeEach(() => {
+    p = join('Hurt')!;
+    game.tick(TICK);
+    place(p, DROP);
+  });
+  const sentHp = () => socketOf(p).of('state').at(-1)!.players.find((s) => s.id === p.id)!.hp;
+
+  it(`at ${HEALTH_REGEN.below} or under, climbs ${HEALTH_REGEN.rate} a second up to ${HEALTH_REGEN.upTo}, then stops`, () => {
+    p.hp = HEALTH_REGEN.below;
+    run(1);
+    expect(p.hp).toBe(HEALTH_REGEN.below + HEALTH_REGEN.rate);
+    expect(sentHp()).toBe(p.hp); // every client sees it
+    run(2);
+    expect(p.hp).toBe(HEALTH_REGEN.below + 3 * HEALTH_REGEN.rate);
+    run(5);
+    expect(p.hp).toBe(HEALTH_REGEN.upTo);
+    expect(Number.isInteger(p.hp)).toBe(true);
+  });
+
+  it(`comes back from very low too, and nothing comes back above ${HEALTH_REGEN.below}`, () => {
+    p.hp = 1;
+    run(2);
+    expect(p.hp).toBe(1 + 2 * HEALTH_REGEN.rate);
+    p.hp = HEALTH_REGEN.below + 1;
+    p.regenerating = false;
+    run(5);
+    expect(p.hp).toBe(HEALTH_REGEN.below + 1);
+  });
+
+  it('keeps coming back after a hit on the way up that leaves it above the threshold', () => {
+    p.hp = HEALTH_REGEN.below;
+    run(3);
+    expect(p.hp).toBe(45);
+    p.hp = 35; // hit for 10 while it was coming back
+    run(1);
+    expect(p.hp).toBe(40);
+    run(5);
+    expect(p.hp).toBe(HEALTH_REGEN.upTo);
+  });
+
+  it('a shot that brings someone low starts it, and a dead player gets nothing back', () => {
+    const shooter = join('Shooter')!;
+    game.tick(TICK);
+    place(shooter, OPEN_5);
+    place(p, DROP);
+    p.hp = 50;
+    shoot(shooter, up(DROP, 1.2)); // the rifle: 50 → 20
+    expect(p.hp).toBe(50 - RIFLE.damage);
+    run(2);
+    expect(p.hp).toBe(50 - RIFLE.damage + 2 * HEALTH_REGEN.rate);
+    p.hp = RIFLE.damage;
+    shoot(shooter, up(DROP, 1.2));
+    expect(p.alive).toBe(false);
+    run(RESPAWN_TIME - 0.5);
+    expect(p.hp).toBeLessThanOrEqual(0);
   });
 });
 

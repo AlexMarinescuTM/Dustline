@@ -151,7 +151,7 @@ export class Footwork {
       const o = out[i];
       o.x = dx * c - dz * s;
       o.z = dx * s + dz * c;
-      o.lift = f.t >= 0 ? STEP_LIFT * Math.sin(Math.PI * f.t) : 0;
+      o.lift = f.t >= 0 ? STEP_LIFT * Math.sin(Math.PI * f.t) ** 2 : 0;
       o.twist = tw;
     });
   }

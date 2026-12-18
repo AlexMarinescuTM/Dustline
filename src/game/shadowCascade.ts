@@ -11,6 +11,14 @@
 import * as THREE from 'three';
 import { penumbraScale } from './softShadows';
 
+/**
+ * The layer of what casts the sun's shadow only in the fine map (pebbles, grass tufts, casings):
+ * the wide map's texels (about 2 cm, blurred over a few) are as big as they are, so drawing them
+ * there costs time and shows nothing. Things on it are on this layer only: the main camera (and
+ * the scope's, which copies it) and the fine map draw it, the wide map doesn't.
+ */
+export const FINE_SHADOW_LAYER = 2;
+
 /** Metres across the fine cascade. */
 export const FINE_EXTENT = 24;
 /** How far ahead of the eye, along the ground, its centre sits (metres): more of it is in view. */
@@ -58,6 +66,7 @@ export class ShadowCascade {
     sc.near = DIST - DEPTH;
     sc.far = DIST + DEPTH;
     sc.layers.mask = layers.mask; // the same as the sun's: your own body casts here too
+    sc.layers.enable(FINE_SHADOW_LAYER); // and the small things, which only this map is sharp enough for
     sc.updateProjectionMatrix();
     light.shadow.radius = penumbraScale(sc, mapSize, 2);
     // Its biases are scaled to its own texels: the wide map's (a few centimetres) would lift the

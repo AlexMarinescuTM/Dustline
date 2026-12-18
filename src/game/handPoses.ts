@@ -1,13 +1,17 @@
 // Every posed hand in the game, and the boots: how each hand holds its gun or grenade (bent round
 // the shapes it holds, see hand.ts), built once and kept. Building them all takes a couple of
 // seconds, so prewarmHands() starts a worker on them as soon as the game loads (while the menu is
-// up); whatever isn't ready when it's wanted is built there and then.
+// up). Deployment waits for the finished batch before constructing any rigs.
 import * as THREE from 'three';
 import { GRENADE } from '../../shared/constants';
 import { bootGeometry, primeBootGeometry, type BootGeometry } from './boot';
 import {
   HANDGUARD, PISTOL_FRAME, PISTOL_FRAME_W, PISTOL_GUARD, PISTOL_MAG, PISTOL_PANELS, PISTOL_PANELS_W, PISTOL_SLIDE, PISTOL_TRIGGER, PISTOL_TRIGGER_W,
   RIFLE_CHARGER, RIFLE_GRIP, RIFLE_GRIP_W, RIFLE_GUARD, RIFLE_GUARD_HOLE, RIFLE_GUARD_W, RIFLE_LOWER, RIFLE_LOWER_W, RIFLE_TRIGGER, RIFLE_TRIGGER_W,
+  SNIPER_BOLT, SNIPER_BORE, SNIPER_FORE, SNIPER_FORE_SHAPE, SNIPER_GRIP, SNIPER_GRIP_W, SNIPER_GUARD, SNIPER_GUARD_HOLE, SNIPER_GUARD_W, SNIPER_MAG,
+  SNIPER_STOCK, SNIPER_STOCK_W, SNIPER_THUMBHOLE, SNIPER_TRIGGER, SNIPER_TRIGGER_W,
+  MP5_CHARGER, MP5_GRIP, MP5_GRIP_W, MP5_GUARD, MP5_GUARD_HOLE, MP5_GUARD_W, MP5_HANDGUARD, MP5_LOWER, MP5_LOWER_W, MP5_MAG, MP5_TRIGGER, MP5_TRIGGER_W,
+  SG_FORE, SG_GRIP, SG_GRIP_W, SG_GUARD, SG_GUARD_HOLE, SG_GUARD_W, SG_LOWER, SG_LOWER_W, SG_RECEIVER, SG_SHELL, SG_TRIGGER, SG_TRIGGER_W,
 } from './gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, handScene, hookPoint, seat, skeleton, type HandDetail, type HandGeometry, type HandPose } from './hand';
 import { profileX, RoundBox, union, type Sdf, type V3 } from './sdfMesh';
@@ -44,9 +48,10 @@ const BALL: Sdf = (x, y, z) => Math.hypot(x, y, z) - R - 0.0015;
 export const LEFT_HOOK_AT: V3 = [-0.017, 0.004, 0.013];
 
 // The soldier's rifle (Soldier.ts) is the player's own (rifleModel.ts): where its body's origin
-// sits in the soldier's shoulder space, the butt pad against the shoulder and the bore 9 cm below it.
-// His hands close round its grip and handguard, moved there.
-export const SOLDIER_RIFLE: V3 = [0.1, -0.032, -0.333];
+// sits, in the soldier's shoulder space, as his hands are posed round its grip and handguard. Soldier.ts
+// moves the rifle, hands and all, to where he holds it: aiming, the butt in the pocket in front of his
+// right shoulder and the sight line at his right eye (rifleAimAt); at the ready, the muzzle down.
+export const SOLDIER_RIFLE: V3 = [0.05, 0.206, -0.518];
 /** A shape in the rifle's body space, moved to where the soldier holds it. */
 const onSoldier = (f: Sdf): Sdf => (x, y, z) => f(x - SOLDIER_RIFLE[0], y - SOLDIER_RIFLE[1], z - SOLDIER_RIFLE[2]);
 const toSoldier = (p: V3): V3 => [p[0] + SOLDIER_RIFLE[0], p[1] + SOLDIER_RIFLE[1], p[2] + SOLDIER_RIFLE[2]];
@@ -221,6 +226,202 @@ const POSES = {
     curlThumb(p, held, { abduct: [0, 0.7], aim: [-PISTOL_SLIDE.halfWidth - 0.008, -0.03, PISTOL_SLIDE.rear + PISTOL_SLIDE.lock - 0.004] });
     return p;
   },
+  /**
+   * The sniper rifle (gun space, sniperModel.ts): the right hand round the grip of the thumbhole
+   * stock, the index finger forward on the trigger, the thumb through the thumbhole and round the
+   * grip's left side. Placed as on the battle rifle's grip, moved to this one.
+   */
+  sniperRight: () => {
+    const grip = sniperGripSdf();
+    const p = handPose(1, [0.029, SNIPER_BORE - 0.119, 0.242], [0.091, 0.182, -0.979], [0.986, 0.03, 0.162]);
+    p.cup = 0.6;
+    seat(p, grip, 0.0006);
+    for (const i of [1, 2, 3]) curlFinger(p, i, grip);
+    triggerFinger(p, union(grip, SNIPER_LOWER_SDF), SNIPER_TRIGGER_SDF, [-0.004, SNIPER_BORE - 0.081, 0.088], -0.3);
+    curlThumb(p, grip, { aim: [-0.026, SNIPER_BORE - 0.063, 0.165] });
+    return p;
+  },
+  /** ...the left hand under the fore-end, the fingers up its right side, the thumb up its left. */
+  sniperLeft: () => {
+    const fore = sniperForeSdf();
+    const p = handPose(-1, [-0.034, SNIPER_BORE - 0.07, -0.25], [0.55, 0.12, -0.83], [0.1, -0.98, 0.04]);
+    seat(p, fore, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, fore, { spread: [-0.07, 0, 0.04, 0.08][i] });
+    curlThumb(p, fore);
+    return p;
+  },
+  /** ...the same left hand open (letting go of the fore-end to reload), its wrist where the gripping hand's is. */
+  sniperOpen: (): HandPose => ({
+    ...pose('sniperLeft'),
+    fingers: [
+      { mcp: 0.2, pip: 0.25, dip: 0.1, spread: 0.08 },
+      { mcp: 0.15, pip: 0.25, dip: 0.1 },
+      { mcp: 0.2, pip: 0.3, dip: 0.15, spread: -0.06 },
+      { mcp: 0.25, pip: 0.35, dip: 0.2, spread: -0.12 },
+    ],
+    thumb: { abduct: 0.5, flex: 0.1, mcp: 0.15, ip: 0.1 },
+    cup: 0.15,
+  }),
+  /**
+   * ...the left hand holding a magazine (posed round it seated in the gun; Weapon.ts carries it to
+   * the pouch and back): the floor plate in the palm, the fingers up its right side, the thumb up its left.
+   */
+  sniperMag: () => {
+    const mag = sniperMagSdf();
+    const { z, depth } = SNIPER_MAG;
+    const foot: V3 = [0, SNIPER_BORE - 0.016 - depth - 0.006, z];
+    const fwd = norm3([0.3, 0.75, -0.25]);
+    const p = handPose(-1, add3(foot, add3(scale3(fwd, -0.06), [-0.01, -0.02, 0.01])), fwd, norm3([-0.2, -0.45, -0.85]));
+    p.cup = 0.45;
+    seat(p, mag, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, mag, { spread: [-0.05, 0, 0.03, 0.07][i] });
+    curlThumb(p, mag);
+    return p;
+  },
+  /**
+   * ...the right hand on the bolt knob, the bolt closed (it turns and slides with the bolt): from
+   * behind and to the right, the palm over the knob, the fingers round its front and the thumb under it.
+   */
+  sniperBolt: () => {
+    const held = sniperKnobSdf();
+    const { knob } = SNIPER_BOLT.handle;
+    const k: V3 = [knob[0], knob[1] + SNIPER_BORE, knob[2]];
+    const fwd = norm3([-0.22, 0.12, -0.97]);
+    let back = norm3([0.62, 0.78, 0.05]);
+    back = norm3(add3(back, scale3(fwd, -(back[0] * fwd[0] + back[1] * fwd[1] + back[2] * fwd[2]))));
+    const p = handPose(1, add3(add3(k, scale3(fwd, -0.088)), scale3(back, 0.03)), fwd, back);
+    p.cup = 0.55;
+    seat(p, held, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, held, { spread: [-0.04, 0, 0.03, 0.06][i] });
+    curlThumb(p, held, { aim: [k[0] + 0.006, k[1] - 0.014, k[2] + 0.01] });
+    return p;
+  },
+  /**
+   * The MP5 (its body space, mp5Model.ts): the right hand round the walnut grip, the index finger on
+   * the trigger, the thumb round the far side. Placed as on the battle rifle's grip, moved to this
+   * one (its top 141 mm further forward and 55 mm higher: the MP5's grip hangs from a shallower
+   * housing), then 1 cm higher and 8 mm forward still, so the index finger reaches its trigger.
+   */
+  mp5Right: () => {
+    const grip = profileX(MP5_GRIP, MP5_GRIP_W / 2);
+    const p = handPose(1, [0.023, -0.095, 0.01], [0.091, 0.182, -0.979], [0.986, 0.03, 0.162]);
+    p.cup = 0.6;
+    seat(p, grip, 0.0006);
+    for (const i of [1, 2, 3]) curlFinger(p, i, grip);
+    triggerFinger(p, union(grip, MP5_LOWER_SDF), MP5_TRIGGER_SDF, [-0.01, -0.057, -0.116], -0.3);
+    curlThumb(p, grip, { aim: [-0.026, -0.053, -0.067] });
+    return p;
+  },
+  /** ...the left hand under the slim handguard, the fingers side by side up its right side, the thumb up its left. */
+  mp5Left: () => {
+    const guard = mp5HandguardSdf();
+    const p = handPose(-1, [-0.018, MP5_HANDGUARD.y0 - 0.013, -0.24], [0.55, 0.12, -0.83], [0.1, -0.98, 0.04]);
+    seat(p, guard, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: [-0.07, 0, 0.04, 0.08][i] });
+    curlThumb(p, guard);
+    return p;
+  },
+  /** ...the same left hand open (letting go of the handguard and of the cocking handle), its wrist where the gripping hand's is. */
+  mp5Open: (): HandPose => ({
+    ...pose('mp5Left'),
+    fingers: [
+      { mcp: 0.2, pip: 0.25, dip: 0.1, spread: 0.08 },
+      { mcp: 0.15, pip: 0.25, dip: 0.1 },
+      { mcp: 0.2, pip: 0.3, dip: 0.15, spread: -0.06 },
+      { mcp: 0.25, pip: 0.35, dip: 0.2, spread: -0.12 },
+    ],
+    thumb: { abduct: 0.5, flex: 0.1, mcp: 0.15, ip: 0.1 },
+    cup: 0.15,
+  }),
+  /**
+   * ...the left hand holding a magazine by its foot (posed round it seated in the gun; Weapon.ts
+   * carries it to the pouch and back): the floor plate in the palm, the fingers up its right side,
+   * the thumb up its left. The sniper rifle's hold, tipped back with the MP5's raked magazine.
+   */
+  mp5Mag: () => {
+    const mag = mp5MagSdf();
+    const fwd = norm3([0.3, 0.775, 0.15]);
+    const p = handPose(-1, add3(MP5_MAG.foot, add3(scale3(fwd, -0.06), [-0.01, -0.022, -0.001])), fwd, norm3([-0.2, 0.025, -0.96]));
+    p.cup = 0.45;
+    seat(p, mag, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, mag, { spread: [-0.05, 0, 0.03, 0.07][i] });
+    curlThumb(p, mag);
+    return p;
+  },
+  /**
+   * ...the left hand on the cocking handle, to pull it back (and slap it down): behind and below the
+   * knob, the palm forward, the index and middle fingers hooked over the knob and down its front,
+   * the others curled in under it, the thumb tucked against them. As the rifle's charging hand.
+   */
+  mp5Charge: () => {
+    const held = mp5ChargerSdf();
+    const k = MP5_CHARGER.knob;
+    const p = handPose(-1, [k[0] - 0.04, k[1] - 0.12, k[2] + 0.026], [0.05, 1, 0], [-0.1, 0, 1]);
+    const front = k[2] - MP5_CHARGER.r - 0.004; // the fingertips, down the knob's front
+    const hook = { mcp: [0.2, 1.1] as [number, number], aimWeight: 1.5 };
+    curlFinger(p, 0, held, { ...hook, spread: -0.06, aim: [k[0] + 0.004, k[1] - 0.004, front] });
+    curlFinger(p, 1, held, { ...hook, spread: -0.06, aim: [k[0] - 0.008, k[1] + 0.006, front] });
+    p.fingers[2] = { mcp: 1.45, pip: 1.6, dip: 0.9, spread: -0.04 };
+    p.fingers[3] = { mcp: 1.5, pip: 1.6, dip: 0.9, spread: -0.09 };
+    p.cup = 0.5;
+    const ring = skeleton(p).fingers[2].joints[1];
+    const tuck: V3 = [ring[0] + 0.004, ring[1] - 0.022, ring[2] + 0.006];
+    curlThumb(p, (px, py, pz) => Math.hypot(px - tuck[0], py - tuck[1], pz - tuck[2]) - 0.006, { aim: tuck, aimWeight: 3 });
+    return p;
+  },
+  /**
+   * The 870 (its body space, shotgunModel.ts): the right hand round the stock's pistol grip, the
+   * index finger on the trigger, the thumb over the top of the wrist. The hand sits low on the grip,
+   * its back below the stock's top (aiming, the eye is just above the comb, and a hand any higher
+   * fills the view), its fingers pointing a little down, placed so the index finger's pad reaches
+   * the trigger (tests/hands.test.ts).
+   */
+  shotgunRight: () => {
+    const grip = profileX(SG_GRIP, SG_GRIP_W / 2);
+    const p = handPose(1, [0.025, -0.048, 0.102], [0.0932, -0.1553, -0.9835], [0.993, 0.0713, 0.0588]);
+    p.cup = 0.6;
+    seat(p, grip, 0.0006);
+    for (const i of [1, 2, 3]) curlFinger(p, i, grip);
+    triggerFinger(p, union(grip, SG_LOWER_SDF), SG_TRIGGER_SDF, [-0.004, -0.057, -0.0325], -0.3);
+    curlThumb(p, grip, { aim: [-0.026, -0.0213, 0.0171] });
+    return p;
+  },
+  /** ...the left hand under the fore-end, the fingers up its right side, the thumb up its left: it works the pump. */
+  shotgunLeft: () => {
+    const fore = shotgunForeSdf();
+    const p = handPose(-1, SG_LEFT_AT, [0.7, 0.14, -0.7], [0.1, -0.98, 0.04]);
+    seat(p, fore, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, fore, { spread: [-0.03, 0, 0.02, 0.045][i] });
+    curlThumb(p, fore);
+    return p;
+  },
+  /** ...the same left hand open (letting go of the fore-end to load a shell), its wrist where the gripping hand's is. */
+  shotgunOpen: (): HandPose => ({
+    ...pose('shotgunLeft'),
+    fingers: [
+      { mcp: 0.2, pip: 0.25, dip: 0.1, spread: 0.08 },
+      { mcp: 0.15, pip: 0.25, dip: 0.1 },
+      { mcp: 0.2, pip: 0.3, dip: 0.15, spread: -0.06 },
+      { mcp: 0.25, pip: 0.35, dip: 0.2, spread: -0.12 },
+    ],
+    thumb: { abduct: 0.5, flex: 0.1, mcp: 0.15, ip: 0.1 },
+    cup: 0.15,
+  }),
+  /**
+   * ...the left hand holding a shell under the loading port, palm up (posed round it where the hand
+   * holds it to push it in: SG_SHELL_HELD), the fingers curled under it and up its left side, the
+   * thumb along its right side to the brass head, which it pushes up into the port and forward.
+   */
+  shotgunShell: () => {
+    const held = shellHeldSdf();
+    const [cx, cy, cz] = SG_SHELL_HELD;
+    const p = handPose(-1, [cx - 0.012, cy - 0.034, cz + 0.075], [-0.05, 0.36, -0.93], [0.08, -0.93, -0.36]);
+    p.cup = 0.5;
+    seat(p, held, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, held, { spread: [-0.04, 0, 0.03, 0.06][i] });
+    curlThumb(p, held, { aim: [cx + SG_SHELL.r + 0.004, cy - 0.002, cz + SG_SHELL.len / 2 - 0.006] });
+    return p;
+  },
   /** The grenade (its centre at the origin): the palm over the lever, the fingers round the far side, the thumb across the front. */
   grenadeRight: () => {
     const p = grenadeHold();
@@ -289,10 +490,13 @@ const POSES = {
     curlThumb(p, grip, { aim: toSoldier([-0.026, -0.118, 0.082]) });
     return p;
   },
-  /** ...and his left hand under the handguard, the fingers up its right side, the thumb up its left. */
+  /**
+   * ...and his left hand under the back of the handguard, close to the receiver (his arm reaches no
+   * further with the rifle up at his eye), the fingers up its right side, the thumb up its left.
+   */
   soldierLeft: () => {
     const guard = onSoldier(handguardSdf());
-    const p = handPose(-1, [0.062, -0.131, -0.52], [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
+    const p = handPose(-1, toSoldier([-0.038, -0.099, -0.137]), [0.85, 0.1, -0.52], [0.1, -0.98, 0.04]);
     seat(p, guard, 0.0008);
     for (let i = 0; i < 4; i++) curlFinger(p, i, guard, { spread: [-0.07, 0, 0.04, 0.08][i] });
     curlThumb(p, guard);
@@ -311,6 +515,103 @@ function chargerSdf(): Sdf {
   return (px, py, pz) => Math.min(lever.d(px, py, pz), stub.d(px, py, pz), receiver.d(px, py, pz));
 }
 
+/** The sniper rifle's grip for the right hand: its panels, and the stock round them with the thumbhole cut through it. */
+function sniperGripSdf(): Sdf {
+  return union(profileX(SNIPER_GRIP, SNIPER_GRIP_W / 2), cut(profileX(SNIPER_STOCK, SNIPER_STOCK_W / 2), profileX(SNIPER_THUMBHOLE, 1)));
+}
+
+/** Its fore-end, and the barrel over it, for the left hand. */
+function sniperForeSdf(): Sdf {
+  const fore = profileX(SNIPER_FORE_SHAPE, SNIPER_FORE.halfW);
+  const barrel: Sdf = (x, y, z) => Math.max(Math.hypot(x, y - SNIPER_BORE) - 0.0145, SNIPER_FORE.z0 - z, z - SNIPER_FORE.z1);
+  return union(fore, barrel);
+}
+
+/** Its magazine where it sits in the gun, for the left hand that changes it. */
+function sniperMagSdf(): Sdf {
+  const { z, len, depth, halfW } = SNIPER_MAG;
+  const box = new RoundBox([0, SNIPER_BORE - 0.016 - depth / 2, z], [X, Y, Z], [halfW + 0.002, depth / 2 + 0.004, len / 2 + 0.003], 0.003);
+  return (x, y, zz) => box.d(x, y, zz);
+}
+
+/** Its bolt knob and handle, closed, and the receiver beside them, for the right hand that works the bolt. */
+function sniperKnobSdf(): Sdf {
+  const { handle: H } = SNIPER_BOLT;
+  const B = SNIPER_BORE;
+  const k: V3 = [H.knob[0], H.knob[1] + B, H.knob[2]];
+  const root: V3 = [0.012, B, H.z];
+  const knob: Sdf = (x, y, z) => Math.hypot(x - k[0], y - k[1], z - k[2]) - H.r;
+  const arm: Sdf = (x, y, z) => {
+    // a capsule from the handle's root to the knob
+    const ax = k[0] - root[0], ay = k[1] - root[1], az = k[2] - root[2];
+    const t = Math.min(1, Math.max(0, ((x - root[0]) * ax + (y - root[1]) * ay + (z - root[2]) * az) / (ax * ax + ay * ay + az * az)));
+    return Math.hypot(x - root[0] - ax * t, y - root[1] - ay * t, z - root[2] - az * t) - 0.005;
+  };
+  const receiver: Sdf = (x, y, z) => Math.max(Math.hypot(x, y - B) - 0.0185, -0.118 - z, z - 0.135);
+  return union(knob, arm, receiver);
+}
+
+/** A capsule from `a` to `b`, `r` thick. */
+function capsule(a: V3, b: V3, r: number): Sdf {
+  const ax = b[0] - a[0], ay = b[1] - a[1], az = b[2] - a[2];
+  const l2 = ax * ax + ay * ay + az * az;
+  return (x, y, z) => {
+    const t = Math.min(1, Math.max(0, ((x - a[0]) * ax + (y - a[1]) * ay + (z - a[2]) * az) / l2));
+    return Math.hypot(x - a[0] - ax * t, y - a[1] - ay * t, z - a[2] - az * t) - r;
+  };
+}
+
+/** Its slim handguard and the cocking lever tube over it, for the left hand (mp5Left). */
+export function mp5HandguardSdf(): Sdf {
+  const { z0, z1, halfW, y0, y1, r, tubeY, tubeR } = MP5_HANDGUARD;
+  const guard = new RoundBox([0, (y0 + y1) / 2, (z0 + z1) / 2], [X, Y, Z], [halfW, (y1 - y0) / 2, (z1 - z0) / 2], r);
+  const tube: Sdf = (x, y, z) => Math.max(Math.hypot(x, y - tubeY) - tubeR, -0.395 - z, z + 0.24);
+  return union((x, y, z) => guard.d(x, y, z), tube);
+}
+
+/** Its magazine where it sits in the gun (the lower part, raked forward), for the left hand that changes it. */
+function mp5MagSdf(): Sdf {
+  const { foot, up, halfW, depth } = MP5_MAG;
+  const back: V3 = [0, -up[2], up[1]];
+  const box = new RoundBox(add3(foot, scale3(up, 0.035)), [X, up, back], [halfW + 0.002, 0.04, depth / 2 + 0.002], 0.003);
+  return (x, y, z) => box.d(x, y, z);
+}
+
+/** Its cocking handle's knob and stem, the tube it runs in and the handguard under it, for the hand that cocks it. */
+function mp5ChargerSdf(): Sdf {
+  const { knob: k, out, length, r } = MP5_CHARGER;
+  const tip = add3(k, scale3(out, length / 2)), base = add3(k, scale3(out, -length / 2));
+  const knob = capsule(base, tip, r);
+  const stem = capsule([0, MP5_HANDGUARD.tubeY, k[2]], base, 0.0026);
+  return union(knob, stem, mp5HandguardSdf());
+}
+
+/** The 870's fore-end (a rounded box along the bore under it), and the barrel and magazine tube through it, for the left hand. */
+function shotgunForeSdf(): Sdf {
+  const { z0, z1, halfW, y0, y1, r } = SG_FORE;
+  const fore = new RoundBox([0, (y0 + y1) / 2, (z0 + z1) / 2], [X, Y, Z], [halfW, (y1 - y0) / 2, (z1 - z0) / 2], r);
+  const barrel: Sdf = (x, y, z) => Math.max(Math.hypot(x, y) - 0.011, z0 - 0.02 - z, z - z1 - 0.02);
+  return union((x, y, z) => fore.d(x, y, z), barrel);
+}
+
+/**
+ * Where the left hand holds a shell to push it into the loading port (body space: its middle, the
+ * shell lying along the bore under the port, its crimped end forward and tipped up into it).
+ */
+/** The left wrist where it holds the 870's fore-end (the gun's space; the pump moves it back from there). */
+export const SG_LEFT_AT: V3 = [-0.03, SG_FORE.y0 - 0.008, -0.3];
+export const SG_SHELL_HELD: V3 = [0, SG_RECEIVER.y0 - SG_SHELL.r - 0.003, -0.085];
+
+/** A shell held under the loading port, and the receiver over it, for the hand that loads it. */
+function shellHeldSdf(): Sdf {
+  const [cx, cy, cz] = SG_SHELL_HELD;
+  const h = SG_SHELL.len / 2;
+  const shell = capsule([cx, cy, cz - h + SG_SHELL.r], [cx, cy, cz + h - SG_SHELL.r], SG_SHELL.r);
+  const { halfW, y0, y1, front } = SG_RECEIVER;
+  const receiver = new RoundBox([0, (y0 + y1) / 2, front / 2], [X, Y, Z], [halfW, (y1 - y0) / 2, -front / 2], 0.002);
+  return union(shell, (x, y, z) => receiver.d(x, y, z));
+}
+
 /** The pistol's grip: its panels, and the frame behind the trigger guard (the guard is solid in the outline, so it is left out). */
 function pistolGrip(): Sdf {
   const frame = profileX(PISTOL_FRAME, 0.014);
@@ -325,6 +626,12 @@ const cut = (solid: Sdf, hole: Sdf): Sdf => (x, y, z) => Math.max(solid(x, y, z)
 const RIFLE_TRIGGER_SDF = profileX(RIFLE_TRIGGER, RIFLE_TRIGGER_W / 2);
 const RIFLE_LOWER_SDF = union(profileX(RIFLE_LOWER, RIFLE_LOWER_W / 2), cut(profileX(RIFLE_GUARD, RIFLE_GUARD_W / 2), profileX(RIFLE_GUARD_HOLE, 1)));
 const PISTOL_TRIGGER_SDF = profileX(PISTOL_TRIGGER, PISTOL_TRIGGER_W / 2);
+const SNIPER_TRIGGER_SDF = profileX(SNIPER_TRIGGER, SNIPER_TRIGGER_W / 2);
+const SNIPER_LOWER_SDF = cut(profileX(SNIPER_GUARD, SNIPER_GUARD_W / 2), profileX(SNIPER_GUARD_HOLE, 1));
+const MP5_TRIGGER_SDF = profileX(MP5_TRIGGER, MP5_TRIGGER_W / 2);
+const MP5_LOWER_SDF = union(profileX(MP5_LOWER, MP5_LOWER_W / 2), cut(profileX(MP5_GUARD, MP5_GUARD_W / 2), profileX(MP5_GUARD_HOLE, 1)));
+const SG_TRIGGER_SDF = profileX(SG_TRIGGER, SG_TRIGGER_W / 2);
+const SG_LOWER_SDF = union(profileX(SG_LOWER, SG_LOWER_W / 2), cut(profileX(SG_GUARD, SG_GUARD_W / 2), profileX(SG_GUARD_HOLE, 1)));
 const PISTOL_FRAME_SDF = cut(profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2), profileX(PISTOL_GUARD, 1));
 /** ...and with the trigger guard filled in, for the other hand's fingers to wrap round and stay out of. */
 const PISTOL_FRAME_FILLED = profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2);
@@ -427,8 +734,7 @@ const fromArrays = (a: Arrays): THREE.BufferGeometry => {
 
 /**
  * Builds every hand and then the boot (in the worker), sending each as soon as it's built, with the
- * buffers to hand over with it: the view's hands come first (POSES' order), so a match that starts
- * early only builds what is still missing.
+ * buffers to hand over with it. The boot is always the last message.
  */
 export function buildEach(send: (part: Built, transfer: ArrayBuffer[]) => void) {
   for (const id of Object.keys(POSES) as HandId[]) {
@@ -466,19 +772,67 @@ function accept(built: Built): boolean {
   return true;
 }
 
-let started = false;
-/** Starts building every hand and the boot in a worker, so they're ready by the time a match starts. */
-export function prewarmHands() {
-  if (started || typeof Worker === 'undefined') return;
-  started = true;
-  try {
-    const worker = new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (e: MessageEvent<Built>) => {
-      if (accept(e.data)) worker.terminate();
-    };
-    worker.onerror = () => worker.terminate(); // they'll be built when wanted instead
-    worker.postMessage('build');
-  } catch {
-    // No module workers here: they'll be built when wanted
+let finished = false;
+let ready: Promise<void> | undefined;
+const ids = Object.keys(POSES) as HandId[];
+export const handPartCount = ids.length + 1; // including the boot
+let onProgress: ((built: number) => void) | undefined;
+
+/** Menu and deploy share one job. A failed worker leaves the completed parts in the cache. */
+export function prewarmHands(progress?: (built: number) => void): Promise<void> {
+  if (progress && !finished) {
+    onProgress = progress;
+    progress(hands.size);
   }
+  ready ??= prepare().finally(() => {
+    onProgress = undefined;
+    if (!finished) ready = undefined; // a failed fallback can be retried from the menu
+  });
+  return ready;
+}
+
+async function prepare() {
+  const complete = await new Promise<boolean>((resolve) => {
+    let worker: Worker | undefined;
+    const finish = (ok: boolean) => {
+      clearTimeout(timer);
+      if (worker) {
+        worker.onmessage = worker.onerror = worker.onmessageerror = null;
+        worker.terminate();
+      }
+      resolve(ok);
+    };
+    // Bound a stalled worker, allowing slow devices to keep making progress.
+    const timeout = () => setTimeout(() => finish(false), 15_000);
+    let timer = timeout();
+    try {
+      worker = new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (e: MessageEvent<Built>) => {
+        clearTimeout(timer);
+        timer = timeout();
+        try {
+          if (accept(e.data)) finish(true);
+          else onProgress?.(hands.size);
+        } catch {
+          finish(false);
+        }
+      };
+      worker.onerror = worker.onmessageerror = () => finish(false);
+      worker.postMessage('build');
+    } catch {
+      finish(false);
+    }
+  });
+  if (!complete) {
+    for (const id of ids) {
+      if (hands.has(id)) continue;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      posedHand(id);
+      onProgress?.(hands.size);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    bootGeometry();
+  }
+  finished = true;
+  onProgress?.(handPartCount);
 }

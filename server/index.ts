@@ -10,6 +10,7 @@ import {
   MAX_BOTS,
   MIN_BOTS,
   TICK_RATE,
+  isPrimaryId,
   parseBotList,
   parseMatchRules,
   type BotSkill,
@@ -38,6 +39,8 @@ const MIME: Record<string, string> = {
   '.json': 'application/json',
   '.ico': 'image/x-icon',
   '.m4a': 'audio/mp4', // the recorded sounds (public/sounds/)
+  '.glb': 'model/gltf-binary', // the BR-7's worn look (src/game/rifleLook.ts)
+  '.webp': 'image/webp', // the soldiers' camouflage tile (src/game/soldierLook.ts)
 };
 
 /** True only for an existing regular file. Never throws (the file may vanish at any time). */
@@ -142,7 +145,7 @@ wss.on('connection', (ws) => {
     try {
       if (!player) {
         if (msg.t !== 'join') return;
-        player = game.addHuman(ws, String(msg.name ?? ''), parseBotList(msg.bots), parseMatchRules(msg.rules));
+        player = game.addHuman(ws, String(msg.name ?? ''), parseBotList(msg.bots), parseMatchRules(msg.rules), isPrimaryId(msg.primary) ? msg.primary : null);
         if (!player) {
           const full: ServerMsg = { t: 'full', max: game.capacity };
           ws.send(JSON.stringify(full));

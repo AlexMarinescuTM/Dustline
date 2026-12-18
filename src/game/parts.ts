@@ -10,7 +10,7 @@ export type V3 = [number, number, number];
 /**
  * Collects shapes per material and merges them into one mesh per material. `metreUVs`: give every
  * shape box-projected UVs in metres (projectUVs), so a texture repeats at the same size on every
- * part, whatever its shape or size.
+ * part, whatever its shape or size; a shape whose geometry has `userData.ownUVs` keeps its own.
  */
 export class PartBuilder {
   private byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
@@ -47,7 +47,8 @@ export class PartBuilder {
   private push(geo: THREE.BufferGeometry, mat: THREE.Material) {
     // mergeGeometries needs the same attributes everywhere, and all indexed
     for (const name of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geo.deleteAttribute(name);
-    if (this.metreUVs) projectUVs(geo);
+    // a part made with its own UVs (geo.userData.ownUVs: a loft's, round and down it; the head's, on its grid) keeps them
+    if (this.metreUVs && !geo.userData.ownUVs) projectUVs(geo);
     if (!geo.index) geo.setIndex([...Array(geo.attributes.position.count).keys()]);
     const list = this.byMat.get(mat) ?? [];
     list.push(geo);

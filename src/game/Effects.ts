@@ -6,6 +6,7 @@ import { raycastWorld } from '../../shared/physics';
 import { bloodDripTexture, bloodSplatTexture, bulletHoleTexture, scorchTexture } from './textures';
 import { boxAt, type Surface } from './surfaces';
 import { Debris } from './debris';
+import { WISPS } from './barrelHeat';
 
 const TRACER_SPEED = 380;
 const TRACER_LENGTH = 4;
@@ -64,8 +65,13 @@ const rand = ([lo, hi]: Range) => lo + Math.random() * (hi - lo);
  * What a bullet throws up from each kind of surface (surfaces.ts): sparks off hard surfaces only,
  * a puff of dust in the surface's colour, and chips or grains that fall (wood splinters, sand).
  */
-const IMPACT_LOOK: Record<Surface, { sparks: number; dust: number; color: [number, number, number]; puff: number; chips: number }> = {
-  metal: { sparks: 9, dust: 2, color: [0.42, 0.4, 0.37], puff: 0.14, chips: 0 },
+/**
+ * What a bullet throws off each surface: sparks, puffs of dust (they drift up, like smoke), and
+ * chips that fall, in the surface's colour. Metal gives no dust at all: a bullet on steel throws
+ * sparks that glance off (Effects.impact), a flash, and a few flakes of paint and rust.
+ */
+export const IMPACT_LOOK: Record<Surface, { sparks: number; dust: number; color: [number, number, number]; puff: number; chips: number }> = {
+  metal: { sparks: 14, dust: 0, color: [0.36, 0.31, 0.27], puff: 0, chips: 3 },
   stone: { sparks: 5, dust: 5, color: [0.62, 0.6, 0.56], puff: 0.18, chips: 3 },
   masonry: { sparks: 3, dust: 6, color: [0.66, 0.61, 0.52], puff: 0.2, chips: 4 },
   wood: { sparks: 0, dust: 3, color: [0.5, 0.37, 0.22], puff: 0.15, chips: 7 },
@@ -110,9 +116,99 @@ interface Tracer {
  * the holes (made later) were drawn over the smoke, and a splatter nearer the camera than the map's
  * centre was drawn over the holes in it.
  */
+/** A smoke sprite's puff fills less of its square than a disc does: puffs are drawn this much larger to look as big. */
+const PUFF_SIZE = 1.5;
+
 const SCORCH_ORDER = -1;
 const HOLE_ORDER = 1;
 const AIR_ORDER = 2;
+
+/**
+ * How a particle is drawn:
+ * - `disc`: a round dot with a soft rim (sparks, chips, grit, blood drops);
+ * - `soft`: a round glow fading from the centre (blood mist);
+ * - `puff`: a ragged puff of smoke or dust from the smoke atlas (smokeAtlas): one of four shapes,
+ *   each particle turned its own way and turning slowly, lighter on top than underneath. It fades
+ *   in quickly and thins out slowly, and billows out fast at first, then slows.
+ */
+export type ParticleLook = 'disc' | 'soft' | 'puff';
+
+/** Puffs per side in the smoke atlas. */
+const ATLAS = 2;
+let atlas: THREE.Texture | null = null;
+
+/**
+ * The smoke atlas's alpha (exported for its tests): four ragged puffs of smoke, side by side in a
+ * square, worked out per pixel. Each is fractal noise, warped by more noise so it swirls into tendrils, kept where it
+ * is dense enough and thinned towards the puff's edge, so the outline is wispy and uneven and the
+ * inside patchy. It fades out well before the edge of its cell, so a turned puff shows no corner.
+ * smokeAtlas makes it the texture, white with this alpha, once.
+ */
+export function smokeAtlasAlpha(cell = 128): Uint8ClampedArray {
+  const size = cell * ATLAS;
+  const alpha = new Uint8ClampedArray(size * size);
+  // Value noise on a 64 x 64 lattice that wraps, smoothly interpolated, and its fractal sum
+  const lattice = new Float32Array(64 * 64);
+  let seed = 11;
+  for (let i = 0; i < lattice.length; i++) lattice[i] = (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const at = (x: number, y: number) => lattice[(y & 63) * 64 + (x & 63)];
+  const noise = (x: number, y: number) => {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const a = at(xi, yi) + (at(xi + 1, yi) - at(xi, yi)) * u;
+    const b = at(xi, yi + 1) + (at(xi + 1, yi + 1) - at(xi, yi + 1)) * u;
+    return a + (b - a) * v;
+  };
+  const fbm = (x: number, y: number) => {
+    let sum = 0, amp = 0.5;
+    for (let o = 0; o < 5; o++) {
+      sum += amp * noise(x, y);
+      x = x * 2.03 + 17.1;
+      y = y * 2.03 + 9.7;
+      amp *= 0.5;
+    }
+    return sum;
+  };
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  for (let k = 0; k < ATLAS * ATLAS; k++) {
+    const ox = (k % ATLAS) * cell, oy = Math.floor(k / ATLAS) * cell;
+    const sx = k * 13.7, sy = k * 7.3; // each puff from its own part of the noise
+    for (let py = 0; py < cell; py++) {
+      for (let px = 0; px < cell; px++) {
+        const u = (px + 0.5) / cell * 2 - 1, v = (py + 0.5) / cell * 2 - 1; // -1..1 across the cell
+        const rad = Math.hypot(u, v);
+        // Warped: the noise looked up at a point pushed about by more noise
+        const wx = fbm(u * 1.6 + sx, v * 1.6 + sy), wy = fbm(u * 1.6 + sx + 5.2, v * 1.6 + sy + 1.3);
+        const n = fbm(u * 2.2 + wx * 1.8 + sx, v * 2.2 + wy * 1.8 + sy);
+        const density = n * 1.35 - rad * 0.95 + 0.05;
+        let a = smooth(0.02, 0.42, density) * (1 - smooth(0.72, 0.94, rad));
+        a *= 0.55 + 0.45 * fbm(u * 5 + sx + 3.1, v * 5 + sy + 8.4); // patchy inside
+        alpha[(oy + py) * size + ox + px] = Math.round(Math.min(1, a) * 255);
+      }
+    }
+  }
+  return alpha;
+}
+
+function smokeAtlas() {
+  if (atlas) return atlas;
+  const alpha = smokeAtlasAlpha();
+  const size = Math.sqrt(alpha.length);
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(size, size);
+  for (let i = 0; i < alpha.length; i++) {
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = 255;
+    img.data[i * 4 + 3] = alpha[i];
+  }
+  g.putImageData(img, 0, 0);
+  atlas = new THREE.CanvasTexture(c);
+  return atlas;
+}
 
 /** GPU particles with per-particle colour, alpha and size (exported for its tests). */
 export class Particles {
@@ -128,6 +224,9 @@ export class Particles {
   private grow: Float32Array;
   private gravity: Float32Array;
   private opacity: Float32Array;
+  private turn: Float32Array; // puffs: how far each is turned now (radians), and how fast it turns
+  private spin: Float32Array;
+  private shape: Float32Array; // puffs: which of the atlas's shapes
   private next = 0;
   private used = 0; // slots filled so far: the rest are empty, so they are neither stepped nor drawn
   private awake = false; // something may be alive (or its last frame's zeros still need sending)
@@ -136,9 +235,9 @@ export class Particles {
 
   /**
    * `minSize`: a particle is never drawn smaller than one of this size 1 m away (0 = no limit).
-   * `soft`: fades all the way from the centre (for mist) instead of being a disc with a soft rim.
+   * `look`: how each is drawn (ParticleLook).
    */
-  constructor(private cap: number, additive: boolean, minSize = 0, soft = false) {
+  constructor(private cap: number, additive: boolean, minSize = 0, private look: ParticleLook = 'disc') {
     this.pos = new Float32Array(cap * 3);
     this.col = new Float32Array(cap * 3);
     this.alpha = new Float32Array(cap);
@@ -150,16 +249,25 @@ export class Particles {
     this.grow = new Float32Array(cap);
     this.gravity = new Float32Array(cap);
     this.opacity = new Float32Array(cap);
+    this.turn = new Float32Array(cap);
+    this.spin = new Float32Array(cap);
+    this.shape = new Float32Array(cap);
+    const puff = look === 'puff';
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('color', new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('alpha', new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('size', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
+    if (puff) {
+      g.setAttribute('turn', new THREE.BufferAttribute(this.turn, 1).setUsage(THREE.DynamicDrawUsage));
+      g.setAttribute('shape', new THREE.BufferAttribute(this.shape, 1).setUsage(THREE.DynamicDrawUsage));
+    }
     this.material = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      uniforms: { uScale: { value: 600 }, uMinSize: { value: minSize }, uEdge: { value: soft ? 0 : 0.25 } },
+      uniforms: { uScale: { value: 600 }, uMinSize: { value: minSize }, uEdge: { value: look === 'soft' ? 0 : 0.25 }, uMap: { value: puff ? smokeAtlas() : null } },
+      defines: puff ? { PUFF: '', ATLAS: ATLAS.toFixed(1) } : {},
       vertexShader: /* glsl */ `
         attribute float alpha;
         attribute float size;
@@ -168,9 +276,19 @@ export class Particles {
         uniform float uMinSize;
         varying float vAlpha;
         varying vec3 vColor;
+        #ifdef PUFF
+          attribute float turn;
+          attribute float shape;
+          varying vec2 vTurn; // cos and sin
+          varying vec2 vCell; // the shape's corner in the atlas
+        #endif
         void main() {
           vAlpha = alpha;
           vColor = color;
+          #ifdef PUFF
+            vTurn = vec2(cos(turn), sin(turn));
+            vCell = vec2(mod(shape, ATLAS), floor(shape / ATLAS)) / ATLAS;
+          #endif
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = max(size * uScale / max(0.1, -mv.z), uMinSize * uScale);
           gl_Position = projectionMatrix * mv;
@@ -179,11 +297,25 @@ export class Particles {
         uniform float uEdge;
         varying float vAlpha;
         varying vec3 vColor;
+        #ifdef PUFF
+          uniform sampler2D uMap;
+          varying vec2 vTurn;
+          varying vec2 vCell;
+        #endif
         void main() {
-          float d = length(gl_PointCoord - 0.5);
-          float a = vAlpha * (1.0 - smoothstep(uEdge, 0.5, d));
-          if (a < 0.01) discard;
-          gl_FragColor = vec4(vColor, a);
+          #ifdef PUFF
+            // The puff's shape, turned; lit from above (the sprite's top is lighter)
+            vec2 q = gl_PointCoord - 0.5;
+            vec2 uv = vec2(vTurn.x * q.x - vTurn.y * q.y, vTurn.y * q.x + vTurn.x * q.y) + 0.5;
+            float a = vAlpha * texture2D(uMap, vCell + clamp(uv, 0.0, 1.0) / ATLAS).a;
+            if (a < 0.01) discard;
+            gl_FragColor = vec4(vColor * mix(1.12, 0.82, gl_PointCoord.y), a);
+          #else
+            float d = length(gl_PointCoord - 0.5);
+            float a = vAlpha * (1.0 - smoothstep(uEdge, 0.5, d));
+            if (a < 0.01) discard;
+            gl_FragColor = vec4(vColor, a);
+          #endif
           #include <colorspace_fragment>
         }`,
     });
@@ -206,6 +338,9 @@ export class Particles {
     this.grow[i] = grow;
     this.gravity[i] = gravity;
     this.opacity[i] = opacity;
+    this.turn[i] = Math.random() * Math.PI * 2;
+    this.spin[i] = (Math.random() - 0.5) * 1.2; // up to about a tenth of a turn a second
+    this.shape[i] = Math.floor(Math.random() * ATLAS * ATLAS);
     this.used = Math.max(this.used, i + 1);
     this.awake = true;
     this.newColours = true;
@@ -219,33 +354,58 @@ export class Particles {
     if (!this.awake) return;
     const n = this.used;
     const damp = Math.exp(-dt * 2);
+    // Integrate the smoke's horizontal drag and vertical acceleration over the
+    // whole frame. Low frame rates should give the same plume as high ones.
+    const puff = this.look === 'puff';
+    const drift = puff ? (1 - damp) / 2 : dt * damp;
+    const fall = puff ? 0.5 * dt * dt : dt * dt;
     let alive = 0;
+    let top = 0; // one past the last slot still alive
     for (let i = 0; i < n; i++) {
       if (this.life[i] <= 0) {
         this.alpha[i] = 0;
         continue;
       }
       this.life[i] -= dt;
-      if (this.life[i] > 0) alive++;
+      if (this.life[i] > 0) {
+        alive++;
+        top = i + 1;
+      }
       const t = 1 - Math.max(0, this.life[i]) / this.maxLife[i];
+      this.pos[i * 3] += this.vel[i * 3] * drift;
+      this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt - this.gravity[i] * fall;
+      this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * drift;
       this.vel[i * 3 + 1] -= this.gravity[i] * dt;
       this.vel[i * 3] *= damp;
       this.vel[i * 3 + 2] *= damp;
-      this.pos[i * 3] += this.vel[i * 3] * dt;
-      this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt;
-      this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
-      this.alpha[i] = (1 - t) * this.opacity[i];
-      this.size[i] = this.baseSize[i] * (1 + this.grow[i] * t);
+      if (puff) {
+        // In quickly, then thinning out slowly; billowing out fast at first, then slowing
+        const rise = Math.min(1, t / 0.08);
+        this.alpha[i] = rise * rise * (3 - 2 * rise) * Math.pow(1 - t, 1.4) * this.opacity[i];
+        this.size[i] = this.baseSize[i] * (1 + this.grow[i] * (1 - (1 - t) * (1 - t)));
+        this.turn[i] += this.spin[i] * dt;
+      } else {
+        this.alpha[i] = (1 - t) * this.opacity[i];
+        this.size[i] = this.baseSize[i] * (1 + this.grow[i] * t);
+      }
     }
     const g = this.points.geometry;
     send(g.attributes.position as THREE.BufferAttribute, n);
     if (this.newColours) send(g.attributes.color as THREE.BufferAttribute, n);
+    if (this.look === 'puff') {
+      send(g.attributes.turn as THREE.BufferAttribute, n);
+      if (this.newColours) send(g.attributes.shape as THREE.BufferAttribute, n);
+    }
     send(g.attributes.alpha as THREE.BufferAttribute, n);
     send(g.attributes.size as THREE.BufferAttribute, n);
     this.newColours = false;
     // All gone: this frame sends their zeros, and the frames after skip the work and the draw
     this.awake = alive > 0;
     g.setDrawRange(0, this.awake ? n : 0);
+    // From the next frame only up to the last live slot is stepped, sent and drawn (the dead ones
+    // after it have just been sent their zeros); with none alive the ring starts over at the front
+    this.used = top;
+    if (!this.awake) this.next = 0;
   }
 }
 
@@ -268,8 +428,12 @@ export class Effects {
     depthWrite: false,
   });
   private sparks = new Particles(400, true);
-  private dust = new Particles(500, false);
-  private smoke = new Particles(300, false, 0, true); // a blast's cloud: soft, so the big puffs blend
+  private dust = new Particles(500, false); // chips, splinters, grains and grit
+  /** Puffs of dust and smoke from impacts and other soldiers' muzzles: ragged smoke sprites. */
+  private puffs = new Particles(500, false, 0, 'puff');
+  private smoke = new Particles(300, false, 0, 'puff'); // a blast's cloud
+  /** Your own gun's smoke and the wisps from hot barrels (barrelHeat.ts): soft, and its own pool, so heavy fire can't take impact dust's slots. */
+  private wisps = new Particles(400, false, 0, 'puff');
   private scorches: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; born: number }[] = [];
   private scorchIndex = 0;
   private scorchGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -277,7 +441,7 @@ export class Effects {
   /** Blood drops, and soft blood mist. Their own pools, so heavy gunfire can't cut a blood burst
    * short. They stay at least a few pixels wide, so hits still read at long range. */
   private gore = new Particles(600, false, 0.004);
-  private goreMist = new Particles(300, false, 0.004, true);
+  private goreMist = new Particles(300, false, 0.004, 'soft');
   private splats: Splat[] = [];
   private splatIndex = 0;
   /** Splatters waiting for the blood to get there. `dir`: the way the blood was flying. */
@@ -291,6 +455,7 @@ export class Effects {
   private axisY = new THREE.Vector3();
   private time = 0;
   private vel = new THREE.Vector3();
+  private wispAt = new THREE.Vector3();
   /** Bullet holes: all of them in one draw call (instances), filled in order and then reused. */
   private decals = new THREE.InstancedMesh(
     new THREE.PlaneGeometry(0.11, 0.11),
@@ -308,10 +473,11 @@ export class Effects {
   /** Spent casings and dropped magazines. */
   readonly debris: Debris;
   private tmp = new THREE.Vector3();
+  private tmp2 = new THREE.Vector3();
   private tmpColor = new THREE.Color();
 
   constructor(private scene: THREE.Scene) {
-    scene.add(this.sparks.points, this.dust.points, this.smoke.points, this.gore.points, this.goreMist.points);
+    scene.add(this.sparks.points, this.dust.points, this.puffs.points, this.smoke.points, this.wisps.points, this.gore.points, this.goreMist.points);
     this.decals.count = 0;
     this.decals.renderOrder = HOLE_ORDER;
     this.decals.frustumCulled = false; // holes are spread over the whole level; the bounds would go stale
@@ -334,7 +500,9 @@ export class Effects {
   setPointScale(scale: number) {
     this.sparks.material.uniforms.uScale.value = scale;
     this.dust.material.uniforms.uScale.value = scale;
+    this.puffs.material.uniforms.uScale.value = scale;
     this.smoke.material.uniforms.uScale.value = scale;
+    this.wisps.material.uniforms.uScale.value = scale;
     this.gore.material.uniforms.uScale.value = scale;
     this.goreMist.material.uniforms.uScale.value = scale;
   }
@@ -358,20 +526,33 @@ export class Effects {
     this.tracers.push({ mesh, start: from.clone(), dir, length, traveled: 1.5 });
   }
 
-  /** Bullet hitting the level: sparks, dust and chips that depend on the `surface`, and a bullet hole. */
-  impact(at: Vec3, normal: Vec3, surface: Surface = 'masonry') {
+  /**
+   * Bullet hitting the level: sparks, dust and chips that depend on the `surface`, and a bullet
+   * hole. `dir`: the way the bullet was going, if known (metal's sparks glance off along it).
+   */
+  impact(at: Vec3, normal: Vec3, surface: Surface = 'masonry', dir?: Vec3) {
     const p = new THREE.Vector3(...at);
     const n = new THREE.Vector3(...normal);
     const look = IMPACT_LOOK[surface];
     const [r, g, b] = look.color;
-    for (let i = 0; i < look.sparks; i++) {
-      const v = this.randomHemi(n).multiplyScalar(3 + Math.random() * 5);
-      this.sparks.emit(p, v, this.tmpColor.setRGB(1, 0.75, 0.35), 0.18 + Math.random() * 0.12, 0.035, 0, 9);
+    if (surface === 'metal') this.metalSparks(p, n, dir);
+    else {
+      for (let i = 0; i < look.sparks; i++) {
+        const v = this.randomHemi(n).multiplyScalar(3 + Math.random() * 5);
+        this.sparks.emit(p, v, this.tmpColor.setRGB(1, 0.75, 0.35), 0.18 + Math.random() * 0.12, 0.035, 0, 9);
+      }
     }
+    // Dust blown out of the hole: the first puffs jet out fast, mostly straight out of the surface,
+    // the later ones slower and wider, a looser cloud that drifts and thins out. Sand falls back.
+    const off = this.tmp2.copy(p).addScaledVector(n, 0.04);
     for (let i = 0; i < look.dust; i++) {
-      const v = this.randomHemi(n).multiplyScalar(0.4 + Math.random() * 1.2);
-      const shade = 0.85 + Math.random() * 0.25;
-      this.dust.emit(p, v, this.tmpColor.setRGB(r * shade, g * shade, b * shade), 0.5 + Math.random() * 0.4, look.puff, 2.5, -0.4);
+      const k = i / Math.max(1, look.dust - 1); // 0: the first, fast jet; 1: the slow cloud
+      const v = this.randomHemi(n).lerp(n, 0.6 - 0.3 * k).normalize().multiplyScalar((2.4 - 1.8 * k) * (0.7 + Math.random() * 0.6));
+      const shade = 0.72 + Math.random() * 0.2;
+      const size = look.puff * PUFF_SIZE * (0.5 + 0.7 * k + Math.random() * 0.35);
+      // Thin, so a burst into one spot builds up a haze instead of a solid white ball
+      const opacity = (0.26 - 0.08 * k) * (0.7 + Math.random() * 0.6);
+      this.puffs.emit(off, v, this.tmpColor.setRGB(r * shade, g * shade, b * shade), 0.6 + Math.random() * 0.6 + 0.5 * k, size, 3.4, surface === 'sand' ? 1.4 : -0.15, opacity);
     }
     // Chips, splinters and grains: thrown out, then they fall
     for (let i = 0; i < look.chips; i++) {
@@ -389,6 +570,37 @@ export class Effects {
     this.decals.instanceMatrix.needsUpdate = true;
     this.decals.count = Math.max(this.decals.count, this.decalIndex + 1);
     this.decalIndex = (this.decalIndex + 1) % DECAL_MAX;
+  }
+
+  /**
+   * A bullet striking steel: a white-hot flash, and sparks of burning metal thrown off mostly the
+   * way the bullet glanced (its direction mirrored in the surface), fast, short-lived and falling.
+   * Each spark has a dimmer, slower twin behind it, so as they fly apart they read as short
+   * streaks. Bright enough to bloom with the post effects on.
+   */
+  private metalSparks(hit: THREE.Vector3, n: THREE.Vector3, dir?: Vec3) {
+    const c = this.tmpColor;
+    // The sparks start just off the surface. A point sprite has one depth, so the flash, which is
+    // wide, is drawn back along the bullet's path (the same spot on screen, in front of the
+    // surface), or a surface seen at a slant would hide half of it
+    const p = hit.clone().addScaledVector(n, 0.03);
+    const flashAt = dir ? hit.clone().addScaledVector(new THREE.Vector3(...dir).normalize(), -0.3) : hit.clone().addScaledVector(n, 0.15);
+    for (let i = 0; i < 2; i++) this.sparks.emit(flashAt, this.tmp.set(0, 0, 0), c.setRGB(1.7, 1.25, 0.7), 0.03 + Math.random() * 0.02, 0.08 + Math.random() * 0.04, 1, 0);
+    // The glance: the bullet's direction mirrored in the surface (straight back out without one)
+    const glance = new THREE.Vector3();
+    if (dir) glance.set(...dir).normalize().reflect(n);
+    else glance.copy(n);
+    const out = new THREE.Vector3();
+    for (let i = 0; i < IMPACT_LOOK.metal.sparks; i++) {
+      out.copy(this.randomHemi(n)).lerp(glance, 0.55).normalize();
+      const speed = 4 + Math.random() * 8;
+      const hot = Math.random();
+      c.setRGB(1.5, 0.9 + 0.45 * hot, 0.4 + 0.45 * hot); // from orange to near white
+      const life = 0.12 + Math.random() * 0.28;
+      this.sparks.emit(p, this.tmp.copy(out).multiplyScalar(speed), c, life, 0.045, 0, 9.8);
+      c.setRGB(1, 0.55, 0.2);
+      this.sparks.emit(p, this.tmp.copy(out).multiplyScalar(speed * 0.9), c, life * 0.85, 0.032, 0, 9.8);
+    }
   }
 
   /**
@@ -430,7 +642,7 @@ export class Effects {
       const v = this.tmp.set(Math.cos(a) * speed, 0.6 + Math.random() * 1.2, Math.sin(a) * speed);
       const shade = 0.8 + Math.random() * 0.25;
       towardsGrey(c.setRGB(dr * shade, dg * shade, db * shade), SMOKE_GREY);
-      this.smoke.emit(p, v, c, 1.2 + Math.random() * 1, 0.35 + Math.random() * 0.25, 4, 0.6, 0.6);
+      this.smoke.emit(p, v, c, 1.2 + Math.random() * 1, (0.35 + Math.random() * 0.25) * PUFF_SIZE, 4, 0.6, 0.6);
     }
     // The cloud: dust and dirty grey smoke boiling up, then hanging. Kept light: a frag grenade's
     // cloud is thin and soon gone (it isn't a smoke grenade)
@@ -443,7 +655,7 @@ export class Effects {
       else c.setRGB(dr * shade * 0.9, dg * shade * 0.9, db * shade * 0.9);
       towardsGrey(c, SMOKE_GREY);
       const start = this.tmp.copy(p).add(this.randomSphere().multiplyScalar(0.35));
-      this.smoke.emit(start, v, c, 2.7 + Math.random() * 2.2, 0.65 + Math.random() * 0.45, 3, 0.4, 0.65);
+      this.smoke.emit(start, v, c, 2.7 + Math.random() * 2.2, (0.65 + Math.random() * 0.45) * PUFF_SIZE, 3, 0.4, 0.65);
     }
     // Grit and clods thrown up, raining back down
     for (let i = 0; i < (sandy ? 40 : 22); i++) {
@@ -491,10 +703,17 @@ export class Effects {
 
   /**
    * Gun smoke drifting from a muzzle, and a few sparks of burning powder. `own`: your own gun,
-   * close to the camera, so less of it to keep the view clear.
+   * close to the camera, so less of it to keep the view clear. `heat`: the barrel's heat before
+   * the shot (barrelHeat.ts, 0 to 1): a cold barrel's puff is small and faint and soon gone; a hot
+   * one's is more, thicker and hangs longer.
    */
-  muzzleSmoke(at: THREE.Vector3, dir: THREE.Vector3, own: boolean) {
-    const smoke = own ? 2 : 3;
+  muzzleSmoke(at: THREE.Vector3, dir: THREE.Vector3, own: boolean, heat = 0) {
+    // Your own: one soft puff, two from a hot barrel (soft, so a burst's puffs blend instead of
+    // stacking up as discs right in front of you); another soldier's: two or three
+    const smoke = (own ? 1 : 2) + (heat > 0.4 ? 1 : 0);
+    const opacity = own ? 0.1 + 0.08 * heat : 0.25 + 0.12 * heat;
+    const linger = 1 + 0.8 * heat;
+    const pool = own ? this.wisps : this.puffs;
     for (let i = 0; i < smoke; i++) {
       const v = this.tmp.copy(dir).multiplyScalar(0.6 + Math.random() * 1.2);
       v.x += (Math.random() - 0.5) * 0.3;
@@ -502,7 +721,7 @@ export class Effects {
       v.z += (Math.random() - 0.5) * 0.3;
       const shade = 0.62 + Math.random() * 0.12;
       const p = at.clone().addScaledVector(dir, own ? 0.25 : 0.05);
-      this.dust.emit(p, v, this.tmpColor.setRGB(shade, shade * 0.97, shade * 0.92), 0.7 + Math.random() * 0.5, own ? 0.05 : 0.1, 4, -0.25, own ? 0.22 : 0.35);
+      pool.emit(p, v, this.tmpColor.setRGB(shade, shade * 0.97, shade * 0.92), (0.7 + Math.random() * 0.5) * linger, (own ? 0.06 : 0.1) * PUFF_SIZE, 4, -0.25, opacity);
     }
     for (let i = 0; i < 3; i++) {
       const v = this.tmp.copy(dir).multiplyScalar(8 + Math.random() * 8);
@@ -511,6 +730,24 @@ export class Effects {
       v.z += (Math.random() - 0.5) * 3;
       this.sparks.emit(at, v, this.tmpColor.setRGB(1, 0.7, 0.3), 0.05 + Math.random() * 0.06, 0.012, 0, 4);
     }
+  }
+
+  /**
+   * One wisp of smoke rising from a hot barrel at `at` (barrelHeat.ts). `strength`: how hot above
+   * the point where it starts smoking (0 to 1): a hotter barrel's wisps are thicker and last longer.
+   * Thin and pale bluish grey, as burning oil is; it rises slowly and spreads as it goes. `own`: your
+   * own gun (a smaller wisp, close to the camera); `fade`: scales its opacity (fainter when aiming).
+   */
+  barrelWisp(at: THREE.Vector3, strength: number, own: boolean, fade = 1) {
+    const [l0, l1] = WISPS.life, [o0, o1] = WISPS.opacity;
+    const v = this.tmp.set((Math.random() - 0.5) * 0.06, 0.08 + Math.random() * 0.1, (Math.random() - 0.5) * 0.06);
+    const p = this.wispAt.copy(at);
+    p.x += (Math.random() - 0.5) * 0.015;
+    p.z += (Math.random() - 0.5) * 0.015;
+    const shade = 0.78 + Math.random() * 0.08;
+    const life = (l0 + (l1 - l0) * strength) * (0.8 + Math.random() * 0.4);
+    const opacity = (o0 + (o1 - o0) * strength) * fade;
+    this.wisps.emit(p, v, this.tmpColor.setRGB(shade * 0.96, shade * 0.98, shade), life, (own ? 0.025 : 0.05) * PUFF_SIZE, 6 + 5 * strength, -0.05, opacity);
   }
 
   /**
@@ -786,7 +1023,9 @@ export class Effects {
       const t = this.tracers[i];
       t.traveled += TRACER_SPEED * dt;
       const head = Math.min(t.traveled, t.length);
-      const tail = Math.max(0, t.traveled - TRACER_LENGTH);
+      // Include the path swept since the last frame. Otherwise a close shot
+      // can disappear before it ever renders, or leave gaps at lower refresh rates.
+      const tail = t.mesh.visible ? Math.max(0, t.traveled - Math.max(TRACER_LENGTH, TRACER_SPEED * dt)) : 0;
       if (tail >= t.length) {
         t.mesh.visible = false;
         this.tracerPool.push(t.mesh);
@@ -800,6 +1039,8 @@ export class Effects {
     }
     this.sparks.update(dt);
     this.dust.update(dt);
+    this.puffs.update(dt);
+    this.wisps.update(dt);
     this.smoke.update(dt);
     this.gore.update(dt);
     this.goreMist.update(dt);

@@ -5,9 +5,13 @@ import {
   CROUCH_HEAD_CENTER_Y,
   CROUCH_SPEED,
   CROUCH_SPREAD,
+  damageAt,
   HEAD_CENTER_Y,
   PISTOL,
+  MP5,
+  SHOTGUN,
   RIFLE,
+  SNIPER,
   SPRINT_SPEED,
   WALK_SPEED,
   WEAPONS,
@@ -16,13 +20,15 @@ import {
   eyeHeight,
   isBotSkill,
   reloadPlan,
+  fullLoad,
   type BotSkill,
+  type PrimaryId,
   type WeaponId,
 } from '../shared/constants';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, dist3, yawTowards, type Vec3 } from '../shared/math';
-import { bodyPoint, lineOfSight } from '../shared/physics';
+import { bodyPoint, leanLimit, lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
-import { findPath, randomFreePoint, segmentClear } from './nav';
+import { coverNear, findPath, randomFreePoint, segmentClear } from './nav';
 import type { Game, Player } from './game';
 
 interface Skill {
@@ -44,17 +50,28 @@ interface Skill {
   kneel: number; // 0..1: chance to kneel for a long fight in the open (steadier aim)
 }
 
-/**
- * Hard: the original "hard" bot's aim and reactions. Hard bots are HardBot (server/hardBot.ts):
- *   the same numbers, plus tactics and learning.
- * Medium: about 20% weaker than the original "normal" bot. Each number (spread, reaction,
- *   turn speed, burst pauses, view distance, aim error and how fast it settles) is 10% worse;
- *   together that gave 18% fewer kills head-to-head against the old "normal" over 100
- *   simulated matches. (20% worse on every number compounded to about 35% fewer kills.)
- * Easy: not meant to be a challenge: wide spread, slow reactions and turning, short
- *   bursts, no dodging and no chasing. It takes about 12 s to kill a player who stands still
- *   in its view at 15 m (Hard: under 2 s). It sprints, but never draws the pistol: it reloads.
- */
+/** Medium shares Hard's tactics and weapons, with separate planning and aiming strengths. */
+export const TACTICAL_STRENGTH = { medium: 0.625, hard: 1 } as const;
+export const MEDIUM_AIM = 0.85;
+const HARD: Skill = {
+  spread: 0.028,
+  react: [0.3, 0.6],
+  turn: 5.5,
+  pause: [0.25, 0.6],
+  burst: [3, 8],
+  view: 60,
+  aimError: 0.3,
+  aimSettle: 1.8,
+  strafe: true,
+  hunt: true,
+  speed: 1,
+  sprint: true,
+  sidearm: true,
+  posture: 0.25,
+  coverFight: true,
+  kneel: 0.6,
+};
+
 export const SKILLS: Record<BotSkill, Skill> = {
   easy: {
     spread: 0.1,
@@ -75,41 +92,18 @@ export const SKILLS: Record<BotSkill, Skill> = {
     kneel: 0,
   },
   medium: {
-    spread: 0.0462,
-    react: [0.495, 0.99],
-    turn: 3.78,
-    pause: [0.44, 0.99],
-    burst: [3, 8],
-    view: 45,
-    aimError: 0.33,
-    aimSettle: 1.62,
-    strafe: true,
-    hunt: true,
-    speed: 1,
-    sprint: true,
-    sidearm: true,
-    posture: 0.4,
-    coverFight: true,
-    kneel: 0.35,
+    ...HARD,
+    // Precision is inverse angular error; tracking rates scale directly with proficiency.
+    spread: HARD.spread / MEDIUM_AIM,
+    aimError: HARD.aimError / MEDIUM_AIM,
+    turn: HARD.turn * MEDIUM_AIM,
+    aimSettle: HARD.aimSettle * MEDIUM_AIM,
+    react: [HARD.react[0] / TACTICAL_STRENGTH.medium, HARD.react[1] / TACTICAL_STRENGTH.medium],
+    view: HARD.view * TACTICAL_STRENGTH.medium,
+    posture: HARD.posture / TACTICAL_STRENGTH.medium,
+    kneel: HARD.kneel * TACTICAL_STRENGTH.medium,
   },
-  hard: {
-    spread: 0.028,
-    react: [0.3, 0.6],
-    turn: 5.5,
-    pause: [0.25, 0.6],
-    burst: [3, 8],
-    view: 60,
-    aimError: 0.3,
-    aimSettle: 1.8,
-    strafe: true,
-    hunt: true,
-    speed: 1,
-    sprint: true,
-    sidearm: true,
-    posture: 0.25,
-    coverFight: true,
-    kneel: 0.6,
-  },
+  hard: HARD,
 };
 
 /** Reads a difficulty name such as BOT_SKILL. "normal" (the old name) means medium; anything unknown is medium. */
@@ -144,7 +138,19 @@ const MIN_CROUCH = 0.8;
 /** An enemy seen this recently (s) still counts as a threat to hide from, out of sight. */
 const THREAT_MEMORY = 3;
 
+/** m: with the shotgun in hand, a bot moves in on anyone further off than this */
+export const SHOTGUN_RANGE = 9;
+
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
+/** Full magazines in every gun. */
+const fullMags = (): Record<WeaponId, number> => ({ rifle: RIFLE.magSize, pistol: PISTOL.magSize, sniper: SNIPER.magSize, mp5: MP5.magSize, shotgun: fullLoad(SHOTGUN) });
+/**
+ * With the sniper rifle: once on target, the bot holds the reticle there this long (s) before it
+ * fires, as a player steadies a scoped shot, and again after every bolt cycle.
+ */
+const SNIPER_SETTLE: [number, number] = [0.45, 0.9];
+/** Its aim through the scope, standing still (radians; moving adds a quarter of the gun's own moveSpread, as for players). */
+const SNIPER_BOT_SPREAD = 0.004;
 /**
  * How quickly a bot's speed follows what it wants (1/s), as a player's does on the ground (14/s,
  * Engine.updateMovement): about a quarter of a second from standing to full speed, or to a stop,
@@ -156,9 +162,12 @@ export const BOT_ACCEL = 12;
  * turn speed, but eases into and out of a turn, and slows down in time to stop on its aim.
  */
 export const BOT_TURN_ACCEL = 45;
+/** Bots miss a little more often so difficulty comes from decisions, not near-perfect aim. */
+const BOT_AIM_SPREAD = 1.2;
+const BOT_AIM_SETTLE = 0.8;
 
 /**
- * The bot used for Easy and Medium. Hard uses HardBot (server/hardBot.ts), which builds on
+ * The bot used for Easy. Medium and Hard use TacticalBot (server/tacticalBot.ts), which builds on
  * the aiming, shooting, movement and path-following helpers here.
  */
 export class Bot {
@@ -169,9 +178,13 @@ export class Bot {
   protected nextThink = 0;
   protected nextShot = 0;
   protected burstLeft = 4;
+  /** The bot's primary weapon (choosePrimary); it carries the pistol too. */
+  readonly primary: PrimaryId;
   /** The gun in hand, and the rounds in each gun's magazine (the reserve is endless). */
   protected weapon: WeaponId = 'rifle';
-  protected mags: Record<WeaponId, number> = { rifle: RIFLE.magSize, pistol: PISTOL.magSize };
+  protected mags: Record<WeaponId, number> = fullMags();
+  /** With the sniper rifle: when the reticle has been held on target long enough to fire (SNIPER_SETTLE) */
+  protected steadyAt = Infinity;
   protected reloading: WeaponId | null = null; // the gun being reloaded (can't fire until done)
   protected reloadUntil = 0;
   protected reloadTo: number = RIFLE.magSize; // rounds in the gun once the reload is done
@@ -194,6 +207,8 @@ export class Bot {
   protected postureAt = 0; // can't crouch or stand up again before this
   protected kneels = false; // kneels if this fight stays long-range (decided for each new target)
   protected inCover = false; // crouched behind low cover: stays put instead of strafing or walking
+  private reloadCoverGoal: Vec3 | null = null;
+  private reloadCoverSearchAt = 0;
 
   /** `slot`: this bot's place in the lobby's bot list; it decides the name and difficulty. */
   constructor(
@@ -201,6 +216,12 @@ export class Bot {
     readonly slot: number,
   ) {
     this.s = SKILLS[skill];
+    this.primary = this.choosePrimary(slot);
+  }
+
+  /** Easy carries the rifle; TacticalBot rotates the complete primary roster. */
+  protected choosePrimary(_slot: number): PrimaryId {
+    return 'rifle';
   }
 
   onSpawn() {
@@ -209,12 +230,15 @@ export class Bot {
     this.path = [];
     this.targetId = null;
     this.lastSeenPos = null;
-    this.weapon = 'rifle';
-    this.mags = { rifle: RIFLE.magSize, pistol: PISTOL.magSize };
+    this.weapon = this.primary;
+    this.mags = fullMags();
+    this.steadyAt = Infinity;
     this.reloading = null;
     this.reloadUntil = this.switchUntil = 0;
     this.postureAt = 0;
     this.inCover = false;
+    this.reloadCoverGoal = null;
+    this.reloadCoverSearchAt = 0;
   }
 
   onHurt(attacker: Player, now: number, _amount = 0) {
@@ -264,6 +288,7 @@ export class Bot {
   update(me: Player, game: Game, dt: number) {
     const now = game.time;
     const vel = me.body.vel;
+    me.scoped = false; // until it aims the sniper rifle this tick (aimAndShoot)
     if (!me.alive || game.phase !== 'playing') {
       vel[0] = vel[2] = 0;
       return;
@@ -283,6 +308,7 @@ export class Bot {
     if (fighting) {
       this.fight(me, target, game, eye, dt, now);
     } else {
+      me.lean = 0;
       this.targetId = null;
       if (this.inCover) this.holdCover(me, game, dt);
       else this.roam(me, dt, now);
@@ -397,7 +423,7 @@ export class Bot {
   }
 
   /**
-   * When to crouch (Easy and Medium; Hard has its own rules in HardBot, built on the same helpers):
+   * When to crouch (TacticalBot adds threat awareness using these same helpers):
    * - Every bot ducks behind low cover while it can't shoot (reloading, raising the other gun).
    * - Medium also fights from behind low cover, crouched, while it can still see the enemy over
    *   it: only its head shows.
@@ -446,39 +472,46 @@ export class Bot {
     if (now < this.switchUntil) return;
     if (this.reloading) {
       const left = this.reloadUntil - now;
-      const sidearm = this.s.sidearm && this.reloading === 'rifle' && this.mags.pistol > 0;
+      const sidearm = this.s.sidearm && this.reloading === this.primary && this.mags.pistol > 0;
       if (inCombat && sidearm && this.underFire(now) && left > WEAPON_SWITCH_TIME + 0.3) this.switchTo('pistol', now);
       return;
     }
     const w = this.weapon;
     if (inCombat) {
       if (this.mags[w] > 0) return;
-      const other: WeaponId = w === 'rifle' ? 'pistol' : 'rifle';
+      const other: WeaponId = w === this.primary ? 'pistol' : this.primary;
       if (this.s.sidearm && this.mags[other] > 0) this.switchTo(other, now);
       else this.startReload(now);
       return;
     }
-    const rifleWanted = this.mags.rifle === 0 || (quiet && this.mags.rifle < topUpBelow);
+    const primary = this.primary;
+    const primaryWanted = this.mags[primary] === 0 || (quiet && this.mags[primary] < topUpBelow);
     if (w === 'pistol') {
-      // The rifle first; the pistol is topped up once the rifle is loaded and it is still quiet
-      if (!rifleWanted && quiet && this.mags.pistol < PISTOL.magSize / 2) this.startReload(now);
-      else this.switchTo('rifle', now);
-    } else if (rifleWanted) {
+      // The primary first; the pistol is topped up once the primary is loaded and it is still quiet
+      if (!primaryWanted && quiet && this.mags.pistol < PISTOL.magSize / 2) this.startReload(now);
+      else this.switchTo(primary, now);
+    } else if (primaryWanted) {
       this.startReload(now);
     } else if (quiet && this.s.sidearm && this.mags.pistol < PISTOL.magSize / 2) {
-      this.switchTo('pistol', now); // to top it up, then back to the rifle
+      this.switchTo('pistol', now); // to top it up, then back to the primary
     }
   }
 
-  /** Shots in the next burst: the skill's for the rifle; two to four aimed shots with the pistol. */
+  /**
+   * Shots in the next burst: the skill's for the rifle, half as many again with the MP5 (its rounds
+   * are lighter and it barely kicks); two to four aimed shots with the pistol; one with the sniper rifle.
+   */
   protected newBurst() {
-    const [lo, hi] = this.weapon === 'rifle' ? this.s.burst : [2, 5];
-    return Math.floor(rand(lo, hi));
+    if (this.weapon === 'sniper' || this.weapon === 'shotgun') return 1;
+    const [lo, hi] = this.weapon === 'pistol' ? [2, 5] : this.s.burst;
+    const k = this.weapon === 'mp5' ? 1.5 : 1;
+    return Math.floor(rand(lo * k, hi * k));
   }
 
-  /** The longest wait between two shots of one burst: the rifle's rate, or the pace of clicking the pistol. */
+  /** The longest wait between two shots of one burst: an automatic's rate, the pace of clicking the pistol, or working the sniper's bolt. */
   protected shotGap() {
-    return this.weapon === 'rifle' ? RIFLE.fireInterval : PISTOL.fireInterval + 0.12;
+    if (this.weapon === 'pistol') return PISTOL.fireInterval + 0.12;
+    return WEAPONS[this.weapon].fireInterval;
   }
 
   private pickTarget(me: Player, game: Game, eye: Vec3, now: number) {
@@ -512,23 +545,29 @@ export class Bot {
     }
   }
 
-  /** Human-like reaction time and initial aim error on a new target. `scale` < 1 when pre-aimed. */
-  protected newTarget(now: number, scale = 1) {
+  /** Pre-aiming can improve reaction and aim separately from the difficulty's baseline. */
+  protected newTarget(now: number, scale = 1, aimScale = scale) {
     this.reactAt = now + rand(this.s.react[0], this.s.react[1]) * scale;
-    this.aimErrYaw = rand(-this.s.aimError, this.s.aimError) * scale;
-    this.aimErrPitch = rand(-this.s.aimError / 3, this.s.aimError / 3) * scale;
+    this.aimErrYaw = rand(-this.s.aimError, this.s.aimError) * aimScale;
+    this.aimErrPitch = rand(-this.s.aimError / 3, this.s.aimError / 3) * aimScale;
     this.kneels = Math.random() < this.s.kneel;
   }
 
   private fight(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
+    this.chooseLean(me, target);
+    eye = this.eyeOf(me);
+    this.choosePistolForFinish(me, target, now);
     // Mid-chest, lower when the target crouches (standing: 1.25 as before); the head when only
     // that shows, leaning out from cover
     const chest = this.chestOf(target);
     const seen = this.sightOf(eye, target, chest);
     const aim: Vec3 = seen && seen !== chest ? seen : [chest[0], chest[1] + 0.05, chest[2]];
     this.aimAndShoot(me, game, eye, aim, dt, now);
-    // Crouched in cover or kneeling: hold the spot instead of strafing
+    if (this.seekReloadCover(me, [this.eyeOf(target)], dt, now)) return;
+    // Crouched in cover or kneeling: hold the spot instead of strafing (with the shotgun it closes
+    // in: its pellets do little past 15 m)
     if (me.crouching) me.body.vel[0] = me.body.vel[2] = 0;
+    else if (this.weapon === 'shotgun') this.fightMove(me, target.pos, now, 3, SHOTGUN_RANGE);
     else this.fightMove(me, target.pos, now, 7, 24);
   }
 
@@ -540,7 +579,7 @@ export class Bot {
     const flat = Math.hypot(tx, tz);
 
     // Aim error shrinks while tracking
-    const decay = Math.exp(-this.s.aimSettle * dt);
+    const decay = Math.exp(-this.s.aimSettle * BOT_AIM_SETTLE * dt);
     this.aimErrYaw *= decay;
     this.aimErrPitch *= decay;
     const wantYaw = yawTowards(tx, tz) + this.aimErrYaw;
@@ -549,22 +588,103 @@ export class Bot {
 
     // Shooting, in bursts (reloads and weapon swaps: manageWeapons)
     const aimed = Math.abs(angleDiff(me.yaw, wantYaw)) < 0.07;
-    if (aimed && now >= this.reactAt && now >= this.nextShot && this.canFire(now)) {
+    // The sniper rifle: scoped while on target (its lens glints), and fired only once the reticle
+    // has been held there a moment
+    const sniper = this.weapon === 'sniper';
+    if (sniper) {
+      me.scoped = aimed && !this.reloading;
+      if (!aimed || this.reloading) this.steadyAt = Infinity;
+      else if (this.steadyAt === Infinity) this.steadyAt = now + rand(SNIPER_SETTLE[0], SNIPER_SETTLE[1]);
+    }
+    const steady = !sniper || now >= this.steadyAt;
+    if (aimed && steady && now >= this.reactAt && now >= this.nextShot && this.canFire(now)) {
       // Moving: still moving, if it has only just decided to stop (step)
       const moving = Math.max(this.speedNow(), Math.hypot(me.body.vel[0], me.body.vel[2])) > 0.5;
       // Crouched, the aim is steadier, as it is for players
-      const spread = (this.s.spread + (moving ? 0.015 : 0)) * (me.crouching ? CROUCH_SPREAD : 1);
+      const precision = this.skill === 'medium' ? MEDIUM_AIM : 1;
+      const base = sniper
+        ? (SNIPER_BOT_SPREAD + (moving ? SNIPER.moveSpread / 4 : 0)) * BOT_AIM_SPREAD / precision
+        : (this.s.spread + (moving ? 0.015 / precision : 0)) * BOT_AIM_SPREAD;
+      const spread = base * (me.crouching ? CROUCH_SPREAD : 1);
       const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), spread);
       game.fire(me, eye, dir, this.weapon);
       this.mags[this.weapon]--;
-      if (--this.burstLeft <= 0) {
+      if (sniper) {
+        // The bolt is worked, then the reticle settles on target again
+        this.steadyAt = Infinity;
+        this.nextShot = now + SNIPER.fireInterval + rand(0, 0.25);
+      } else if (--this.burstLeft <= 0) {
         this.burstLeft = this.newBurst();
         this.nextShot = now + rand(this.s.pause[0], this.s.pause[1]);
       } else {
         // The pistol is semi-automatic: one click per shot, a little slower than it could fire
-        this.nextShot = now + (this.weapon === 'rifle' ? RIFLE.fireInterval : rand(PISTOL.fireInterval + 0.02, this.shotGap()));
+        this.nextShot = now + (this.weapon === 'pistol' ? rand(PISTOL.fireInterval + 0.02, this.shotGap()) : WEAPONS[this.weapon].fireInterval);
       }
     }
+  }
+
+  /** Peek around a nearby obstruction only when a bounded lean actually opens a shot. */
+  protected chooseLean(me: Player, target: Player) {
+    const chest = this.chestOf(target);
+    const head = bodyPoint(target.pos, target.crouching ? CROUCH_HEAD_CENTER_Y : HEAD_CENTER_Y, target.crouching, target.yaw, target.lean);
+    const points = [chest, head];
+    const facing = yawTowards(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]);
+    const uprightEye = bodyPoint(me.pos, eyeHeight(me.crouching), me.crouching, me.yaw, 0);
+    if (points.some((p) => lineOfSight(uprightEye, p, MAP_BOXES))) {
+      me.lean = 0;
+      return;
+    }
+    let best = 0;
+    for (const side of [-1, 1]) {
+      const limit = leanLimit(me.pos, me.crouching, facing, side, MAP_BOXES);
+      const amount = Math.min(0.9, limit);
+      if (amount < 0.35) continue;
+      const eye = bodyPoint(me.pos, eyeHeight(me.crouching), me.crouching, facing, side * amount);
+      if (points.some((p) => lineOfSight(eye, p, MAP_BOXES))) best = side * amount;
+    }
+    me.lean = best;
+  }
+
+  /** Save a reload when two close pistol hits are likely to end the fight. */
+  protected choosePistolForFinish(me: Player, target: Player, now: number) {
+    const distance = Math.hypot(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]);
+    const primary = WEAPONS[this.primary];
+    const primaryShotPotential = damageAt(primary, distance) * (primary.pellets?.count ?? 1);
+    if (this.s.sidearm && this.weapon === this.primary && this.mags[this.primary] <= 1 &&
+      target.hp > primaryShotPotential && target.hp <= damageAt(PISTOL, distance) * 2 && distance <= 10 &&
+      this.mags.pistol > 0 && now >= this.switchUntil) {
+      this.switchTo('pistol', now);
+    }
+  }
+
+  /** While reloading in a fight, walk to nearby cover and stay there until the reload ends. */
+  protected seekReloadCover(me: Player, threats: readonly Vec3[], dt: number, now: number): boolean {
+    if (!this.reloading) {
+      this.reloadCoverGoal = null;
+      return false;
+    }
+    if (this.inCover) {
+      this.reloadCoverGoal = null;
+      return false;
+    }
+    if (!this.reloadCoverGoal && now >= this.reloadCoverSearchAt) {
+      this.reloadCoverSearchAt = now + 0.8;
+      const cover = coverNear(me.pos, [...threats], 7);
+      if (cover) {
+        this.reloadCoverGoal = cover;
+        this.setPath(me, cover, now);
+      }
+    }
+    if (!this.reloadCoverGoal) return false;
+    if (Math.hypot(this.reloadCoverGoal[0] - me.pos[0], this.reloadCoverGoal[2] - me.pos[2]) > 0.9) {
+      this.setCrouch(me, false, now);
+      this.followPath(me, dt, now, null, false);
+    } else {
+      me.body.vel[0] = me.body.vel[2] = 0;
+      me.lean = 0;
+      this.setCrouch(me, true, now);
+    }
+    return true;
   }
 
   /** Fight movement: strafe, and move in when further than `far` or back off when closer than `near`. */

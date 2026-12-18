@@ -3,9 +3,11 @@
 import type { WebSocket } from 'ws';
 import {
   BOT_NAMES,
+  DEFAULT_PRIMARY,
   DEFAULT_RULES,
   GRENADE,
   INTERMISSION,
+  HEALTH_REGEN,
   MAX_HP,
   NO_BOTS_LOBBY,
   PLAYER_COLORS,
@@ -14,23 +16,28 @@ import {
   SPAWN_PROTECTION,
   WEAPONS,
   blastDamage,
+  damageAt,
+  pelletDirs,
+  carried,
   chestHeight,
   eyeHeight,
+  isPrimaryId,
   isThrowStyle,
   isWeaponId,
   type BotSkill,
   type HitCause,
   type MatchRules,
+  type PrimaryId,
   type WeaponId,
 } from '../shared/constants';
 import { GRENADE_STEP, blastReach, keepCarry, stepGrenade, throwOrigin, throwVelocity, type GrenadeState } from '../shared/grenade';
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
 import { clamp, dist2D, dist3, isVec3, normalize, type Vec3 } from '../shared/math';
 import { bodyPoint, leanLimit, raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
-import type { ClientMsg, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
+import type { ClientMsg, PelletEnd, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
 import { Bot } from './bot';
 import { BotBrain } from './brain';
-import { HardBot } from './hardBot';
+import { TacticalBot } from './tacticalBot';
 import { MAX_UNLAG, PoseHistory } from './history';
 
 let nextId = 1;
@@ -61,14 +68,27 @@ export class Player {
   yaw = 0;
   pitch = 0;
   hp = MAX_HP;
+  /** Health is coming back (HEALTH_REGEN): it fell to `below` or under and hasn't reached `upTo` yet. */
+  regenerating = false;
+  regenCarry = 0; // part of a health point gained, not yet added
   alive = false;
   kills = 0;
   deaths = 0;
   respawnAt = 0;
+  /**
+   * In the match: a human who joins waits outside it until they ask to join (`deploy`), so nobody
+   * is shot while still on the join screen. Bots are always in.
+   */
+  deployed = false;
   shieldUntil = 0;
   crouching = false;
   /** -1 .. 1: leaning left .. right (players only; bots stand straight) */
   lean = 0;
+  /** The primary weapon carried this life (with the pistol), and the one the next spawn brings (the loadout) */
+  primary: PrimaryId = DEFAULT_PRIMARY;
+  nextPrimary: PrimaryId = DEFAULT_PRIMARY;
+  /** Looking through a sniper scope (players say so in their input; bots set it themselves) */
+  scoped = false;
   shotBudget = SHOT_BURST * RIFLE.fireInterval; // seconds
   shotBudgetAt = 0;
   spawnSeq = 0;
@@ -140,7 +160,7 @@ export class Game {
    * `bots` and `rules` are the joining player's bot list and match rules (length, kill limit). They
    * only apply when they are the first human (the host); otherwise the lobby keeps its own.
    */
-  addHuman(ws: WebSocket, rawName: string, bots: BotSkill[] | null = null, rules: MatchRules | null = null): Player | null {
+  addHuman(ws: WebSocket, rawName: string, bots: BotSkill[] | null = null, rules: MatchRules | null = null, primary: PrimaryId | null = null): Player | null {
     const humans = this.humans();
     if (humans.length === 0) {
       // Empty server: this player sets up the lobby. (The last human leaving removed every bot.)
@@ -154,7 +174,8 @@ export class Game {
     const name = (rawName || 'Soldier').replace(/[^\w .\-']/g, '').trim().slice(0, 16) || 'Soldier';
     // Make room first: the human takes the last bot's place (and could otherwise get no free color)
     const p = new Player(name, 0, ws, null);
-    p.respawnAt = this.time; // spawns on the next tick
+    p.primary = p.nextPrimary = primary ?? DEFAULT_PRIMARY;
+    p.respawnAt = Infinity; // waits outside the match until it asks to join (handleDeploy)
     this.players.set(p.id, p);
     this.syncBots();
     p.color = this.freeColor(p);
@@ -181,9 +202,11 @@ export class Game {
     for (let slot = 0; slot < want; slot++) {
       if (have.has(slot)) continue;
       const skill = this.botSkills[slot];
-      const controller = skill === 'hard' ? new HardBot(slot, this.brain) : new Bot(skill, slot);
+      const controller = skill === 'easy' ? new Bot(skill, slot) : new TacticalBot(skill, slot, this.brain);
       const b = new Player(BOT_NAMES[slot] ?? `Bot ${slot + 1}`, 0, null, controller);
       b.color = this.freeColor(b);
+      b.primary = b.nextPrimary = controller.primary;
+      b.deployed = true;
       b.respawnAt = this.time + 0.5;
       this.players.set(b.id, b);
     }
@@ -199,6 +222,21 @@ export class Game {
     if (msg.t === 'input') this.handleInput(p, msg);
     else if (msg.t === 'shoot') this.handleShoot(p, msg);
     else if (msg.t === 'throw') this.handleThrow(p, msg);
+    else if (msg.t === 'deploy') this.handleDeploy(p);
+    else if (msg.t === 'loadout') this.handleLoadout(p, msg);
+  }
+
+  /** A new loadout: its primary weapon comes with the player's next spawn (not mid-life). */
+  private handleLoadout(p: Player, msg: Extract<ClientMsg, { t: 'loadout' }>) {
+    if (isPrimaryId(msg.primary)) p.nextPrimary = msg.primary;
+  }
+
+  /** A human waiting outside the match joins it: they spawn on the next tick (or when the next match starts, between matches). */
+  private handleDeploy(p: Player) {
+    if (p.deployed) return;
+    p.deployed = true;
+    p.respawnAt = this.time;
+    console.log(`[game] ${p.name} joined the match`);
   }
 
   private handleInput(p: Player, msg: Extract<ClientMsg, { t: 'input' }>) {
@@ -211,6 +249,7 @@ export class Game {
     p.yaw = msg.yaw;
     p.pitch = clamp(msg.pitch, -1.5, 1.5);
     p.crouching = msg.crouch === true;
+    p.scoped = msg.scoped === true && p.primary === 'sniper';
     // The lean, no further than the walls beside the player allow (see leanLimit)
     const lean = typeof msg.lean === 'number' && Number.isFinite(msg.lean) ? clamp(msg.lean, -1, 1) : 0;
     p.lean = lean === 0 ? 0 : Math.sign(lean) * Math.min(Math.abs(lean), leanLimit(p.pos, p.crouching, p.yaw, lean, MAP_BOXES));
@@ -220,6 +259,7 @@ export class Game {
     if (this.phase !== 'playing' || !p.alive || msg.seq !== p.spawnSeq) return;
     const o = msg.origin, d = msg.dir;
     if (!isWeaponId(msg.weapon) || !isVec3(o) || !isVec3(d) || Math.hypot(d[0], d[1], d[2]) < 1e-6) return;
+    if (!carried(p.primary).includes(msg.weapon)) return; // a gun they don't carry this life
     const interval = WEAPONS[msg.weapon].fireInterval;
     const now = wallClock();
     p.shotBudget = Math.min(SHOT_BURST * interval, p.shotBudget + (now - p.shotBudgetAt));
@@ -230,7 +270,8 @@ export class Game {
     const origin: Vec3 = dist3(o, eye) < 1.5 ? o : eye;
     // The moment the shooter saw (see server/history.ts), no further back than MAX_UNLAG
     const view = typeof msg.view === 'number' && Number.isFinite(msg.view) ? clamp(msg.view, this.time - MAX_UNLAG, this.time) : this.time;
-    this.fire(p, origin, normalize(d), msg.weapon, view);
+    const seed = typeof msg.seed === 'number' && Number.isInteger(msg.seed) ? msg.seed >>> 0 : undefined;
+    this.fire(p, origin, normalize(d), msg.weapon, view, seed);
   }
 
   private handleThrow(p: Player, msg: Extract<ClientMsg, { t: 'throw' }>) {
@@ -305,47 +346,56 @@ export class Game {
 
   /**
    * `view`: the time the shooter saw the others at (a human's shot is checked against where they
-   * were then; bots see the present).
+   * were then; bots see the present). A shotgun's shot is its pellets (pelletDirs, from `seed`: a
+   * new one if not given), each traced alike; the pellets that strike one body hurt it as one hit.
    */
-  fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle', view = this.time) {
+  fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle', view = this.time, seed?: number) {
     const w = WEAPONS[weapon];
     shooter.shieldUntil = 0; // shooting ends spawn protection
     this.noises.push({ id: shooter.id, pos: [...shooter.pos] as Vec3, time: this.time, seq: ++this.noiseSeq });
-    const world = raycastWorld(origin, dir, w.range, MAP_BOXES);
-    let maxT = world ? world.t : w.range;
-    let victim: Player | null = null;
-    let head = false;
-    let seenAt: Vec3 | null = null; // where the victim was when the shooter saw them
-    for (const o of this.players.values()) {
-      if (o === shooter || !o.alive) continue;
-      const pose = view < this.time - 1e-6 ? o.history.at(view) : o;
-      if (!pose) continue; // dead or not yet spawned at that moment
-      const hit = rayPlayer(origin, dir, pose.pos, maxT, pose.crouching, pose.yaw, pose.lean);
-      if (hit && hit.t < maxT) {
-        maxT = hit.t;
-        victim = o;
-        head = hit.head;
-        seenAt = pose.pos;
+    const dirs = w.pellets ? pelletDirs(dir, seed ?? Math.floor(Math.random() * 2 ** 32), w.pellets.count, w.pellets.spread) : [dir];
+    const ends: PelletEnd[] = [];
+    // each body struck: the damage of every pellet in it, whether one was in the head, and where the first struck
+    const struck = new Map<Player, { amount: number; head: boolean; at: Vec3 }>();
+    for (const d of dirs) {
+      const world = raycastWorld(origin, d, w.range, MAP_BOXES);
+      let maxT = world ? world.t : w.range;
+      let victim: Player | null = null;
+      let head = false;
+      let seenAt: Vec3 | null = null; // where the victim was when the shooter saw them
+      for (const o of this.players.values()) {
+        if (o === shooter || !o.alive) continue;
+        const pose = view < this.time - 1e-6 ? o.history.at(view) : o;
+        if (!pose) continue; // dead or not yet spawned at that moment
+        const hit = rayPlayer(origin, d, pose.pos, maxT, pose.crouching, pose.yaw, pose.lean, pose.pitch);
+        if (hit && hit.t < maxT) {
+          maxT = hit.t;
+          victim = o;
+          head = hit.head;
+          seenAt = pose.pos;
+        }
+      }
+      const end: Vec3 = [origin[0] + d[0] * maxT, origin[1] + d[1] * maxT, origin[2] + d[2] * maxT];
+      // A spawn-protected player still stops the bullet, but takes no damage and shows no blood
+      const wounded = victim !== null && this.time >= victim.shieldUntil;
+      ends.push({ end, normal: victim ? null : (world?.normal ?? null), hitPlayer: wounded, head: wounded && head });
+      if (victim && wounded) {
+        // falling off with distance (WeaponStats.falloff), whole points
+        const amount = Math.round(damageAt(w, maxT) * (head ? w.headshotMultiplier : 1));
+        const s = struck.get(victim);
+        if (s) {
+          s.amount += amount;
+          s.head ||= head;
+        } else {
+          // The same spot on the body, where the body is now (clients place the hit reaction from it)
+          const at: Vec3 = seenAt ? [end[0] + victim.pos[0] - seenAt[0], end[1] + victim.pos[1] - seenAt[1], end[2] + victim.pos[2] - seenAt[2]] : end;
+          struck.set(victim, { amount, head, at });
+        }
       }
     }
-    const end: Vec3 = [origin[0] + dir[0] * maxT, origin[1] + dir[1] * maxT, origin[2] + dir[2] * maxT];
-    // A spawn-protected player still stops the bullet, but takes no damage and shows no blood
-    const wounded = victim !== null && this.time >= victim.shieldUntil;
-    this.broadcast({
-      t: 'shot',
-      from: shooter.id,
-      weapon,
-      origin,
-      end,
-      normal: victim ? null : (world?.normal ?? null),
-      hitPlayer: wounded,
-      head: wounded && head,
-    });
-    if (victim && wounded) {
-      // The same spot on the body, where the body is now (clients place the hit reaction from it)
-      const at: Vec3 = seenAt ? [end[0] + victim.pos[0] - seenAt[0], end[1] + victim.pos[1] - seenAt[1], end[2] + victim.pos[2] - seenAt[2]] : end;
-      this.damage(victim, shooter, w.damage * (head ? w.headshotMultiplier : 1), head, at, w.caliber);
-    }
+    const [first, ...rest] = ends;
+    this.broadcast({ t: 'shot', from: shooter.id, weapon, origin, ...first, ...(rest.length ? { pellets: rest } : {}) });
+    for (const [victim, s] of struck) this.damage(victim, shooter, s.amount, s.head, s.at, w.caliber);
   }
 
   /**
@@ -366,6 +416,7 @@ export class Game {
     }
     if (victim.hp <= 0) {
       victim.alive = false;
+      victim.scoped = false;
       victim.deaths++;
       victim.respawnAt = this.time + RESPAWN_TIME;
       victim.body.vel = [0, 0, 0];
@@ -393,6 +444,8 @@ export class Game {
     p.alive = true;
     p.crouching = false;
     p.lean = 0;
+    p.scoped = false;
+    p.primary = p.nextPrimary; // a loadout changed since the last spawn takes effect now
     p.shieldUntil = this.time + SPAWN_PROTECTION;
     p.grenades = GRENADE.count;
     p.lastThrowAt = -99;
@@ -400,7 +453,7 @@ export class Game {
     p.history.clear(); // no sliding from where they died
     this.record(p);
     if (p.bot) p.bot.onSpawn();
-    else this.send(p, { t: 'spawn', pos: pick.pos, yaw: pick.yaw, seq: p.spawnSeq });
+    else this.send(p, { t: 'spawn', pos: pick.pos, yaw: pick.yaw, seq: p.spawnSeq, primary: p.primary });
   }
 
   // ---- Match flow -----------------------------------------------------------
@@ -444,7 +497,7 @@ export class Game {
     // Move everyone to a fresh spawn right away. (Marking them dead instead made every
     // client play a death that never happened.) One at a time, so each spawn pick already
     // sees where the players before it landed.
-    for (const p of this.players.values()) this.respawn(p);
+    for (const p of this.players.values()) if (p.deployed) this.respawn(p);
   }
 
   // ---- Simulation -------------------------------------------------------------
@@ -460,6 +513,7 @@ export class Game {
       }
       for (const p of this.players.values()) {
         if (!p.alive && this.time >= p.respawnAt) this.respawn(p);
+        this.regenerate(p, dt);
       }
       for (const p of this.players.values()) {
         if (!p.bot) continue;
@@ -488,13 +542,35 @@ export class Game {
       shielded: this.time < p.shieldUntil,
       crouching: p.alive && p.crouching,
       lean: p.alive ? round(p.lean) : 0,
+      ...(p.deployed ? {} : { waiting: true }),
+      ...(p.primary === DEFAULT_PRIMARY ? {} : { primary: p.primary }),
+      ...(p.alive && p.scoped ? { scoped: true } : {}),
     }));
     const timeLeft = this.phase === 'playing' ? this.matchEndsAt - this.time : this.restartAt - this.time;
     this.broadcast({ t: 'state', time: round(this.time), players, timeLeft: Math.max(0, timeLeft), phase: this.phase });
   }
 
+  /** Brings back health once it is low (HEALTH_REGEN), a whole point at a time, so it stays a whole number. */
+  private regenerate(p: Player, dt: number) {
+    if (!p.alive) {
+      p.regenerating = false;
+      p.regenCarry = 0;
+      return;
+    }
+    if (p.hp <= HEALTH_REGEN.below) p.regenerating = true;
+    if (!p.regenerating) return;
+    p.regenCarry += HEALTH_REGEN.rate * dt;
+    const gained = Math.floor(p.regenCarry + 1e-9); // (6 × 5/30 adds up to a hair under 1)
+    p.regenCarry -= gained;
+    p.hp = Math.min(HEALTH_REGEN.upTo, p.hp + gained);
+    if (p.hp >= HEALTH_REGEN.upTo) {
+      p.regenerating = false;
+      p.regenCarry = 0;
+    }
+  }
+
   private record(p: Player) {
-    p.history.record({ t: this.time, pos: p.pos, yaw: p.yaw, lean: p.lean, crouching: p.crouching, alive: p.alive });
+    p.history.record({ t: this.time, pos: p.pos, yaw: p.yaw, lean: p.lean, pitch: p.pitch, crouching: p.crouching, alive: p.alive });
   }
 
   // ---- Networking helpers -----------------------------------------------------

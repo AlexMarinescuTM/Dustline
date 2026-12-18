@@ -1,4 +1,4 @@
-// Hard bot: the Hard skill's aim and reactions (server/bot.ts), plus tactics and learning.
+// Shared Medium/Hard tactics and weapon handling; proficiency comes from server/bot.ts.
 //
 // - Hears gunfire, and remembers where each enemy was last seen or heard and how it moved.
 // - Picks targets by threat: whoever is shooting at it, enemies who are hurt or busy fighting
@@ -6,8 +6,10 @@
 // - Leads its aim, stands still while firing a burst (moving widens the spread) and strafes
 //   between bursts, backs off to cover when it is losing (sprinting when it can't shoot) and
 //   ambushes whoever follows. A pre-aimed angle means a faster, steadier first shot.
-// - Weapons (server/bot.ts, manageWeapons): draws the pistol when the rifle runs dry in a fight
-//   or it is shot while reloading, and reloads the rifle only in the clear (or in cover).
+// - Weapons (server/bot.ts, manageWeapons): Medium and Hard bots cycle through all four primaries by lobby
+//   slot, respect each gun's useful range, and hold each sniper shot on target before firing. They
+//   draw the pistol when a close finish or empty/close-range primary makes it the better choice,
+//   and seek cover for reloads.
 // - Crouches (server/bot.ts, postureFor): fights from behind low cover with only its head
 //   showing, ducks there to reload (early, before the rifle runs dry), kneels for long fights in
 //   the open, retreats to low cover when that is much closer than full cover, and holds spots
@@ -20,11 +22,11 @@
 // - Learns through the shared BotBrain (server/brain.ts): the map, each human's habits, and
 //   which fighting style wins.
 // It is still free-for-all: Hard bots hunt and fight each other too.
-import { CROUCH_HEAD_CENTER_Y, EYE_HEIGHT, HEAD_CENTER_Y, RIFLE, chestHeight } from '../shared/constants';
+import { CROUCH_HEAD_CENTER_Y, EYE_HEIGHT, HEAD_CENTER_Y, WEAPONS, chestHeight, type BotSkill, type PrimaryId } from '../shared/constants';
 import { angleDiff, dist3, yawTowards, type Vec3 } from '../shared/math';
 import { bodyPoint, lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
-import { Bot, COMBAT_MEMORY, COVER_Y_CROUCHED, HALF_FOV, rand } from './bot';
+import { Bot, COMBAT_MEMORY, COVER_Y_CROUCHED, HALF_FOV, SHOTGUN_RANGE, TACTICAL_STRENGTH, rand } from './bot';
 import type { BotBrain, Style } from './brain';
 import { coverNear, freePointNear, randomFreePoint } from './nav';
 import type { Game, Player } from './game';
@@ -37,7 +39,15 @@ const GRUDGE_TIME = 60; // s: how long it hunts the player who killed it
 const OVERLOOK = 20; // m: stops this close to a searched spot once it can see it, and holds the angle
 const VANTAGE_TRIES = 16; // candidate spots tried when looking for one that overlooks likely places
 const SPRINT_MIN = 12; // m: sprints along a path at least this long, when nothing was seen or heard lately
-const EARLY_RELOAD = 10; // rounds: crouched behind low cover in a fight, it reloads the rifle below this
+/** Rounds: crouched behind low cover in a fight, it reloads its primary below this */
+const EARLY_RELOAD: Record<PrimaryId, number> = { rifle: 10, sniper: 3, mp5: 14, shotgun: 3 };
+/** Rounds: this few left in the primary and the enemy not close, it backs off to cover to reload */
+const LOW_AMMO: Record<PrimaryId, number> = { rifle: 4, sniper: 1, mp5: 6, shotgun: 1 };
+/** m: with the sniper rifle, it draws the pistol for an enemy closer than this, and goes back to the rifle past PISTOL_UNTIL */
+const PISTOL_WITHIN = 8;
+const PISTOL_UNTIL = 14;
+/** m: with the MP5 it fights no further off than this (its rounds lose power past 25 m), whatever its style says */
+const SMG_RANGE = 12;
 const WATCH_DISTANCE = 15; // m: holding an angle, it takes cover from an enemy this far along it
 
 interface Contact {
@@ -48,7 +58,9 @@ interface Contact {
 
 type Mode = 'move' | 'hold' | 'retreat';
 
-export class HardBot extends Bot {
+export class TacticalBot extends Bot {
+  private readonly tactics: number;
+  private readonly dangerCost: (x: number, z: number) => number;
   private contacts = new Map<string, Contact>();
   private heardUpTo = 0; // number (seq) of the newest gunshot already processed
   private grudge: { id: string; until: number } | null = null;
@@ -71,11 +83,20 @@ export class HardBot extends Bot {
   private recentShooters = new Set<string>();
 
   constructor(
+    skill: Exclude<BotSkill, 'easy'>,
     slot: number,
     private readonly brain: BotBrain,
   ) {
-    super('hard', slot);
+    super(skill, slot);
+    this.tactics = TACTICAL_STRENGTH[skill];
+    this.dangerCost = (x, z) => this.brain.danger(x, z) * this.tactics;
     this.style = brain.styles[0];
+  }
+
+  /** Rotate Medium and Hard bots across all primary weapons so every one is represented in a full lobby. */
+  protected choosePrimary(slot: number): PrimaryId {
+    // Keep tactical lobbies balanced across the complete primary roster.
+    return (['mp5', 'sniper', 'rifle', 'shotgun'] as const)[slot % 4];
   }
 
   // ---- Life events ------------------------------------------------------------------
@@ -107,7 +128,7 @@ export class HardBot extends Bot {
 
   onDeath(killer: Player, now: number) {
     this.endLife(true);
-    this.grudge = { id: killer.id, until: now + GRUDGE_TIME };
+    this.grudge = { id: killer.id, until: now + GRUDGE_TIME * this.tactics };
   }
 
   onRemove() {
@@ -117,13 +138,15 @@ export class HardBot extends Bot {
   private endLife(died: boolean) {
     if (!this.life.active) return;
     const l = this.life;
-    this.brain.reportLife(this.style, l.kills + l.dealt / 100 - l.taken / 100 - (died ? 1 : 0));
+    // Medium can use learned styles, but its handicap must not bias Hard's style rewards.
+    if (this.skill === 'hard') this.brain.reportLife(this.style, l.kills + l.dealt / 100 - l.taken / 100 - (died ? 1 : 0));
     l.active = false;
   }
 
   // ---- Every tick -------------------------------------------------------------------
   update(me: Player, game: Game, dt: number) {
     const now = game.time;
+    me.scoped = false; // until it aims the sniper rifle this tick (aimAndShoot)
     if (!me.alive || game.phase !== 'playing') {
       me.body.vel[0] = me.body.vel[2] = 0;
       return;
@@ -132,7 +155,7 @@ export class HardBot extends Bot {
     this.finishReload(now);
     let eye = this.eyeOf(me);
     if (now >= this.nextThink) {
-      this.nextThink = now + 0.1;
+      this.nextThink = now + 0.1 / this.tactics;
       this.think(me, game, eye, now);
       const t = this.targetId ? game.players.get(this.targetId) : undefined;
       this.choosePostureHard(me, game, t?.alive ? t : null, now);
@@ -142,6 +165,7 @@ export class HardBot extends Bot {
     const fighting = !!target && target.alive;
     if (fighting) this.engage(me, target, game, eye, dt, now);
     else {
+      me.lean = 0;
       this.targetId = null;
       this.explore(me, game, dt, now);
     }
@@ -150,7 +174,8 @@ export class HardBot extends Bot {
     const inCombat = fighting || now - this.lastHurtAt < COMBAT_MEMORY;
     const inCover = now < this.coverUntil;
     const quiet = !inCombat && (inCover || !this.freshContact(game, now, 2));
-    this.manageWeapons(now, inCombat, quiet, inCover ? RIFLE.magSize : RIFLE.magSize / 2);
+    const mag = WEAPONS[this.primary].magSize;
+    this.manageWeapons(now, inCombat, quiet, inCover ? mag : Math.ceil(mag / 2));
   }
 
   /** Remembers where an enemy is, and estimates how it is moving from the previous sighting. */
@@ -177,7 +202,7 @@ export class HardBot extends Bot {
       if (now - n.time < 1.5) this.recentShooters.add(n.id);
       // By number, not time: shots fired between two ticks share the same game time
       if (n.seq <= this.heardUpTo) continue;
-      if (Math.hypot(n.pos[0] - me.pos[0], n.pos[2] - me.pos[2]) < HEAR_RANGE) this.note(n.id, n.pos, n.time);
+      if (Math.hypot(n.pos[0] - me.pos[0], n.pos[2] - me.pos[2]) < HEAR_RANGE * this.tactics) this.note(n.id, n.pos, n.time);
     }
     if (game.noises.length) this.heardUpTo = game.noises[game.noises.length - 1].seq;
     for (const id of this.contacts.keys()) if (!game.players.has(id)) this.contacts.delete(id);
@@ -202,11 +227,11 @@ export class HardBot extends Bot {
       const score =
         d -
         (o.id === this.targetId ? 8 : 0) -
-        (alerted ? 14 : 0) -
-        (o.hp <= 50 ? 6 : 0) -
-        (o.hp <= 25 ? 5 : 0) -
-        (busy ? 6 : 0) -
-        (this.grudge?.id === o.id ? 5 : 0);
+        (alerted ? 14 * this.tactics : 0) -
+        (o.hp <= 50 ? 6 * this.tactics : 0) -
+        (o.hp <= 25 ? 5 * this.tactics : 0) -
+        (busy ? 6 * this.tactics : 0) -
+        (this.grudge?.id === o.id ? 5 * this.tactics : 0);
       if (score < bestScore) {
         bestScore = score;
         best = o;
@@ -229,7 +254,8 @@ export class HardBot extends Bot {
     if (best.id !== this.targetId) {
       // Already looking that way (holding the angle): a faster, steadier first shot
       const yawTo = yawTowards(best.pos[0] - me.pos[0], best.pos[2] - me.pos[2]);
-      this.newTarget(now, Math.abs(angleDiff(me.yaw, yawTo)) < 0.3 ? 0.4 : 1);
+      const preaimed = Math.abs(angleDiff(me.yaw, yawTo)) < 0.3;
+      this.newTarget(now, preaimed ? 1 - 0.6 * this.tactics : 1, preaimed ? 0.4 : 1);
       if (this.mode === 'hold') this.mode = 'move';
       this.flankGoal = this.watchGoal = this.vantageLook = null;
       // A retreat keeps heading for its cover (an empty path would count as having arrived)
@@ -240,6 +266,9 @@ export class HardBot extends Bot {
 
   // ---- Fighting ---------------------------------------------------------------------
   private engage(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
+    this.chooseLean(me, target);
+    eye = this.eyeOf(me);
+    this.choosePistolForFinish(me, target, now);
     const v = this.contacts.get(target.id)?.vel ?? [0, 0, 0];
     // The style's aim height, out to the side with a lean; the head if only that shows past cover
     let at = bodyPoint(target.pos, this.aimY(target), target.crouching, target.yaw, target.lean);
@@ -249,7 +278,7 @@ export class HardBot extends Bot {
 
     // Losing? Break line of sight, then wait for the chaser around the corner
     if (this.mode !== 'retreat' && now >= this.nextCoverCheck && now >= this.noRetreatUntil && this.shouldRetreat(me, target)) {
-      this.nextCoverCheck = now + 1;
+      this.nextCoverCheck = now + 1 / this.tactics;
       const cover = this.retreatCover(me);
       if (cover) {
         this.mode = 'retreat';
@@ -262,6 +291,14 @@ export class HardBot extends Bot {
     if (this.mode === 'retreat' && !this.canFire(now)) {
       if (!this.followPath(me, dt, now, null, this.s.sprint)) this.arriveInCover(me, now);
       return;
+    }
+
+    // The sniper rifle is no gun for close quarters: the pistol for an enemy who gets close, and back
+    // to the rifle once they are far enough again
+    const range = Math.hypot(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]);
+    if (this.primary === 'sniper' && now >= this.switchUntil) {
+      if (this.weapon === 'sniper' && range < PISTOL_WITHIN && this.mags.pistol > 0) this.switchTo('pistol', now);
+      else if (this.weapon === 'pistol' && range > PISTOL_UNTIL && this.mags.sniper > 0) this.switchTo('sniper', now);
     }
 
     // Stand still to shoot (moving widens the spread); strafe while reacting and between bursts
@@ -279,8 +316,9 @@ export class HardBot extends Bot {
       if (!this.followPath(me, dt, now, false)) this.arriveInCover(me, now);
       return;
     }
-    // Crouched behind low cover: reload before the rifle runs dry, while only the head shows
-    if (this.inCover && this.weapon === 'rifle' && !this.reloading && this.mags.rifle < EARLY_RELOAD && !firing) {
+    if (this.seekReloadCover(me, this.threatEyes, dt, now)) return;
+    // Crouched behind low cover: reload before the primary runs dry, while only the head shows
+    if (this.inCover && this.weapon === this.primary && !this.reloading && this.mags[this.primary] < EARLY_RELOAD[this.primary] && !firing) {
       this.startReload(now);
     }
     if (firing) return;
@@ -290,8 +328,9 @@ export class HardBot extends Bot {
       return;
     }
     // A player who keeps beating Hard bots is fought from further away
-    const range = this.style.engageRange + (!target.bot && this.brain.respect(target.name) > 0.6 ? 6 : 0);
-    this.fightMove(me, target.pos, now, Math.max(4, range - 7), range + 7);
+    const styled = this.style.engageRange + (!target.bot && this.brain.respect(target.name) > 0.6 ? 6 : 0);
+    const want = this.primary === 'mp5' ? Math.min(styled, SMG_RANGE) : this.primary === 'shotgun' ? Math.min(styled, SHOTGUN_RANGE) : styled;
+    this.fightMove(me, target.pos, now, Math.max(4, want - 7), want + 7);
   }
 
   /**
@@ -312,7 +351,7 @@ export class HardBot extends Bot {
     // Rifle nearly empty (or empty, pistol in hand) and the enemy isn't close: reload behind cover
     const far = Math.hypot(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]) > 12;
     // (Already crouched behind low cover: it reloads right here instead)
-    return this.mags.rifle <= 4 && !this.reloading && far && !this.inCover;
+    return this.mags[this.primary] <= LOW_AMMO[this.primary] && !this.reloading && far && !this.inCover;
   }
 
   /**
@@ -396,7 +435,7 @@ export class HardBot extends Bot {
     if (!this.followPath(me, dt, now, sprint ? null : this.lookAt(me, game, now), sprint)) {
       if (this.flankGoal) {
         // Reached the side point of a flank: now go in
-        this.setPath(me, this.flankGoal, now, this.brain.danger);
+        this.setPath(me, this.flankGoal, now, this.dangerCost);
         this.flankGoal = null;
       } else this.startHold(me, game, now);
     }
@@ -419,11 +458,11 @@ export class HardBot extends Bot {
   private freshContact(game: Game, now: number, maxAge: number, preferId?: string): [string, Contact] | null {
     if (preferId) {
       const c = this.contacts.get(preferId);
-      if (c && now - c.time <= maxAge && game.players.get(preferId)?.alive) return [preferId, c];
+      if (c && now - c.time <= maxAge * this.tactics && game.players.get(preferId)?.alive) return [preferId, c];
     }
     let best: [string, Contact] | null = null;
     for (const [id, c] of this.contacts) {
-      if (now - c.time > maxAge || !game.players.get(id)?.alive) continue;
+      if (now - c.time > maxAge * this.tactics || !game.players.get(id)?.alive) continue;
       if (!best || c.time > best[1].time) best = [id, c];
     }
     return best;
@@ -438,7 +477,7 @@ export class HardBot extends Bot {
     const lead = this.freshContact(game, now, CONTACT_MEMORY, hunt?.id);
     if (lead) {
       const [id, c] = lead;
-      const age = Math.min(2, now - c.time);
+      const age = Math.min(2, now - c.time) * this.tactics;
       goal = freePointNear(c.pos[0] + c.vel[0] * age, c.pos[2] + c.vel[2] * age, 3);
       this.contacts.delete(id); // followed; a new sighting or shot will bring it back
       this.watchGoal = goal;
@@ -446,7 +485,7 @@ export class HardBot extends Bot {
       // 2. Where the hunted player usually is (learned), or where players usually are:
       //    watch those places from a spot that overlooks them, instead of walking into them
       for (const [c, t] of this.searched) if (now - t > SEARCH_MEMORY) this.searched.delete(c);
-      const cells = this.brain.hotCells(hunt && !hunt.bot ? hunt.name : null, new Set(this.searched.keys()), 6);
+      const cells = this.brain.hotCells(hunt && !hunt.bot ? hunt.name : null, new Set(this.searched.keys()), Math.round(6 * this.tactics));
       const v = cells.length ? this.vantage(me, cells) : null;
       if (v) {
         for (const c of v.covers) this.searched.set(c, now);
@@ -460,14 +499,14 @@ export class HardBot extends Bot {
     this.flankGoal = null;
     const dx = goal[0] - me.pos[0], dz = goal[2] - me.pos[2];
     const d = Math.hypot(dx, dz);
-    if (d > 14 && Math.random() < this.style.flankChance) {
+    if (d > 14 && Math.random() < this.style.flankChance * this.tactics) {
       const side = Math.random() < 0.5 ? 1 : -1;
       const fx = goal[0] - (dx / d) * 6 - (dz / d) * side * 10;
       const fz = goal[2] - (dz / d) * 6 + (dx / d) * side * 10;
       this.flankGoal = goal;
       goal = freePointNear(fx, fz, 3);
     }
-    this.setPath(me, goal, now, this.brain.danger);
+    this.setPath(me, goal, now, this.dangerCost);
   }
 
   /**
@@ -478,7 +517,7 @@ export class HardBot extends Bot {
   private vantage(me: Player, cells: { cell: number; at: Vec3; w: number }[]) {
     let best: { at: Vec3; look: Vec3; covers: number[] } | null = null;
     let bestScore = 0;
-    for (let i = 0; i < VANTAGE_TRIES; i++) {
+    for (let i = 0; i < Math.round(VANTAGE_TRIES * this.tactics); i++) {
       const hub = cells[i % cells.length].at;
       const a = rand(0, Math.PI * 2), r = rand(10, 28);
       const at = freePointNear(hub[0] + Math.cos(a) * r, hub[2] + Math.sin(a) * r, 3);
@@ -538,7 +577,7 @@ export class HardBot extends Bot {
     if (Math.hypot(v[0], v[2]) < 0.5) return null;
     const travel = yawTowards(v[0], v[2]);
     if (now >= this.lookUntil) {
-      this.lookUntil = now + rand(1, 2.5);
+      this.lookUntil = now + rand(1, 2.5) / this.tactics;
       const hunt = this.huntTarget(me, game, now);
       const spot =
         (hunt && !hunt.bot ? this.brain.likelySpot(hunt.name, me.pos, 35) : null) ??
