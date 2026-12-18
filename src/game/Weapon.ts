@@ -1,6 +1,6 @@
 // First-person weapon viewmodels (rendered in their own scene so they never clip into walls).
 import * as THREE from 'three';
-import type { WeaponId } from '../../shared/constants';
+import { shellStages, shellStepAt, type ShellStage, type WeaponId } from '../../shared/constants';
 import { MuzzleFlash } from './muzzleFlash';
 import { BOLT, BOLT_LEN, buildRifleParts, RIFLE_EJECT, RIFLE_MUZZLE, RIFLE_SIGHT_Z, rifleMaterials } from './rifleModel';
 import { dressRifle, dressWeapon, weaponLook } from './rifleLook';
@@ -309,7 +309,6 @@ interface SniperRig {
 }
 
 /** The parts of a shell-at-a-time reload: the gun brought up to load, each shell, and the gun lowered again (or, from empty, the pump worked). */
-type ShellStage = 'enter' | 'shell' | 'exit' | 'rack';
 
 /**
  * The shotgun's slide (the fore-end on its action bars) and bolt, which the pump runs back `travel`
@@ -324,13 +323,10 @@ interface PumpRig {
   shellHeld: [number, number];
 }
 
-/** Where a shell-at-a-time reload is `t` seconds in: its stage, how far through it (0..1), and that stage's length (s). */
+/** Where a shell-at-a-time reload is `t` seconds in (shellStages: from empty, a shell, the rack, then the rest): its stage, how far through it (0..1), and that stage's length (s). */
 function shellStageAt(t: number, s: NonNullable<WeaponFrame['shells']>, empty: boolean): { stage: ShellStage; u: number; time: number } {
-  if (t < s.enter) return { stage: 'enter', u: t / s.enter, time: s.enter };
-  const loading = t - s.enter;
-  if (loading < s.count * s.each) return { stage: 'shell', u: (loading - Math.floor(loading / s.each) * s.each) / s.each, time: s.each };
-  const time = empty ? s.rack : s.exit;
-  return { stage: empty ? 'rack' : 'exit', u: Math.min(1, (loading - s.count * s.each) / time), time };
+  const { step, u } = shellStepAt(shellStages(s, s.count, !empty), t);
+  return { stage: step.stage, u, time: step.time };
 }
 
 /** How far back the pump is (0..1) through its working `u` (0..1): pulled back hard, a moment there, then pushed home. */
@@ -340,7 +336,7 @@ export function pumpAt(u: number) {
   if (u < 0.5) return 1;
   return 1 - smooth((u - 0.5) / 0.36);
 }
-/** The rack at the end of a reload from empty: the pump worked over this span of the `rack` stage. */
+/** The rack after the first shell of a reload from empty: the pump worked over this span of the `rack` stage. */
 const RACK_PUMP: [number, number] = [0.44, 0.9];
 
 /** Fills in the parts of a GunModel that are worked out from its reload plan. */
@@ -1471,8 +1467,9 @@ function buildShotgun(mats: Materials): GunModel {
   // receiver towards the left hand, which lets go of the fore-end and goes down to the belt. For
   // each shell it takes one there, brings it up under the port, pushes it up through it and forward
   // into the magazine tube with the thumb, and goes back for the next. Then the hand comes back to
-  // the fore-end and the gun down to where it is held; from empty, the hand pumps the action as it
-  // takes the fore-end again, chambering the first shell. The gun is heavy: it settles slowly.
+  // the fore-end and the gun down to where it is held. From empty, after the first shell the hand
+  // goes back to the fore-end and pumps the action, chambering it, then the gun comes up again for
+  // the rest (shellStages). The gun is heavy: it settles slowly.
   const leftSk = left.geo.skeleton;
   const palm: V3 = [-leftSk.Z[0], -leftSk.Z[1], -leftSk.Z[2]];
   const fore: V3 = [elbow[0] - wrist[0], elbow[1] - wrist[1], elbow[2] - wrist[2]];

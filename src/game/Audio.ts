@@ -13,7 +13,7 @@
 // versions. Desert wind blows under everything. A limiter keeps the loudest moments clean.
 // A grenade going off close leaves your ears ringing and the world muffled for a few seconds, as
 // does dying.
-import type { ThrowStyle, WeaponId } from '../../shared/constants';
+import { shellStages, type ThrowStyle, type WeaponId } from '../../shared/constants';
 import type { Vec3 } from '../../shared/math';
 import { MAG_SEAT, synthesize, type Mono, type ReloadPart, type SoundSamples } from './audioSynth';
 import type { Reflection } from './reflections';
@@ -553,21 +553,20 @@ export class GameAudio {
   }
 
   /**
-   * A shell-at-a-time reload's sounds (WeaponStats.shells, Weapon.ts' stages), from `since` seconds
-   * into it: for each shell the hand at the belt, then the shell clicking into the tube; from empty
-   * the pump worked at the end.
+   * A shell-at-a-time reload's sounds (shellStages, Weapon.ts' stages), from `since` seconds into
+   * it: for each shell the hand at the belt, then the shell clicking into the tube; from empty the
+   * pump worked after the first.
    */
   shellReload(s: { enter: number; each: number; exit: number; rack: number }, shells: number, empty: boolean, since: number) {
     if (!this.live) return;
     const r = this.bank!.reload;
     const t0 = this.ctx!.currentTime - since;
     const parts: [ReloadPart, number, number, number][] = [];
-    for (let i = 0; i < shells; i++) {
-      const at = s.enter + i * s.each;
-      parts.push(['pouch', at + 0.1 * s.each, 0.25, 1.15], ['magIn', at + 0.74 * s.each - MAG_SEAT, 0.4, 1.45]);
+    for (const step of shellStages(s, shells, !empty)) {
+      const at = step.start, T = step.time;
+      if (step.stage === 'shell') parts.push(['pouch', at + 0.1 * T, 0.25, 1.15], ['magIn', at + 0.74 * T - MAG_SEAT, 0.4, 1.45]);
+      else if (step.stage === 'rack') parts.push(['slideBack', at + 0.47 * T, 0.55, 0.8], ['slideHome', at + 0.75 * T, 0.6, 0.78], ['boltHome', at + 0.86 * T, 0.45, 0.85]);
     }
-    const end = s.enter + shells * s.each;
-    if (empty) parts.push(['slideBack', end + 0.47 * s.rack, 0.55, 0.8], ['slideHome', end + 0.75 * s.rack, 0.6, 0.78], ['boltHome', end + 0.86 * s.rack, 0.45, 0.85]);
     const now = this.ctx!.currentTime;
     for (const [part, when, gain, rate] of parts) {
       if (t0 + when < now - 0.01) continue; // already heard

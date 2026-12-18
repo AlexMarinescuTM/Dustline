@@ -39,6 +39,8 @@ import {
   SHOTGUN,
   pelletDirs,
   shellReloadTime,
+  shellStages,
+  fullLoad,
 } from '../shared/constants';
 
 describe('blastDamage', () => {
@@ -99,17 +101,31 @@ describe('reloadPlan', () => {
     expect(reloadPlan(w, 0)).toEqual({ tactical: false, time: w.emptyReloadTime, capacity: w.magSize, shells: 0 });
     expect(w.emptyReloadTime).toBeGreaterThan(w.reloadTime);
   });
-  it('the shotgun loads a shell at a time: as many as fit, and no more than the reserve', () => {
+  it('the shotgun loads a shell at a time: as many as fit (4 + 1), and no more than the reserve', () => {
     const s = SHOTGUN.shells!;
+    expect(fullLoad(SHOTGUN)).toBe(SHOTGUN.magSize + 1); // it spawns full: the tube and the chamber
+    expect(fullLoad(RIFLE)).toBe(RIFLE.magSize); // a magazine gun spawns with its magazine only
     // two left in it (one chambered): the tube takes three more, and the chamber stays loaded
     expect(reloadPlan(SHOTGUN, 2)).toEqual({ tactical: true, time: s.enter + 3 * s.each + s.exit, capacity: SHOTGUN.magSize + 1, shells: 3 });
-    // from empty: the tube's four, then the action worked to chamber one
-    expect(reloadPlan(SHOTGUN, 0)).toEqual({ tactical: false, time: s.enter + 4 * s.each + s.rack, capacity: SHOTGUN.magSize, shells: 4 });
+    // from empty: one shell, the pump to chamber it, then the tube's four
+    expect(reloadPlan(SHOTGUN, 0)).toEqual({ tactical: false, time: s.enter + s.each + s.rack + s.enter + 4 * s.each + s.exit, capacity: SHOTGUN.magSize + 1, shells: 5 });
     // only two shells left to carry in
     expect(reloadPlan(SHOTGUN, 0, 2).shells).toBe(2);
     expect(reloadPlan(SHOTGUN, 0, 2).time).toBeCloseTo(shellReloadTime(s, 2, false));
     // a full gun loads nothing
     expect(reloadPlan(SHOTGUN, SHOTGUN.magSize + 1).shells).toBe(0);
+  });
+  it('from empty, chambers the first shell with the pump before loading the rest', () => {
+    const s = SHOTGUN.shells!;
+    const steps = (n: number, tactical: boolean) => shellStages(s, n, tactical).map((x) => x.stage + (x.shell ?? ''));
+    expect(steps(5, false)).toEqual(['enter', 'shell0', 'rack', 'enter', 'shell1', 'shell2', 'shell3', 'shell4', 'exit']);
+    expect(steps(1, false)).toEqual(['enter', 'shell0', 'rack']); // one shell: chambered, and the hand stays on the fore-end
+    expect(steps(3, true)).toEqual(['enter', 'shell0', 'shell1', 'shell2', 'exit']); // with rounds left, no pump
+    // each step starts where the last ends
+    const all = shellStages(s, 5, false);
+    for (let i = 1; i < all.length; i++) expect(all[i].start).toBeCloseTo(all[i - 1].start + all[i - 1].time, 9);
+    // the gun can fire again after enter, a shell and the rack: 1.45 s into a reload from empty
+    expect(all[2].start + all[2].time).toBeCloseTo(s.enter + s.each + s.rack, 9);
   });
 });
 
