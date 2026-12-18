@@ -433,7 +433,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-18 · `feat/remington-870-in-game`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #127), after the required Test Run check passed.
 
 The owner asked for the Remington 870 (`remington_870_field.blend`, as remodelled in `art/remington-870-remodel` and worn in `art/remington-870-wear`) to go into the game as a primary. It is the fourth, picked in Loadout like the others.
 
