@@ -37,7 +37,7 @@ import { bodyPoint, leanLimit, raycastWorld, rayPlayer, stepBody, type Body } fr
 import type { ClientMsg, PelletEnd, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
 import { Bot } from './bot';
 import { BotBrain } from './brain';
-import { HardBot } from './hardBot';
+import { TacticalBot } from './tacticalBot';
 import { MAX_UNLAG, PoseHistory } from './history';
 
 let nextId = 1;
@@ -202,7 +202,7 @@ export class Game {
     for (let slot = 0; slot < want; slot++) {
       if (have.has(slot)) continue;
       const skill = this.botSkills[slot];
-      const controller = skill === 'hard' ? new HardBot(slot, this.brain) : new Bot(skill, slot);
+      const controller = skill === 'easy' ? new Bot(skill, slot) : new TacticalBot(skill, slot, this.brain);
       const b = new Player(BOT_NAMES[slot] ?? `Bot ${slot + 1}`, 0, null, controller);
       b.color = this.freeColor(b);
       b.primary = b.nextPrimary = controller.primary;
