@@ -426,6 +426,15 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-18 · `feat/remington-870-prop`
+**Status:** committed as `87b0657`; PR pending.
+
+Researched the Remington 870's exterior profile from Remington's [870 series page](https://remington-arms.com/870-series/) and a [left-side reference photo](https://teamhcso.com/getattachment/75a78f41-7754-4eb9-aee7-9d97d2069466/bid-2-19-q-a.pdf#page=8). Built a non-functional synthetic-stock field prop in Blender, with a solid receiver, long barrel and tube silhouette, ribbed fore-end, simple sights and a fixed stock. The ~890 mm overall length is this prop's design choice, not a quoted 870 specification. It intentionally has no internals or working action.
+
+Saved the editable scene, Blender build script, GLB export, three rendered views and a standalone interactive 3D viewer. This is a model design deliverable; it is not wired into the game's weapon or gameplay code.
+
+Files: `dustline_blender/weapons/remington_870_field.blend`, `dustline_blender/weapons/scripts/remington_870_prop.py`, `dustline_blender/weapons/glb/remington_870_field.glb`, `dustline_blender/weapons/previews/remington_870_field_*`.
+
 ### 2026-12-17 · `docs/defer-network-backpressure`
 **Status:** merged into `dev` (PR #122), after the required Test Run check passed.
 
