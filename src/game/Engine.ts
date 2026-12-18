@@ -33,6 +33,8 @@ import {
   rightOf,
   pelletDirs,
   shellReloadTime,
+  shellStages,
+  fullLoad,
   type PrimaryId,
   type ThrowStyle,
   type WeaponId,
@@ -140,7 +142,7 @@ const fullLoadout = (): Record<WeaponId, GunAmmo> => ({
   pistol: { ammo: PISTOL.magSize, reserve: PISTOL.reserveAmmo },
   sniper: { ammo: SNIPER.magSize, reserve: SNIPER.reserveAmmo },
   mp5: { ammo: MP5.magSize, reserve: MP5.reserveAmmo },
-  shotgun: { ammo: SHOTGUN.magSize, reserve: SHOTGUN.reserveAmmo },
+  shotgun: { ammo: fullLoad(SHOTGUN), reserve: SHOTGUN.reserveAmmo }, // the tube and the chamber
 });
 const coldBarrels = (): Record<WeaponId, BarrelHeat> => ({ rifle: new BarrelHeat(), pistol: new BarrelHeat(), sniper: new BarrelHeat(), mp5: new BarrelHeat(), shotgun: new BarrelHeat() });
 const WEAPON_IDS: readonly WeaponId[] = ['rifle', 'pistol', 'sniper', 'mp5', 'shotgun'];
@@ -246,6 +248,7 @@ export class Engine {
   private reloadStart = 0;
   private reloadJob = reloadPlan(WEAPONS.rifle, 1); // the reload in progress: its length and the gun's capacity after it
   private shellsLoaded = 0; // a shell-at-a-time reload: the shells it has put in so far
+  private shotAfterReload = false; // ...and fire was pressed to stop it: the shot goes as soon as it ends
   // The grenade: in hand instead of the gun (nadeOut), how many are left, and the throw under way.
   // Fire throws it far, aim lobs it close: pressing draws the pin, letting go throws.
   private nades: number = GRENADE.count;
@@ -1199,12 +1202,16 @@ export class Engine {
     const w = this.stats;
     const gun = this.gun;
     if (this.reloading && this.reloadJob.shells > 0 && w.shells) {
-      // A shell at a time: each counts once it clicks into the tube. Firing stops the reload after
-      // the shell in hand, once a round is in the gun to fire.
+      // A shell at a time (shellStages): each counts once it clicks into the tube. Firing stops the
+      // reload after the shell in hand (from empty, not before the first is chambered).
       const t = now - this.reloadStart;
-      const each = (t - w.shells.enter) / w.shells.each;
-      if (this.fireHeld && this.triggerFresh && (gun.ammo > 0 || each > 0)) this.stopShells(Math.max(0, Math.floor(each)) + 1);
-      const due = Math.min(this.reloadJob.shells, Math.max(0, Math.floor(each + (1 - SHELL_SEATED))));
+      const steps = shellStages(w.shells, this.reloadJob.shells, this.reloadJob.tactical);
+      const shells = steps.filter((s) => s.stage === 'shell');
+      if (this.fireHeld && this.triggerFresh) {
+        this.stopShells(Math.max(1, shells.filter((s) => t >= s.start).length));
+        this.shotAfterReload = true; // (a click: kept, even if let go before the reload ends)
+      }
+      const due = shells.filter((s) => t >= s.start + SHELL_SEATED * s.time).length;
       while (this.shellsLoaded < due && gun.reserve > 0) {
         gun.ammo++;
         gun.reserve--;
@@ -1254,7 +1261,7 @@ export class Engine {
     // in that time is kept, so the shot comes as soon as the gun is up.
     const gunUp = this.weapon.sprintCarry < SPRINT_FIRE_READY;
     // Semi-automatic weapons need a fresh click for every shot
-    if (this.fireHeld && canShoot && gunUp && now >= this.nextFireAt && (w.auto || this.triggerFresh)) {
+    if ((this.fireHeld || this.shotAfterReload) && canShoot && gunUp && now >= this.nextFireAt && (w.auto || this.triggerFresh)) {
       if (gun.ammo > 0) {
         this.shoot(now);
         if (!w.auto) this.triggerFresh = false;
@@ -1264,6 +1271,7 @@ export class Engine {
         this.startReload();
       }
     }
+    if (!this.reloading) this.shotAfterReload = false; // (fired, or the gun couldn't fire the moment the reload ended)
     // Recoil recovers once you stop shooting
     if (now - this.lastShotAt > 0.15) {
       const d = Math.exp(-dt * 6);
@@ -1296,7 +1304,8 @@ export class Engine {
 
   /**
    * Cuts a shell-at-a-time reload short (the trigger was pulled): it loads no more than `shells`
-   * (the one in hand, at least), then the gun comes down (or, from empty, the pump chambers one).
+   * (the one in hand, at least), then the gun comes down (from empty, after the pump has chambered
+   * the first). Past that point it ends at once.
    */
   private stopShells(shells: number) {
     const s = this.stats.shells;

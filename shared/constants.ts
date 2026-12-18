@@ -246,9 +246,11 @@ export interface WeaponStats {
   readonly pellets?: { readonly count: number; readonly spread: number };
   /**
    * Loaded a shell at a time into a tube magazine, instead of a magazine change (seconds): bringing
-   * the gun up to load (`enter`), each shell (`each`), and lowering it again (`exit`), or, from
-   * empty, working the action to chamber a shell (`rack`). Firing stops it after the shell in hand.
-   * Then reloadTime is one shell's and emptyReloadTime the rack's (see reloadPlan).
+   * the gun up to load (`enter`), each shell (`each`), and lowering it again (`exit`); from empty,
+   * the first shell is chambered with the action (`rack`) before the rest go in (shellStages).
+   * Firing stops it after the shell in hand. Such a gun always holds magSize + 1 when full (the
+   * tube and the chamber), and starts full. Then reloadTime is one shell's and emptyReloadTime the
+   * rack's (see reloadPlan).
    */
   readonly shells?: { readonly enter: number; readonly each: number; readonly exit: number; readonly rack: number };
   /**
@@ -361,15 +363,16 @@ export const MP5 = {
  * The shotgun, after the Remington 870 Wingmaster in 12 gauge: pump action, a 4-shell tube
  * magazine (and one in the chamber), a 26 in vent-rib barrel with a bead sight, 00 buckshot. Each
  * shell throws 8 pellets in a pattern (pelletDirs): up close all of them strike and one shell kills,
- * but the pattern opens with distance and the pellets slow, so past 15 m it takes two or more. The
- * pump is worked after every shot (action); it is reloaded a shell at a time (shells), and firing
- * stops the reload after the shell in hand.
+ * but the pattern opens with distance and the pellets slow, so past about 15 m it takes two or more.
+ * The pump is worked after every shot (action); it is reloaded a shell at a time (shells): from
+ * empty the first shell is chambered with the pump, so it can fire again before the tube is full,
+ * and firing stops the reload after the shell in hand.
  */
 export const SHOTGUN = {
   name: '870 Wingmaster Shotgun',
   caliber: '12ga',
   auto: false,
-  damage: 15, // each of 8 pellets: 120 when all strike (one shell kills out to 10 m)
+  damage: 19, // each of 8 pellets: 152 when all strike (a shell to the chest kills out to 12 m, half the time at 15 m)
   headshotMultiplier: 1.5,
   fireInterval: 0.8, // a shot, the pump worked, and back on target
   magSize: 4, // the tube; one more rides in the chamber
@@ -384,7 +387,7 @@ export const SHOTGUN = {
   recoil: 0.055, // a 12 gauge load into the shoulder
   recoilRandom: 0.015,
   bloom: 0,
-  falloff: { from: 6, to: 30, least: 0.25 }, // each pellet 3.75 past 30 m
+  falloff: { from: 6, to: 30, least: 0.25 }, // each pellet 4.75 past 30 m
   adsRate: 13,
   pellets: { count: 8, spread: 0.03 }, // an open (improved cylinder) pattern: about 60 cm across at 10 m
   shells: { enter: 0.3, each: 0.5, exit: 0.3, rack: 0.65 },
@@ -410,20 +413,65 @@ export const WEAPON_SWITCH_TIME = 0.35; // seconds to raise the other weapon (no
 /**
  * A reload started with `ammo` rounds in the gun. With rounds left it is a tactical reload: faster,
  * and the chambered round stays, so the gun holds magSize + 1. From empty it is slower (rack the bolt).
- * A gun loaded a shell at a time (WeaponStats.shells) takes as many shells as it has room for and
- * `reserve` allows (`shells`), and its time is theirs (shellReloadTime); others' `shells` is 0.
+ * A gun loaded a shell at a time (WeaponStats.shells) always fills to magSize + 1 (from empty the
+ * first shell is chambered): it takes as many shells as it has room for and `reserve` allows
+ * (`shells`), and its time is theirs (shellReloadTime); others' `shells` is 0.
  */
 export function reloadPlan(w: WeaponStats, ammo: number, reserve = Infinity) {
   const tactical = ammo > 0;
-  const capacity = w.magSize + (tactical ? 1 : 0);
+  const capacity = w.magSize + (tactical || w.shells ? 1 : 0);
   if (!w.shells) return { tactical, time: tactical ? w.reloadTime : w.emptyReloadTime, capacity, shells: 0 };
   const shells = Math.max(0, Math.min(capacity - ammo, reserve));
   return { tactical, time: shellReloadTime(w.shells, shells, tactical), capacity, shells };
 }
 
-/** A shell-at-a-time reload of `shells` shells: up, each shell, and down (or, from empty, the action worked). */
+/** The rounds a gun holds full, as it spawns: the magazine, and a shell gun's chambered shell as well. */
+export const fullLoad = (w: WeaponStats) => w.magSize + (w.shells ? 1 : 0);
+
+export type ShellStage = 'enter' | 'shell' | 'exit' | 'rack';
+/** One part of a shell-at-a-time reload: what the hands do, from `start` for `time` seconds (`shell`: which shell, from 0). */
+export interface ShellStep {
+  stage: ShellStage;
+  start: number;
+  time: number;
+  shell?: number;
+}
+/**
+ * A shell-at-a-time reload of `shells` shells, step by step. With rounds left: up, each shell into
+ * the tube, and down. From empty, as with a real pump gun: up, the first shell into the tube, the
+ * pump worked to chamber it (the gun can fire from then on), then, if there are more, up again and
+ * the rest into the tube, and down.
+ */
+export function shellStages(s: NonNullable<WeaponStats['shells']>, shells: number, tactical: boolean): ShellStep[] {
+  const out: ShellStep[] = [];
+  let t = 0;
+  const add = (stage: ShellStage, time: number, shell?: number) => {
+    out.push({ stage, start: t, time, ...(shell === undefined ? {} : { shell }) });
+    t += time;
+  };
+  add('enter', s.enter);
+  let i = 0;
+  if (!tactical && shells > 0) {
+    add('shell', s.each, i++);
+    add('rack', s.rack);
+    if (shells === 1) return out;
+    add('enter', s.enter);
+  }
+  for (; i < shells; i++) add('shell', s.each, i);
+  add('exit', s.exit);
+  return out;
+}
+/** How long a shell-at-a-time reload of `shells` shells takes (shellStages). */
 export function shellReloadTime(s: NonNullable<WeaponStats['shells']>, shells: number, tactical: boolean) {
-  return s.enter + shells * s.each + (tactical ? s.exit : s.rack);
+  const steps = shellStages(s, shells, tactical);
+  const last = steps[steps.length - 1];
+  return last.start + last.time;
+}
+/** Where a shell-at-a-time reload is `t` seconds in: its step, and how far through it (0..1). */
+export function shellStepAt(steps: readonly ShellStep[], t: number): { step: ShellStep; u: number } {
+  let step = steps[0];
+  for (const s of steps) if (t >= s.start) step = s;
+  return { step, u: Math.min(1, Math.max(0, (t - step.start) / step.time)) };
 }
 
 /**

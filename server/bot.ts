@@ -19,6 +19,7 @@ import {
   eyeHeight,
   isBotSkill,
   reloadPlan,
+  fullLoad,
   type BotSkill,
   type PrimaryId,
   type WeaponId,
@@ -153,7 +154,7 @@ export const SHOTGUN_RANGE = 9;
 
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
 /** Full magazines in every gun. */
-const fullMags = (): Record<WeaponId, number> => ({ rifle: RIFLE.magSize, pistol: PISTOL.magSize, sniper: SNIPER.magSize, mp5: MP5.magSize, shotgun: SHOTGUN.magSize });
+const fullMags = (): Record<WeaponId, number> => ({ rifle: RIFLE.magSize, pistol: PISTOL.magSize, sniper: SNIPER.magSize, mp5: MP5.magSize, shotgun: fullLoad(SHOTGUN) });
 /**
  * With the sniper rifle: once on target, the bot holds the reticle there this long (s) before it
  * fires, as a player steadies a scoped shot, and again after every bolt cycle.
