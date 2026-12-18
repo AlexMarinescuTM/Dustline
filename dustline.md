@@ -142,7 +142,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 - Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires or throws a grenade. A protected player still stops bullets, but takes no damage (from grenades either) and shows no blood. Every spawn comes with 2 grenades.
 - The match ends at the lobby's kill limit (default 20) or when its time runs out (default 5 minutes). If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
-### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
+### Bots (`server/bot.ts`, `server/tacticalBot.ts`, `server/brain.ts`, `server/nav.ts`)
 
 - Bots run on the server. They roam, react to being shot by heading toward the shooter, and fight anything in view, bots included (free-for-all), checking line of sight against the map boxes.
 - A soldier leaning out from cover is seen where their chest really is; when only the head shows past the cover (|lean| ≥ 0.3), bots see and shoot at the head (`sightOf` in `server/bot.ts`). Bots also lean within the wall limit when doing so opens a shot around cover.
@@ -152,28 +152,28 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 | Skill | Spread | Reaction (s) | Turn (rad/s) | View (m) | Burst pause (s) | Initial aim error | Dodges / chases | Sprints / pistol |
 |---|---|---|---|---|---|---|---|---|
 | easy | 0.10 | 1.1–1.8 | 2.4 | 30 | 0.9–1.6 | 0.55 | no / no (and moves at 80%) | yes / no |
-| medium | 0.0462 | 0.495–0.99 | 3.78 | 45 | 0.44–0.99 | 0.33 | yes / yes | yes / yes |
+| medium | 0.03294 | 0.48–0.96 | 4.675 | 37.5 | 0.25–0.6 | 0.35294 | yes / yes | yes / yes |
 | hard | 0.028 | 0.3–0.6 | 5.5 | 60 | 0.25–0.6 | 0.30 | yes / yes | yes / yes |
 
-- **Movement:** bots walk at 4.6 m/s (`BOT_SPEED`) and sprint at about 7.1 m/s (`BOT_SPRINT_SPEED`: as much faster as a player's sprint, 5.5 → 8.5). Easy moves at 80% of both. Like a player, a sprinting bot faces where it runs and doesn't shoot. Easy and Medium sprint along a path of 15 m or more when wandering, or 6 m or more when chasing where an enemy was last seen or heard. Hard bots: see their tactics below.
+- **Movement:** bots walk at 4.6 m/s (`BOT_SPEED`) and sprint at about 7.1 m/s (`BOT_SPRINT_SPEED`: as much faster as a player's sprint, 5.5 → 8.5). Easy moves at 80% of both. Like a player, a sprinting bot faces where it runs and doesn't shoot. Easy sprints along a path of 15 m or more when wandering. Medium and Hard use the tactical travel and retreat rules below.
 - **Moving like a person** (`Bot.step` and `turnTowards` in `server/bot.ts`). The AI decides a wanted velocity each tick; the body then follows it at 12/s (`BOT_ACCEL`, a player's is 14/s), so a bot speeds up and slows down over about a quarter of a second instead of in one tick. Turning speeds up and brakes at 45 rad/s² (`BOT_TURN_ACCEL`) up to the skill's turn rate, and brakes in time to stop on the aim, never past it. A dead bot stops at once and starts from standing after respawning.
-- **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries its primary and the pistol. Easy uses the rifle; Medium uses the rifle, MP5 and 870; Hard cycles through the rifle, MP5, 870 and sniper rifle. Bots use the players' reload plans (tactical vs empty) and endless reserve ammo. With the sniper rifle a bot holds its aim on the target for 0.45–0.9 s (`SNIPER_SETTLE`) before each shot, then fires one round with a base spread of 0.004 rad (`SNIPER_BOT_SPREAD`, more while moving), scoped, and waits out the bolt (`SNIPER.fireInterval` + up to 0.25 s). Hard draws the pistol for an enemy within 8 m and goes back to the sniper rifle past 14 m (`PISTOL_WITHIN`, `PISTOL_UNTIL`); it reloads in cover early below 3 sniper rounds (the rifle below 10, the MP5 below 14, the shotgun below 3). With the MP5 a bot fires its skill's bursts half as long again, at the gun's own rate (`fireInterval`); with the shotgun one shot at a time, a pump apart. Medium and Hard may also switch to the pistol with one primary round left when a nearby low-health target is more likely to fall to the pistol than the primary. Bots seek nearby cover during combat reloads. Shot spread is 20% wider and aim error settles 20% more slowly than before.
+- **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries its primary and the pistol. Easy uses the rifle; Medium and Hard share a four-slot rotation: MP5, sniper rifle, rifle and 870 shotgun. Bots use the players' reload plans (tactical vs empty) and endless reserve ammo. With the sniper rifle a bot holds its aim on the target for 0.45–0.9 s (`SNIPER_SETTLE`) before each shot, then fires one round with a base spread of 0.004 rad (`SNIPER_BOT_SPREAD`, more while moving), scoped, and waits out the bolt (`SNIPER.fireInterval` + up to 0.25 s). Medium and Hard draw the pistol for an enemy within 8 m and go back to the sniper rifle past 14 m (`PISTOL_WITHIN`, `PISTOL_UNTIL`); both reload in cover early below 3 sniper rounds (the rifle below 10, the MP5 below 14, the shotgun below 3). With the MP5 a bot fires its skill's bursts half as long again, at the gun's own rate (`fireInterval`); with the shotgun one shot at a time, a pump apart. Medium and Hard may also switch to the pistol with one primary round left when a nearby low-health target is more likely to fall to the pistol than the primary. Bots seek nearby cover during combat reloads. Shot spread is 20% wider and aim error settles 20% more slowly than before.
   - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the primary runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the primary. Shot while reloading the primary (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
-  - *In the clear* (neither of those): back to the primary, and only now is it reloaded. When it is also quiet (Hard: nothing seen or heard for 2 s, or holding in cover after a retreat), they top up the pistol below half a magazine once the primary is loaded.
+  - *In the clear* (neither of those): back to the primary, and only now is it reloaded. When it is also quiet (Hard: no contact for 2 s; Medium: 1.25 s; or holding in cover after a retreat), they top up the pistol below half a magazine once the primary is loaded.
   - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (25 per hit, 100 m).
 - **Crouching** (`postureFor` in `server/bot.ts`):
   - *Low cover:* the bot's spot is low cover when a crouched body (0.9 m) is hidden from every enemy it knows about, but standing (chest at 1.2 m) it can see over to at least one of them.
   - *In low cover:* every bot crouches and holds still there while it can't shoot (reloading, switching, empty), facing the threat. Medium and Hard also fight from it, crouched, when the target can be seen from a crouch (eyes at 1.12 m), and stand up to shoot otherwise.
-  - *Kneeling:* in a fight at 25 m or more in the open, not under fire, with the target visible from a crouch, a bot may kneel for that target (Medium 35% of targets, Hard 60%, Easy never). It stands again under 21 m.
+  - *Kneeling:* in a fight at 25 m or more in the open, not under fire, with the target visible from a crouch, a bot may kneel for that target (Medium 37.5% of targets, Hard 60%, Easy never). It stands again under 21 m.
   - Crouched, a bot holds still and its spread is 20% less, like a player's. It stands up to walk a path.
   - A crouch lasts at least 0.8 s, and the posture is rechecked at most every 0.7 s (Easy), 0.4 s (Medium) or 0.25 s (Hard).
-  - *Hard:* when backing off, it takes low cover instead of full cover if that is under half as far. There it reloads early (below 10 rounds) crouched. When holding an angle with nobody in view, it crouches behind low cover facing the spot it watches.
+  - *Medium and Hard:* when backing off, it takes low cover instead of full cover if that is under half as far. There it reloads early (below 10 rounds) crouched. When holding an angle with nobody in view, it crouches behind low cover facing the spot it watches.
 
-- **Hard** has the old `hard` numbers above, plus tactics and learning (`HardBot` in `server/hardBot.ts`, which extends `Bot`). Easy and Medium bots are plain `Bot`s and behave as before.
-- **Medium** is the old `normal` with every number 10% worse. Over 100 simulated matches it got **18% fewer kills** head-to-head against the old `normal`, matching the "about 20% weaker" target. Making every number 20% worse compounded to about 35% fewer kills, which was too much.
+- **Medium and Hard** share `TacticalBot` in `server/tacticalBot.ts`. Hard uses full tactical strength; Medium uses **62.5%** (`TACTICAL_STRENGTH`): decision and cover-search rates, reaction speed, view/hearing range, contact/grudge memory, threat weighting, flanking probability, danger avoidance and search effort. Weapon decisions and burst cadence use the same code and thresholds.
+- **Medium aim** has **85% proficiency** (`MEDIUM_AIM`): turning and aim-settling rates ×0.85; initial angular error and shot spread ÷0.85 (17.65% wider). The spread factor applies to every weapon, including the sniper and movement penalties, with the same crouch reduction. Pre-aiming improves aim equally at both levels, while Medium receives less reaction benefit. These are tuning ratios, not measured intelligence or a guaranteed hit/kill ratio.
 - **Easy** is meant to be no real challenge. In simulation it took a median **11–12 s** to kill a player standing still in its view at 15 m (old easy: 3.6 s, medium: 2.6 s, hard: 1.7 s). Its K/D against medium and hard bots was 0.10.
 
-**Hard bot tactics (`server/hardBot.ts`).** It thinks 10 times a second.
+**Shared tactical controller (`server/tacticalBot.ts`).** The numbers below are Hard’s baseline. Medium scales the planning factors above to 62.5%: a 160 ms decision interval versus Hard’s 100 ms (quantized to server ticks), 28.125 m hearing, 7.5 s contact memory and 10 vantage candidates versus 16.
 - *Awareness:* hears gunfire within 45 m, through walls (`Game.noises`, kept for 3 s). Remembers each enemy's last sighting or shot for 12 s, with an estimate of how they were moving.
 - *Target choice by threat:* nearest first, but favours whoever just shot it, enemies at 50 HP or less, enemies busy shooting someone else, and the player who killed it last.
 - *Fighting:* leads its aim (lower on a crouched target), stands still while firing a burst and strafes between bursts. A target that appears where it was already looking (within 0.3 rad) gets a faster, steadier first shot (reaction and aim error × 0.4). When it is losing, it backs off to the nearest spot no enemy can see (`coverNear` in `nav.ts`), shooting as it goes, or turning to sprint when it can't shoot (reloading, raising the pistol, or empty). It tops up there once no enemy is in sight and holds the angle for whoever follows, then commits to the fight. It reloads early, below half a magazine, when nobody has been seen or heard for 2 s.
@@ -181,7 +181,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 - *Hunting:* goes after whoever killed it (for 60 s), otherwise the leader (2 or more kills). First it goes where they were last noticed, aiming for where they should be by now, and stops to hold the angle once that spot is in view. Without a lead, it picks a **vantage point** 10–28 m from the places they (or anyone) usually are, one that sees as many of them as possible, and watches from there. It does not walk into those places. It may flank, looks towards the hunted player's usual spot while walking, and its paths avoid ground where fighters keep dying.
 - *Free-for-all:* Hard bots hunt and fight each other too.
 
-**What Hard bots learn (`server/brain.ts`).** One `BotBrain` is shared by every Hard bot on the server.
+**What Hard bots learn (`server/brain.ts`).** One `BotBrain` supplies strategies to Medium and Hard bots. Only Hard lives update style rewards, so Medium’s handicap cannot bias Hard training.
 - *Heat maps* on 4 m cells (15 × 15): where players are (sampled twice a second), where fights are won, and where they are lost.
 - *Each human, by name:* where they tend to be, where they stood when they killed a Hard bot, and how often they beat Hard bots. Against a player who wins more than 60% of the time, Hard bots fight from 6 m further away. At most 64 names are kept; the one unseen for longest is forgotten first.
 - *Fighting styles:* 6 sets of tactics (engage range, health at which to back off, flank chance, how long to hold an angle, aggression, and aim height, chest to head). Each life a bot plays one style, chosen by UCB1. The reward is kills + damage dealt/100 − damage taken/100 − 1 for dying, where damage is the health actually taken (no credit for overkill). A life cut short by a match restart, or by the bot leaving the lobby, still counts, without the −1. A life whose style was replaced while it was being played counts for nothing. A new style starts with its parent's score, counted as 8 lives. Every 60 lives, the worst style that has 30 or more lives is replaced by a variation of the best one, but only if it scores at least 0.25 below the best. A single life says very little, so judging is deliberately slow.
@@ -283,8 +283,8 @@ server/
   index.ts            HTTP static server for dist/, WebSocket /ws, 30 Hz loop, heartbeat
   game.ts             Player and Game classes: join/leave, bot top-up, combat (shots checked against where the shooter saw the targets), grenades (throws, flight, blasts), respawn, match flow
   history.ts          PoseHistory: each player's last second of positions (and yaw, lean, pitch, crouch), for lag compensation (MAX_UNLAG)
-  bot.ts              bot AI and skill presets (Easy and Medium use Bot as is); step() eases speed and turning like a person's
-  hardBot.ts          HardBot: the Hard bot's tactics (extends Bot)
+  bot.ts              Easy AI, skill presets and shared movement, aiming and weapons
+  tacticalBot.ts     TacticalBot: shared Medium/Hard tactics (extends Bot)
   brain.ts            BotBrain: what Hard bots learn, shared; saved to and loaded from a JSON file
   nav.ts              nav grid and A* (MinHeap) with optional extra cost, cover search, free spots
 data/                 bot-brain.json (Hard bots' learning; created by the server, ignored by git)
@@ -432,6 +432,19 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-18 · `feat/medium-bot-tactics`
+
+**Status** · [Pull request and merge history](https://github.com/AlexMarinescuTM/Dustline/pulls?q=is%3Apr+head%3Afeat%2Fmedium-bot-tactics)
+
+- Medium and Hard now share `TacticalBot` (renamed from `HardBot`): all four primaries, pistol finishes, close-range sniper switches, burst cadence, early cover reloads and weapon-specific engagement ranges. Easy retains its simple controller.
+- Medium tactical strength is 0.625: slower decisions/reactions, shorter awareness/memory, weaker threat priorities, reduced flanking and danger avoidance, and fewer vantage candidates. Hard remains at 1. Medium can use learned styles, but only Hard lives train style scores.
+- Medium aiming proficiency is 0.85: 15% slower turning/settling and inverse precision scaling for angular error/spread, including scoped and moving shots. Pre-aimed accuracy uses the same relative factor independently of tactical reaction bonuses. Ratios describe tuning, not measured intelligence or win rates.
+- Added 37 deterministic difficulty and weapon-handling regressions, and updated the lobby loadout test and current documentation.
+
+**Simulation** · Twelve server-only runs (four each with eight Medium, eight Hard, or four of each), 120 simulated seconds per run, seeds 7501–7504 and no rendered client. Mixed lobbies swapped difficulty assignments across weapon slots: Medium scored 111 kills and Hard 155. Every configuration fired all four primaries plus the pistol; all player states remained finite. Local tick p99 was 0.253 ms (Medium), 0.202 ms (Hard) and 0.190 ms (mixed), against a 33.3 ms server tick budget. These short simulations do not measure client frame time or guarantee a win-rate ratio.
+
+**Verification** · Production build and all 500 tests across 44 files passed locally. The game was not opened.
 
 ### 2026-12-18 · `test/animation-regressions`
 

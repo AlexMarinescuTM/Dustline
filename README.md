@@ -140,8 +140,8 @@ Switch weapon used to be on Q. If you saved your keys before leaning was added, 
 - You respawn 5 s after dying (meanwhile your body lies where it fell, as a ragdoll), at a spawn point far from enemies, with 1.5 s of spawn protection. Firing ends the protection early.
 - Bots fight everyone, each other included. They sprint when they have far to go (and don't shoot while sprinting, like you). They duck behind low cover such as sandbags to reload, and Medium and Hard bots also shoot over it crouched and may kneel in a long fight in the open. Difficulty is set per bot:
   - **Easy** isn't meant to be a challenge: poor aim, slow reactions, and it doesn't dodge or chase you.
-  - **Medium** is a fair fight. Every second Medium bot carries the MP5 or the 870 shotgun instead of the rifle (it closes in to about 9 m with the shotgun). When its rifle runs dry in a fight, or you catch it reloading, it draws its pistol, and it reloads the rifle only once it's in the clear.
-  - **Hard** carries the AWM sniper rifle (the only bots that do), every third one the MP5 and one of them the 870 shotgun instead, with which it fights closer: with the AWM it steadies on you for about half a second to a second before each shot, works the bolt between shots and draws its pistol for anyone within 8 m. It aims fast and well, handles its pistol like Medium, and fights with tactics: it hears gunfire, goes after whoever killed it or whoever is leading, flanks, backs off to cover when it is losing and waits for whoever follows. It also learns between matches: where players tend to be (each player by name), where fights are won and lost, and which fighting style works best. Learning is new, so expect it to be tuned after real games.
+  - **Medium** uses the same weapons and handling as Hard: rifle, MP5, 870 shotgun and AWM, with pistol switches, cover reloads and weapon-specific ranges. Its tactical tuning is 62.5% of Hard: slower decisions, shorter awareness and memory, and less effective flanking and route planning. Aim precision and tracking speed are 85% of Hard. These are tuning ratios, not a promised win rate.
+  - **Hard** uses the full tactical controller. It steadies scoped shots, draws its pistol when an enemy gets too close to the AWM, hears gunfire, hunts the leader or its last killer, flanks, and retreats into cover. It learns where players fight and which strategies succeed between matches. Medium uses these learned strategies with its tactical limits.
 - The lobby holds the number of bots + 1. Each friend who joins takes a bot's place, and the bot comes back when they leave.
 - The guns are recorded: an AR-15 and a Walther PPQ (the MP5 plays the pistol's 9 mm, a little deeper, and the shotgun the rifle's shot, much deeper and louder, with its pump synthesized), your own shots from behind the gun and other players' from close, mid and far, with every reload step, the dry fire and the trigger resetting as you let go. Everything else is synthesized. Sounds come from where they happen: panned around your head, quieter and duller with distance, late by the speed of sound, muffled behind cover, echoing off the walls, containers and crates around them. Footsteps, bullet impacts and grenade bounces sound like the surface they hit, you can hear other players' footsteps, and a grenade going off close leaves your ears ringing.
 - The map is symmetric: shipping containers, sandbags, jersey barriers and crates, with a walled compound in the middle. Crate "stairs" next to the middle containers let you climb on top of them.
@@ -158,8 +158,8 @@ shared/            code used by both client and server
 server/
   index.ts         HTTP + WebSocket server, game loop
   game.ts          FFA match logic, hit detection, respawns
-  bot.ts           bot AI (roam, hunt, fight) for Easy and Medium
-  hardBot.ts       the Hard bot: tactics, and what it learns
+  bot.ts           Easy AI and shared movement, aiming and weapons
+  tacticalBot.ts   shared Medium/Hard tactics, with difficulty tuning
   brain.ts         what Hard bots learn, shared and saved to data/
   nav.ts           grid path finding (A*), cover and free spots for bots
 src/

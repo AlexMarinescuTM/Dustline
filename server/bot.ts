@@ -50,17 +50,28 @@ interface Skill {
   kneel: number; // 0..1: chance to kneel for a long fight in the open (steadier aim)
 }
 
-/**
- * Hard: the original "hard" bot's aim and reactions. Hard bots are HardBot (server/hardBot.ts):
- *   the same numbers, plus tactics and learning.
- * Medium: about 20% weaker than the original "normal" bot. Each number (spread, reaction,
- *   turn speed, burst pauses, view distance, aim error and how fast it settles) is 10% worse;
- *   together that gave 18% fewer kills head-to-head against the old "normal" over 100
- *   simulated matches. (20% worse on every number compounded to about 35% fewer kills.)
- * Easy: not meant to be a challenge: wide spread, slow reactions and turning, short
- *   bursts, no dodging and no chasing. It takes about 12 s to kill a player who stands still
- *   in its view at 15 m (Hard: under 2 s). It sprints, but never draws the pistol: it reloads.
- */
+/** Medium shares Hard's tactics and weapons, with separate planning and aiming strengths. */
+export const TACTICAL_STRENGTH = { medium: 0.625, hard: 1 } as const;
+export const MEDIUM_AIM = 0.85;
+const HARD: Skill = {
+  spread: 0.028,
+  react: [0.3, 0.6],
+  turn: 5.5,
+  pause: [0.25, 0.6],
+  burst: [3, 8],
+  view: 60,
+  aimError: 0.3,
+  aimSettle: 1.8,
+  strafe: true,
+  hunt: true,
+  speed: 1,
+  sprint: true,
+  sidearm: true,
+  posture: 0.25,
+  coverFight: true,
+  kneel: 0.6,
+};
+
 export const SKILLS: Record<BotSkill, Skill> = {
   easy: {
     spread: 0.1,
@@ -81,41 +92,18 @@ export const SKILLS: Record<BotSkill, Skill> = {
     kneel: 0,
   },
   medium: {
-    spread: 0.0462,
-    react: [0.495, 0.99],
-    turn: 3.78,
-    pause: [0.44, 0.99],
-    burst: [3, 8],
-    view: 45,
-    aimError: 0.33,
-    aimSettle: 1.62,
-    strafe: true,
-    hunt: true,
-    speed: 1,
-    sprint: true,
-    sidearm: true,
-    posture: 0.4,
-    coverFight: true,
-    kneel: 0.35,
+    ...HARD,
+    // Precision is inverse angular error; tracking rates scale directly with proficiency.
+    spread: HARD.spread / MEDIUM_AIM,
+    aimError: HARD.aimError / MEDIUM_AIM,
+    turn: HARD.turn * MEDIUM_AIM,
+    aimSettle: HARD.aimSettle * MEDIUM_AIM,
+    react: [HARD.react[0] / TACTICAL_STRENGTH.medium, HARD.react[1] / TACTICAL_STRENGTH.medium],
+    view: HARD.view * TACTICAL_STRENGTH.medium,
+    posture: HARD.posture / TACTICAL_STRENGTH.medium,
+    kneel: HARD.kneel * TACTICAL_STRENGTH.medium,
   },
-  hard: {
-    spread: 0.028,
-    react: [0.3, 0.6],
-    turn: 5.5,
-    pause: [0.25, 0.6],
-    burst: [3, 8],
-    view: 60,
-    aimError: 0.3,
-    aimSettle: 1.8,
-    strafe: true,
-    hunt: true,
-    speed: 1,
-    sprint: true,
-    sidearm: true,
-    posture: 0.25,
-    coverFight: true,
-    kneel: 0.6,
-  },
+  hard: HARD,
 };
 
 /** Reads a difficulty name such as BOT_SKILL. "normal" (the old name) means medium; anything unknown is medium. */
@@ -179,7 +167,7 @@ const BOT_AIM_SPREAD = 1.2;
 const BOT_AIM_SETTLE = 0.8;
 
 /**
- * The bot used for Easy and Medium. Hard uses HardBot (server/hardBot.ts), which builds on
+ * The bot used for Easy. Medium and Hard use TacticalBot (server/tacticalBot.ts), which builds on
  * the aiming, shooting, movement and path-following helpers here.
  */
 export class Bot {
@@ -231,14 +219,9 @@ export class Bot {
     this.primary = this.choosePrimary(slot);
   }
 
-  /**
-   * Its primary weapon, by its place in the lobby (so a lobby's bots carry a mix, the same each
-   * match): Easy bots the rifle; Medium bots the rifle, or (every second one) the MP5 or (every
-   * fourth) the shotgun. (HardBot: its own.)
-   */
-  protected choosePrimary(slot: number): PrimaryId {
-    if (this.skill !== 'medium' || slot % 2 === 0) return 'rifle';
-    return slot % 4 === 3 ? 'shotgun' : 'mp5';
+  /** Easy carries the rifle; TacticalBot rotates the complete primary roster. */
+  protected choosePrimary(_slot: number): PrimaryId {
+    return 'rifle';
   }
 
   onSpawn() {
@@ -440,7 +423,7 @@ export class Bot {
   }
 
   /**
-   * When to crouch (Easy and Medium; Hard has its own rules in HardBot, built on the same helpers):
+   * When to crouch (TacticalBot adds threat awareness using these same helpers):
    * - Every bot ducks behind low cover while it can't shoot (reloading, raising the other gun).
    * - Medium also fights from behind low cover, crouched, while it can still see the enemy over
    *   it: only its head shows.
@@ -562,11 +545,11 @@ export class Bot {
     }
   }
 
-  /** Human-like reaction time and initial aim error on a new target. `scale` < 1 when pre-aimed. */
-  protected newTarget(now: number, scale = 1) {
+  /** Pre-aiming can improve reaction and aim separately from the difficulty's baseline. */
+  protected newTarget(now: number, scale = 1, aimScale = scale) {
     this.reactAt = now + rand(this.s.react[0], this.s.react[1]) * scale;
-    this.aimErrYaw = rand(-this.s.aimError, this.s.aimError) * scale;
-    this.aimErrPitch = rand(-this.s.aimError / 3, this.s.aimError / 3) * scale;
+    this.aimErrYaw = rand(-this.s.aimError, this.s.aimError) * aimScale;
+    this.aimErrPitch = rand(-this.s.aimError / 3, this.s.aimError / 3) * aimScale;
     this.kneels = Math.random() < this.s.kneel;
   }
 
@@ -618,7 +601,10 @@ export class Bot {
       // Moving: still moving, if it has only just decided to stop (step)
       const moving = Math.max(this.speedNow(), Math.hypot(me.body.vel[0], me.body.vel[2])) > 0.5;
       // Crouched, the aim is steadier, as it is for players
-      const base = sniper ? (SNIPER_BOT_SPREAD + (moving ? SNIPER.moveSpread / 4 : 0)) * BOT_AIM_SPREAD : (this.s.spread + (moving ? 0.015 : 0)) * BOT_AIM_SPREAD;
+      const precision = this.skill === 'medium' ? MEDIUM_AIM : 1;
+      const base = sniper
+        ? (SNIPER_BOT_SPREAD + (moving ? SNIPER.moveSpread / 4 : 0)) * BOT_AIM_SPREAD / precision
+        : (this.s.spread + (moving ? 0.015 / precision : 0)) * BOT_AIM_SPREAD;
       const spread = base * (me.crouching ? CROUCH_SPREAD : 1);
       const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), spread);
       game.fire(me, eye, dir, this.weapon);

@@ -498,13 +498,13 @@ describe('the sniper rifle and the loadout', () => {
     expect(state.players.find((p) => p.id === target.id)!.scoped).toBeUndefined();
   });
 
-  it('Easy bots carry the rifle, Medium bots the rifle, MP5 or shotgun, and Hard bots cycle through all four primaries', () => {
+  it('Easy bots carry the rifle; Medium and Hard use the same four-primary rotation', () => {
     game = new Game([]);
     join('Host', null, ['easy', 'medium', 'medium', 'medium', 'hard', 'hard', 'hard', 'hard']);
     const bots = [...game.players.values()].filter((p) => p.bot);
     expect(bots.map((b) => [b.bot!.skill, b.primary])).toEqual([
       ['easy', 'rifle'],
-      ['medium', 'mp5'],
+      ['medium', 'sniper'],
       ['medium', 'rifle'],
       ['medium', 'shotgun'],
       ['hard', 'mp5'],
