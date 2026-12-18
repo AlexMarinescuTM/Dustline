@@ -5,6 +5,7 @@ import {
   CROUCH_HEAD_CENTER_Y,
   CROUCH_SPEED,
   CROUCH_SPREAD,
+  damageAt,
   HEAD_CENTER_Y,
   PISTOL,
   MP5,
@@ -25,9 +26,9 @@ import {
   type WeaponId,
 } from '../shared/constants';
 import { angleDiff, applySpread, clamp, dirFromYawPitch, dist3, yawTowards, type Vec3 } from '../shared/math';
-import { bodyPoint, lineOfSight } from '../shared/physics';
+import { bodyPoint, leanLimit, lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
-import { findPath, randomFreePoint, segmentClear } from './nav';
+import { coverNear, findPath, randomFreePoint, segmentClear } from './nav';
 import type { Game, Player } from './game';
 
 interface Skill {
@@ -173,6 +174,9 @@ export const BOT_ACCEL = 12;
  * turn speed, but eases into and out of a turn, and slows down in time to stop on its aim.
  */
 export const BOT_TURN_ACCEL = 45;
+/** Bots miss a little more often so difficulty comes from decisions, not near-perfect aim. */
+const BOT_AIM_SPREAD = 1.2;
+const BOT_AIM_SETTLE = 0.8;
 
 /**
  * The bot used for Easy and Medium. Hard uses HardBot (server/hardBot.ts), which builds on
@@ -215,6 +219,8 @@ export class Bot {
   protected postureAt = 0; // can't crouch or stand up again before this
   protected kneels = false; // kneels if this fight stays long-range (decided for each new target)
   protected inCover = false; // crouched behind low cover: stays put instead of strafing or walking
+  private reloadCoverGoal: Vec3 | null = null;
+  private reloadCoverSearchAt = 0;
 
   /** `slot`: this bot's place in the lobby's bot list; it decides the name and difficulty. */
   constructor(
@@ -248,6 +254,8 @@ export class Bot {
     this.reloadUntil = this.switchUntil = 0;
     this.postureAt = 0;
     this.inCover = false;
+    this.reloadCoverGoal = null;
+    this.reloadCoverSearchAt = 0;
   }
 
   onHurt(attacker: Player, now: number, _amount = 0) {
@@ -317,6 +325,7 @@ export class Bot {
     if (fighting) {
       this.fight(me, target, game, eye, dt, now);
     } else {
+      me.lean = 0;
       this.targetId = null;
       if (this.inCover) this.holdCover(me, game, dt);
       else this.roam(me, dt, now);
@@ -562,12 +571,16 @@ export class Bot {
   }
 
   private fight(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
+    this.chooseLean(me, target);
+    eye = this.eyeOf(me);
+    this.choosePistolForFinish(me, target, now);
     // Mid-chest, lower when the target crouches (standing: 1.25 as before); the head when only
     // that shows, leaning out from cover
     const chest = this.chestOf(target);
     const seen = this.sightOf(eye, target, chest);
     const aim: Vec3 = seen && seen !== chest ? seen : [chest[0], chest[1] + 0.05, chest[2]];
     this.aimAndShoot(me, game, eye, aim, dt, now);
+    if (this.seekReloadCover(me, [this.eyeOf(target)], dt, now)) return;
     // Crouched in cover or kneeling: hold the spot instead of strafing (with the shotgun it closes
     // in: its pellets do little past 15 m)
     if (me.crouching) me.body.vel[0] = me.body.vel[2] = 0;
@@ -583,7 +596,7 @@ export class Bot {
     const flat = Math.hypot(tx, tz);
 
     // Aim error shrinks while tracking
-    const decay = Math.exp(-this.s.aimSettle * dt);
+    const decay = Math.exp(-this.s.aimSettle * BOT_AIM_SETTLE * dt);
     this.aimErrYaw *= decay;
     this.aimErrPitch *= decay;
     const wantYaw = yawTowards(tx, tz) + this.aimErrYaw;
@@ -605,7 +618,7 @@ export class Bot {
       // Moving: still moving, if it has only just decided to stop (step)
       const moving = Math.max(this.speedNow(), Math.hypot(me.body.vel[0], me.body.vel[2])) > 0.5;
       // Crouched, the aim is steadier, as it is for players
-      const base = sniper ? SNIPER_BOT_SPREAD + (moving ? SNIPER.moveSpread / 4 : 0) : this.s.spread + (moving ? 0.015 : 0);
+      const base = sniper ? (SNIPER_BOT_SPREAD + (moving ? SNIPER.moveSpread / 4 : 0)) * BOT_AIM_SPREAD : (this.s.spread + (moving ? 0.015 : 0)) * BOT_AIM_SPREAD;
       const spread = base * (me.crouching ? CROUCH_SPREAD : 1);
       const dir = applySpread(dirFromYawPitch(me.yaw, me.pitch), spread);
       game.fire(me, eye, dir, this.weapon);
@@ -622,6 +635,70 @@ export class Bot {
         this.nextShot = now + (this.weapon === 'pistol' ? rand(PISTOL.fireInterval + 0.02, this.shotGap()) : WEAPONS[this.weapon].fireInterval);
       }
     }
+  }
+
+  /** Peek around a nearby obstruction only when a bounded lean actually opens a shot. */
+  protected chooseLean(me: Player, target: Player) {
+    const chest = this.chestOf(target);
+    const head = bodyPoint(target.pos, target.crouching ? CROUCH_HEAD_CENTER_Y : HEAD_CENTER_Y, target.crouching, target.yaw, target.lean);
+    const points = [chest, head];
+    const facing = yawTowards(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]);
+    const uprightEye = bodyPoint(me.pos, eyeHeight(me.crouching), me.crouching, me.yaw, 0);
+    if (points.some((p) => lineOfSight(uprightEye, p, MAP_BOXES))) {
+      me.lean = 0;
+      return;
+    }
+    let best = 0;
+    for (const side of [-1, 1]) {
+      const limit = leanLimit(me.pos, me.crouching, facing, side, MAP_BOXES);
+      const amount = Math.min(0.9, limit);
+      if (amount < 0.35) continue;
+      const eye = bodyPoint(me.pos, eyeHeight(me.crouching), me.crouching, facing, side * amount);
+      if (points.some((p) => lineOfSight(eye, p, MAP_BOXES))) best = side * amount;
+    }
+    me.lean = best;
+  }
+
+  /** Save a reload when two close pistol hits are likely to end the fight. */
+  protected choosePistolForFinish(me: Player, target: Player, now: number) {
+    const distance = Math.hypot(target.pos[0] - me.pos[0], target.pos[2] - me.pos[2]);
+    const primary = WEAPONS[this.primary];
+    const primaryShotPotential = damageAt(primary, distance) * (primary.pellets?.count ?? 1);
+    if (this.s.sidearm && this.weapon === this.primary && this.mags[this.primary] <= 1 &&
+      target.hp > primaryShotPotential && target.hp <= damageAt(PISTOL, distance) * 2 && distance <= 10 &&
+      this.mags.pistol > 0 && now >= this.switchUntil) {
+      this.switchTo('pistol', now);
+    }
+  }
+
+  /** While reloading in a fight, walk to nearby cover and stay there until the reload ends. */
+  protected seekReloadCover(me: Player, threats: readonly Vec3[], dt: number, now: number): boolean {
+    if (!this.reloading) {
+      this.reloadCoverGoal = null;
+      return false;
+    }
+    if (this.inCover) {
+      this.reloadCoverGoal = null;
+      return false;
+    }
+    if (!this.reloadCoverGoal && now >= this.reloadCoverSearchAt) {
+      this.reloadCoverSearchAt = now + 0.8;
+      const cover = coverNear(me.pos, [...threats], 7);
+      if (cover) {
+        this.reloadCoverGoal = cover;
+        this.setPath(me, cover, now);
+      }
+    }
+    if (!this.reloadCoverGoal) return false;
+    if (Math.hypot(this.reloadCoverGoal[0] - me.pos[0], this.reloadCoverGoal[2] - me.pos[2]) > 0.9) {
+      this.setCrouch(me, false, now);
+      this.followPath(me, dt, now, null, false);
+    } else {
+      me.body.vel[0] = me.body.vel[2] = 0;
+      me.lean = 0;
+      this.setCrouch(me, true, now);
+    }
+    return true;
   }
 
   /** Fight movement: strafe, and move in when further than `far` or back off when closer than `near`. */

@@ -6,10 +6,10 @@
 // - Leads its aim, stands still while firing a burst (moving widens the spread) and strafes
 //   between bursts, backs off to cover when it is losing (sprinting when it can't shoot) and
 //   ambushes whoever follows. A pre-aimed angle means a faster, steadier first shot.
-// - Weapons (server/bot.ts, manageWeapons): carries the sniper rifle (only Hard bots do; every third
-//   one the MP5 instead, and every sixth the shotgun, and fights closer with them), and holds each sniper shot on target a moment before firing. Draws the pistol when the rifle runs dry in a fight,
-//   when it is shot while reloading or when an enemy gets close, and reloads the rifle only in the
-//   clear (or in cover).
+// - Weapons (server/bot.ts, manageWeapons): Hard bots cycle through all four primaries by lobby
+//   slot, respect each gun's useful range, and hold each sniper shot on target before firing. They
+//   draw the pistol when a close finish or empty/close-range primary makes it the better choice,
+//   and seek cover for reloads.
 // - Crouches (server/bot.ts, postureFor): fights from behind low cover with only its head
 //   showing, ducks there to reload (early, before the rifle runs dry), kneels for long fights in
 //   the open, retreats to low cover when that is much closer than full cover, and holds spots
@@ -88,9 +88,10 @@ export class HardBot extends Bot {
     this.style = brain.styles[0];
   }
 
-  /** Hard bots carry the sniper rifle (only they do), every third one (from the first slot) the MP5 and every sixth (from the fifth) the shotgun. */
+  /** Rotate Hard bots across all primary weapons so every one is represented in a full lobby. */
   protected choosePrimary(slot: number): PrimaryId {
-    return slot % 3 === 0 ? 'mp5' : slot % 6 === 4 ? 'shotgun' : 'sniper';
+    // Keep Hard lobbies balanced across the complete primary roster.
+    return (['mp5', 'sniper', 'rifle', 'shotgun'] as const)[slot % 4];
   }
 
   // ---- Life events ------------------------------------------------------------------
@@ -158,6 +159,7 @@ export class HardBot extends Bot {
     const fighting = !!target && target.alive;
     if (fighting) this.engage(me, target, game, eye, dt, now);
     else {
+      me.lean = 0;
       this.targetId = null;
       this.explore(me, game, dt, now);
     }
@@ -257,6 +259,9 @@ export class HardBot extends Bot {
 
   // ---- Fighting ---------------------------------------------------------------------
   private engage(me: Player, target: Player, game: Game, eye: Vec3, dt: number, now: number) {
+    this.chooseLean(me, target);
+    eye = this.eyeOf(me);
+    this.choosePistolForFinish(me, target, now);
     const v = this.contacts.get(target.id)?.vel ?? [0, 0, 0];
     // The style's aim height, out to the side with a lean; the head if only that shows past cover
     let at = bodyPoint(target.pos, this.aimY(target), target.crouching, target.yaw, target.lean);
@@ -304,6 +309,7 @@ export class HardBot extends Bot {
       if (!this.followPath(me, dt, now, false)) this.arriveInCover(me, now);
       return;
     }
+    if (this.seekReloadCover(me, this.threatEyes, dt, now)) return;
     // Crouched behind low cover: reload before the primary runs dry, while only the head shows
     if (this.inCover && this.weapon === this.primary && !this.reloading && this.mags[this.primary] < EARLY_RELOAD[this.primary] && !firing) {
       this.startReload(now);

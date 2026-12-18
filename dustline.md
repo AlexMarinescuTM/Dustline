@@ -145,7 +145,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 ### Bots (`server/bot.ts`, `server/hardBot.ts`, `server/brain.ts`, `server/nav.ts`)
 
 - Bots run on the server. They roam, react to being shot by heading toward the shooter, and fight anything in view, bots included (free-for-all), checking line of sight against the map boxes.
-- A soldier leaning out from cover is seen where their chest really is; when only the head shows past the cover (|lean| ≥ 0.3), bots see and shoot at the head (`sightOf` in `server/bot.ts`). Bots don't lean themselves.
+- A soldier leaning out from cover is seen where their chest really is; when only the head shows past the cover (|lean| ≥ 0.3), bots see and shoot at the head (`sightOf` in `server/bot.ts`). Bots also lean within the wall limit when doing so opens a shot around cover.
 - Navigation uses a 1 m grid over the arena with A* path finding. The grid is built at startup from map boxes lower than 1 m, so map edits need no extra work.
 - Each bot has its own difficulty (`SKILLS` in `server/bot.ts`):
 
@@ -157,9 +157,9 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 
 - **Movement:** bots walk at 4.6 m/s (`BOT_SPEED`) and sprint at about 7.1 m/s (`BOT_SPRINT_SPEED`: as much faster as a player's sprint, 5.5 → 8.5). Easy moves at 80% of both. Like a player, a sprinting bot faces where it runs and doesn't shoot. Easy and Medium sprint along a path of 15 m or more when wandering, or 6 m or more when chasing where an enemy was last seen or heard. Hard bots: see their tactics below.
 - **Moving like a person** (`Bot.step` and `turnTowards` in `server/bot.ts`). The AI decides a wanted velocity each tick; the body then follows it at 12/s (`BOT_ACCEL`, a player's is 14/s), so a bot speeds up and slows down over about a quarter of a second instead of in one tick. Turning speeds up and brakes at 45 rad/s² (`BOT_TURN_ACCEL`) up to the skill's turn rate, and brakes in time to stop on the aim, never past it. A dead bot stops at once and starts from standing after respawning.
-- **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries its primary (`Bot.primary`, picked once by its lobby slot in `choosePrimary`: Easy the rifle; Medium the rifle, or in odd slots the MP5 (slots 1, 5) or the 870 shotgun (slots 3, 7); Hard the sniper rifle, or the MP5 in every third slot, 0, 3, 6, with which it keeps its engage range to 12 m at most, `SMG_RANGE`, or the 870 in slot 4, with which it closes to 9 m, `SHOTGUN_RANGE`) and the pistol, with endless reserve ammo and the players' reload rules (`reloadPlan`, tactical vs empty). With the sniper rifle a bot holds its aim on the target for 0.45–0.9 s (`SNIPER_SETTLE`) before each shot, then fires one round with a spread of 0.004 rad (`SNIPER_BOT_SPREAD`, more while moving), scoped, and waits out the bolt (`SNIPER.fireInterval` + up to 0.25 s). A Hard bot draws the pistol for an enemy within 8 m and goes back to the sniper rifle past 14 m (`PISTOL_WITHIN`, `PISTOL_UNTIL`); in cover it reloads the sniper rifle early below 3 rounds (the rifle below 10, the MP5 below 14, the shotgun below 3). With the MP5 a bot fires its skill's bursts half as long again, at the gun's own rate (`fireInterval`); with the shotgun one shot at a time, a pump apart.
-  - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the rifle runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the rifle (2.6 s). Shot while reloading the rifle (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
-  - *In the clear* (neither of those): back to the rifle, and only now is the rifle reloaded. When it is also quiet (Hard: nothing seen or heard for 2 s, or holding in cover after a retreat), they top up the pistol below half a magazine once the rifle is loaded.
+- **Weapons** (`manageWeapons` in `server/bot.ts`). Every bot carries its primary and the pistol. Easy uses the rifle; Medium uses the rifle, MP5 and 870; Hard cycles through the rifle, MP5, 870 and sniper rifle. Bots use the players' reload plans (tactical vs empty) and endless reserve ammo. With the sniper rifle a bot holds its aim on the target for 0.45–0.9 s (`SNIPER_SETTLE`) before each shot, then fires one round with a base spread of 0.004 rad (`SNIPER_BOT_SPREAD`, more while moving), scoped, and waits out the bolt (`SNIPER.fireInterval` + up to 0.25 s). Hard draws the pistol for an enemy within 8 m and goes back to the sniper rifle past 14 m (`PISTOL_WITHIN`, `PISTOL_UNTIL`); it reloads in cover early below 3 sniper rounds (the rifle below 10, the MP5 below 14, the shotgun below 3). With the MP5 a bot fires its skill's bursts half as long again, at the gun's own rate (`fireInterval`); with the shotgun one shot at a time, a pump apart. Medium and Hard may also switch to the pistol with one primary round left when a nearby low-health target is more likely to fall to the pistol than the primary. Bots seek nearby cover during combat reloads. Shot spread is 20% wider and aim error settles 20% more slowly than before.
+  - *In combat* (an enemy in sight, or hit in the last 2.5 s): when the primary runs dry, Medium and Hard draw the pistol (0.35 s, like a player) instead of reloading the primary. Shot while reloading the primary (hit in the last 1.5 s, with more than 0.65 s of the reload left), they draw the pistol, which cancels the reload, as it does for a player. When the pistol runs dry too, they reload it (1.8 s from empty). Easy always reloads.
+  - *In the clear* (neither of those): back to the primary, and only now is it reloaded. When it is also quiet (Hard: nothing seen or heard for 2 s, or holding in cover after a retreat), they top up the pistol below half a magazine once the primary is loaded.
   - With the pistol: bursts of 2–4 aimed shots, 0.22–0.32 s apart (it is semi-automatic), with the skill's pauses between bursts. Its damage and range are the player's pistol's (25 per hit, 100 m).
 - **Crouching** (`postureFor` in `server/bot.ts`):
   - *Low cover:* the bot's spot is low cover when a crouched body (0.9 m) is hidden from every enemy it knows about, but standing (chest at 1.2 m) it can see over to at least one of them.
@@ -431,6 +431,20 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-18 · `feat/bot-weapon-tactics`
+**Status:** in progress.
+
+Reworked bot combat decisions around the full primary roster and added practical cover and peeking behavior.
+
+- Hard bots now rotate evenly through the BR-7, MP5, 870 and AWM by lobby slot. Their existing weapon-specific ranges remain in place: the MP5 closes to 12 m, the 870 to 9 m, and the AWM keeps its close-range pistol transition.
+- Medium and Hard can draw the pistol with one primary round left when a close, low-health target is likely to die within two pistol hits and the primary's remaining shot is unlikely to finish them. This avoids starting a long reload at the wrong moment.
+- During a fight reload, bots look for nearby cover and move behind it if one is reachable, then crouch and wait for the reload to finish. Existing Hard retreat and early reload behavior remains active.
+- Bots now use the game's wall-limited lean only when it opens a line of sight around an obstruction, and return upright when the view is clear or combat ends.
+- Bot shot spread is 20% wider and aim error settles 20% more slowly, reducing aiming skill without changing player weapon damage or fire rate.
+- Research into shooter AI emphasizes situation-based decisions around ammunition, exposure and cover, and a peek/fire/return loop. This change applies those ideas within Dustline's existing A* navigation, cover checks and state logic; it does not add squad coordination. References: [Guerrilla Games' layered FPS bot system](https://www.guerrilla-games.com/media/News/Files/VUA07_Verweij_Hierarchically-Layered_MP-Bot_System.pdf), [cover and peek behavior tutorial](https://plasmatechdev.co.uk/Tutorial_FpsGruntAdvanced.html).
+
+Files: `server/bot.ts`, `server/hardBot.ts`, `tests/server-game.test.ts` (Hard primary roster), `dustline.md` (§4, this entry).
 
 ### 2026-12-18 · `fix/shotgun-reload-damage`
 **Status:** merged into `dev` (PR #128), after the required Test Run check passed.
