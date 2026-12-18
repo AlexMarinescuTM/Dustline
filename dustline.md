@@ -259,7 +259,7 @@ dustline_blender/
                       awm_sniper_rifle_worn.blend: the AWM with worn, procedural Cycles materials (`feat/awm-blender-look`), its renders in previews/awm_sniper_rifle_worn_*.png; scripts/awm_worn_look.py makes them
                       m9_pistol_worn.blend: the M9 with worn, procedural Cycles materials and very worn walnut grip panels (`feat/m9-blender-look`), its renders in previews/m9_pistol_worn_*.png; scripts/m9_worn_look.py makes them
                       br7_battle_rifle_worn.blend: the BR-7 with worn steel and walnut (Cycles materials) and its previews; scripts/br7_worn_look.py makes them, scripts/br7_bake.py bakes them into textures/ and the game's .glb (`feat/br7-blender-look`)
-                      remington_870_field.blend: the Remington 870 Wingmaster (12 ga, 26 in vent rib, walnut), modelled from its real sizes and a measured photograph, its moving parts under named empties (slide, bolt, trigger, safety, action bar lock); scripts/remington_870_model.py makes it, its renders (previews/remington_870_field_*.png), its GLB (glb/remington_870_field.glb) and previews/remington_870_field_viewer.html (`art/remington-870-remodel`); the game doesn't use it
+                      remington_870_field.blend: the Remington 870 Wingmaster (12 ga, 26 in vent rib, walnut), modelled from its real sizes and a measured photograph, its moving parts under named empties (slide, bolt, trigger, safety, action bar lock), and the shared field-wear layer on its steel and walnut; scripts/remington_870_model.py makes it, its renders (previews/remington_870_field_*.png), its GLB (glb/remington_870_field.glb) and previews/remington_870_field_viewer.html (`art/remington-870-remodel`, `art/remington-870-wear`); the game doesn't use it
                       mp5_submachine_gun.blend: the H&K MP5A3, modelled from its real sizes with worn Cycles materials, its moving parts under named empties and two reload actions (tactical, empty); scripts/mp5_model.py makes it and its renders, previews/mp5_submachine_gun_*.png (`feat/mp5`); scripts/mp5_bake.py bakes it into textures/mp5_submachine_gun_*.png and the game's src/game/models/mp5_submachine_gun.glb, and scripts/mp5_icon.py traces the loadout icon from it (`feat/mp5-in-game`)
   soldiers/           a soldier as a Blender file (soldier.blend, imported from glb/soldier.glb, exported from Soldier.ts); soldier_worn.blend: a darker, worn camouflage (textures/camo_tile.png, seamless) and cloth, gear and skin that don't look like plastic, its renders in previews/ (with the untouched soldier's); scripts/soldier_worn_look.py makes them (`feat/soldier-blender-look`); scripts/soldier_pose_renders.py renders a posed soldier's .glb from the game in that look (side, front, eye level), its renders in previews/hold_*.png (`fix/soldier-gun-ads`); the game uses its camouflage tile (src/game/models/camo_tile.webp) and copies its materials (soldierLook.ts)
 public/favicon.svg
@@ -426,6 +426,13 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-18 · `art/remington-870-wear`
+**Status:** committed as `16be5a6`.
+
+Matched the Wingmaster's Blender materials to the shared wear used on the other Dustline weapons. The receiver, barrel, bolt, trigger-group alloy and vent rib now receive the shared chipped finish, fine scratches, roughened rubs and grime; walnut stock and fore-end receive scuffs, dirt in cuts, and the same packed scratch pattern. The common `field_wear.py` now recognizes the 870's alloy and rib materials too. Saved a pre-wear render for comparison and refreshed the 3D viewer; its clean 870 below is the prior scene, for material comparison.
+
+Files: `dustline_blender/weapons/remington_870_field.blend`, `dustline_blender/weapons/scripts/remington_870_model.py`, `dustline_blender/weapons/scripts/field_wear.py`, `dustline_blender/weapons/glb/remington_870_field.glb`, `dustline_blender/weapons/previews/remington_870_field_*`, `dustline.md` (§6 file map, this entry).
 
 ### 2026-12-18 · `art/remington-870-remodel`
 **Status:** merged into `dev` (PR #125), after the required Test Run check passed.

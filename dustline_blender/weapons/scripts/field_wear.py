@@ -174,7 +174,8 @@ def apply_wear():
     metal = {'receiver_steel', 'barrel_blued', 'barrel_steel', 'dark_steel', 'magazine_painted',
              'magazine_steel', 'action_nitrided', 'bolt_steel', 'chassis_anodized', 'slide_nitrided',
              'small_steel', 'levers_black', 'M67 olive paint', 'M67 zinc plated fuze',
-             'M67 yellow marking paint', 'M67 safety wire', 'M67 exposed steel'}
+             'M67 yellow marking paint', 'M67 safety wire', 'M67 exposed steel', 'guard_alloy',
+             'rib_matte'}
     polymer = {'frame_polymer', 'polymer', 'stock_olive', 'grip_stippled', 'backstrap_stippled'}
     image = None
     scale = 1.9 if 'm9_pistol' in bpy.data.objects else 2.4 if 'M67 Grenade' in bpy.data.objects else 1
