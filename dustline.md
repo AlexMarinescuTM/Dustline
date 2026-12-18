@@ -259,6 +259,7 @@ dustline_blender/
                       awm_sniper_rifle_worn.blend: the AWM with worn, procedural Cycles materials (`feat/awm-blender-look`), its renders in previews/awm_sniper_rifle_worn_*.png; scripts/awm_worn_look.py makes them
                       m9_pistol_worn.blend: the M9 with worn, procedural Cycles materials and very worn walnut grip panels (`feat/m9-blender-look`), its renders in previews/m9_pistol_worn_*.png; scripts/m9_worn_look.py makes them
                       br7_battle_rifle_worn.blend: the BR-7 with worn steel and walnut (Cycles materials) and its previews; scripts/br7_worn_look.py makes them, scripts/br7_bake.py bakes them into textures/ and the game's .glb (`feat/br7-blender-look`)
+                      remington_870_field.blend: the Remington 870 Wingmaster (12 ga, 26 in vent rib, walnut), modelled from its real sizes and a measured photograph, its moving parts under named empties (slide, bolt, trigger, safety, action bar lock); scripts/remington_870_model.py makes it, its renders (previews/remington_870_field_*.png), its GLB (glb/remington_870_field.glb) and previews/remington_870_field_viewer.html (`art/remington-870-remodel`); the game doesn't use it
                       mp5_submachine_gun.blend: the H&K MP5A3, modelled from its real sizes with worn Cycles materials, its moving parts under named empties and two reload actions (tactical, empty); scripts/mp5_model.py makes it and its renders, previews/mp5_submachine_gun_*.png (`feat/mp5`); scripts/mp5_bake.py bakes it into textures/mp5_submachine_gun_*.png and the game's src/game/models/mp5_submachine_gun.glb, and scripts/mp5_icon.py traces the loadout icon from it (`feat/mp5-in-game`)
   soldiers/           a soldier as a Blender file (soldier.blend, imported from glb/soldier.glb, exported from Soldier.ts); soldier_worn.blend: a darker, worn camouflage (textures/camo_tile.png, seamless) and cloth, gear and skin that don't look like plastic, its renders in previews/ (with the untouched soldier's); scripts/soldier_worn_look.py makes them (`feat/soldier-blender-look`); scripts/soldier_pose_renders.py renders a posed soldier's .glb from the game in that look (side, front, eye level), its renders in previews/hold_*.png (`fix/soldier-gun-ads`); the game uses its camouflage tile (src/game/models/camo_tile.webp) and copies its materials (soldierLook.ts)
 public/favicon.svg
@@ -426,8 +427,38 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-18 · `art/remington-870-remodel`
+**Status:** merged into `dev` (PR #125), after the required Test Run check passed.
+
+The owner asked for the Remington 870 in `remington_870_field.blend` to be modelled correctly, after some research. The PR #124 prop was a block receiver with flat plates stuck on, a wire trigger guard hanging low, a straight fat stock with no grip or comb, a short round fore-end and a thin magazine tube. It is replaced by a new model of the 870 Wingmaster, 12 gauge, with a walnut stock and a 26 in vent-rib barrel.
+
+**The research.**
+- **Overall figures** for a Wingmaster: 46.5 in long with a 26 in barrel, a 14–14.25 in length of pull, and the comb 1.5 in and the heel 2.5 in below the rib. It has a vent rib with a white front bead and a silver mid bead, a crossbolt safety, a 4-round tube magazine, polished blue and satin walnut. Sources: the Gun Tests Wingmaster review (specification table), Sportsman's Warehouse's 26 in listing, Wikipedia's Remington Model 870 article and Remington's 870 page.
+- **Proportions.** Nobody publishes the receiver's size, so the proportions were measured off a square-on photograph of an 870 field gun: [Remington 870 Fieldmaster](https://commons.wikimedia.org/wiki/File:Remington_870_Fieldmaster.jpg), Burnyburnout, CC BY-SA 4.0. It was scaled by the gun's 46.5 in length (0.30 mm a pixel).
+- **Checks.** The photograph's barrel (26.0 in to the breech face) and length of pull (14.3 in) agree with the specification. A second photograph, of an older 870 with the action shut ([Remington 870 Wmaster](https://commons.wikimedia.org/wiki/File:Remington_870_Wmaster.jpg), same author and licence), puts the fore-end's rear 3.4 in ahead of the receiver, which is the pump's stroke. Its receiver shape matches the first photograph's.
+
+**The model** (`dustline_blender/weapons/scripts/remington_870_model.py`, new; it replaces `remington_870_prop.py`). It is 1176 × 181 × 46 mm, in millimetres, with the bore on the Y axis and y = 0 at the receiver's front face. Its parts:
+- **Receiver:** milled steel, 189 × 60 × 36 mm. It has flat sides with a crease low down, a rounded top swept down into the stock, the ejection port on the right only (75 × 19.5 mm) with the polished bolt in it, and the loading port and carrier (with its U cut-out) underneath. The two trigger plate pins go through it, and REMINGTON / WINGMASTER / MODEL 870 is marked on the left.
+- **Trigger group:** an alloy trigger plate and guard with the long front sweep, the trigger, the crossbolt safety behind it (its red band on the left, set to fire), and the action bar lock at the guard's left front.
+- **Barrel:** 660 mm (26 in) from the breech face, 22 mm thick at the receiver and 20.3 mm at the muzzle. It has a Rem Choke tube, a vent rib on posts every 2 in, a white front bead and a silver mid bead.
+- **Magazine:** a 7/8 in tube 30.5 mm under the bore, with the barrel's ring over it and the magazine cap.
+- **Fore-end:** walnut, 177 mm, on the twin action bars. A channel runs along its top for the barrel, and it has a pointed checkered panel on each side.
+- **Stock:** walnut, with the comb, the pistol grip (its end cut square, with a black cap fitted to it) and checkering on both sides of the grip. Its outline was checked against the photograph. There is a 19 mm black recoil pad.
+- **Materials:** procedural Cycles: blued steel, satin walnut with its grain, 20-lines-an-inch checkering, and a serrated rib top.
+- **Moving parts:** objects under named empties: `slide` (fore-end, action bars; 86 mm of travel, in the root's `slide_travel_mm`), `bolt`, `trigger`, `safety`, `action_bar_lock`.
+- **Running it** makes the .blend, nine previews (side, left, hero, receiver right and left, underneath, the fore-end and cap, stock, down the rib) and the GLB (flat PBR colours for the viewer). It reports the length, the length of pull and the drops: 46.3 in, 14.4 in, 1.57 in and 2.46 in.
+
+**Also:**
+- `previews/remington_870_field_before.png` is now the PR #124 prop, for comparison.
+- `previews/remington_870_field_viewer.html` is the §1 rule 9 viewer. The old prop shows below it, and it moves the pump, trigger, safety and action bar lock.
+- The PR #124 entry below is marked merged.
+
+The 870 is still only a Blender model; the game doesn't use it.
+
+Files: `dustline_blender/weapons/remington_870_field.blend`, `dustline_blender/weapons/scripts/remington_870_model.py` (new), `dustline_blender/weapons/scripts/remington_870_prop.py` (removed), `dustline_blender/weapons/glb/remington_870_field.glb`, `dustline_blender/weapons/previews/remington_870_field_*` (9 renders, 6 of them new, the before render and the viewer), `dustline.md` (§6 file map, this entry, the PR #124 entry).
+
 ### 2026-12-18 · `art/remington-870-reference`
-**Status:** committed as `de21e1d`; PR pending.
+**Status:** merged into `dev` (PR #124).
 
 Rebuilt the Remington 870 prop from the owner's supplied [Varuste product photo](https://varuste.net/tiedostot/1/kuva/tuote/alkuperainen/5309155.jpg). Replaced the synthetic furniture with a sculpted walnut stock and pump, black recoil pad, compact rounded receiver, long blued barrel and low vent rib; adjusted the proportions to the reference. Re-rendered the Blender scene and GLB and updated the standalone viewer. The old synthetic-stock render is saved beside the new views for comparison. This remains a visual prop and is not connected to gameplay.
 
