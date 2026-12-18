@@ -8,14 +8,15 @@ import { GUN_ICON_BOX, GUN_ICONS } from './gunIcons';
 const ROLE: Record<PrimaryId, string> = {
   rifle: 'Automatic · all ranges',
   mp5: 'Automatic · close quarters',
+  shotgun: 'Pump action · buckshot, close range',
   sniper: 'Bolt action · 4× / 8× scope',
 };
 
-/** How each gun rates, 0..1 against the best (the bars on its card). */
+/** How each gun rates, 0..1 against the best (the bars on its card). A shotgun's damage is a whole shell's, every pellet striking. */
 function ratings(id: PrimaryId) {
   const w = WEAPONS[id];
   return [
-    { label: 'Damage', value: Math.min(1, w.damage / 75) },
+    { label: 'Damage', value: Math.min(1, (w.damage * (w.pellets?.count ?? 1)) / 75) },
     { label: 'Fire rate', value: Math.min(1, 0.06 / w.fireInterval) },
     { label: 'Accuracy', value: Math.min(1, 0.0006 / w.adsSpread) },
   ];
@@ -68,7 +69,7 @@ export const LoadoutPicker = memo(function LoadoutPicker({ value, onChange, comp
               <GunIcon id={id} />
               <span className="loadout-name">{w.name}</span>
               <span className="loadout-role">
-                {ROLE[id]} · {w.magSize} rounds
+                {ROLE[id]} · {w.shells ? `${w.magSize} + 1 shells` : `${w.magSize} rounds`}
               </span>
               {!compact && (
                 <span className="loadout-stats">

@@ -24,6 +24,7 @@ function points(shapes: ReadonlyMap<string, THREE.BufferGeometry>, at: readonly 
 }
 const SNIPER_AT = [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] + 0.023, SOLDIER_RIFLE[2] - 0.1]; // SOLDIER_SNIPER
 const MP5_AT = [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] - 0.055, SOLDIER_RIFLE[2] + 0.1437]; // SOLDIER_MP5
+const SG_AT = [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] - 0.064, SOLDIER_RIFLE[2] + 0.0535]; // SOLDIER_SHOTGUN
 
 /** Every vertex of the MP5's .glb (its meshes sit unmoved in the gun's space), moved by `at`. */
 function glbPoints(file: string, at: readonly number[]) {
@@ -43,7 +44,7 @@ function glbPoints(file: string, at: readonly number[]) {
 
 describe("a soldier's rifle hold", () => {
   it('knows where each rifle has its butt pad and sight', () => {
-    for (const [gun, pts] of [['rifle', points(rifleGeometry(), SOLDIER_RIFLE)], ['sniper', points(sniperGeometry(), SNIPER_AT)], ['mp5', glbPoints('src/game/models/mp5_submachine_gun.glb', MP5_AT)]] as const) {
+    for (const [gun, pts] of [['rifle', points(rifleGeometry(), SOLDIER_RIFLE)], ['sniper', points(sniperGeometry(), SNIPER_AT)], ['mp5', glbPoints('src/game/models/mp5_submachine_gun.glb', MP5_AT)], ['shotgun', glbPoints('src/game/models/remington_870_shotgun.glb', SG_AT)]] as const) {
       const back = Math.max(...pts.map((p) => p.z));
       const pad = pts.filter((p) => p.z > back - 0.01);
       const low = Math.min(...pad.map((p) => p.y)), high = Math.max(...pad.map((p) => p.y));
@@ -55,6 +56,7 @@ describe("a soldier's rifle hold", () => {
     expect(GUN.rifle.sight[1]).toBeCloseTo(SOLDIER_RIFLE[1] - RIFLE_BODY_Y, 6);
     expect(GUN.sniper.sight[1]).toBeCloseTo(SNIPER_AT[1], 6); // the scope's axis
     expect(GUN.mp5.sight[1]).toBeCloseTo(MP5_AT[1] + 0.04, 6); // its iron sights, 40 mm over the bore
+    expect(GUN.shotgun.sight[1]).toBeCloseTo(SG_AT[1] + 0.0178, 6); // the 870's rib, 18 mm over the bore
   });
 
   it('aims with the right eye on the sight line and the butt in the pocket in front of his right shoulder, every face', () => {
@@ -62,7 +64,7 @@ describe("a soldier's rifle hold", () => {
       const look = headLook((i * 2654435761) >>> 0, i % 5);
       const eye = v(eyeCentres(look)[0]).add(v([0, HEAD_Y, 0.005]));
       expect(eye.x).toBeGreaterThan(0); // (the right eye)
-      for (const gun of ['rifle', 'sniper', 'mp5'] as const) {
+      for (const gun of ['rifle', 'sniper', 'mp5', 'shotgun'] as const) {
         // where the head puts that eye, aiming this gun
         const hd = AIM_HEAD[gun];
         const e = eye.clone().applyEuler(new THREE.Euler(hd.pitch, 0, hd.roll)).add(v(hd.at));
@@ -85,8 +87,12 @@ describe("a soldier's rifle hold", () => {
       const br7 = v(GUN.rifle.butt).add(rifleAimAt(eye, 'rifle', new THREE.Vector3()));
       const mp5 = v(GUN.mp5.butt).add(rifleAimAt(eye, 'mp5', new THREE.Vector3()));
       expect(mp5.distanceTo(br7), `face ${i}`).toBeLessThan(0.002);
-      const toeOf = (gun: 'rifle' | 'mp5') => rifleAimAt(eye, gun, new THREE.Vector3()).y + GUN[gun].toe;
+      const toeOf = (gun: 'rifle' | 'mp5' | 'shotgun') => rifleAimAt(eye, gun, new THREE.Vector3()).y + GUN[gun].toe;
       expect(Math.abs(toeOf('mp5') - toeOf('rifle')), `face ${i}`).toBeLessThan(0.005);
+      // ...and the 870's: its recoil pad is 16 mm shorter than the BR-7's, so its toe goes where the
+      // BR-7's is (it turns about it aiming down) and its middle comes out a little lower
+      const toeSg = rifleAimAt(eye, 'shotgun', new THREE.Vector3()).y + GUN.shotgun.toe;
+      expect(Math.abs(toeSg - toeOf('rifle')), `face ${i}`).toBeLessThan(0.005);
     }
   });
 

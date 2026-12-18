@@ -44,6 +44,7 @@ const sizes: Record<PrimaryId, () => { length: number; height: number }> = {
   rifle: () => modelSize(rifleGeometry()),
   sniper: () => modelSize(sniperGeometry() as ReadonlyMap<string, THREE.BufferGeometry>),
   mp5: () => glbSize('src/game/models/mp5_submachine_gun.glb'),
+  shotgun: () => glbSize('src/game/models/remington_870_shotgun.glb'),
 };
 
 describe('the loadout gun icons', () => {
@@ -73,7 +74,7 @@ describe('the loadout gun icons', () => {
     }
   });
 
-  it('draws the furniture inside the gun, the sniper longer than the rifle and the MP5 shortest', () => {
+  it('draws the furniture inside the gun, the sniper and the shotgun longer than the rifle and the MP5 shortest', () => {
     for (const id of PRIMARIES) {
       const g = GUN_ICONS[id];
       const all = points(g.all), light = points(g.light);
@@ -85,5 +86,6 @@ describe('the loadout gun icons', () => {
     const len = (id: PrimaryId) => { const xs = points(GUN_ICONS[id].all).map((p) => p[0]); return Math.max(...xs) - Math.min(...xs); };
     expect(len('sniper')).toBeGreaterThan(len('rifle'));
     expect(len('rifle')).toBeGreaterThan(len('mp5'));
+    expect(len('shotgun')).toBeGreaterThan(len('rifle'));
   });
 });

@@ -180,3 +180,50 @@ export const MP5_MAG = { foot: [0, -0.211, -0.27] as [number, number, number], u
 export const MP5_CHARGER = { knob: [-0.0191, 0.0391, -0.376] as [number, number, number], out: [-0.7071, 0.7071, 0] as [number, number, number], length: 0.018, r: 0.0048, travel: 0.105 };
 /** The sight line's height over the bore, and the rear sight's aperture (z): the eye sits behind it aiming. */
 export const MP5_SIGHT = { y: 0.04, rear: -0.0148 };
+
+// ---- The Remington 870 (shotgunModel.ts) ------------------------------------------------------
+// The 870 is the Blender model's (dustline_blender/weapons/scripts/remington_870_model.py), loaded
+// as it is: these are its outlines for the hands, sliced through its middle (x = 0) off the .blend
+// (metres). Its body space is the .glb's: the bore is the z axis, the receiver's back is z = 0, the
+// muzzle points -z; the stock runs back (+z) from the receiver.
+
+/** The stock's wrist and pistol grip side on (walnut): its top from the receiver back, the grip's front down to the cap, and its width. */
+export const SG_GRIP: P[] = [
+  [0.14, -0.0268], [0.0994, -0.0231], [0.0694, -0.0248], [0.0534, -0.0225], [0.0374, -0.0171], [0.0214, -0.0106], [0.0054, -0.0022],
+  [-0.0066, 0.0018], [-0.0066, -0.044], [0.0054, -0.047], [0.0154, -0.0505], [0.0254, -0.0556], [0.0334, -0.0612], [0.0394, -0.067],
+  [0.0454, -0.0742], [0.0514, -0.0825], [0.0567, -0.0919], [0.0809, -0.0878], [0.0914, -0.085], [0.1114, -0.0867], [0.14, -0.0945],
+];
+export const SG_GRIP_W = 0.034;
+/** The receiver's lower part and the trigger plate in it, round the trigger (the guard is apart), and its width. */
+export const SG_LOWER: P[] = [[0.0, -0.032], [-0.19, -0.032], [-0.19, -0.0475], [-0.1, -0.0475], [-0.1, -0.046], [0.0, -0.046]];
+export const SG_LOWER_W = 0.036;
+/** The trigger guard (alloy, with its long front sweep), the opening through it, and its width. */
+export const SG_GUARD: P[] = [
+  [-0.1125, -0.0466], [-0.1051, -0.0492], [-0.0948, -0.0528], [-0.0814, -0.058], [-0.0674, -0.0638], [-0.0535, -0.0692], [-0.0411, -0.0725],
+  [-0.0321, -0.0733], [-0.0233, -0.0727], [-0.0153, -0.0707], [-0.0093, -0.0672], [-0.0052, -0.0626], [-0.0029, -0.057], [-0.0024, -0.0514],
+  [-0.0032, -0.046],
+];
+export const SG_GUARD_HOLE: P[] = [
+  [-0.0153, -0.044], [-0.0154, -0.0526], [-0.017, -0.0593], [-0.0225, -0.0646], [-0.0298, -0.0664], [-0.0389, -0.0663], [-0.0471, -0.0644],
+  [-0.0542, -0.0608], [-0.0599, -0.0564], [-0.0638, -0.0517], [-0.066, -0.0472], [-0.0666, -0.044],
+];
+export const SG_GUARD_W = 0.0112;
+/** The trigger (its face forward, curved), and its width. */
+export const SG_TRIGGER: P[] = [
+  [-0.0183, -0.0477], [-0.0195, -0.0463], [-0.0228, -0.046], [-0.0252, -0.0468], [-0.0259, -0.0485], [-0.0258, -0.0519], [-0.0251, -0.0556],
+  [-0.0238, -0.0593], [-0.0219, -0.0625], [-0.0197, -0.0647], [-0.0178, -0.0656], [-0.0165, -0.0649], [-0.0169, -0.0625], [-0.0178, -0.0589],
+  [-0.0185, -0.0549], [-0.0186, -0.05],
+];
+export const SG_TRIGGER_W = 0.006;
+/**
+ * The walnut fore-end on the action bars, the pump's handle (rounded nearly round across): from its
+ * front (z0) back (z1) with the action closed, half its width, its bottom and top (y). The magazine
+ * tube runs through it under the barrel; it slides back `travel` when the pump is worked.
+ */
+export const SG_FORE = { z0: -0.4546, z1: -0.2776, halfW: 0.023, y0: -0.057, y1: -0.005, r: 0.019, travel: 0.086 };
+/** The receiver: half its width, its top and bottom (y), from its front (z) to its back (0); the loading port under it (z0..z1). */
+export const SG_RECEIVER = { halfW: 0.018, y0: -0.0475, y1: 0.0125, front: -0.1896, port: { z0: -0.0996, z1: -0.0182 } };
+/** The sight line's height over the bore: through the beads' middles, along the vent rib (the front bead's middle; the mid bead's top touches it). */
+export const SG_SIGHT = { y: 0.0178 };
+/** A 12 gauge shell (2¾ in, fired from the tube): its length, its hull's and its brass head's radius, and the brass head's height. */
+export const SG_SHELL = { len: 0.068, r: 0.0102, rimR: 0.0112, brass: 0.016 };

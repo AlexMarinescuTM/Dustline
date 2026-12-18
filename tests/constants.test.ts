@@ -36,6 +36,9 @@ import {
   parseMatchRules,
   reloadPlan,
   type HitCause,
+  SHOTGUN,
+  pelletDirs,
+  shellReloadTime,
 } from '../shared/constants';
 
 describe('blastDamage', () => {
@@ -90,11 +93,42 @@ describe('impactOf', () => {
 
 describe('reloadPlan', () => {
   it.each([['rifle', RIFLE], ['pistol', PISTOL]] as const)('%s: a tactical reload keeps the chambered round', (_, w) => {
-    expect(reloadPlan(w, 5)).toEqual({ tactical: true, time: w.reloadTime, capacity: w.magSize + 1 });
+    expect(reloadPlan(w, 5)).toEqual({ tactical: true, time: w.reloadTime, capacity: w.magSize + 1, shells: 0 });
   });
   it.each([['rifle', RIFLE], ['pistol', PISTOL]] as const)('%s: a reload from empty is slower and holds a magazine', (_, w) => {
-    expect(reloadPlan(w, 0)).toEqual({ tactical: false, time: w.emptyReloadTime, capacity: w.magSize });
+    expect(reloadPlan(w, 0)).toEqual({ tactical: false, time: w.emptyReloadTime, capacity: w.magSize, shells: 0 });
     expect(w.emptyReloadTime).toBeGreaterThan(w.reloadTime);
+  });
+  it('the shotgun loads a shell at a time: as many as fit, and no more than the reserve', () => {
+    const s = SHOTGUN.shells!;
+    // two left in it (one chambered): the tube takes three more, and the chamber stays loaded
+    expect(reloadPlan(SHOTGUN, 2)).toEqual({ tactical: true, time: s.enter + 3 * s.each + s.exit, capacity: SHOTGUN.magSize + 1, shells: 3 });
+    // from empty: the tube's four, then the action worked to chamber one
+    expect(reloadPlan(SHOTGUN, 0)).toEqual({ tactical: false, time: s.enter + 4 * s.each + s.rack, capacity: SHOTGUN.magSize, shells: 4 });
+    // only two shells left to carry in
+    expect(reloadPlan(SHOTGUN, 0, 2).shells).toBe(2);
+    expect(reloadPlan(SHOTGUN, 0, 2).time).toBeCloseTo(shellReloadTime(s, 2, false));
+    // a full gun loads nothing
+    expect(reloadPlan(SHOTGUN, SHOTGUN.magSize + 1).shells).toBe(0);
+  });
+});
+
+describe('pelletDirs (the shotgun pattern both client and server work out)', () => {
+  const dir = [0, 0, -1] as const;
+  it('gives the same pattern for the same seed, and another for another', () => {
+    expect(pelletDirs(dir, 1234, 8, 0.03)).toEqual(pelletDirs(dir, 1234, 8, 0.03));
+    expect(pelletDirs(dir, 1234, 8, 0.03)).not.toEqual(pelletDirs(dir, 99, 8, 0.03));
+  });
+  it('keeps every pellet a unit vector inside the spread, one near the middle', () => {
+    const p = pelletDirs([0.6, 0, -0.8], 7, 8, 0.03);
+    expect(p).toHaveLength(8);
+    const off = p.map((d) => {
+      expect(Math.hypot(...d)).toBeCloseTo(1, 9);
+      return Math.acos(Math.min(1, d[0] * 0.6 + d[2] * -0.8));
+    });
+    for (const a of off) expect(a).toBeLessThanOrEqual(0.03 * 1.15);
+    expect(Math.min(...off)).toBeLessThan(0.03 * 0.25);
+    expect(Math.max(...off)).toBeGreaterThan(0.03 * 0.8);
   });
 });
 
@@ -192,7 +226,7 @@ describe('the sniper rifle and the loadout', () => {
     expect(carried('rifle')).toEqual(['rifle', 'pistol']);
     expect(carried('sniper')).toEqual(['sniper', 'pistol']);
   });
-  it.each([['rifle', true], ['sniper', true], ['mp5', true], ['pistol', false], ['constructor', false], ['', false], [null, false], [1, false]])(
+  it.each([['rifle', true], ['sniper', true], ['mp5', true], ['shotgun', true], ['pistol', false], ['constructor', false], ['', false], [null, false], [1, false]])(
     'isPrimaryId(%j) is %s',
     (v, ok) => expect(isPrimaryId(v)).toBe(ok),
   );

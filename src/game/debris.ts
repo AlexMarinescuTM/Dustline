@@ -7,9 +7,10 @@ import { MAP_BOXES } from '../../shared/map';
 import { raycastWorld } from '../../shared/physics';
 import type { Vec3 } from '../../shared/math';
 import { grenadeMats, spoonGeometry } from './grenadeModel';
+import { shellDebrisGeometry } from './shotgunModel';
 import { FINE_SHADOW_LAYER } from './shadowCascade';
 
-export type DebrisKind = 'rifle' | 'pistol' | 'sniper' | 'mp5' | 'rifleMag' | 'pistolMag' | 'sniperMag' | 'mp5Mag' | 'spoon';
+export type DebrisKind = 'rifle' | 'pistol' | 'sniper' | 'mp5' | 'shotgun' | 'rifleMag' | 'pistolMag' | 'sniperMag' | 'mp5Mag' | 'spoon';
 
 const GRAVITY = 9.8;
 const RESTITUTION = 0.35; // how much of the speed into a surface comes back out
@@ -30,6 +31,7 @@ const KINDS: Record<DebrisKind, KindInfo> = {
   pistol: { cap: 60, life: 20, rest: 0.0049, shadows: 'fine' },
   sniper: { cap: 30, life: 20, rest: 0.0075, shadows: 'fine' },
   mp5: { cap: 80, life: 20, rest: 0.0049, shadows: 'fine' }, // 9 mm, as the pistol's
+  shotgun: { cap: 30, life: 20, rest: 0.0104, shadows: 'fine' }, // a 12 gauge hull, on its side
   rifleMag: { cap: 8, life: 30, rest: 0.014, shadows: 'all' },
   pistolMag: { cap: 8, life: 30, rest: 0.013, shadows: 'all' },
   sniperMag: { cap: 6, life: 30, rest: 0.0115, shadows: 'all' },
@@ -93,6 +95,9 @@ function geometry(kind: DebrisKind): THREE.BufferGeometry {
       a.dispose(); b.dispose(); c.dispose();
       return g;
     }
+    case 'shotgun':
+      // a spent 12 gauge hull (shotgunModel.ts): red plastic, a brass head
+      return shellDebrisGeometry();
     case 'spoon':
       return spoonGeometry();
     case 'pistolMag': {
@@ -152,6 +157,7 @@ export class Debris {
       pistol: new Pool('pistol', brass),
       sniper: new Pool('sniper', brass),
       mp5: new Pool('mp5', brass),
+      shotgun: new Pool('shotgun', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.35 })),
       rifleMag: new Pool('rifleMag', mag),
       pistolMag: new Pool('pistolMag', mag),
       sniperMag: new Pool('sniperMag', mag),

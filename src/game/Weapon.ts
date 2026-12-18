@@ -20,6 +20,9 @@ import { buildSniperParts, SCOPE, SNIPER_EJECT, SNIPER_MUZZLE, sniperMaterials, 
 import { BOLT_PHASES, boltAt, handOnBolt, RELOAD_BOLT } from './boltCycle';
 import { SNIPER_BOLT, SNIPER_BORE, MP5_SIGHT } from './gunShapes';
 import { buildMp5Parts, MP5_BODY_Y, MP5_BOLT, MP5_EJECT, MP5_MUZZLE } from './mp5Model';
+import { buildShotgunParts, SG_BODY_Y, SG_EJECT, SG_MUZZLE, shellGeometries, shellMaterials } from './shotgunModel';
+import { SG_FORE } from './gunShapes';
+import { SG_LEFT_AT, SG_SHELL_HELD } from './handPoses';
 
 export const SIGHTS_UP = 0.6;
 const SPRINT_ROT = new THREE.Euler(-0.25, 0.75, 0.35);
@@ -84,6 +87,13 @@ export interface WeaponFrame {
   wall: number; // 0..1: how far a wall in front pushes the gun back and up (1: fully raised)
   lean: number; // -1 (left) .. 1 (right): the gun cants a little with a lean
   bolt: number | null; // the sniper rifle's bolt being worked after a shot: how far through (0..1; boltCycle.ts)
+  /** The shotgun's pump being worked after a shot: how far through (0..1; pumpAt), else null. */
+  pump?: number | null;
+  /**
+   * A gun loaded a shell at a time (WeaponStats.shells), while it reloads: how long each part takes
+   * (s) and how many shells this reload loads (`reload` then runs through them all; see shellStageAt).
+   */
+  shells?: { enter: number; each: number; exit: number; rack: number; count: number } | null;
 }
 
 /** A pose of the gun or of the left hand: position and rotation (Euler XYZ). */
@@ -264,6 +274,7 @@ interface GunModel {
   rightArm: RightArm | null; // a right forearm the wrist turns the gun against; else it is part of the gun
   plan: ReloadPlan; // the reload from empty
   sniper?: SniperRig; // the sniper rifle's bolt, the right hand that works it, and the scope's lens
+  pump?: PumpRig; // the shotgun's pump, and its reload a shell at a time
   // Worked out from the plan
   keyPos: THREE.Vector3[];
   keyQuat: THREE.Quaternion[];
@@ -296,6 +307,41 @@ interface SniperRig {
   knobQuat: THREE.Quaternion;
   lens: THREE.ShaderMaterial;
 }
+
+/** The parts of a shell-at-a-time reload: the gun brought up to load, each shell, and the gun lowered again (or, from empty, the pump worked). */
+type ShellStage = 'enter' | 'shell' | 'exit' | 'rack';
+
+/**
+ * The shotgun's slide (the fore-end on its action bars) and bolt, which the pump runs back `travel`
+ * together, and its reload in stages (ShellStage), each a plan of its own over 0..1: `shell` loops,
+ * once for each shell. The left hand holds a shell over `shellHeld` of the `shell` stage.
+ */
+interface PumpRig {
+  slide: THREE.Object3D;
+  bolt: THREE.Object3D;
+  travel: number;
+  stages: Record<ShellStage, Reload>;
+  shellHeld: [number, number];
+}
+
+/** Where a shell-at-a-time reload is `t` seconds in: its stage, how far through it (0..1), and that stage's length (s). */
+function shellStageAt(t: number, s: NonNullable<WeaponFrame['shells']>, empty: boolean): { stage: ShellStage; u: number; time: number } {
+  if (t < s.enter) return { stage: 'enter', u: t / s.enter, time: s.enter };
+  const loading = t - s.enter;
+  if (loading < s.count * s.each) return { stage: 'shell', u: (loading - Math.floor(loading / s.each) * s.each) / s.each, time: s.each };
+  const time = empty ? s.rack : s.exit;
+  return { stage: empty ? 'rack' : 'exit', u: Math.min(1, (loading - s.count * s.each) / time), time };
+}
+
+/** How far back the pump is (0..1) through its working `u` (0..1): pulled back hard, a moment there, then pushed home. */
+export function pumpAt(u: number) {
+  if (u <= 0 || u >= 1) return 0;
+  if (u < 0.38) return smooth(u / 0.38);
+  if (u < 0.5) return 1;
+  return 1 - smooth((u - 0.5) / 0.36);
+}
+/** The rack at the end of a reload from empty: the pump worked over this span of the `rack` stage. */
+const RACK_PUMP: [number, number] = [0.44, 0.9];
 
 /** Fills in the parts of a GunModel that are worked out from its reload plan. */
 function finish(m: Omit<GunModel, 'keyPos' | 'keyQuat' | 'keyFore' | 'gunPos' | 'gunRot' | 'tactical' | 'magRest' | 'magHold'>): GunModel {
@@ -1357,6 +1403,196 @@ const MP5_EYE = 0.06;
 /** How much of the rear drum fades away aiming: a faint ring of it is left round the front sight. */
 const PEEP_FADE = 0.93;
 
+/**
+ * The Remington 870 (shotgunModel.ts: the Blender model as it is), with the hands added: the right
+ * round the stock's pistol grip, the left under the fore-end, which it pulls back and pushes home
+ * after every shot (the pump: PumpRig). Aimed down the vent rib at the beads (no rear sight: the
+ * eye on the stock is the rear sight). Reloaded a shell at a time through the loading port under
+ * the receiver (the stages of PumpRig).
+ */
+function buildShotgun(mats: Materials): GunModel {
+  const g = new THREE.Group();
+  const { gun: body, slide, bolt } = buildShotgunParts();
+  body.position.y = SG_BODY_Y; // its origin on the sight line
+  g.add(body);
+  const b = new PartBuilder();
+
+  // Right hand round the grip, the index finger on the trigger and the thumb over the wrist; its
+  // forearm runs back and down to the elbow
+  const right = posedHand('shotgunRight');
+  const rightStart = new THREE.Vector3(...gloveHand(b, mats, right));
+  bake(b, body);
+  const rightArm = new ViewArm(mats, 1, palmOf(right.geo.skeleton));
+  body.add(rightArm.group);
+  rightArm.lay(rightStart, new THREE.Vector3(0.15, -0.27, 0.42).sub(rightStart));
+
+  // Left hand under the fore-end. It works the pump with it; it lets go to load a shell, and opens as it does.
+  const HAND: V3 = SG_LEFT_AT;
+  const elbow: V3 = [-0.4, -0.42, 0];
+  const left = posedHand('shotgunLeft');
+  const lh = new PartBuilder();
+  const wrist = gloveHand(lh, mats, left);
+  const handGrip = handGroup(lh, HAND);
+  const lo = new PartBuilder();
+  gloveHand(lo, mats, posedHand('shotgunOpen'));
+  const handOpen = handGroup(lo, HAND);
+  const hand = new THREE.Group();
+  hand.position.set(...HAND);
+  handGrip.position.set(0, 0, 0);
+  handOpen.position.set(0, 0, 0);
+  handOpen.visible = false;
+  const handShell = handShape(mats, 'shotgunShell', left, HAND); // a shell between the thumb and fingers
+  hand.add(handGrip, handOpen, handShell);
+  const arm = new ViewArm(mats, -1, palmOf(left.geo.skeleton));
+  body.add(hand, arm.group);
+
+  // The shell the hand brings (the reload's "magazine"): seen only while held (see update)
+  const shell = new THREE.Group();
+  const [hullGeo, headGeo] = shellGeometries();
+  const [hullMat, brassMat] = shellMaterials();
+  shell.add(new THREE.Mesh(hullGeo, hullMat), new THREE.Mesh(headGeo, brassMat));
+  shell.position.set(...SG_SHELL_HELD);
+  shell.visible = false;
+  body.add(shell);
+  const noMag = new THREE.Object3D(); // nothing falls out of it
+  body.add(noMag);
+
+  const eject = new THREE.Object3D();
+  eject.position.set(...SG_EJECT);
+  eject.rotation.y = Math.PI / 2; // the hull flies out sideways, its brass head first
+  body.add(eject);
+  const muzzle = new THREE.Object3D();
+  muzzle.position.set(...SG_MUZZLE);
+  body.add(muzzle);
+  const flash = new MuzzleFlash(0.45);
+  muzzle.add(flash.group);
+
+  // Reload, a shell at a time: the gun comes up and rolls to the right, the loading port under the
+  // receiver towards the left hand, which lets go of the fore-end and goes down to the belt. For
+  // each shell it takes one there, brings it up under the port, pushes it up through it and forward
+  // into the magazine tube with the thumb, and goes back for the next. Then the hand comes back to
+  // the fore-end and the gun down to where it is held; from empty, the hand pumps the action as it
+  // takes the fore-end again, chambering the first shell. The gun is heavy: it settles slowly.
+  const leftSk = left.geo.skeleton;
+  const palm: V3 = [-leftSk.Z[0], -leftSk.Z[1], -leftSk.Z[2]];
+  const fore: V3 = [elbow[0] - wrist[0], elbow[1] - wrist[1], elbow[2] - wrist[2]];
+  const pivot = new THREE.Vector3(...right.geo.skeleton.at(0, 0, 0)).add(body.position);
+  const restRot: V3 = [0, 0, 0];
+  const loadPose: Pose = { p: [-0.012, 0.03, 0.035], r: [0.16, 0.12, -0.7] }; // up, muzzle up a little, rolled right: the port towards the hand
+  const pouchRot = aimHand(palm, fore, [-0.3, 0.3, -0.9], [-0.3, -0.8, 0.5]);
+  const POUCH = fromViewPoint(turnedAbout(loadPose, pivot), [-0.3, -0.42, 0.05], SG_BODY_Y); // on the belt, below the view
+  const shellKey = (by?: V3) => heldAs('shotgunShell', left, HAND, by);
+  const heft = (hits: Heft['hits']): Heft => ({ freq: 2.8, damping: 0.65, hits });
+  const stage = (keys: ReloadPlan['keys'], gunKeys: ReloadPlan['gunKeys'], shapes: ReloadPlan['shapes'], hits: Heft['hits'] = [], holdKey = 0): ReloadPlan => ({
+    keys,
+    holdKey,
+    seated: 1,
+    oldMag: null,
+    drop: 2, // (nothing drops)
+    dropVel: [0, 0, 0],
+    thrown: null,
+    newMag: [2, 2], // (the shell is shown by update, not here)
+    pull: null,
+    gunKeys,
+    slam: null,
+    shapes,
+    heft: heft(hits),
+  });
+  const enter = stage(
+    [
+      { t: 0, p: HAND, r: restRot },
+      { t: 0.18, p: add3(HAND, [-0.02, -0.045, 0.03]), r: restRot }, // lets go of the fore-end
+      { t: 1, p: POUCH, r: pouchRot }, // down to the shells on the belt
+    ],
+    [{ t: 0, ...REST }, { t: 0.75, ...loadPose }, { t: 1, ...loadPose }],
+    [[0.12, 1.01, 1]],
+  );
+  const SHELL_HELD: [number, number] = [0.16, 0.74];
+  const shellPlan = stage(
+    [
+      { t: 0, p: POUCH, r: pouchRot },
+      { t: 0.16, p: POUCH, r: pouchRot }, // takes a shell
+      { t: 0.48, ...shellKey([-0.012, -0.06, 0.05]) }, // up, under the port
+      { t: 0.6, ...shellKey() }, // the shell's nose into the port
+      { t: 0.74, ...shellKey([0, 0.02, -0.04]) }, // the thumb pushes it up and forward into the tube: it clicks past the latch
+      { t: 0.82, ...shellKey([-0.008, -0.012, -0.03]) }, // lets go
+      { t: 1, p: POUCH, r: pouchRot }, // back down for the next
+    ],
+    [{ t: 0, ...loadPose }, { t: 1, ...loadPose }],
+    [[0, 0.14, 1], [0.14, 0.78, 2], [0.78, 1.01, 1]],
+    [{ t: 0.74, p: [0, 0.05, -0.04], r: [0.25, 0, 0] }], // the shell clicks home
+    3,
+  );
+  const exit = stage(
+    [
+      { t: 0, p: POUCH, r: pouchRot },
+      { t: 0.72, p: add3(HAND, [-0.02, -0.04, 0.035]), r: restRot }, // back up to the fore-end
+      { t: 1, p: HAND, r: restRot }, // and takes it
+    ],
+    [{ t: 0, ...loadPose }, { t: 0.3, ...loadPose }, { t: 1, ...REST }],
+    [[0, 0.86, 1]],
+  );
+  const rack = stage(
+    [
+      { t: 0, p: POUCH, r: pouchRot },
+      { t: 0.36, p: add3(HAND, [-0.02, -0.04, 0.035]), r: restRot }, // up to the fore-end
+      { t: RACK_PUMP[0], p: HAND, r: restRot }, // takes it, and pumps (update adds the pump's travel)
+      { t: 1, p: HAND, r: restRot },
+    ],
+    [{ t: 0, ...loadPose }, { t: 0.38, p: [-0.004, 0.012, 0.012], r: [0.08, 0.04, -0.2] }, { t: 1, ...REST }],
+    [[0, 0.42, 1]],
+    [{ t: RACK_PUMP[0] + 0.85 * (RACK_PUMP[1] - RACK_PUMP[0]), p: [0, -0.04, -0.1], r: [-0.45, 0, 0] }], // the slide slams home
+  );
+  const model = finish({
+    id: 'shotgun',
+    group: g,
+    body,
+    // From the hip low and to the right, the long barrel reaching into the view; aimed, the eye on
+    // the stock behind the receiver, a little above the rib (SG_EYE_HIGH)
+    hip: new THREE.Vector3(0.12, -0.13, -0.2),
+    ads: new THREE.Vector3(0, -SG_EYE_HIGH, -SG_EYE),
+    mag: shell,
+    dropMag: noMag,
+    dropRound: null,
+    hand,
+    handShapes: [handGrip, handOpen, handShell],
+    arm,
+    wrist: new THREE.Vector3(...wrist).sub(new THREE.Vector3(...HAND)),
+    forearm: new THREE.Vector3(...fore),
+    puller: new THREE.Object3D(),
+    knob: null,
+    bolt: null,
+    cycle: 0, // the pump works the action, not the shot
+    action: null,
+    lockBack: 0,
+    eject,
+    ejectDir: new THREE.Vector3(1, 0.45, 0.15).normalize(),
+    muzzle,
+    flash,
+    reticle: null,
+    kick: 1.5, // a 12 gauge load: the muzzle flips up hard
+    pivot,
+    rightArm: null,
+    plan: enter,
+  });
+  const stages = { enter: model.tactical, shell: readyReload(shellPlan, model.forearm), exit: readyReload(exit, model.forearm), rack: readyReload(rack, model.forearm) };
+  stages.enter = readyReload(enter, model.forearm);
+  // The shell in the hand: placed by the `shell` stage's hold key, not the main plan's
+  const held = stages.shell;
+  const hold = new THREE.Matrix4().compose(held.keyPos[shellPlan.holdKey], held.keyQuat[shellPlan.holdKey], new THREE.Vector3(1, 1, 1));
+  model.magHold = hold.invert().multiply(model.magRest);
+  model.pump = { slide, bolt, travel: SG_FORE.travel, stages, shellHeld: SHELL_HELD };
+  return model;
+}
+/** How far behind the receiver's back the eye sits, aiming (m): the cheek on the comb, looking down the rib. */
+const SG_EYE = 0.22;
+/**
+ * ...and how far above the rib's line (m): a shotgun is pointed, not aimed, with the eye a little
+ * above the rib, the front bead seen just over the mid bead (and the pattern centred a touch over
+ * the front bead, as a field gun's is). It also shows the receiver over the hand on the wrist.
+ */
+const SG_EYE_HIGH = 0.007;
+
 const indicatorMat = new THREE.MeshBasicMaterial({ color: 0xc8231e }); // the pistol's red ready-to-fire dot
 
 /**
@@ -1550,7 +1786,13 @@ export class Weapon {
       gloveTrim: withSurface(std({ color: 0x4a3f31, roughness: 0.97 }), 'fabric', 0.9),
       sleeve: withUniform(std({ color: 0xffffff, roughness: 0.92 }), 0, 0.9), // the uniform's desert camo, as on your own body (Soldier.ts)
     };
-    this.guns = { rifle: buildRifle(materials), pistol: buildPistol(materials), sniper: buildSniper(materials, sniperMaterials()), mp5: buildMp5(materials) };
+    this.guns = {
+      rifle: buildRifle(materials),
+      pistol: buildPistol(materials),
+      sniper: buildSniper(materials, sniperMaterials()),
+      mp5: buildMp5(materials),
+      shotgun: buildShotgun(materials),
+    };
     for (const g of Object.values(this.guns)) {
       // Each hand shape gets its own materials, dithered (alphaHash), so one can dissolve into the
       // next (see pose). They are dithered from the start, so warmUp compiles them as they'll be drawn.
@@ -1854,16 +2096,17 @@ export class Weapon {
    * `r` (null: not reloading) of reload `rl`, which takes `reloadTime` seconds. `empty`: the gun
    * is empty. Returns how far the reload moves and turns the whole gun.
    */
-  private pose(gun: GunModel, r: number | null, empty: boolean, rl: Reload = gun, reloadTime = 1) {
+  private pose(gun: GunModel, r: number | null, empty: boolean, rl: Reload = gun, reloadTime = 1, pumped = 0) {
     const plan = rl.plan;
     const { hand, mag, dropMag } = gun;
-    // The left hand, and the forearm from its wrist to the elbow
+    // The left hand, and the forearm from its wrist to the elbow (on a pump it goes back with it: `pumped`, m)
     const fore = this.v2;
     if (r === null) {
       hand.position.copy(gun.keyPos[0]);
       hand.quaternion.copy(gun.keyQuat[0]);
       fore.copy(gun.keyFore[0]);
     } else this.handAt(rl, r, hand.position, hand.quaternion, fore);
+    hand.position.z += pumped;
     // Its shape: gripping the gun, or open, holding a magazine, on the slide... (the shapes share
     // the wrist, so one is swapped for another in place)
     // The shape that was showing dissolves into the new one over HAND_FADE seconds, on top of it
@@ -2057,15 +2300,43 @@ export class Weapon {
       return;
     }
 
-    // Reload
-    const r = f.reload === null ? null : Math.min(1, Math.max(0, f.reload));
-    const rl = f.reloadEmpty ? gun : gun.tactical;
+    // Reload (a shell-at-a-time one: the stage it is in, and how far through that)
+    let r = f.reload === null ? null : Math.min(1, Math.max(0, f.reload));
+    let rl = f.reloadEmpty ? gun : gun.tactical;
+    let reloadTime = f.reloadTime;
+    let stage: ShellStage | null = null;
+    if (gun.pump && r !== null && f.shells) {
+      const at = shellStageAt(r * f.reloadTime, f.shells, f.reloadEmpty);
+      stage = at.stage;
+      rl = gun.pump.stages[at.stage];
+      r = at.u;
+      reloadTime = at.time;
+    }
     const drop = rl.plan.drop;
     const was = this.lastReload;
     const dropped = r !== null && was !== null && was < drop && r >= drop;
     if (dropped) this.droppedMag = gun.id;
     this.lastReload = r;
-    const reload = this.pose(gun, r, f.empty, rl, f.reloadTime);
+    // The pump: worked after a shot, or at the end of a reload from empty
+    const pumpU = stage === 'rack' && r !== null ? (r - RACK_PUMP[0]) / (RACK_PUMP[1] - RACK_PUMP[0]) : stage === null ? (f.pump ?? null) : null;
+    const pumped = gun.pump && pumpU !== null ? gun.pump.travel * pumpAt(pumpU) : 0;
+    const reload = this.pose(gun, r, f.empty, rl, reloadTime, pumped);
+    if (gun.pump) {
+      gun.pump.slide.position.z = pumped;
+      gun.pump.bolt.position.z = pumped;
+      // the shell shows only while the hand holds it (it is pushed up into the receiver after)
+      gun.mag.visible = stage === 'shell' && r !== null && r >= gun.pump.shellHeld[0] && r < gun.pump.shellHeld[1];
+      if (gun.mag.visible) {
+        this.m.compose(gun.hand.position, gun.hand.quaternion, this.one);
+        this.magInHand(gun, gun.mag, this.m);
+      }
+      // working the pump rocks the gun back a little as the slide comes back, and jolts it as it slams home
+      if (pumpU !== null && stage === null) {
+        reload.pos.z += 0.012 * pumpAt(pumpU);
+        reload.rot.x += 0.03 * pumpAt(pumpU) - 0.02 * bump(pumpU, 0.86, 0.08);
+        reload.rot.z -= 0.05 * Math.sin(Math.PI * Math.min(1, Math.max(0, pumpU)));
+      }
+    }
     if (gun.plan.heft) {
       // A gun with weight follows its keys on a spring, kicked as the magazine seats and the bolt
       // catch is hit

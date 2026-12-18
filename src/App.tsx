@@ -17,6 +17,7 @@ import { Network, type Welcome } from './game/Network';
 import { handPartCount, prewarmHands } from './game/handPoses';
 import { loadWeaponLooks } from './game/rifleLook';
 import { loadMp5Look } from './game/mp5Model';
+import { loadShotgunLook } from './game/shotgunModel';
 import { loadSoldierLook } from './game/soldierLook';
 import { DEFAULT_BOTS, DEFAULT_PRIMARY, DEFAULT_RULES, isPrimaryId, parseBotList, parseMatchRules, type BotSkill } from '../shared/constants';
 
@@ -81,6 +82,7 @@ export default function App() {
   useEffect(() => {
     void loadWeaponLooks();
     void loadMp5Look();
+    void loadShotgunLook();
     void loadSoldierLook();
   }, []);
   const [connecting, setConnecting] = useState('');
@@ -98,7 +100,7 @@ export default function App() {
     try {
       await Promise.all([
         prewarmHands((n) => setConnecting(n === handPartCount ? 'Preparing…' : `Preparing ${Math.floor(100 * n / handPartCount)}%`)),
-        loadWeaponLooks(), loadMp5Look(), loadSoldierLook(),
+        loadWeaponLooks(), loadMp5Look(), loadShotgunLook(), loadSoldierLook(),
       ]);
       setConnecting('Connecting…');
       // Offline always uses the page's own host; the saved address is only for Play Online.

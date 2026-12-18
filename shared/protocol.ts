@@ -42,6 +42,14 @@ export interface Standing {
 
 export type Phase = 'playing' | 'ended';
 
+/** Where one of a shotgun shot's pellets ended (see ServerMsg `shot`). */
+export interface PelletEnd {
+  end: Vec3;
+  normal: Vec3 | null;
+  hitPlayer: boolean;
+  head: boolean;
+}
+
 export type ServerMsg =
   /** `killLimit`: the lobby's, which its first player may have chosen */
   | { t: 'welcome'; id: string; killLimit: number }
@@ -50,8 +58,11 @@ export type ServerMsg =
   | { t: 'state'; time: number; players: PlayerSnapshot[]; timeLeft: number; phase: Phase }
   /** `primary`: the loadout's primary weapon you spawn with (an older server sends none: the rifle) */
   | { t: 'spawn'; pos: Vec3; yaw: number; seq: number; primary?: PrimaryId }
-  /** `hitPlayer`: the bullet wounded someone (so there is blood); `head`: in the head (only with hitPlayer) */
-  | { t: 'shot'; from: string; weapon: WeaponId; origin: Vec3; end: Vec3; normal: Vec3 | null; hitPlayer: boolean; head: boolean }
+  /**
+   * `hitPlayer`: the bullet wounded someone (so there is blood); `head`: in the head (only with
+   * hitPlayer). A shotgun's shot is its first pellet; `pellets` are the others, each the same way.
+   */
+  | { t: 'shot'; from: string; weapon: WeaponId; origin: Vec3; end: Vec3; normal: Vec3 | null; hitPlayer: boolean; head: boolean; pellets?: PelletEnd[] }
   /**
    * `from`: the attacker's eyes (for a grenade: where it went off); `at`: where it struck; `cause`:
    * the round, or 'frag' for a grenade, which sets how hard the hit shoves the body
@@ -87,8 +98,9 @@ export type ClientMsg =
   /**
    * `view`: the server time the shooter was seeing the others at (they are drawn a little in the
    * past); the server checks the shot against where they were then. Left out: the present.
+   * `seed`: a shotgun's pattern (pelletDirs), so the shooter sees the pellets go where the server has them.
    */
-  | { t: 'shoot'; weapon: WeaponId; origin: Vec3; dir: Vec3; seq: number; view?: number }
+  | { t: 'shoot'; weapon: WeaponId; origin: Vec3; dir: Vec3; seq: number; view?: number; seed?: number }
   /**
    * Throw a grenade from the hand at `origin`, towards where you look (`dir`), as `style`.
    * `carry`: your own velocity, which the grenade keeps.

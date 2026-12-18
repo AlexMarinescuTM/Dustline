@@ -17,6 +17,7 @@ import {
   WEAPONS,
   blastDamage,
   damageAt,
+  pelletDirs,
   carried,
   chestHeight,
   eyeHeight,
@@ -33,7 +34,7 @@ import { GRENADE_STEP, blastReach, keepCarry, stepGrenade, throwOrigin, throwVel
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
 import { clamp, dist2D, dist3, isVec3, normalize, type Vec3 } from '../shared/math';
 import { bodyPoint, leanLimit, raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
-import type { ClientMsg, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
+import type { ClientMsg, PelletEnd, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
 import { Bot } from './bot';
 import { BotBrain } from './brain';
 import { HardBot } from './hardBot';
@@ -269,7 +270,8 @@ export class Game {
     const origin: Vec3 = dist3(o, eye) < 1.5 ? o : eye;
     // The moment the shooter saw (see server/history.ts), no further back than MAX_UNLAG
     const view = typeof msg.view === 'number' && Number.isFinite(msg.view) ? clamp(msg.view, this.time - MAX_UNLAG, this.time) : this.time;
-    this.fire(p, origin, normalize(d), msg.weapon, view);
+    const seed = typeof msg.seed === 'number' && Number.isInteger(msg.seed) ? msg.seed >>> 0 : undefined;
+    this.fire(p, origin, normalize(d), msg.weapon, view, seed);
   }
 
   private handleThrow(p: Player, msg: Extract<ClientMsg, { t: 'throw' }>) {
@@ -344,48 +346,56 @@ export class Game {
 
   /**
    * `view`: the time the shooter saw the others at (a human's shot is checked against where they
-   * were then; bots see the present).
+   * were then; bots see the present). A shotgun's shot is its pellets (pelletDirs, from `seed`: a
+   * new one if not given), each traced alike; the pellets that strike one body hurt it as one hit.
    */
-  fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle', view = this.time) {
+  fire(shooter: Player, origin: Vec3, dir: Vec3, weapon: WeaponId = 'rifle', view = this.time, seed?: number) {
     const w = WEAPONS[weapon];
     shooter.shieldUntil = 0; // shooting ends spawn protection
     this.noises.push({ id: shooter.id, pos: [...shooter.pos] as Vec3, time: this.time, seq: ++this.noiseSeq });
-    const world = raycastWorld(origin, dir, w.range, MAP_BOXES);
-    let maxT = world ? world.t : w.range;
-    let victim: Player | null = null;
-    let head = false;
-    let seenAt: Vec3 | null = null; // where the victim was when the shooter saw them
-    for (const o of this.players.values()) {
-      if (o === shooter || !o.alive) continue;
-      const pose = view < this.time - 1e-6 ? o.history.at(view) : o;
-      if (!pose) continue; // dead or not yet spawned at that moment
-      const hit = rayPlayer(origin, dir, pose.pos, maxT, pose.crouching, pose.yaw, pose.lean, pose.pitch);
-      if (hit && hit.t < maxT) {
-        maxT = hit.t;
-        victim = o;
-        head = hit.head;
-        seenAt = pose.pos;
+    const dirs = w.pellets ? pelletDirs(dir, seed ?? Math.floor(Math.random() * 2 ** 32), w.pellets.count, w.pellets.spread) : [dir];
+    const ends: PelletEnd[] = [];
+    // each body struck: the damage of every pellet in it, whether one was in the head, and where the first struck
+    const struck = new Map<Player, { amount: number; head: boolean; at: Vec3 }>();
+    for (const d of dirs) {
+      const world = raycastWorld(origin, d, w.range, MAP_BOXES);
+      let maxT = world ? world.t : w.range;
+      let victim: Player | null = null;
+      let head = false;
+      let seenAt: Vec3 | null = null; // where the victim was when the shooter saw them
+      for (const o of this.players.values()) {
+        if (o === shooter || !o.alive) continue;
+        const pose = view < this.time - 1e-6 ? o.history.at(view) : o;
+        if (!pose) continue; // dead or not yet spawned at that moment
+        const hit = rayPlayer(origin, d, pose.pos, maxT, pose.crouching, pose.yaw, pose.lean, pose.pitch);
+        if (hit && hit.t < maxT) {
+          maxT = hit.t;
+          victim = o;
+          head = hit.head;
+          seenAt = pose.pos;
+        }
+      }
+      const end: Vec3 = [origin[0] + d[0] * maxT, origin[1] + d[1] * maxT, origin[2] + d[2] * maxT];
+      // A spawn-protected player still stops the bullet, but takes no damage and shows no blood
+      const wounded = victim !== null && this.time >= victim.shieldUntil;
+      ends.push({ end, normal: victim ? null : (world?.normal ?? null), hitPlayer: wounded, head: wounded && head });
+      if (victim && wounded) {
+        // falling off with distance (WeaponStats.falloff), whole points
+        const amount = Math.round(damageAt(w, maxT) * (head ? w.headshotMultiplier : 1));
+        const s = struck.get(victim);
+        if (s) {
+          s.amount += amount;
+          s.head ||= head;
+        } else {
+          // The same spot on the body, where the body is now (clients place the hit reaction from it)
+          const at: Vec3 = seenAt ? [end[0] + victim.pos[0] - seenAt[0], end[1] + victim.pos[1] - seenAt[1], end[2] + victim.pos[2] - seenAt[2]] : end;
+          struck.set(victim, { amount, head, at });
+        }
       }
     }
-    const end: Vec3 = [origin[0] + dir[0] * maxT, origin[1] + dir[1] * maxT, origin[2] + dir[2] * maxT];
-    // A spawn-protected player still stops the bullet, but takes no damage and shows no blood
-    const wounded = victim !== null && this.time >= victim.shieldUntil;
-    this.broadcast({
-      t: 'shot',
-      from: shooter.id,
-      weapon,
-      origin,
-      end,
-      normal: victim ? null : (world?.normal ?? null),
-      hitPlayer: wounded,
-      head: wounded && head,
-    });
-    if (victim && wounded) {
-      // The same spot on the body, where the body is now (clients place the hit reaction from it)
-      const at: Vec3 = seenAt ? [end[0] + victim.pos[0] - seenAt[0], end[1] + victim.pos[1] - seenAt[1], end[2] + victim.pos[2] - seenAt[2]] : end;
-      // falling off with distance for a pistol round (WeaponStats.falloff), whole points
-      this.damage(victim, shooter, Math.round(damageAt(w, maxT) * (head ? w.headshotMultiplier : 1)), head, at, w.caliber);
-    }
+    const [first, ...rest] = ends;
+    this.broadcast({ t: 'shot', from: shooter.id, weapon, origin, ...first, ...(rest.length ? { pellets: rest } : {}) });
+    for (const [victim, s] of struck) this.damage(victim, shooter, s.amount, s.head, s.at, w.caliber);
   }
 
   /**

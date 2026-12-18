@@ -22,7 +22,8 @@ import { withCloth, withUniform } from './clothTextures';
 import { clothMaterial, withSoldierCloth, type ClothLook } from './soldierLook';
 import { soldierRifle } from './rifleLook';
 import { MP5_EJECT, MP5_MUZZLE, soldierMp5 } from './mp5Model';
-import { MP5_SIGHT } from './gunShapes';
+import { SG_EJECT, SG_MUZZLE, soldierShotgun } from './shotgunModel';
+import { MP5_SIGHT, SG_SIGHT } from './gunShapes';
 import { rbox, withSurface } from './gunParts';
 import { emptyPose, PoseTrack } from './interp';
 import { MuzzleFlash } from './muzzleFlash';
@@ -94,6 +95,9 @@ export const AIM_HEAD = {
   rifle: AIM.head,
   sniper: AIM.head,
   mp5: { pitch: -0.45, roll: -0.4, at: [0.02, -0.0735, -0.06] as V3 },
+  // The 870's stock drops below its rib (1.5 in at the comb), but less than the BR-7's sits below
+  // its sight: its sight line is 1.7 cm closer to the butt, so the head comes that much lower
+  shotgun: { pitch: -0.34, roll: -0.4, at: [0.02, -0.047, -0.06] as V3 },
 } as const;
 /**
  * Where a rifle's group sits aiming, in the shoulders' space, for a head whose right eye is at `eye`
@@ -121,6 +125,8 @@ export const GUN = {
   sniper: { sight: [SOLDIER_RIFLE[0], 0.229] as const, butt: [SOLDIER_RIFLE[0], 0.091, -0.128] as V3, toe: 0.017 },
   // (SOLDIER_MP5 written out: GUN is read before it is declared)
   mp5: { sight: [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] - 0.055 + MP5_SIGHT.y] as const, butt: [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] - 0.055 - 0.0345, SOLDIER_RIFLE[2] + 0.1437 + 0.2116] as V3, toe: SOLDIER_RIFLE[1] - 0.055 - 0.1 },
+  // (SOLDIER_SHOTGUN written out: the recoil pad's back is 0.341 m behind the receiver, from its heel 47 mm to its toe 159 mm below the bore)
+  shotgun: { sight: [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] - 0.064 + SG_SIGHT.y] as const, butt: [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] - 0.064 - 0.103, SOLDIER_RIFLE[2] + 0.0535 + 0.3409] as V3, toe: SOLDIER_RIFLE[1] - 0.064 - 0.159 },
 };
 /**
  * The sniper rifle (sniperModel.ts, gun space) where the soldier holds it: in the same hands, posed
@@ -138,6 +144,17 @@ const SOLDIER_MP5: V3 = [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] - 0.055, SOLDIER_RIF
 const onMp5 = (p: V3): V3 => [p[0] + SOLDIER_MP5[0], p[1] + SOLDIER_MP5[1], p[2] + SOLDIER_MP5[2]];
 /** How far the left hand moves from the rifle's handguard to the MP5's (the rifle's group space). */
 const LEFT_ON_MP5 = new THREE.Vector3(0.0065, 0.0155, 0.0207);
+/**
+ * The 870 (shotgunModel.ts, its space) where the soldier holds it: its trigger where the rifle's is
+ * (the right hand holds its grip as it does the rifle's; the 870's grip slopes more, which a few
+ * metres off doesn't show). Its fore-end is well in front of where the left hand holds the rifle's
+ * handguard: that hand moves forward and down to the fore-end's back (LEFT_ON_SHOTGUN).
+ */
+const SOLDIER_SHOTGUN: V3 = [SOLDIER_RIFLE[0], SOLDIER_RIFLE[1] - 0.064, SOLDIER_RIFLE[2] + 0.0535];
+const onShotgun = (p: V3): V3 => [p[0] + SOLDIER_SHOTGUN[0], p[1] + SOLDIER_SHOTGUN[1], p[2] + SOLDIER_SHOTGUN[2]];
+const LEFT_ON_SHOTGUN = new THREE.Vector3(0.004, -0.034, -0.11);
+/** How far each gun's left hand moves from where it is posed on the rifle's handguard. */
+const LEFT_ON: Partial<Record<PrimaryId, THREE.Vector3>> = { mp5: LEFT_ON_MP5, shotgun: LEFT_ON_SHOTGUN };
 /**
  * A scope's glint: how wide it shows (a share of the screen's height) at its brightest, and the
  * range (m) over which it fades in. Up close you see the soldier and his rifle anyway, and a glint
@@ -446,7 +463,7 @@ export class Soldier {
   readonly reachGap = [0, 0];
   /** The right eye in the head's space, and where each rifle sits aiming (aimPlace). */
   private eye = new THREE.Vector3();
-  private aimAt = { rifle: new THREE.Vector3(), sniper: new THREE.Vector3(), mp5: new THREE.Vector3() };
+  private aimAt = { rifle: new THREE.Vector3(), sniper: new THREE.Vector3(), mp5: new THREE.Vector3(), shotgun: new THREE.Vector3() };
   // Feet planted while standing: turning on the spot, the body turns over them and they step to catch up
   private footwork = new Footwork();
   private anchorFeet = false;
@@ -481,11 +498,12 @@ export class Soldier {
   private ragdoll: Ragdoll | null = null;
   /** The primary weapon he carries (the snapshot's), and each one's meshes: only that one shows. */
   private gunKind: PrimaryId = 'rifle';
-  /** ...the one shown: the BR-7 in place of an MP5 that hasn't loaded (mp5Model.ts) */
+  /** ...the one shown: the BR-7 in place of an MP5 or an 870 that hasn't loaded (mp5Model.ts, shotgunModel.ts) */
   private shown: PrimaryId = 'rifle';
   private br7 = new THREE.Group();
   private awm = new THREE.Group();
   private mp5 = new THREE.Group();
+  private shotgun = new THREE.Group();
   /** The sniper scope's lens catching the sun towards whoever it points at, while he looks through it. */
   private glint: THREE.Sprite;
   private scoped = false;
@@ -745,7 +763,11 @@ export class Soldier {
     const mp5 = soldierMp5();
     if (mp5) addBaked(this.mp5, SOLDIER_MP5, mp5);
     this.mp5.visible = false;
-    this.rifle.add(this.br7, this.awm, this.mp5);
+    // ...and the 870
+    const sg = soldierShotgun();
+    if (sg) addBaked(this.shotgun, SOLDIER_SHOTGUN, sg);
+    this.shotgun.visible = false;
+    this.rifle.add(this.br7, this.awm, this.mp5, this.shotgun);
     this.rifle.add(this.muzzle);
     this.eject.rotation.x = -Math.PI / 2;
     this.rifle.add(this.eject);
@@ -889,12 +911,19 @@ export class Soldier {
   private carry(kind: PrimaryId) {
     if (kind === this.gunKind && this.muzzle.position.lengthSq() > 0) return;
     this.gunKind = kind;
-    const shown = (this.shown = kind === 'mp5' && this.mp5.children.length === 0 ? 'rifle' : kind);
+    const missing = (kind === 'mp5' && this.mp5.children.length === 0) || (kind === 'shotgun' && this.shotgun.children.length === 0);
+    const shown = (this.shown = missing ? 'rifle' : kind);
     this.br7.visible = shown === 'rifle';
     this.awm.visible = shown === 'sniper';
     this.mp5.visible = shown === 'mp5';
-    this.muzzle.position.set(...(shown === 'sniper' ? onSniper(SNIPER_MUZZLE) : shown === 'mp5' ? onMp5(MP5_MUZZLE) : onRifle(RIFLE_MUZZLE)));
-    this.eject.position.set(...(shown === 'sniper' ? onSniper(SNIPER_EJECT) : shown === 'mp5' ? onMp5(MP5_EJECT) : onRifle(RIFLE_EJECT)));
+    this.shotgun.visible = shown === 'shotgun';
+    const [muzzle, eject] =
+      shown === 'sniper' ? [onSniper(SNIPER_MUZZLE), onSniper(SNIPER_EJECT)]
+      : shown === 'mp5' ? [onMp5(MP5_MUZZLE), onMp5(MP5_EJECT)]
+      : shown === 'shotgun' ? [onShotgun(SG_MUZZLE), onShotgun(SG_EJECT)]
+      : [onRifle(RIFLE_MUZZLE), onRifle(RIFLE_EJECT)];
+    this.muzzle.position.set(...muzzle);
+    this.eject.position.set(...eject);
   }
 
   /**
@@ -1299,7 +1328,7 @@ export class Soldier {
    * the pocket.
    */
   private aimPlace() {
-    for (const gun of ['rifle', 'sniper', 'mp5'] as const) rifleAimAt(this.eye, gun, this.aimAt[gun]);
+    for (const gun of ['rifle', 'sniper', 'mp5', 'shotgun'] as const) rifleAimAt(this.eye, gun, this.aimAt[gun]);
   }
 
   /**
@@ -1316,10 +1345,10 @@ export class Soldier {
     [sl.right, sl.left].forEach((b, i) => {
       const protract = THREE.MathUtils.lerp(READY.protract[i], AIM.protract[i], ads);
       const s = socketAt(b.socket, blade, protract, THREE.MathUtils.lerp(READY.shrug, AIM.shrug, ads), this.joint.s[i]).applyMatrix4(holdInv);
-      // (the left hand a little further back and up on the MP5's handguard)
-      const moved = i === 1 && this.shown === 'mp5';
+      // (the left hand a little further back and up on the MP5's handguard, forward on the 870's fore-end)
+      const moved = i === 1 ? LEFT_ON[this.shown] : undefined;
       const w = this.joint.w[i].copy(b.w);
-      if (moved) w.add(LEFT_ON_MP5);
+      if (moved) w.add(moved);
       w.applyMatrix4(this.rifle.matrix);
       const pole = _p.copy(b.pole).applyQuaternion(holdTurn);
       const e = this.joint.e[i];
@@ -1328,7 +1357,7 @@ export class Soldier {
       if (short > 0) s.add(_a.subVectors(w, s).setLength(short));
       this.reachGap[i] = elbowAt(s, w, ARM_UPPER, ARM_FORE, pole, e);
       this.joint.h[i].copy(b.hand);
-      if (moved) this.joint.h[i].add(LEFT_ON_MP5);
+      if (moved) this.joint.h[i].add(moved);
       this.joint.h[i].applyMatrix4(this.rifle.matrix);
       // Upper arm: about its socket, its frame from the bone and the way the forearm goes
       const upper = this.arms[2 * i];
@@ -1343,7 +1372,7 @@ export class Soldier {
       _q.copy(fore.quaternion).invert();
       hand.quaternion.copy(_q).multiply(this.rifle.quaternion);
       hand.position.copy(this.rifle.position);
-      if (moved) hand.position.add(_v.copy(LEFT_ON_MP5).applyQuaternion(this.rifle.quaternion));
+      if (moved) hand.position.add(_v.copy(moved).applyQuaternion(this.rifle.quaternion));
       hand.position.sub(fore.position).applyQuaternion(_q);
     });
   }

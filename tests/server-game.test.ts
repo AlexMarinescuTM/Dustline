@@ -20,8 +20,10 @@ import {
   PISTOL,
   RESPAWN_TIME,
   RIFLE,
+  SHOTGUN,
   SNIPER,
   blastDamage,
+  pelletDirs,
   chestHeight,
   type BotSkill,
   type MatchRules,
@@ -374,6 +376,55 @@ describe('shooting', () => {
   });
 });
 
+describe('the shotgun', () => {
+  let shooter: Player;
+  let target: Player;
+  let clock: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    clock = vi.spyOn(performance, 'now').mockReturnValue(3_000_000);
+    shooter = join('Shotgun', null, null, true, 'shotgun')!;
+    target = join('Target')!;
+    game.tick(TICK);
+    place(shooter, OPEN_5);
+    place(target, DROP);
+  });
+  const fire = (at: Vec3, seed: number) =>
+    game.handleMessage(shooter, { t: 'shoot', weapon: 'shotgun', origin: eye(shooter), dir: aim(eye(shooter), at), seq: shooter.spawnSeq, seed });
+
+  it('fires 8 pellets in one shot message, along the pattern the client works out from the seed', () => {
+    fire(up(DROP, 1.2), 4242);
+    const shot = socketOf(shooter).of('shot').at(-1)!;
+    expect(shot.pellets).toHaveLength(SHOTGUN.pellets!.count - 1);
+    // every pellet's end lies along its own direction from the muzzle
+    const dirs = pelletDirs(aim(eye(shooter), up(DROP, 1.2)), 4242, SHOTGUN.pellets!.count, SHOTGUN.pellets!.spread);
+    const ends = [shot.end, ...shot.pellets!.map((p) => p.end)];
+    ends.forEach((e, i) => {
+      const d = normalize([e[0] - shot.origin[0], e[1] - shot.origin[1], e[2] - shot.origin[2]]);
+      for (let k = 0; k < 3; k++) expect(d[k]).toBeCloseTo(dirs[i][k], 2);
+    });
+  });
+
+  it('adds up the pellets that strike a body into one hit: at 5 m a shell to the chest kills', () => {
+    fire(up(DROP, 1.2), 4242);
+    const shot = socketOf(shooter).of('shot').at(-1)!;
+    const struck = [shot, ...shot.pellets!].filter((p) => p.hitPlayer).length;
+    expect(struck).toBeGreaterThanOrEqual(7);
+    const hits = socketOf(shooter).of('hit').filter((h) => h.victim === target.id);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].damage).toBeGreaterThanOrEqual(struck * SHOTGUN.damage);
+    expect(hits[0].cause).toBe('12ga');
+    expect(target.alive).toBe(false);
+  });
+
+  it('fires only as fast as the pump is worked', () => {
+    for (let i = 0; i < 5; i++) fire([0, 50, 0], i);
+    expect(socketOf(shooter).of('shot')).toHaveLength(3); // the burst allowance, then nothing
+    clock.mockReturnValue(3_000_000 + SHOTGUN.fireInterval * 1000);
+    fire([0, 50, 0], 9);
+    expect(socketOf(shooter).of('shot')).toHaveLength(4);
+  });
+});
+
 describe('the sniper rifle and the loadout', () => {
   let shooter: Player;
   let target: Player;
@@ -447,17 +498,18 @@ describe('the sniper rifle and the loadout', () => {
     expect(state.players.find((p) => p.id === target.id)!.scoped).toBeUndefined();
   });
 
-  it('Easy bots carry the rifle, Medium bots the rifle or the MP5, Hard bots the sniper rifle or the MP5', () => {
+  it('Easy bots carry the rifle, Medium bots the rifle, the MP5 or the shotgun, Hard bots the sniper rifle, the MP5 or the shotgun', () => {
     game = new Game([]);
-    join('Host', null, ['easy', 'medium', 'medium', 'hard', 'hard', 'hard']);
+    join('Host', null, ['easy', 'medium', 'medium', 'medium', 'hard', 'hard', 'hard']);
     const bots = [...game.players.values()].filter((p) => p.bot);
     expect(bots.map((b) => [b.bot!.skill, b.primary])).toEqual([
       ['easy', 'rifle'],
       ['medium', 'mp5'],
       ['medium', 'rifle'],
+      ['medium', 'shotgun'],
+      ['hard', 'shotgun'],
+      ['hard', 'sniper'],
       ['hard', 'mp5'],
-      ['hard', 'sniper'],
-      ['hard', 'sniper'],
     ]);
   });
 });

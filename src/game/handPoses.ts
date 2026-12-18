@@ -11,6 +11,7 @@ import {
   SNIPER_BOLT, SNIPER_BORE, SNIPER_FORE, SNIPER_FORE_SHAPE, SNIPER_GRIP, SNIPER_GRIP_W, SNIPER_GUARD, SNIPER_GUARD_HOLE, SNIPER_GUARD_W, SNIPER_MAG,
   SNIPER_STOCK, SNIPER_STOCK_W, SNIPER_THUMBHOLE, SNIPER_TRIGGER, SNIPER_TRIGGER_W,
   MP5_CHARGER, MP5_GRIP, MP5_GRIP_W, MP5_GUARD, MP5_GUARD_HOLE, MP5_GUARD_W, MP5_HANDGUARD, MP5_LOWER, MP5_LOWER_W, MP5_MAG, MP5_TRIGGER, MP5_TRIGGER_W,
+  SG_FORE, SG_GRIP, SG_GRIP_W, SG_GUARD, SG_GUARD_HOLE, SG_GUARD_W, SG_LOWER, SG_LOWER_W, SG_RECEIVER, SG_SHELL, SG_TRIGGER, SG_TRIGGER_W,
 } from './gunShapes';
 import { buildHand, curlFinger, curlThumb, handPose, handScene, hookPoint, seat, skeleton, type HandDetail, type HandGeometry, type HandPose } from './hand';
 import { profileX, RoundBox, union, type Sdf, type V3 } from './sdfMesh';
@@ -368,6 +369,59 @@ const POSES = {
     curlThumb(p, (px, py, pz) => Math.hypot(px - tuck[0], py - tuck[1], pz - tuck[2]) - 0.006, { aim: tuck, aimWeight: 3 });
     return p;
   },
+  /**
+   * The 870 (its body space, shotgunModel.ts): the right hand round the stock's pistol grip, the
+   * index finger on the trigger, the thumb over the top of the wrist. The hand sits low on the grip,
+   * its back below the stock's top (aiming, the eye is just above the comb, and a hand any higher
+   * fills the view), its fingers pointing a little down, placed so the index finger's pad reaches
+   * the trigger (tests/hands.test.ts).
+   */
+  shotgunRight: () => {
+    const grip = profileX(SG_GRIP, SG_GRIP_W / 2);
+    const p = handPose(1, [0.025, -0.048, 0.102], [0.0932, -0.1553, -0.9835], [0.993, 0.0713, 0.0588]);
+    p.cup = 0.6;
+    seat(p, grip, 0.0006);
+    for (const i of [1, 2, 3]) curlFinger(p, i, grip);
+    triggerFinger(p, union(grip, SG_LOWER_SDF), SG_TRIGGER_SDF, [-0.004, -0.057, -0.0325], -0.3);
+    curlThumb(p, grip, { aim: [-0.026, -0.0213, 0.0171] });
+    return p;
+  },
+  /** ...the left hand under the fore-end, the fingers up its right side, the thumb up its left: it works the pump. */
+  shotgunLeft: () => {
+    const fore = shotgunForeSdf();
+    const p = handPose(-1, SG_LEFT_AT, [0.7, 0.14, -0.7], [0.1, -0.98, 0.04]);
+    seat(p, fore, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, fore, { spread: [-0.03, 0, 0.02, 0.045][i] });
+    curlThumb(p, fore);
+    return p;
+  },
+  /** ...the same left hand open (letting go of the fore-end to load a shell), its wrist where the gripping hand's is. */
+  shotgunOpen: (): HandPose => ({
+    ...pose('shotgunLeft'),
+    fingers: [
+      { mcp: 0.2, pip: 0.25, dip: 0.1, spread: 0.08 },
+      { mcp: 0.15, pip: 0.25, dip: 0.1 },
+      { mcp: 0.2, pip: 0.3, dip: 0.15, spread: -0.06 },
+      { mcp: 0.25, pip: 0.35, dip: 0.2, spread: -0.12 },
+    ],
+    thumb: { abduct: 0.5, flex: 0.1, mcp: 0.15, ip: 0.1 },
+    cup: 0.15,
+  }),
+  /**
+   * ...the left hand holding a shell under the loading port, palm up (posed round it where the hand
+   * holds it to push it in: SG_SHELL_HELD), the fingers curled under it and up its left side, the
+   * thumb along its right side to the brass head, which it pushes up into the port and forward.
+   */
+  shotgunShell: () => {
+    const held = shellHeldSdf();
+    const [cx, cy, cz] = SG_SHELL_HELD;
+    const p = handPose(-1, [cx - 0.012, cy - 0.034, cz + 0.075], [-0.05, 0.36, -0.93], [0.08, -0.93, -0.36]);
+    p.cup = 0.5;
+    seat(p, held, 0.0006);
+    for (let i = 0; i < 4; i++) curlFinger(p, i, held, { spread: [-0.04, 0, 0.03, 0.06][i] });
+    curlThumb(p, held, { aim: [cx + SG_SHELL.r + 0.004, cy - 0.002, cz + SG_SHELL.len / 2 - 0.006] });
+    return p;
+  },
   /** The grenade (its centre at the origin): the palm over the lever, the fingers round the far side, the thumb across the front. */
   grenadeRight: () => {
     const p = grenadeHold();
@@ -532,6 +586,32 @@ function mp5ChargerSdf(): Sdf {
   return union(knob, stem, mp5HandguardSdf());
 }
 
+/** The 870's fore-end (a rounded box along the bore under it), and the barrel and magazine tube through it, for the left hand. */
+function shotgunForeSdf(): Sdf {
+  const { z0, z1, halfW, y0, y1, r } = SG_FORE;
+  const fore = new RoundBox([0, (y0 + y1) / 2, (z0 + z1) / 2], [X, Y, Z], [halfW, (y1 - y0) / 2, (z1 - z0) / 2], r);
+  const barrel: Sdf = (x, y, z) => Math.max(Math.hypot(x, y) - 0.011, z0 - 0.02 - z, z - z1 - 0.02);
+  return union((x, y, z) => fore.d(x, y, z), barrel);
+}
+
+/**
+ * Where the left hand holds a shell to push it into the loading port (body space: its middle, the
+ * shell lying along the bore under the port, its crimped end forward and tipped up into it).
+ */
+/** The left wrist where it holds the 870's fore-end (the gun's space; the pump moves it back from there). */
+export const SG_LEFT_AT: V3 = [-0.03, SG_FORE.y0 - 0.008, -0.3];
+export const SG_SHELL_HELD: V3 = [0, SG_RECEIVER.y0 - SG_SHELL.r - 0.003, -0.085];
+
+/** A shell held under the loading port, and the receiver over it, for the hand that loads it. */
+function shellHeldSdf(): Sdf {
+  const [cx, cy, cz] = SG_SHELL_HELD;
+  const h = SG_SHELL.len / 2;
+  const shell = capsule([cx, cy, cz - h + SG_SHELL.r], [cx, cy, cz + h - SG_SHELL.r], SG_SHELL.r);
+  const { halfW, y0, y1, front } = SG_RECEIVER;
+  const receiver = new RoundBox([0, (y0 + y1) / 2, front / 2], [X, Y, Z], [halfW, (y1 - y0) / 2, -front / 2], 0.002);
+  return union(shell, (x, y, z) => receiver.d(x, y, z));
+}
+
 /** The pistol's grip: its panels, and the frame behind the trigger guard (the guard is solid in the outline, so it is left out). */
 function pistolGrip(): Sdf {
   const frame = profileX(PISTOL_FRAME, 0.014);
@@ -550,6 +630,8 @@ const SNIPER_TRIGGER_SDF = profileX(SNIPER_TRIGGER, SNIPER_TRIGGER_W / 2);
 const SNIPER_LOWER_SDF = cut(profileX(SNIPER_GUARD, SNIPER_GUARD_W / 2), profileX(SNIPER_GUARD_HOLE, 1));
 const MP5_TRIGGER_SDF = profileX(MP5_TRIGGER, MP5_TRIGGER_W / 2);
 const MP5_LOWER_SDF = union(profileX(MP5_LOWER, MP5_LOWER_W / 2), cut(profileX(MP5_GUARD, MP5_GUARD_W / 2), profileX(MP5_GUARD_HOLE, 1)));
+const SG_TRIGGER_SDF = profileX(SG_TRIGGER, SG_TRIGGER_W / 2);
+const SG_LOWER_SDF = union(profileX(SG_LOWER, SG_LOWER_W / 2), cut(profileX(SG_GUARD, SG_GUARD_W / 2), profileX(SG_GUARD_HOLE, 1)));
 const PISTOL_FRAME_SDF = cut(profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2), profileX(PISTOL_GUARD, 1));
 /** ...and with the trigger guard filled in, for the other hand's fingers to wrap round and stay out of. */
 const PISTOL_FRAME_FILLED = profileX(PISTOL_FRAME, PISTOL_FRAME_W / 2);
