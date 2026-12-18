@@ -433,7 +433,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-18 · `feat/bot-weapon-tactics`
-**Status:** in progress.
+**Status:** merged into `dev` ([PR #129](https://github.com/AlexMarinescuTM/Dustline/pull/129)), after the required Test Run check passed.
 
 Reworked bot combat decisions around the full primary roster and added practical cover and peeking behavior.
 
@@ -445,6 +445,8 @@ Reworked bot combat decisions around the full primary roster and added practical
 - Research into shooter AI emphasizes situation-based decisions around ammunition, exposure and cover, and a peek/fire/return loop. This change applies those ideas within Dustline's existing A* navigation, cover checks and state logic; it does not add squad coordination. References: [Guerrilla Games' layered FPS bot system](https://www.guerrilla-games.com/media/News/Files/VUA07_Verweij_Hierarchically-Layered_MP-Bot_System.pdf), [cover and peek behavior tutorial](https://plasmatechdev.co.uk/Tutorial_FpsGruntAdvanced.html).
 
 Files: `server/bot.ts`, `server/hardBot.ts`, `tests/server-game.test.ts` (Hard primary roster), `dustline.md` (§4, this entry).
+
+*Verification:* `npm run build` passes; `npm test` passes (440 tests); GitHub Test Run passed on the PR.
 
 ### 2026-12-18 · `fix/shotgun-reload-damage`
 **Status:** merged into `dev` (PR #128), after the required Test Run check passed.
