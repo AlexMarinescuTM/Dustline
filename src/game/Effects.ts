@@ -354,6 +354,11 @@ export class Particles {
     if (!this.awake) return;
     const n = this.used;
     const damp = Math.exp(-dt * 2);
+    // Integrate the smoke's horizontal drag and vertical acceleration over the
+    // whole frame. Low frame rates should give the same plume as high ones.
+    const puff = this.look === 'puff';
+    const drift = puff ? (1 - damp) / 2 : dt * damp;
+    const fall = puff ? 0.5 * dt * dt : dt * dt;
     let alive = 0;
     let top = 0; // one past the last slot still alive
     for (let i = 0; i < n; i++) {
@@ -367,15 +372,16 @@ export class Particles {
         top = i + 1;
       }
       const t = 1 - Math.max(0, this.life[i]) / this.maxLife[i];
+      this.pos[i * 3] += this.vel[i * 3] * drift;
+      this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt - this.gravity[i] * fall;
+      this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * drift;
       this.vel[i * 3 + 1] -= this.gravity[i] * dt;
       this.vel[i * 3] *= damp;
       this.vel[i * 3 + 2] *= damp;
-      this.pos[i * 3] += this.vel[i * 3] * dt;
-      this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt;
-      this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
-      if (this.look === 'puff') {
+      if (puff) {
         // In quickly, then thinning out slowly; billowing out fast at first, then slowing
-        this.alpha[i] = Math.min(1, t / 0.08) * Math.pow(1 - t, 1.4) * this.opacity[i];
+        const rise = Math.min(1, t / 0.08);
+        this.alpha[i] = rise * rise * (3 - 2 * rise) * Math.pow(1 - t, 1.4) * this.opacity[i];
         this.size[i] = this.baseSize[i] * (1 + this.grow[i] * (1 - (1 - t) * (1 - t)));
         this.turn[i] += this.spin[i] * dt;
       } else {
@@ -1017,7 +1023,9 @@ export class Effects {
       const t = this.tracers[i];
       t.traveled += TRACER_SPEED * dt;
       const head = Math.min(t.traveled, t.length);
-      const tail = Math.max(0, t.traveled - TRACER_LENGTH);
+      // Include the path swept since the last frame. Otherwise a close shot
+      // can disappear before it ever renders, or leave gaps at lower refresh rates.
+      const tail = t.mesh.visible ? Math.max(0, t.traveled - Math.max(TRACER_LENGTH, TRACER_SPEED * dt)) : 0;
       if (tail >= t.length) {
         t.mesh.visible = false;
         this.tracerPool.push(t.mesh);

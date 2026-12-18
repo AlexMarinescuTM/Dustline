@@ -97,7 +97,7 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
           {hud.breath && (
             <>
               <span className={`scope-breath${hud.breath.gasping ? ' gasping' : ''}`}>
-                <span style={{ width: `${Math.round(hud.breath.left * 100)}%` }} />
+                <span style={{ transform: `scaleX(${hud.breath.left})` }} />
               </span>
               <small>{hud.breath.gasping ? 'Out of breath' : `Hold ${keyLabel(bindings.sprint)} to steady`}</small>
             </>
@@ -133,7 +133,7 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
           <div className="health">
             <div className="label">HEALTH</div>
             <div className="bar">
-              <div className={`fill ${hud.hp <= 30 ? 'low' : ''}`} style={{ width: `${hud.hp}%` }} />
+              <div className={`fill ${hud.hp <= 30 ? 'low' : ''}`} style={{ transform: `scaleX(${hud.hp / 100})` }} />
             </div>
             <div className="hp-num">{Math.ceil(hud.hp)}</div>
           </div>
@@ -162,7 +162,7 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
               </div>
             ) : hud.reloading ? (
               <div className="reload">
-                <div style={{ width: `${hud.reloadProgress * 100}%` }} />
+                <div style={{ transform: `scaleX(${hud.reloadProgress})` }} />
                 <span>RELOADING</span>
               </div>
             ) : hud.ammo === 0 && hud.reserve === 0 ? (

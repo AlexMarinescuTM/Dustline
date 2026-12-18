@@ -64,7 +64,8 @@ import { sunVisibility } from './sunlight';
 import { reflections } from './reflections';
 import { surfaceAt, type Surface } from './surfaces';
 import { SIGHTS_UP, Weapon } from './Weapon';
-import { SPRINT_FIRE_READY } from './viewMotion';
+import { spring } from './footwork';
+import { SPRINT_FIRE_READY, ViewMotion } from './viewMotion';
 import { buildWorld, SUN_DIR, tickSky } from './World';
 import { BarrelHeat } from './barrelHeat';
 import { FINE_SHADOW_LAYER, type ShadowCascade } from './shadowCascade';
@@ -264,16 +265,15 @@ export class Engine {
   private drawTime = WEAPON_SWITCH_TIME; // how long what is in hand takes to come up
   private grenades: Grenades; // grenades in the world
   private shake = 0; // the camera shaking from a blast close by (0-1)
-  // Other soldiers' footsteps: where each was at the last state, and how far they have walked since a step
-  private remoteSteps = new Map<string, { pos: Vec3; dist: number; at: number }>();
   private nextFireAt = 0;
   private lastShotAt = -1;
   private triggerFresh = true;
   private firedWith: WeaponId | null = null; // the gun that fired during this pull of the trigger (its reset clicks as you let go)
-  private adsT = 0;
+  private adsT = 0; // gameplay blend for spread, speed and recoil
+  private sight = { x: 0, v: 0 }; // visual blend shared by the hands and field of view
   private sprinting = false;
   private crouching = false; // crouched right now (what the server uses for the hitbox)
-  private crouchT = 0; // 0 standing .. 1 crouched, smoothed for the camera
+  private crouchT = 0; // gameplay blend for movement, spread and sway
   /** -1 (fully left) .. 1 (fully right): how far you lean now, eased (the server's hitbox uses it too) */
   private lean = 0;
   private leanLast = 0; // the lean key pressed last (-1 left, 1 right): it wins while both are held
@@ -288,8 +288,11 @@ export class Engine {
   private showScores = false;
   private lookDX = 0;
   private lookDY = 0;
-  private stepDist = 0;
-  private bobPhase = 0;
+  private motion = new ViewMotion();
+  private leanSpring = { x: 0, v: 0 };
+  private crouchSpring = { x: 0, v: 0 };
+  private deathEye = new THREE.Vector3();
+  private deathRoll = 0;
   private airTime = 0;
 
   // Match state
@@ -676,7 +679,7 @@ export class Engine {
   }
   /** Eye height above the feet, lowered smoothly while crouching. */
   private get eye() {
-    return lerp(EYE_HEIGHT, CROUCH_EYE_HEIGHT, this.crouchT);
+    return lerp(EYE_HEIGHT, CROUCH_EYE_HEIGHT, this.crouchSpring.x);
   }
   /** The view's yaw, recoil included: what the server is sent, and what a lean goes sideways from. */
   private get viewYaw() {
@@ -720,7 +723,7 @@ export class Engine {
     this.post?.setSize(px.x, px.y);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.weapon.setFov(lerp(VIEWMODEL_FOV, VIEWMODEL_ADS_FOV, this.adsT), w / h);
+    this.weapon.setFov(lerp(VIEWMODEL_FOV, VIEWMODEL_ADS_FOV, this.sight.x), w / h);
     this.updatePointScale();
   }
 
@@ -740,35 +743,44 @@ export class Engine {
 
     this.updateMovement(dt);
     this.updateLean(dt);
+    this.updateOwnBody(dt);
+    const gunUp = this.motion.sprint < SPRINT_FIRE_READY;
+    const b = this.body;
+    this.motion.step(dt, {
+      ads: this.sight.x,
+      speed: Math.hypot(b.vel[0], b.vel[2]),
+      onGround: b.onGround,
+      stridePhase: this.ownBody?.stridePhase,
+      sprinting: this.sprinting,
+      lookDX: this.lookDX,
+      lookDY: this.lookDY,
+    });
     // Camera before gun: shots read the camera to place the muzzle, so it must already
     // be at this frame's position (otherwise tracers start where the gun was last frame)
     this.updateCamera(dt);
     this.updateListener();
     this.updateWallBlock(dt);
-    this.updateGun(dt);
+    this.weapon.prepareDraw(this.weaponId, (now - this.switchedAt) / this.drawTime);
+    this.updateGun(dt, gunUp);
+    this.updateZoom();
+    this.grenades.update(dt);
     this.updateGrenade();
     this.viewTime = this.clock.ready ? this.clock.renderTime(now) : null;
     for (const s of this.soldiers.values()) {
       s.renderTime = this.viewTime;
       s.update(dt);
+      if (s.footfall) this.audio.remoteStep(s.position, surfaceAt(s.position, [0, 1, 0]), s.footfall);
     }
-    this.updateOwnBody(dt);
-    this.grenades.update(dt);
     this.effects.update(dt);
     this.muzzleLight.update(dt, this.camera.position);
-    const b = this.body;
     this.weapon.update(dt, {
-      ads: this.adsT,
-      speed: Math.hypot(b.vel[0], b.vel[2]),
-      onGround: b.onGround,
-      sprinting: this.sprinting,
+      ads: this.sight.x,
+      motion: this.motion,
       reload: this.reloading && !this.nadeOut ? (now - this.reloadStart) / this.reloadJob.time : null,
       reloadEmpty: this.reloading && !this.reloadJob.tactical,
       reloadTime: this.reloadJob.time,
       empty: this.gun.ammo === 0,
       draw: (now - this.switchedAt) / this.drawTime,
-      lookDX: this.lookDX,
-      lookDY: this.lookDY,
       grenade: this.nadeOut ? { stage: this.nadeStage, t: this.nadeProgress, style: this.nadeStyle } : null,
       wall: this.wallBlock,
       lean: this.lean,
@@ -909,7 +921,8 @@ export class Engine {
     // The rig, not the body, is moved back, so looking down doesn't read as walking backwards
     const back = OWN_BODY_BACK + OWN_BODY_TIP * Math.sin(Math.max(0, -pitch));
     this.ownRig.position.set(Math.sin(yaw) * back, 0, Math.cos(yaw) * back);
-    this.ownBody.follow(dt, this.alive, this.body.pos, yaw, pitch, this.crouching, this.lean);
+    this.ownBody.follow(dt, this.alive, this.body.pos, yaw, pitch, this.crouching, this.lean, this.body.onGround);
+    if (this.alive && this.ownBody.footfall) this.audio.footstep(surfaceAt(this.body.pos, [0, 1, 0]), this.sprinting);
   }
 
   /**
@@ -923,15 +936,23 @@ export class Engine {
     const right = this.held.has('leanRight');
     let want = left && right ? this.leanLast : left ? -1 : right ? 1 : 0;
     if (!this.alive || this.phase !== 'playing' || !this.locked || this.sprinting) want = 0;
-    if (!this.alive) this.lean = 0; // the death cam drops from where the body stands
+    if (!this.alive) {
+      this.lean = this.leanSpring.x = this.leanSpring.v = 0;
+      return;
+    }
     const yaw = this.viewYaw;
     if (want !== 0) want *= leanLimit(this.body.pos, this.crouching, yaw, want, MAP_BOXES);
-    this.lean += (want - this.lean) * (1 - Math.exp((-dt * 3) / LEAN_TIME));
+    spring(this.leanSpring, want, LEAN_TIME * 0.29, dt);
+    this.lean = this.leanSpring.x;
     if (Math.abs(this.lean) < 1e-3 && want === 0) this.lean = 0;
     // Turning or moving towards a wall while leaning: the lean gives way at once
     if (this.lean !== 0) {
       const limit = leanLimit(this.body.pos, this.crouching, yaw, this.lean, MAP_BOXES);
       this.lean = Math.sign(this.lean) * Math.min(Math.abs(this.lean), limit);
+    }
+    if (this.lean !== this.leanSpring.x) {
+      this.leanSpring.x = this.lean;
+      this.leanSpring.v = 0;
     }
   }
 
@@ -974,7 +995,10 @@ export class Engine {
     // A held crouch ends on the pause screen (its key is let go); a toggled one stays until pressed again
     this.crouching =
       this.alive && this.phase === 'playing' && (this.locked || this.opts.toggles.crouch) && this.isOn('crouch');
-    if (this.alive) this.crouchT += ((this.crouching ? 1 : 0) - this.crouchT) * (1 - Math.exp(-dt * 14));
+    if (this.alive) {
+      spring(this.crouchSpring, this.crouching ? 1 : 0, 0.06, dt);
+      this.crouchT += ((this.crouching ? 1 : 0) - this.crouchT) * (1 - Math.exp(-dt * 14));
+    }
     const wasSprinting = this.sprinting;
     this.sprinting = canMove && f > 0 && this.isOn('sprint') && !this.adsHeld && !this.fireHeld && !this.crouching;
     // A toggled sprint ends with the sprint itself (stopping, aiming, firing, crouching, pausing, dying),
@@ -1005,15 +1029,6 @@ export class Engine {
     else {
       if (this.airTime > 0.3) this.audio.jumpLand(surfaceAt(b.pos, [0, 1, 0]));
       this.airTime = 0;
-    }
-    const hs = Math.hypot(b.vel[0], b.vel[2]);
-    if (b.onGround && hs > 1.5) {
-      this.stepDist += hs * dt;
-      if (this.stepDist > (this.sprinting ? 2.6 : 2.1)) {
-        this.stepDist = 0;
-        this.audio.footstep(surfaceAt(b.pos, [0, 1, 0]), this.sprinting);
-      }
-      this.bobPhase += hs * dt * 1.7;
     }
   }
 
@@ -1048,7 +1063,7 @@ export class Engine {
     // needs a new press, and a toggled aim is switched off.
     this.toggled.delete('aim');
     this.aimNeedsPress = true;
-    this.weapon.setGun(id);
+    this.weapon.holster();
     this.audio.weaponSwitch();
     this.emitHud();
   }
@@ -1060,6 +1075,7 @@ export class Engine {
       this.reloading = false; // putting the gun away cancels its reload
       this.audio.cancelReload();
     }
+    this.weapon.holster();
     this.nadeOut = true;
     this.nadeQuick = quick;
     this.setNadeStage('idle');
@@ -1173,7 +1189,7 @@ export class Engine {
    */
   private throwGrenade() {
     this.camera.updateMatrixWorld();
-    const hand = this.weapon.getGrenadeWorld(this.camera);
+    const { pos: hand, quat } = this.weapon.grenadeRelease(this.camera, this.nadeStyle);
     const origin: Vec3 = [hand.x, hand.y, hand.z];
     const dir = dirFromYawPitch(this.viewYaw, this.pitch + this.recoilPitch);
     const carry = keepCarry(this.body.vel);
@@ -1184,7 +1200,7 @@ export class Engine {
     const fromHand = Math.hypot(origin[0] - eye[0], origin[1] - eye[1], origin[2] - eye[2]) < 1;
     const start = throwOrigin(eye, fromHand ? origin : eye, MAP_BOXES).map(round3) as Vec3;
     const vel = throwVelocity(style, dir, carry).map(round3) as Vec3;
-    this.grenades.predict(this.myId, start, vel);
+    this.grenades.predict(this.myId, start, vel, quat);
     this.flySpoon(start, vel);
     this.audio.spoonRelease(null);
     this.emitHud();
@@ -1197,7 +1213,7 @@ export class Engine {
     this.effects.debris.spawn('spoon', new THREE.Vector3(...at), v, new THREE.Quaternion().random(), spin);
   }
 
-  private updateGun(dt: number) {
+  private updateGun(dt: number, gunUp: boolean) {
     const now = this.now;
     const w = this.stats;
     const gun = this.gun;
@@ -1259,7 +1275,6 @@ export class Engine {
     // Firing ends a sprint, and the first shot waits until the gun is up out of the sprint carry
     // (about 0.11 s): a shot never leaves the gun while it is still turned for running. A click
     // in that time is kept, so the shot comes as soon as the gun is up.
-    const gunUp = this.weapon.sprintCarry < SPRINT_FIRE_READY;
     // Semi-automatic weapons need a fresh click for every shot
     if ((this.fireHeld || this.shotAfterReload) && canShoot && gunUp && now >= this.nextFireAt && (w.auto || this.triggerFresh)) {
       if (gun.ammo > 0) {
@@ -1282,7 +1297,10 @@ export class Engine {
     // (the sniper rifle comes off the eye while its bolt is worked, and back up to the scope after)
     const boltOff = this.weaponId === 'sniper' && this.boltCycling;
     const adsTarget = this.adsHeld && this.alive && !this.reloading && !this.sprinting && !this.switching && !this.nadeOut && !this.wallBlocked && !boltOff ? 1 : 0;
-    this.adsT += (adsTarget - this.adsT) * (1 - Math.exp(-dt * (this.stats.adsRate ?? 14)));
+    const rate = this.stats.adsRate ?? 14;
+    this.adsT += (adsTarget - this.adsT) * (1 - Math.exp(-dt * rate));
+    // Match the time the sight crosses SIGHTS_UP, with a gentler start and finish.
+    spring(this.sight, adsTarget, 0.63 / rate, dt);
   }
 
   private startReload() {
@@ -1472,21 +1490,22 @@ export class Engine {
     if (this.gun.ammo === 0) this.startReload();
   }
 
-  private updateCamera(dt: number) {
+  private updateZoom() {
     // The sniper's scope magnifies on its lens only: the view round it stays as wide as at the hip
-    const fov = lerp(this.baseFov, this.weaponId === 'sniper' ? this.baseFov : this.adsFov, this.adsT);
-    this.updateSway(dt);
+    const fov = lerp(this.baseFov, this.weaponId === 'sniper' ? this.baseFov : this.adsFov, this.sight.x);
+    const viewFov = lerp(VIEWMODEL_FOV, VIEWMODEL_ADS_FOV, this.sight.x);
+    if (Math.abs(viewFov - this.weapon.camera.fov) > 0.01) this.weapon.setFov(viewFov, this.camera.aspect);
     if (Math.abs(fov - this.camera.fov) > 0.01) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
-      this.weapon.setFov(lerp(VIEWMODEL_FOV, VIEWMODEL_ADS_FOV, this.adsT), this.camera.aspect);
       this.updatePointScale();
     }
+  }
+
+  private updateCamera(dt: number) {
+    this.updateSway(dt);
     const p = this.body.pos;
     if (this.alive) {
-      const hs = Math.hypot(this.body.vel[0], this.body.vel[2]);
-      const moving = this.body.onGround ? Math.min(1, hs / WALK_SPEED) : 0;
-      const bob = Math.sin(this.bobPhase * 2) * 0.03 * moving * (1 - 0.8 * this.adsT);
       // A blast close by shakes the view (not your aim), dying away over a second or two
       this.shake *= Math.exp(-dt * 2.5);
       const t = this.now;
@@ -1494,7 +1513,7 @@ export class Engine {
       const sy = (Math.sin(t * 53 + 2) * 0.6 + Math.sin(t * 29 + 3) * 0.4) * this.shake;
       // Leaning moves the eyes out to the side and tilts the view a little that way
       const eye = this.eyePos();
-      this.camera.position.set(eye[0] + sx * 0.03, eye[1] + bob + sy * 0.03, eye[2]);
+      this.camera.position.set(eye[0] + sx * 0.03, eye[1] + this.motion.cameraY + sy * 0.03, eye[2]);
       this.camera.rotation.set(this.pitch + this.recoilPitch + this.swayPitch + sy * 0.025, this.viewYaw + this.swayYaw + sx * 0.025, -this.lean * LEAN_ROLL + sx * 0.02);
     } else if (!this.spawnedOnce) {
       // On the join screen (or about to spawn for the first time): circling slowly high over the
@@ -1506,15 +1525,16 @@ export class Engine {
     } else {
       // Death cam: drop to the ground and turn towards the killer
       const k = Math.min(1, (this.now - this.deathAt) / 0.8);
-      const e = 1 - Math.pow(1 - k, 3);
+      // Start at the last live view, accelerate into the fall, then settle.
+      const e = k * k * (3 - 2 * k);
       const killer = this.killerId ? this.soldiers.get(this.killerId) : undefined;
       if (killer) {
         const want = yawTowards(killer.position[0] - p[0], killer.position[2] - p[2]);
         this.yaw += angleDiff(this.yaw, want) * (1 - Math.exp(-dt * 3));
         this.pitch += (0 - this.pitch) * (1 - Math.exp(-dt * 3));
       }
-      this.camera.position.set(p[0], p[1] + lerp(this.eye, 0.4, e), p[2]);
-      this.camera.rotation.set(this.pitch, this.yaw, e * 0.45);
+      this.camera.position.set(p[0], p[1] + 0.4, p[2]).lerp(this.deathEye, 1 - e);
+      this.camera.rotation.set(this.pitch, this.yaw, lerp(this.deathRoll, 0.45, e));
     }
   }
 
@@ -1574,8 +1594,10 @@ export class Engine {
         this.swayYaw = this.swayPitch = 0;
         this.switchedAt = -99;
         this.crouching = false;
-        this.crouchT = 0;
-        this.lean = this.wallBlock = 0;
+        this.motion = new ViewMotion();
+        this.adsT = this.sight.x = this.sight.v = 0;
+        this.crouchT = this.crouchSpring.x = this.crouchSpring.v = 0;
+        this.lean = this.leanSpring.x = this.leanSpring.v = this.wallBlock = 0;
         this.toggled.clear(); // respawn standing, at walking pace, not aiming
         this.aimNeedsPress = false;
         this.reloading = false;
@@ -1641,34 +1663,6 @@ export class Engine {
     }
   }
 
-  /**
-   * Another soldier's footsteps, from how far they moved since the last state: a step every stride
-   * while they walk or run on the ground (none in the air, nor for a respawn's jump across the map).
-   */
-  private remoteFootsteps(p: PlayerSnapshot) {
-    const now = this.now;
-    const prev = this.remoteSteps.get(p.id);
-    if (!prev || !p.alive) {
-      this.remoteSteps.set(p.id, { pos: [...p.pos], dist: 0, at: now });
-      return;
-    }
-    const dx = p.pos[0] - prev.pos[0], dy = p.pos[1] - prev.pos[1], dz = p.pos[2] - prev.pos[2];
-    const moved = Math.hypot(dx, dz);
-    const speed = moved / Math.max(1e-3, now - prev.at);
-    prev.pos = [...p.pos];
-    prev.at = now;
-    if (Math.abs(dy) > 0.05 || moved > 3) {
-      prev.dist = 0;
-      return;
-    }
-    if (speed < 1.2) return;
-    prev.dist += moved;
-    const sprint = speed > (WALK_SPEED + SPRINT_SPEED) / 2;
-    if (prev.dist < (sprint ? 2.6 : 2.1)) return;
-    prev.dist = 0;
-    this.audio.remoteStep(p.pos, surfaceAt(p.pos, [0, 1, 0]), p.crouching ? 'crouch' : sprint ? 'sprint' : 'walk');
-  }
-
   private onState(m: Extract<ServerMsg, { t: 'state' }>) {
     const time = typeof m.time === 'number' ? m.time : undefined; // an older server sends none
     if (time !== undefined) this.clock.sample(time, performance.now() / 1000);
@@ -1680,7 +1674,6 @@ export class Engine {
       if (m.players.some((p) => p.id === id && !p.waiting)) continue;
       this.scene.remove(soldier.root);
       this.soldiers.delete(id);
-      this.remoteSteps.delete(id);
       this.remoteBarrels.delete(id);
       if (this.spareSoldiers.length < MAX_PLAYERS - 1) this.spareSoldiers.push(soldier);
       else soldier.dispose();
@@ -1699,7 +1692,6 @@ export class Engine {
         continue;
       }
       if (p.waiting) continue;
-      this.remoteFootsteps(p);
       let s = this.soldiers.get(p.id);
       const fresh = !s;
       if (!s) {
@@ -1834,12 +1826,16 @@ export class Engine {
     this.nadeHeld = false;
     this.nadeKey = null;
     this.weapon.visible = false;
-    this.adsT = 0;
+    this.adsT = this.sight.x = this.sight.v = 0;
     this.killerId = killer;
     const kp = killer ? this.players.get(killer) : undefined;
     this.killedBy = kp ? { name: kp.name, color: kp.color } : this.killedBy;
     if (wasAlive) {
       this.deathAt = this.now;
+      this.deathEye.copy(this.camera.position);
+      this.deathRoll = this.camera.rotation.z;
+      this.yaw = this.camera.rotation.y;
+      this.pitch = this.camera.rotation.x;
       this.audio.death();
     }
   }
@@ -1881,7 +1877,7 @@ export class Engine {
       grenades: this.nades,
       grenadeOut: this.nadeOut,
       crosshairGap: Math.round(gap * 4) / 4, // to a quarter pixel: it doesn't redraw the HUD for less
-      ads: this.adsT > SIGHTS_UP, // crosshair hides as the red dot appears
+      ads: this.sight.x > SIGHTS_UP, // crosshair hides as the red dot appears
       timeLeft: Math.ceil(this.timeLeft), // shown in whole seconds
       phase: this.phase,
       killLimit: this.killLimit,

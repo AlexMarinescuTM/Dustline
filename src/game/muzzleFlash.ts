@@ -175,7 +175,8 @@ export class MuzzleFlash {
   }
 
   update(dt: number) {
-    this.t -= dt;
+    // A long frame before ignition mustn't consume the whole flash.
+    this.t -= this.t === this.life ? Math.min(dt, 1 / 60) : dt;
     const on = this.t > 0;
     this.group.visible = on;
     if (!on) return;

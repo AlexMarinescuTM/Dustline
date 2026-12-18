@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { GRENADE, type ThrowStyle } from '../../shared/constants';
 import type { M67 } from './grenadeModel';
 import { wornM67 } from './grenades';
+import { rotationAt } from './rotationCurve';
 import { PartBuilder, type V3 } from './parts';
 import { bake, gloveHand, handGroup, ViewArm, type Materials } from './viewParts';
 import { palmOf } from './armShape';
@@ -58,12 +59,12 @@ interface Key extends Pose {
 
 /** Hand keys ease between stance poses; throw tracks use cubic interpolation through their keys. */
 class Track {
-  private t: number[];
+  private keys: Key[];
   private pos: THREE.Vector3[];
   private quat: THREE.Quaternion[];
   private elbow: THREE.Vector3[];
   constructor(keys: Key[], continuous = false) {
-    this.t = keys.map((k) => k.t);
+    this.keys = keys;
     this.pos = keys.map((k) => new THREE.Vector3(...k.p));
     this.quat = keys.map((k) => new THREE.Quaternion().setFromEuler(new THREE.Euler(...k.r, ORDER)));
     this.elbow = keys.map((k) => new THREE.Vector3(...k.e));
@@ -72,20 +73,21 @@ class Track {
   private continuous: boolean;
   at(t: number, pos: THREE.Vector3, quat: THREE.Quaternion, elbow: THREE.Vector3) {
     let i = 0;
-    while (i < this.t.length - 2 && t >= this.t[i + 1]) i++;
-    const dt = this.t[i + 1] - this.t[i];
-    const raw = Math.min(1, Math.max(0, (t - this.t[i]) / dt));
+    while (i < this.keys.length - 2 && t >= this.keys[i + 1].t) i++;
+    const dt = this.keys[i + 1].t - this.keys[i].t;
+    const raw = Math.min(1, Math.max(0, (t - this.keys[i].t) / dt));
     const u = this.continuous ? raw : smooth(raw);
     const point = (points: THREE.Vector3[], axis: 'x' | 'y' | 'z') => {
       const a = points[i][axis], b = points[i + 1][axis];
       if (!this.continuous) return a + (b - a) * u;
-      const m0 = i === 0 ? 0 : (points[i + 1][axis] - points[i - 1][axis]) / (this.t[i + 1] - this.t[i - 1]) * dt;
-      const m1 = i + 1 === points.length - 1 ? 0 : (points[i + 2][axis] - points[i][axis]) / (this.t[i + 2] - this.t[i]) * dt;
+      const m0 = i === 0 ? 0 : (points[i + 1][axis] - points[i - 1][axis]) / (this.keys[i + 1].t - this.keys[i - 1].t) * dt;
+      const m1 = i + 1 === points.length - 1 ? 0 : (points[i + 2][axis] - points[i][axis]) / (this.keys[i + 2].t - this.keys[i].t) * dt;
       const u2 = raw * raw, u3 = u2 * raw;
       return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + raw) * m0 + (-2 * u3 + 3 * u2) * b + (u3 - u2) * m1;
     };
     pos.set(point(this.pos, 'x'), point(this.pos, 'y'), point(this.pos, 'z'));
-    quat.slerpQuaternions(this.quat[i], this.quat[i + 1], u);
+    if (this.continuous) rotationAt(this.keys, this.quat, i, u, quat);
+    else quat.slerpQuaternions(this.quat[i], this.quat[i + 1], u);
     elbow.set(point(this.elbow, 'x'), point(this.elbow, 'y'), point(this.elbow, 'z'));
   }
 }
@@ -123,7 +125,7 @@ const pinTrack = (style: ThrowStyle) =>
 
 /** The right hand settling into the throw's stance (the ready stage's progress); it holds there after. */
 const READY_TRACKS: Record<ThrowStyle, Track> = {
-  far: new Track([at(0, DIP), at(0.45, SWING), at(1, COCKED)]),
+  far: new Track([at(0, DIP), at(0.45, SWING), at(1, COCKED)], true),
   near: new Track([at(0, LOW), at(1, LOW_COCKED)]),
 };
 
@@ -344,6 +346,7 @@ export class GrenadeView {
         const u = smooth(t / HOOKED);
         this.ringAt(0, this.v);
         left.position.lerpVectors(this.v2.set(...LEFT_REST.p), this.v, u);
+        left.position.y += 0.022 * Math.sin(Math.PI * u);
         left.quaternion.slerpQuaternions(this.q.setFromEuler(new THREE.Euler(...LEFT_REST.r, ORDER)), LEFT_HOOK, u);
         this.leftElbow.set(...LEFT_REST.e).lerp(LEFT_HOOK_ELBOW, u);
       } else if (t < PIN_OUT) {

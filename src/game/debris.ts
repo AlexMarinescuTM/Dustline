@@ -46,6 +46,7 @@ interface Piece {
   spin: THREE.Vector3; // angular velocity (rad/s)
   age: number;
   resting: boolean;
+  settle: THREE.Quaternion | null;
   bounces: number;
   born: number; // for reusing the oldest
 }
@@ -182,6 +183,7 @@ export class Debris {
       spin: spin ? spin.clone() : new THREE.Vector3((Math.random() - 0.5) * 50, (Math.random() - 0.5) * 20, (Math.random() - 0.5) * 50),
       age: 0,
       resting: false,
+      settle: null,
       bounces: 0,
       born: this.clock,
     };
@@ -199,6 +201,14 @@ export class Debris {
         p.age += dt;
         const moving = !p.resting;
         if (moving) this.step(pool.kind, p, Math.min(dt, 0.05));
+        const settling = p.settle !== null;
+        if (p.settle) {
+          p.quat.slerp(p.settle, 1 - Math.exp(-dt * 32));
+          if (p.quat.angleTo(p.settle) < 0.004) {
+            p.quat.copy(p.settle);
+            p.settle = null;
+          }
+        }
         // After a while on the ground it sinks into the sand
         const sink = p.resting ? Math.max(0, p.age - info.life) : 0;
         if (sink >= 1) {
@@ -207,7 +217,7 @@ export class Debris {
           changed = true;
           return;
         }
-        if (moving || sink > 0) {
+        if (moving || settling || sink > 0) {
           const k = 1 - sink;
           this.m.compose(this.v.copy(p.pos).setY(p.pos.y - sink * info.rest * 2), p.quat, this.s.set(k, k, k));
           pool.mesh.setMatrixAt(i, this.m);
@@ -245,7 +255,7 @@ export class Debris {
           p.resting = true;
           p.vel.set(0, 0, 0);
           const yaw = Math.atan2(2 * (p.quat.w * p.quat.y + p.quat.x * p.quat.z), 1 - 2 * (p.quat.y * p.quat.y + p.quat.z * p.quat.z));
-          p.quat.setFromEuler(new THREE.Euler(0, yaw, Math.PI / 2, 'YXZ'));
+          p.settle = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, Math.PI / 2, 'YXZ'));
           p.pos.y = this.o[1] + this.d[1] * hit.t + r;
           return;
         }
