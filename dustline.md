@@ -426,8 +426,15 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-18 · `art/remington-870-reference`
+**Status:** committed as `de21e1d`; PR pending.
+
+Rebuilt the Remington 870 prop from the owner's supplied [Varuste product photo](https://varuste.net/tiedostot/1/kuva/tuote/alkuperainen/5309155.jpg). Replaced the synthetic furniture with a sculpted walnut stock and pump, black recoil pad, compact rounded receiver, long blued barrel and low vent rib; adjusted the proportions to the reference. Re-rendered the Blender scene and GLB and updated the standalone viewer. The old synthetic-stock render is saved beside the new views for comparison. This remains a visual prop and is not connected to gameplay.
+
+Files: `dustline_blender/weapons/remington_870_field.blend`, `dustline_blender/weapons/scripts/remington_870_prop.py`, `dustline_blender/weapons/glb/remington_870_field.glb`, `dustline_blender/weapons/previews/remington_870_field_*`.
+
 ### 2026-12-18 · `feat/remington-870-prop`
-**Status:** committed as `87b0657`; PR pending.
+**Status:** merged into `dev` (PR #123), after the required Test Run check passed.
 
 Researched the Remington 870's exterior profile from Remington's [870 series page](https://remington-arms.com/870-series/) and a [left-side reference photo](https://teamhcso.com/getattachment/75a78f41-7754-4eb9-aee7-9d97d2069466/bid-2-19-q-a.pdf#page=8). Built a non-functional synthetic-stock field prop in Blender, with a solid receiver, long barrel and tube silhouette, ribbed fore-end, simple sights and a fixed stock. The ~890 mm overall length is this prop's design choice, not a quoted 870 specification. It intentionally has no internals or working action.
 
