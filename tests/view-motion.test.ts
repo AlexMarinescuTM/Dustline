@@ -50,6 +50,19 @@ describe('the step bob', () => {
 });
 
 describe('the landing dip', () => {
+  it('ignores a tiny step down, scales a short drop, and caps a long fall', () => {
+    const peakAfter = (airTime: number) => {
+      const m = new ViewMotion();
+      for (let i = 0; i < airTime * 1000; i++) m.step(0.001, { ...still, onGround: false });
+      return Math.max(...run(0.25, 240, () => ({}), m).map((f) => f.dip));
+    };
+    expect(peakAfter(0.02)).toBe(0);
+    const jump = peakAfter(0.3);
+    expect(jump).toBeGreaterThan(0.8);
+    expect(peakAfter(0.17)).toBeCloseTo(jump / 2, 6);
+    expect(peakAfter(1)).toBeCloseTo(jump, 6);
+  });
+
   it('springs down and back up with a small rebound, never jumping in one frame', () => {
     const fps = 60;
     const f = run(1.5, fps, (t) => ({ onGround: t < 0.2 || t >= 0.5 }));
@@ -63,6 +76,59 @@ describe('the landing dip', () => {
     for (let i = 1; i < f.length; i++) expect(Math.abs(f[i].dip - f[i - 1].dip)).toBeLessThan(0.45); // the old one went 0 → 1
     expect(Math.min(...after.map((x) => x.dip))).toBeGreaterThan(-0.2); // a small rebound
     expect(Math.abs(f.at(-1)!.dip)).toBeLessThan(0.01);
+  });
+});
+
+describe('camera and hands following the feet', () => {
+  const moving = { ...still, speed: 5.5, stridePhase: 0.25 };
+  const pose = (m: ViewMotion) => [m.bx, m.by, m.cameraY, m.roll];
+  const warm = () => {
+    const m = new ViewMotion();
+    for (let i = 0; i < 240; i++) m.step(1 / 120, moving);
+    return m;
+  };
+
+  it('follows the supplied stride phase without advancing an independent clock', () => {
+    const m = warm();
+    const before = pose(m);
+    m.step(0.1, moving);
+    pose(m).forEach((value, i) => expect(value).toBeCloseTo(before[i], 10));
+    expect(m.bx).toBeGreaterThan(0.01);
+    m.step(0, { ...moving, stridePhase: 0.75 });
+    expect(m.bx).toBeLessThan(-0.01);
+    expect(m.cameraY).toBeCloseTo(before[2], 10); // two footfalls per full stride
+  });
+
+  it('wraps the stride without a camera or weapon discontinuity', () => {
+    const m = warm();
+    m.step(0, { ...moving, stridePhase: 1 - 1e-6 });
+    const before = pose(m);
+    m.step(0, { ...moving, stridePhase: 1e-6 });
+    pose(m).forEach((value, i) => expect(Math.abs(value - before[i])).toBeLessThan(1e-6));
+  });
+
+  it('settles the camera and hands after stopping or leaving the ground', () => {
+    for (const input of [still, { ...moving, onGround: false }]) {
+      const m = warm();
+      expect(Math.abs(m.cameraY)).toBeGreaterThan(0.01);
+      for (let i = 0; i < 120; i++) m.step(1 / 120, input);
+      for (const value of pose(m)) expect(Math.abs(value)).toBeLessThan(1e-6);
+    }
+  });
+
+  it('suppresses breathing and reduces camera movement while aiming', () => {
+    const idle = new ViewMotion(), aimed = new ViewMotion();
+    for (let i = 0; i < 60; i++) {
+      idle.step(1 / 120, still);
+      aimed.step(1 / 120, { ...still, ads: 1 });
+    }
+    expect(Math.abs(idle.breath)).toBeGreaterThan(0.5);
+    expect(aimed.breath).toBe(0);
+    const m = warm();
+    const hipCamera = Math.abs(m.cameraY);
+    m.step(0, { ...moving, ads: 1 });
+    expect(Math.abs(m.cameraY)).toBeGreaterThan(0);
+    expect(Math.abs(m.cameraY)).toBeLessThan(hipCamera / 3);
   });
 });
 
