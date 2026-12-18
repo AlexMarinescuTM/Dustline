@@ -433,6 +433,16 @@ src/
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
+### 2026-12-18 · `test/animation-regressions`
+
+**Status** · [Pull request and merge history](https://github.com/AlexMarinescuTM/Dustline/pulls?q=is%3Apr+head%3Atest%2Fanimation-regressions)
+
+- Added 23 regression cases for the animation update: recoil onset, burst momentum, strength, reset and frame-rate independence; wrist keyframes, quaternion sign equivalence, angular velocity continuity and held poses; stride-driven camera/hand movement, phase wrapping, landing strength and aiming suppression.
+- Smoke tests compare motion, growth and opacity at 30/60/144/240 FPS and through a slow frame. Muzzle-flash tests cover slow-frame visibility, normal expiration and switching away/back. Ragdoll tests exercise the real solver and bound scene objects to check interpolation between physics steps, matching poses across frame rates and immediate display of settled bodies.
+- Temporarily removed six behaviors individually (burst momentum accumulation, shared stride phase, wrist tangent continuity, analytic smoke drift, first-frame flash protection and ragdoll interpolation). Each was caught by assertions; all production code was restored. The burst check was strengthened after the first mutation exposed a weak assertion.
+
+**Verification** · Production build and all 463 tests across 43 files passed locally. Tests run in Node without opening the game. Canvas stubs cover texture painting only; these tests check animation state and transforms, not visual quality or GPU/display frame pacing.
+
 ### 2026-12-18 · `feat/animation-continuity`
 
 **Status** · [Pull request and merge history](https://github.com/AlexMarinescuTM/Dustline/pulls?q=is%3Apr+head%3Afeat%2Fanimation-continuity)
