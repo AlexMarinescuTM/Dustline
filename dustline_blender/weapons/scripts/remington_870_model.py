@@ -4,7 +4,8 @@
 #     dustline_blender/weapons/remington_870_field.blend dustline_blender/weapons/previews/remington_870_field
 # Optional extra arguments: a comma list of previews to render (default all), the Cycles samples
 # (default 160), and a GLB path to export (default dustline_blender/weapons/glb/remington_870_field.glb
-# next to the .blend; '-' for none).
+# next to the .blend; '-' for none). The GLB is baked from the worn Blender materials by
+# scripts/remington_870_bake.py, so the viewer shows the same field wear as the Cycles renders.
 #
 # The Remington Model 870 Wingmaster, 12 gauge, a walnut field gun with a 26 in vent-rib barrel,
 # built to its real sizes: 46.5 in (1180 mm) long, a 14.3 in length of pull, the comb 1.5 in and
@@ -193,7 +194,8 @@ def text(name, s, size, at, facing, mat, parent, depth=0.06, align='CENTER'):
 
 
 # ================================================================================================
-# Materials (procedural, Cycles): the BR-7's worn steel (br7_worn_look.py), and polymer and rubber
+# Materials (procedural, Cycles): the BR-7's worn steel and walnut, with the shared field wear
+# layer for the scratches, rubbed finish and dirt used on the other Dustline weapons.
 # ================================================================================================
 def new_mat(name):
     m = bpy.data.materials.new(name)
@@ -935,6 +937,11 @@ pad_back = min((o.matrix_world @ v.co).y for o in bpy.data.objects if o.name == 
 print(f'LENGTH OF PULL {(-165.0 - pad_back) / 25.4:.2f} in (trigger face to the pad); barrel {(MUZZLE - BREECH) / 25.4:.2f} in; '
       f'drop at comb {(RIB_TOP - smooth_table(TOP, -268)) / 25.4:.2f} in, at heel {(RIB_TOP - HEEL[1]) / 25.4:.2f} in')
 
+# Match the other Dustline weapons' shared scratches, rubbed edges, dirt and wood scuffs.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from field_wear import apply_wear
+apply_wear()
+
 if out_blend:
     bpy.ops.wm.save_as_mainfile(filepath=out_blend)
     print('SAVED', out_blend)
@@ -1020,33 +1027,9 @@ if prefix:
     shot('sights', v(0, -400, 40), v(0, 600, 14), 60)
 
 # ================================================================================================
-# GLB for the viewer and the game's tools: flat PBR stand-ins for the procedural Cycles materials
+# The viewer GLB is baked from the same worn materials saved in the .blend.
 # ================================================================================================
-LOOK = {'receiver_steel': ((0.03, 0.034, 0.045), 0.85, 0.3), 'barrel_blued': ((0.03, 0.034, 0.045), 0.85, 0.28),
-        'dark_steel': ((0.045, 0.046, 0.05), 0.75, 0.4), 'bolt_steel': ((0.55, 0.55, 0.56), 1.0, 0.22),
-        'guard_alloy': ((0.035, 0.035, 0.038), 0.4, 0.45), 'rib_matte': ((0.025, 0.028, 0.035), 0.7, 0.55),
-        'walnut_stock': ((0.16, 0.06, 0.022), 0.0, 0.42), 'walnut_fore_end': ((0.16, 0.06, 0.022), 0.0, 0.45),
-        'rubber': ((0.02, 0.02, 0.021), 0.0, 0.88), 'grip_cap': ((0.02, 0.02, 0.022), 0.0, 0.4),
-        'bead_white': ((0.8, 0.79, 0.74), 0.0, 0.25), 'bead_silver': ((0.75, 0.75, 0.76), 1.0, 0.2),
-        'marking_red': ((0.6, 0.04, 0.03), 0.0, 0.5), 'engraving': ((0.09, 0.09, 0.095), 0.6, 0.55)}
 if GLB and GLB != '-':
-    for name, (col, met, rough) in LOOK.items():
-        m = bpy.data.materials.get(name)
-        if not m:
-            continue
-        nt = m.node_tree
-        for nd in list(nt.nodes):
-            nt.nodes.remove(nd)
-        b = nt.nodes.new('ShaderNodeBsdfPrincipled')
-        o = nt.nodes.new('ShaderNodeOutputMaterial')
-        nt.links.new(b.outputs['BSDF'], o.inputs['Surface'])
-        b.inputs['Base Color'].default_value = (*col, 1)
-        b.inputs['Metallic'].default_value = met
-        b.inputs['Roughness'].default_value = rough
-    for o in list(bpy.data.objects):
-        if o.type in ('LIGHT', 'CAMERA'):
-            bpy.data.objects.remove(o)
-    os.makedirs(os.path.dirname(os.path.abspath(GLB)), exist_ok=True)
-    bpy.ops.export_scene.gltf(filepath=os.path.abspath(GLB), export_format='GLB', export_apply=True,
-                              export_materials='EXPORT', export_extras=True, use_visible=False)
-    print('EXPORTED', GLB)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from remington_870_bake import export_worn_glb
+    export_worn_glb(GLB)
