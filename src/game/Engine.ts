@@ -19,6 +19,7 @@ import {
   RESPAWN_TIME,
   MP5,
   RIFLE,
+  SHOTGUN,
   SCOPE_ZOOMS,
   SNIPER,
   SPRINT_SPEED,
@@ -30,6 +31,8 @@ import {
   impactOf,
   reloadPlan,
   rightOf,
+  pelletDirs,
+  shellReloadTime,
   type PrimaryId,
   type ThrowStyle,
   type WeaponId,
@@ -123,6 +126,7 @@ const WALL_REACH: Record<WeaponId, { reach: number; raised: number }> = {
   pistol: { reach: 0.62, raised: 0.38 },
   sniper: { reach: 1.25, raised: 0.5 }, // the sniper rifle's brake, 1.15 m out
   mp5: { reach: 0.75, raised: 0.4 }, // the MP5's muzzle, under half a metre in front of the sights
+  shotgun: { reach: 1.1, raised: 0.5 }, // the 870's muzzle, a metre out with its 26 in barrel
 };
 /** Raised this far (0..1) or more, the gun can't fire or aim down sights. */
 const WALL_BLOCKED = 0.75;
@@ -136,13 +140,20 @@ const fullLoadout = (): Record<WeaponId, GunAmmo> => ({
   pistol: { ammo: PISTOL.magSize, reserve: PISTOL.reserveAmmo },
   sniper: { ammo: SNIPER.magSize, reserve: SNIPER.reserveAmmo },
   mp5: { ammo: MP5.magSize, reserve: MP5.reserveAmmo },
+  shotgun: { ammo: SHOTGUN.magSize, reserve: SHOTGUN.reserveAmmo },
 });
-const coldBarrels = (): Record<WeaponId, BarrelHeat> => ({ rifle: new BarrelHeat(), pistol: new BarrelHeat(), sniper: new BarrelHeat(), mp5: new BarrelHeat() });
-const WEAPON_IDS: readonly WeaponId[] = ['rifle', 'pistol', 'sniper', 'mp5'];
-/** The old magazine each gun drops (debris.ts). */
-const MAG_DEBRIS: Record<WeaponId, DebrisKind> = { rifle: 'rifleMag', pistol: 'pistolMag', sniper: 'sniperMag', mp5: 'mp5Mag' };
-/** A spent case's speed out of the port (m/s): the 9 mm guns' slower, the magnum's slower still (worked by hand). */
-const casingSpeed = (w: WeaponId) => (w === 'pistol' || w === 'mp5' ? 2.4 + Math.random() * 1 : w === 'sniper' ? 2.2 + Math.random() * 0.8 : 3 + Math.random() * 1.2);
+const coldBarrels = (): Record<WeaponId, BarrelHeat> => ({ rifle: new BarrelHeat(), pistol: new BarrelHeat(), sniper: new BarrelHeat(), mp5: new BarrelHeat(), shotgun: new BarrelHeat() });
+const WEAPON_IDS: readonly WeaponId[] = ['rifle', 'pistol', 'sniper', 'mp5', 'shotgun'];
+/** The old magazine each gun drops (debris.ts; the shotgun drops none: it is loaded a shell at a time). */
+const MAG_DEBRIS: Record<WeaponId, DebrisKind> = { rifle: 'rifleMag', pistol: 'pistolMag', sniper: 'sniperMag', mp5: 'mp5Mag', shotgun: 'shotgun' };
+/** A spent case's speed out of the port (m/s): the 9 mm guns' slower, the magnum's and the shotgun's hull slower still (worked by hand). */
+const casingSpeed = (w: WeaponId) =>
+  w === 'pistol' || w === 'mp5' ? 2.4 + Math.random() * 1 : w === 'sniper' || w === 'shotgun' ? 2.2 + Math.random() * 0.8 : 3 + Math.random() * 1.2;
+/** Of a shotgun shot's pellets, this many draw a tracer, and this many make their impact's sound: the rest show only where they struck. */
+const PELLET_TRACERS = 3;
+const PELLET_SOUNDS = 3;
+/** In each shell of a shell-at-a-time reload, the shell clicks into the tube this far through it (Weapon.ts' `shell` stage). */
+const SHELL_SEATED = 0.74;
 
 export interface EngineOptions {
   sensitivity: number;
@@ -234,6 +245,7 @@ export class Engine {
   private reloading = false;
   private reloadStart = 0;
   private reloadJob = reloadPlan(WEAPONS.rifle, 1); // the reload in progress: its length and the gun's capacity after it
+  private shellsLoaded = 0; // a shell-at-a-time reload: the shells it has put in so far
   // The grenade: in hand instead of the gun (nadeOut), how many are left, and the throw under way.
   // Fire throws it far, aim lobs it close: pressing draws the pin, letting go throws.
   private nades: number = GRENADE.count;
@@ -640,14 +652,20 @@ export class Engine {
     this.emitHud();
   };
 
-  /** The sniper rifle's bolt is being worked: how far through (0..1), else null. */
+  /** The action worked by hand after a shot: the sniper rifle's bolt, or the shotgun's pump (its delay after the shot, its length, and where the case comes out). */
+  private get handAction() {
+    return this.weaponId === 'shotgun' ? SHOTGUN.action : { delay: BOLT_DELAY, time: BOLT_TIME, eject: BOLT_EJECT };
+  }
+  /** The sniper rifle's bolt (or the shotgun's pump) is being worked: how far through (0..1), else null. */
   private get boltProgress(): number | null {
-    const u = (this.now - this.boltAt - BOLT_DELAY) / BOLT_TIME;
+    const a = this.handAction;
+    const u = (this.now - this.boltAt - a.delay) / a.time;
     return u >= 0 && u <= 1 ? u : null;
   }
-  /** From the shot until the bolt is closed again. */
+  /** From the shot until the bolt is closed again (or the pump pushed home). */
   private get boltCycling() {
-    return this.now - this.boltAt < BOLT_DELAY + BOLT_TIME;
+    const a = this.handAction;
+    return this.now - this.boltAt < a.delay + a.time;
   }
   /** Sprint, crouch or aim is on: its key is held, or it was toggled on. */
   private isOn(a: ToggleAction) {
@@ -752,6 +770,8 @@ export class Engine {
       wall: this.wallBlock,
       lean: this.lean,
       bolt: this.weaponId === 'sniper' && !this.nadeOut ? this.boltProgress : null,
+      pump: this.weaponId === 'shotgun' && !this.nadeOut ? this.boltProgress : null,
+      shells: this.reloading && this.reloadJob.shells > 0 && this.stats.shells ? { ...this.stats.shells, count: this.reloadJob.shells } : null,
     });
     this.lookDX = this.lookDY = 0;
     this.updateBarrelSmoke(dt);
@@ -1178,11 +1198,36 @@ export class Engine {
     const now = this.now;
     const w = this.stats;
     const gun = this.gun;
-    if (this.reloading && now - this.reloadStart >= this.reloadJob.time) {
+    if (this.reloading && this.reloadJob.shells > 0 && w.shells) {
+      // A shell at a time: each counts once it clicks into the tube. Firing stops the reload after
+      // the shell in hand, once a round is in the gun to fire.
+      const t = now - this.reloadStart;
+      const each = (t - w.shells.enter) / w.shells.each;
+      if (this.fireHeld && this.triggerFresh && (gun.ammo > 0 || each > 0)) this.stopShells(Math.max(0, Math.floor(each)) + 1);
+      const due = Math.min(this.reloadJob.shells, Math.max(0, Math.floor(each + (1 - SHELL_SEATED))));
+      while (this.shellsLoaded < due && gun.reserve > 0) {
+        gun.ammo++;
+        gun.reserve--;
+        this.shellsLoaded++;
+      }
+      if (t >= this.reloadJob.time) this.reloading = false;
+    } else if (this.reloading && now - this.reloadStart >= this.reloadJob.time) {
       const take = Math.min(this.reloadJob.capacity - gun.ammo, gun.reserve);
       gun.ammo += take;
       gun.reserve -= take;
       this.reloading = false;
+    }
+    if (this.weaponId === 'shotgun') {
+      // The pump drawn back throws the spent hull out; a reload asked for meanwhile starts once it is home
+      const u = this.boltProgress;
+      if (!this.boltEjected && u !== null && u >= SHOTGUN.action.eject) {
+        this.boltEjected = true;
+        this.ejectCasing();
+      }
+      if (this.reloadQueued && !this.boltCycling) {
+        this.reloadQueued = false;
+        this.startReload();
+      }
     }
     if (this.weaponId === 'sniper') {
       // The bolt drawn back throws the spent case out: after a shot, or in a reload from empty
@@ -1234,17 +1279,33 @@ export class Engine {
 
   private startReload() {
     const gun = this.gun;
-    const plan = reloadPlan(this.stats, gun.ammo);
+    const plan = reloadPlan(this.stats, gun.ammo, gun.reserve);
     // A full magazine plus the chambered round can't take more
     if (!this.alive || this.nadeOut || this.reloading || this.switching || gun.ammo >= plan.capacity || gun.reserve <= 0) return;
-    if (this.weaponId === 'sniper' && this.boltCycling) {
-      this.reloadQueued = true; // once the bolt is closed
+    if ((this.weaponId === 'sniper' || this.weaponId === 'shotgun') && this.boltCycling) {
+      this.reloadQueued = true; // once the bolt is closed (the pump pushed home)
       return;
     }
     this.reloading = true;
     this.reloadStart = this.now;
     this.reloadJob = plan;
-    this.audio.reload(plan.time, !plan.tactical, this.weaponId);
+    this.shellsLoaded = 0;
+    if (plan.shells > 0 && this.stats.shells) this.audio.shellReload(this.stats.shells, plan.shells, !plan.tactical, 0);
+    else this.audio.reload(plan.time, !plan.tactical, this.weaponId);
+  }
+
+  /**
+   * Cuts a shell-at-a-time reload short (the trigger was pulled): it loads no more than `shells`
+   * (the one in hand, at least), then the gun comes down (or, from empty, the pump chambers one).
+   */
+  private stopShells(shells: number) {
+    const s = this.stats.shells;
+    const job = this.reloadJob;
+    if (!s || shells >= job.shells) return;
+    job.shells = shells;
+    job.time = shellReloadTime(s, shells, job.tactical);
+    this.audio.cancelReload();
+    this.audio.shellReload(s, shells, !job.tactical, this.now - this.reloadStart);
   }
 
   private currentSpread() {
@@ -1323,11 +1384,11 @@ export class Engine {
     else this.audio.casing(p, kind, surface);
   };
 
-  /** A bullet hitting the level: particles and a hole, and the sound of what it hit (surfaces.ts). `dir`: the way it was going. */
-  private bulletImpact(end: Vec3, normal: Vec3, dir?: Vec3) {
+  /** A bullet hitting the level: particles and a hole, and the sound of what it hit (surfaces.ts). `dir`: the way it was going. `sound`: heard (one shotgun shell's pellets: only a few). */
+  private bulletImpact(end: Vec3, normal: Vec3, dir?: Vec3, sound = true) {
     const surface = surfaceAt(end, normal);
     this.effects.impact(end, normal, surface, dir);
-    this.audio.impact(surface, end);
+    if (sound) this.audio.impact(surface, end);
   }
 
   private shoot(now: number) {
@@ -1341,32 +1402,37 @@ export class Engine {
     const aim = dirFromYawPitch(this.viewYaw + this.swayYaw, this.pitch + this.recoilPitch + this.swayPitch);
     const dir = applySpread(aim, this.currentSpread());
     const origin = this.eyePos(); // the bullet leaves from your eyes, out to the side when leaning
+    // A shotgun's pellets: their pattern from a seed the server is sent too, so both see the same
+    const seed = w.pellets ? Math.floor(Math.random() * 2 ** 32) : undefined;
     // `view`: the moment you were seeing the others at, which the server checks the shot against
-    this.net.send({ t: 'shoot', weapon: this.weaponId, origin, dir, seq: this.spawnSeq, ...(this.viewTime !== null ? { view: this.viewTime } : {}) });
+    this.net.send({ t: 'shoot', weapon: this.weaponId, origin, dir, seq: this.spawnSeq, ...(this.viewTime !== null ? { view: this.viewTime } : {}), ...(seed !== undefined ? { seed } : {}) });
 
-    // Predict the impact locally so shooting feels instant (the server decides real hits)
-    const world = raycastWorld(origin, dir, w.range, MAP_BOXES);
-    let t = world ? world.t : w.range;
-    let hitSoldier = false;
-    let hitShielded = false;
-    let hitHead = false;
-    for (const [id, s] of this.soldiers) {
-      if (!s.alive) continue;
-      const drawn = s.drawnPose; // where you see them, which is what the server checks too
-      const h = rayPlayer(origin, dir, s.position, t, drawn.crouching, drawn.yaw, drawn.lean, drawn.pitch);
-      if (h) {
-        t = h.t;
-        hitSoldier = true;
-        hitHead = h.head;
-        hitShielded = !!this.players.get(id)?.shielded; // protected: no damage, so no blood
-      }
-    }
-    const end: Vec3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    // Predict the impacts locally so shooting feels instant (the server decides real hits)
     const muzzle = this.muzzleWorld();
-    this.effects.tracer(muzzle, new THREE.Vector3(...end));
-    if (hitSoldier) {
-      if (!hitShielded) this.effects.blood(end, dir, hitHead, t < BLOOD_NEAR);
-    } else if (world) this.bulletImpact(end, world.normal, dir);
+    const dirs = w.pellets && seed !== undefined ? pelletDirs(dir, seed, w.pellets.count, w.pellets.spread) : [dir];
+    dirs.forEach((d, i) => {
+      const world = raycastWorld(origin, d, w.range, MAP_BOXES);
+      let t = world ? world.t : w.range;
+      let hitSoldier = false;
+      let hitShielded = false;
+      let hitHead = false;
+      for (const [id, s] of this.soldiers) {
+        if (!s.alive) continue;
+        const drawn = s.drawnPose; // where you see them, which is what the server checks too
+        const h = rayPlayer(origin, d, s.position, t, drawn.crouching, drawn.yaw, drawn.lean, drawn.pitch);
+        if (h) {
+          t = h.t;
+          hitSoldier = true;
+          hitHead = h.head;
+          hitShielded = !!this.players.get(id)?.shielded; // protected: no damage, so no blood
+        }
+      }
+      const end: Vec3 = [origin[0] + d[0] * t, origin[1] + d[1] * t, origin[2] + d[2] * t];
+      if (i < PELLET_TRACERS) this.effects.tracer(muzzle, new THREE.Vector3(...end));
+      if (hitSoldier) {
+        if (!hitShielded) this.effects.blood(end, d, hitHead, t < BLOOD_NEAR);
+      } else if (world) this.bulletImpact(end, world.normal, d, i < PELLET_SOUNDS);
+    });
     const fireDir = new THREE.Vector3(...dir);
     this.muzzleLight.flash(muzzle, fireDir);
     this.ownFlashUntil = this.now + 0.06;
@@ -1382,6 +1448,11 @@ export class Engine {
         this.boltEjected = false;
         this.audio.boltCycle(BOLT_TIME, BOLT_DELAY);
       } else this.spentCase = true;
+    } else if (this.weaponId === 'shotgun') {
+      // The pump is worked after every shot, the last too: the hull comes out with it
+      this.boltAt = now;
+      this.boltEjected = false;
+      this.audio.pump(SHOTGUN.action.time, SHOTGUN.action.delay);
     } else this.ejectCasing();
     this.audio.shot(this.weaponId, null);
 
@@ -1657,12 +1728,15 @@ export class Engine {
       // The flash lights up the area around the shooter, unless your own shot has the light
       if (this.now >= this.ownFlashUntil && from.distanceTo(this.camera.position) < 40) this.muzzleLight.flash(from, dir, 0.85);
     }
-    if (m.normal) this.bulletImpact(m.end, m.normal, [m.end[0] - m.origin[0], m.end[1] - m.origin[1], m.end[2] - m.origin[2]]);
-    else if (m.hitPlayer) {
+    // A shotgun's other pellets (the first is the shot's own end): their impacts, and a few tracers
+    const pellets = [{ end: m.end, normal: m.normal, hitPlayer: m.hitPlayer, head: m.head }, ...(Array.isArray(m.pellets) ? m.pellets : [])];
+    pellets.forEach((p, i) => {
+      if (i > 0 && i < PELLET_TRACERS) this.effects.tracer(from, new THREE.Vector3(...p.end));
+      const shotDir: Vec3 = [p.end[0] - m.origin[0], p.end[1] - m.origin[1], p.end[2] - m.origin[2]];
+      if (p.normal) this.bulletImpact(p.end, p.normal, shotDir, i < PELLET_SOUNDS);
       // Right by the camera means you were hit (or it was point-blank): keep the view clear
-      const shotDir: Vec3 = [m.end[0] - m.origin[0], m.end[1] - m.origin[1], m.end[2] - m.origin[2]];
-      this.effects.blood(m.end, shotDir, !!m.head, end.distanceTo(this.camera.position) < BLOOD_NEAR);
-    }
+      else if (p.hitPlayer) this.effects.blood(p.end, shotDir, !!p.head, new THREE.Vector3(...p.end).distanceTo(this.camera.position) < BLOOD_NEAR);
+    });
 
     const cam = this.camera.position;
     const dist = Math.hypot(m.origin[0] - cam.x, m.origin[1] - cam.y, m.origin[2] - cam.z);

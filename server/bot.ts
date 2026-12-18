@@ -8,6 +8,7 @@ import {
   HEAD_CENTER_Y,
   PISTOL,
   MP5,
+  SHOTGUN,
   RIFLE,
   SNIPER,
   SPRINT_SPEED,
@@ -147,9 +148,12 @@ const MIN_CROUCH = 0.8;
 /** An enemy seen this recently (s) still counts as a threat to hide from, out of sight. */
 const THREAT_MEMORY = 3;
 
+/** m: with the shotgun in hand, a bot moves in on anyone further off than this */
+export const SHOTGUN_RANGE = 9;
+
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
 /** Full magazines in every gun. */
-const fullMags = (): Record<WeaponId, number> => ({ rifle: RIFLE.magSize, pistol: PISTOL.magSize, sniper: SNIPER.magSize, mp5: MP5.magSize });
+const fullMags = (): Record<WeaponId, number> => ({ rifle: RIFLE.magSize, pistol: PISTOL.magSize, sniper: SNIPER.magSize, mp5: MP5.magSize, shotgun: SHOTGUN.magSize });
 /**
  * With the sniper rifle: once on target, the bot holds the reticle there this long (s) before it
  * fires, as a player steadies a scoped shot, and again after every bolt cycle.
@@ -222,10 +226,12 @@ export class Bot {
 
   /**
    * Its primary weapon, by its place in the lobby (so a lobby's bots carry a mix, the same each
-   * match): Easy bots the rifle; Medium bots the rifle, every second one the MP5. (HardBot: its own.)
+   * match): Easy bots the rifle; Medium bots the rifle, or (every second one) the MP5 or (every
+   * fourth) the shotgun. (HardBot: its own.)
    */
   protected choosePrimary(slot: number): PrimaryId {
-    return this.skill === 'medium' && slot % 2 === 1 ? 'mp5' : 'rifle';
+    if (this.skill !== 'medium' || slot % 2 === 0) return 'rifle';
+    return slot % 4 === 3 ? 'shotgun' : 'mp5';
   }
 
   onSpawn() {
@@ -503,7 +509,7 @@ export class Bot {
    * are lighter and it barely kicks); two to four aimed shots with the pistol; one with the sniper rifle.
    */
   protected newBurst() {
-    if (this.weapon === 'sniper') return 1;
+    if (this.weapon === 'sniper' || this.weapon === 'shotgun') return 1;
     const [lo, hi] = this.weapon === 'pistol' ? [2, 5] : this.s.burst;
     const k = this.weapon === 'mp5' ? 1.5 : 1;
     return Math.floor(rand(lo * k, hi * k));
@@ -561,8 +567,10 @@ export class Bot {
     const seen = this.sightOf(eye, target, chest);
     const aim: Vec3 = seen && seen !== chest ? seen : [chest[0], chest[1] + 0.05, chest[2]];
     this.aimAndShoot(me, game, eye, aim, dt, now);
-    // Crouched in cover or kneeling: hold the spot instead of strafing
+    // Crouched in cover or kneeling: hold the spot instead of strafing (with the shotgun it closes
+    // in: its pellets do little past 15 m)
     if (me.crouching) me.body.vel[0] = me.body.vel[2] = 0;
+    else if (this.weapon === 'shotgun') this.fightMove(me, target.pos, now, 3, SHOTGUN_RANGE);
     else this.fightMove(me, target.pos, now, 7, 24);
   }
 

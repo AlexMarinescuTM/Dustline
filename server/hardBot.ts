@@ -7,7 +7,7 @@
 //   between bursts, backs off to cover when it is losing (sprinting when it can't shoot) and
 //   ambushes whoever follows. A pre-aimed angle means a faster, steadier first shot.
 // - Weapons (server/bot.ts, manageWeapons): carries the sniper rifle (only Hard bots do; every third
-//   one the MP5 instead, and fights closer with it), and holds each sniper shot on target a moment before firing. Draws the pistol when the rifle runs dry in a fight,
+//   one the MP5 instead, and every sixth the shotgun, and fights closer with them), and holds each sniper shot on target a moment before firing. Draws the pistol when the rifle runs dry in a fight,
 //   when it is shot while reloading or when an enemy gets close, and reloads the rifle only in the
 //   clear (or in cover).
 // - Crouches (server/bot.ts, postureFor): fights from behind low cover with only its head
@@ -26,7 +26,7 @@ import { CROUCH_HEAD_CENTER_Y, EYE_HEIGHT, HEAD_CENTER_Y, WEAPONS, chestHeight, 
 import { angleDiff, dist3, yawTowards, type Vec3 } from '../shared/math';
 import { bodyPoint, lineOfSight } from '../shared/physics';
 import { MAP_BOXES } from '../shared/map';
-import { Bot, COMBAT_MEMORY, COVER_Y_CROUCHED, HALF_FOV, rand } from './bot';
+import { Bot, COMBAT_MEMORY, COVER_Y_CROUCHED, HALF_FOV, SHOTGUN_RANGE, rand } from './bot';
 import type { BotBrain, Style } from './brain';
 import { coverNear, freePointNear, randomFreePoint } from './nav';
 import type { Game, Player } from './game';
@@ -40,9 +40,9 @@ const OVERLOOK = 20; // m: stops this close to a searched spot once it can see i
 const VANTAGE_TRIES = 16; // candidate spots tried when looking for one that overlooks likely places
 const SPRINT_MIN = 12; // m: sprints along a path at least this long, when nothing was seen or heard lately
 /** Rounds: crouched behind low cover in a fight, it reloads its primary below this */
-const EARLY_RELOAD: Record<PrimaryId, number> = { rifle: 10, sniper: 3, mp5: 14 };
+const EARLY_RELOAD: Record<PrimaryId, number> = { rifle: 10, sniper: 3, mp5: 14, shotgun: 3 };
 /** Rounds: this few left in the primary and the enemy not close, it backs off to cover to reload */
-const LOW_AMMO: Record<PrimaryId, number> = { rifle: 4, sniper: 1, mp5: 6 };
+const LOW_AMMO: Record<PrimaryId, number> = { rifle: 4, sniper: 1, mp5: 6, shotgun: 1 };
 /** m: with the sniper rifle, it draws the pistol for an enemy closer than this, and goes back to the rifle past PISTOL_UNTIL */
 const PISTOL_WITHIN = 8;
 const PISTOL_UNTIL = 14;
@@ -88,9 +88,9 @@ export class HardBot extends Bot {
     this.style = brain.styles[0];
   }
 
-  /** Hard bots carry the sniper rifle (only they do), every third one (from the first slot) the MP5. */
+  /** Hard bots carry the sniper rifle (only they do), every third one (from the first slot) the MP5 and every sixth (from the fifth) the shotgun. */
   protected choosePrimary(slot: number): PrimaryId {
-    return slot % 3 === 0 ? 'mp5' : 'sniper';
+    return slot % 3 === 0 ? 'mp5' : slot % 6 === 4 ? 'shotgun' : 'sniper';
   }
 
   // ---- Life events ------------------------------------------------------------------
@@ -316,7 +316,7 @@ export class HardBot extends Bot {
     }
     // A player who keeps beating Hard bots is fought from further away
     const styled = this.style.engageRange + (!target.bot && this.brain.respect(target.name) > 0.6 ? 6 : 0);
-    const want = this.primary === 'mp5' ? Math.min(styled, SMG_RANGE) : styled;
+    const want = this.primary === 'mp5' ? Math.min(styled, SMG_RANGE) : this.primary === 'shotgun' ? Math.min(styled, SHOTGUN_RANGE) : styled;
     this.fightMove(me, target.pos, now, Math.max(4, want - 7), want + 7);
   }
 

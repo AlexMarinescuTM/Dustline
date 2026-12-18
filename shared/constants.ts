@@ -164,7 +164,7 @@ export const INTERMISSION = 10; // seconds between matches
 // Ammunition. How hard a hit shoves a body comes from the round (its caliber), not from the gun
 // that fires it. Damage is still set per weapon for now; it is meant to move here later
 // (caliber-based damage), so that the bullet, not the gun, decides what a hit does.
-export type CaliberId = '7.62x51' | '9x19' | '.338LM';
+export type CaliberId = '7.62x51' | '9x19' | '.338LM' | '12ga';
 
 export interface CaliberStats {
   readonly name: string;
@@ -179,6 +179,7 @@ export const CALIBERS: Record<CaliberId, CaliberStats> = {
   '7.62x51': { name: '7.62×51mm NATO', impact: 1.25 }, // a full-power rifle round shoves harder
   '9x19': { name: '9×19mm Parabellum', impact: 0.7 }, // a pistol round hits a little lighter
   '.338LM': { name: '.338 Lapua Magnum', impact: 2 }, // a magnum sniper round: it knocks a body over
+  '12ga': { name: '12 gauge 00 buckshot', impact: 1.8 }, // the pellets that strike one body, together: a heavy shove up close
 };
 
 /** What wounded someone: a round (its caliber), or a grenade's blast and fragments ('frag'). */
@@ -197,22 +198,22 @@ export function impactOf(cause: HitCause, damage = 0): number {
   return Object.hasOwn(CALIBERS, cause) ? CALIBERS[cause].impact : 1;
 }
 
-// Weapons. Every player carries a primary (their loadout's: the battle rifle or the sniper rifle)
-// and the pistol. Medium and Hard bots draw the pistol when the primary runs dry in a fight
+// Weapons. Every player carries a primary (their loadout's: the battle rifle, the MP5, the shotgun
+// or the sniper rifle) and the pistol. Medium and Hard bots draw the pistol when the primary runs dry in a fight
 // (server/bot.ts, manageWeapons), and Hard bots carry the sniper rifle; Easy bots only use the rifle.
-export type WeaponId = 'rifle' | 'pistol' | 'sniper' | 'mp5';
+export type WeaponId = 'rifle' | 'pistol' | 'sniper' | 'mp5' | 'shotgun';
 /** The weapons a loadout can take as its primary (the pistol is always carried as well). */
-export type PrimaryId = 'rifle' | 'sniper' | 'mp5';
-export const PRIMARIES: readonly PrimaryId[] = ['rifle', 'mp5', 'sniper'];
+export type PrimaryId = 'rifle' | 'sniper' | 'mp5' | 'shotgun';
+export const PRIMARIES: readonly PrimaryId[] = ['rifle', 'mp5', 'shotgun', 'sniper'];
 export const DEFAULT_PRIMARY: PrimaryId = 'rifle';
 /** True only for a weapon a loadout can take as its primary. */
-export const isPrimaryId = (v: unknown): v is PrimaryId => v === 'rifle' || v === 'sniper' || v === 'mp5';
+export const isPrimaryId = (v: unknown): v is PrimaryId => v === 'rifle' || v === 'sniper' || v === 'mp5' || v === 'shotgun';
 
 export interface WeaponStats {
   readonly name: string;
   readonly caliber: CaliberId; // the round it fires
   readonly auto: boolean; // true: keeps firing while the trigger is held
-  readonly damage: number;
+  readonly damage: number; // a shotgun's: each pellet's (see pellets)
   readonly headshotMultiplier: number;
   readonly fireInterval: number; // seconds between shots
   readonly magSize: number;
@@ -237,6 +238,24 @@ export interface WeaponStats {
   readonly falloff?: { readonly from: number; readonly to: number; readonly least: number };
   /** How quickly the gun comes up to the eye (the aim's rate, 1/s; 14 if not given). */
   readonly adsRate?: number;
+  /**
+   * A shotgun: each shot is `count` pellets, spread round where it is aimed in a pattern at most
+   * `spread` radians out (pelletDirs). Each pellet does `damage` (with the falloff and the headshot
+   * multiplier); the spread above (hipSpread...) moves the whole pattern.
+   */
+  readonly pellets?: { readonly count: number; readonly spread: number };
+  /**
+   * Loaded a shell at a time into a tube magazine, instead of a magazine change (seconds): bringing
+   * the gun up to load (`enter`), each shell (`each`), and lowering it again (`exit`), or, from
+   * empty, working the action to chamber a shell (`rack`). Firing stops it after the shell in hand.
+   * Then reloadTime is one shell's and emptyReloadTime the rack's (see reloadPlan).
+   */
+  readonly shells?: { readonly enter: number; readonly each: number; readonly exit: number; readonly rack: number };
+  /**
+   * Worked by hand between shots (a pump or a bolt): `delay` after the shot, the action is worked
+   * over `time` seconds; the spent case comes out at `eject` of the way through.
+   */
+  readonly action?: { readonly delay: number; readonly time: number; readonly eject: number };
 }
 
 export const RIFLE = {
@@ -338,6 +357,40 @@ export const MP5 = {
   adsRate: 20,
 } as const satisfies WeaponStats;
 
+/**
+ * The shotgun, after the Remington 870 Wingmaster in 12 gauge: pump action, a 4-shell tube
+ * magazine (and one in the chamber), a 26 in vent-rib barrel with a bead sight, 00 buckshot. Each
+ * shell throws 8 pellets in a pattern (pelletDirs): up close all of them strike and one shell kills,
+ * but the pattern opens with distance and the pellets slow, so past 15 m it takes two or more. The
+ * pump is worked after every shot (action); it is reloaded a shell at a time (shells), and firing
+ * stops the reload after the shell in hand.
+ */
+export const SHOTGUN = {
+  name: '870 Wingmaster Shotgun',
+  caliber: '12ga',
+  auto: false,
+  damage: 15, // each of 8 pellets: 120 when all strike (one shell kills out to 10 m)
+  headshotMultiplier: 1.5,
+  fireInterval: 0.8, // a shot, the pump worked, and back on target
+  magSize: 4, // the tube; one more rides in the chamber
+  reserveAmmo: 24,
+  reloadTime: 0.5, // a shell into the tube (see shells)
+  emptyReloadTime: 0.65, // the pump worked to chamber one
+  range: 80,
+  hipSpread: 0.02, // the pattern's middle: a shotgun is pointed from the hip
+  adsSpread: 0.004,
+  moveSpread: 0.015,
+  airSpread: 0.04,
+  recoil: 0.055, // a 12 gauge load into the shoulder
+  recoilRandom: 0.015,
+  bloom: 0,
+  falloff: { from: 6, to: 30, least: 0.25 }, // each pellet 3.75 past 30 m
+  adsRate: 13,
+  pellets: { count: 8, spread: 0.03 }, // an open (improved cylinder) pattern: about 60 cm across at 10 m
+  shells: { enter: 0.3, each: 0.5, exit: 0.3, rack: 0.65 },
+  action: { delay: 0.12, time: 0.5, eject: 0.45 },
+} as const satisfies WeaponStats;
+
 /** A hit's damage from `w` at `distance` (m), before the headshot multiplier: see WeaponStats.falloff. */
 export function damageAt(w: WeaponStats, distance: number): number {
   const f = w.falloff;
@@ -349,7 +402,7 @@ export function damageAt(w: WeaponStats, distance: number): number {
 /** The sniper rifle's scope: what each press of the aim button steps through (×, from the hip view). */
 export const SCOPE_ZOOMS = [4, 8] as const;
 
-export const WEAPONS: Record<WeaponId, WeaponStats> = { rifle: RIFLE, pistol: PISTOL, sniper: SNIPER, mp5: MP5 };
+export const WEAPONS: Record<WeaponId, WeaponStats> = { rifle: RIFLE, pistol: PISTOL, sniper: SNIPER, mp5: MP5, shotgun: SHOTGUN };
 /** The weapons a player with `primary` carries: that primary and the pistol. */
 export const carried = (primary: PrimaryId): readonly WeaponId[] => [primary, 'pistol'];
 export const WEAPON_SWITCH_TIME = 0.35; // seconds to raise the other weapon (no firing meanwhile)
@@ -357,10 +410,57 @@ export const WEAPON_SWITCH_TIME = 0.35; // seconds to raise the other weapon (no
 /**
  * A reload started with `ammo` rounds in the gun. With rounds left it is a tactical reload: faster,
  * and the chambered round stays, so the gun holds magSize + 1. From empty it is slower (rack the bolt).
+ * A gun loaded a shell at a time (WeaponStats.shells) takes as many shells as it has room for and
+ * `reserve` allows (`shells`), and its time is theirs (shellReloadTime); others' `shells` is 0.
  */
-export function reloadPlan(w: WeaponStats, ammo: number) {
+export function reloadPlan(w: WeaponStats, ammo: number, reserve = Infinity) {
   const tactical = ammo > 0;
-  return { tactical, time: tactical ? w.reloadTime : w.emptyReloadTime, capacity: w.magSize + (tactical ? 1 : 0) };
+  const capacity = w.magSize + (tactical ? 1 : 0);
+  if (!w.shells) return { tactical, time: tactical ? w.reloadTime : w.emptyReloadTime, capacity, shells: 0 };
+  const shells = Math.max(0, Math.min(capacity - ammo, reserve));
+  return { tactical, time: shellReloadTime(w.shells, shells, tactical), capacity, shells };
+}
+
+/** A shell-at-a-time reload of `shells` shells: up, each shell, and down (or, from empty, the action worked). */
+export function shellReloadTime(s: NonNullable<WeaponStats['shells']>, shells: number, tactical: boolean) {
+  return s.enter + shells * s.each + (tactical ? s.exit : s.rack);
+}
+
+/**
+ * The pellets of one shotgun shot (WeaponStats.pellets): `count` directions round `dir` (a unit
+ * vector), the first near its middle and the rest in a ring out to `spread` radians, every other
+ * one nearer the middle, the ring turned and each pellet nudged by `seed`. The shooter's client
+ * and the server both work them out from the same seed, so they agree on where every pellet went.
+ */
+export function pelletDirs(dir: readonly [number, number, number], seed: number, count: number, spread: number): [number, number, number][] {
+  let a = seed >>> 0;
+  const rnd = () => {
+    // mulberry32
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const [dx, dy, dz] = dir;
+  // two directions square to `dir` and to each other
+  const ax = Math.abs(dy) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  let ux = ax[1] * dz - ax[2] * dy, uy = ax[2] * dx - ax[0] * dz, uz = ax[0] * dy - ax[1] * dx;
+  const ul = Math.hypot(ux, uy, uz);
+  ux /= ul; uy /= ul; uz /= ul;
+  const vx = dy * uz - dz * uy, vy = dz * ux - dx * uz, vz = dx * uy - dy * ux;
+  const turn = rnd() * Math.PI * 2;
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < count; i++) {
+    const ring = i === 0 ? 0.12 : i % 2 === 1 ? 0.55 : 1;
+    const r = spread * Math.min(1, ring * (0.85 + 0.3 * rnd()));
+    const ang = i === 0 ? rnd() * Math.PI * 2 : turn + ((i - 1) / Math.max(1, count - 1)) * Math.PI * 2 + (rnd() - 0.5) * 0.5;
+    const x = Math.cos(ang) * Math.tan(r), y = Math.sin(ang) * Math.tan(r);
+    const px = dx + ux * x + vx * y, py = dy + uy * x + vy * y, pz = dz + uz * x + vz * y;
+    const l = Math.hypot(px, py, pz);
+    out.push([px / l, py / l, pz / l]);
+  }
+  return out;
 }
 
 /** True only for a real weapon id (not an inherited name such as "constructor"). */
