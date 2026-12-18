@@ -428,7 +428,7 @@ src/
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
 
 ### 2026-12-18 · `art/remington-870-remodel`
-**Status:** committed; PR to `dev` open.
+**Status:** merged into `dev` (PR #125), after the required Test Run check passed.
 
 The owner asked for the Remington 870 in `remington_870_field.blend` to be modelled correctly, after some research. The PR #124 prop was a block receiver with flat plates stuck on, a wire trigger guard hanging low, a straight fat stock with no grip or comb, a short round fore-end and a thin magazine tube. It is replaced by a new model of the 870 Wingmaster, 12 gauge, with a walnut stock and a 26 in vent-rib barrel.
 
