@@ -106,6 +106,7 @@ input {
   line-height: 1;
   color: var(--text);
   text-shadow: 0 4px 0 rgba(0, 0, 0, 0.4);
+  transform-origin: left center;
   animation: logo-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
@@ -181,8 +182,7 @@ input {
 @keyframes logo-in {
   from {
     opacity: 0;
-    letter-spacing: 0.2em;
-    filter: blur(6px);
+    transform: translateY(5px) scale(1.035);
   }
 }
 
@@ -253,7 +253,7 @@ input {
   letter-spacing: 0.14em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: color 0.15s, background-size 0.28s cubic-bezier(0.2, 0.7, 0.2, 1), padding-left 0.18s, text-shadow 0.2s;
+  transition: color 0.15s, background-size 0.28s cubic-bezier(0.2, 0.7, 0.2, 1), text-shadow 0.2s;
   animation: item-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
@@ -289,8 +289,16 @@ input {
   outline: none;
   color: var(--sand);
   background-size: 100% 100%;
-  padding-left: 27px;
   text-shadow: 0 0 18px rgba(232, 195, 106, 0.35);
+}
+
+.menu-item > span {
+  display: inline-block;
+  transition: transform 0.18s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.menu-item:is(:hover, :focus-visible) > span {
+  transform: translateX(6px);
 }
 
 .menu-item:hover::before,
@@ -330,7 +338,6 @@ input {
 
 .menu-item.sub:hover,
 .menu-item.sub:focus-visible {
-  padding-left: 47px;
   color: var(--sand);
 }
 
@@ -1414,7 +1421,7 @@ kbd {
 @keyframes popup {
   0% {
     opacity: 0;
-    transform: translate(-50%, 10px) scale(1.2);
+    transform: translate(-50%, 7px) scale(1.06);
   }
   12% {
     opacity: 1;
@@ -1422,6 +1429,7 @@ kbd {
   }
   75% {
     opacity: 1;
+    transform: translate(-50%, 0);
   }
   100% {
     opacity: 0;
@@ -1493,7 +1501,8 @@ kbd {
 .health .fill {
   height: 100%;
   background: linear-gradient(90deg, #8fb35a, #c3d97a);
-  transition: width 0.15s;
+  transform-origin: left;
+  transition: transform 0.15s ease-out;
 }
 
 .health .fill.low {
@@ -1564,6 +1573,12 @@ kbd {
   background: rgba(255, 255, 255, 0.08);
   border-radius: 2px;
   overflow: hidden;
+}
+
+.reload div,
+.scope-breath > span {
+  transform-origin: left;
+  transition: transform 60ms linear;
 }
 
 .reload div {
@@ -1942,4 +1957,27 @@ kbd {
 
 .scope-breath.gasping > span {
   background: var(--red);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud .health .fill,
+  .hud .reload div,
+  .hud .scope-breath > span {
+    transition: none;
+  }
+
+  .hud .kf,
+  .hud .kill-popup,
+  .hud .hitmarker {
+    animation-name: hud-fade;
+  }
+
+  .hud .kf {
+    animation-direction: reverse;
+  }
+}
+
+@keyframes hud-fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }

@@ -840,13 +840,13 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
         <div className="menu-main">
           <nav className="menu-nav" aria-label="Main menu" onKeyDown={arrowNav}>
             <button type="button" className={itemClass('offline')} onClick={() => setView('offline')}>
-              Play Offline
+              <span>Play Offline</span>
             </button>
             <button type="button" className={itemClass('online')} onClick={() => setView('online')}>
-              Play Online
+              <span>Play Online</span>
             </button>
             <button type="button" className={itemClass('loadout')} onClick={() => setView('loadout')}>
-              Loadout
+              <span>Loadout</span>
             </button>
             <button
               type="button"
@@ -854,16 +854,16 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
               aria-expanded={optionsOpen}
               onClick={() => setView('controls')}
             >
-              Options
+              <span>Options</span>
             </button>
             {optionsOpen &&
               OPTIONS.map((o) => (
                 <button key={o.view} type="button" className={itemClass(o.view, ' sub')} onClick={() => setView(o.view)}>
-                  {o.label}
+                  <span>{o.label}</span>
                 </button>
               ))}
             <button type="button" className={itemClass('exit', ' exit')} onClick={exit}>
-              Exit
+              <span>Exit</span>
             </button>
           </nav>
 

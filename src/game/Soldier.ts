@@ -33,6 +33,7 @@ import { addHead, eyeCentres, headLook } from './soldierHead';
 import { eyeTexture, faceTextures, hairAt, SKIN_STRANDS, withFur, withSkin } from './faceTextures';
 import { bootGeometry } from './boot';
 import { ease, smoothLimb, soft, softBand } from './softShapes';
+import { Recoil } from './viewMotion';
 import { Footwork, spring, type FootOut, type FootXZ } from './footwork';
 import { posedHand, SOLDIER_RIFLE } from './handPoses';
 import {
@@ -446,6 +447,13 @@ export class Soldier {
   private vel = new THREE.Vector3(); // smoothed world velocity of the rendered body
   private local = new THREE.Vector3(); // the same, in body space (forward is -z)
   private phase = 0; // gait cycle, 0..1
+  get stridePhase() { return this.phase; }
+  footfall: 'walk' | 'sprint' | 'crouch' | null = null;
+  private recoil = new Recoil();
+  private landing = { x: 0, v: 0 };
+  private fallingSpeed = 0;
+  private grounded = true;
+  private levelTime = 0;
   private gait = 0; // 0 standing .. 1 moving, smoothed
   private air = 0; // 0 grounded .. 1 clearly airborne, smoothed
   private crouch = 0; // 0 standing .. 1 crouched, smoothed
@@ -857,12 +865,8 @@ export class Soldier {
     this.renderTime = null;
     this.viewer = null;
     this.lastHit = null;
-    this.initialized = this.alive = this.settleRagdoll = this.scoped = this.anchorFeet = false;
-    this.pitch = this.lean = this.phase = this.gait = this.air = this.crouch = this.wallRaise = this.hitT = 0;
-    this.shotAt = -Infinity;
-    this.footwork = new Footwork();
-    for (const s of Object.values(this.react)) s.reset();
-    for (const s of [this.gaitS, this.runS, this.sprintS, this.crouchS, this.aimS]) s.x = s.v = 0;
+    this.initialized = this.alive = this.settleRagdoll = this.scoped = false;
+    this.pitch = this.lean = this.crouch = this.wallRaise = this.hitT = 0;
     this.muzzleFlash.hide();
     this.glint.visible = false;
     this.tag.material.map?.dispose();
@@ -875,6 +879,17 @@ export class Soldier {
   viewFrom(camera: THREE.Vector3, magnification: number) {
     this.viewer = camera;
     this.detail.update(camera.distanceToSquared(this.root.position), magnification);
+  }
+
+  private resetMotion() {
+    this.phase = this.air = this.gait = this.fallingSpeed = this.levelTime = 0;
+    this.grounded = true;
+    this.anchorFeet = false;
+    this.shotAt = -Infinity;
+    this.recoil.reset();
+    this.footwork = new Footwork();
+    for (const s of Object.values(this.react)) s.reset();
+    for (const s of [this.gaitS, this.runS, this.sprintS, this.crouchS, this.aimS, this.landing]) s.x = s.v = 0;
   }
 
   /** A snapshot of this soldier; `serverTime`: the server's clock when it was taken. */
@@ -894,6 +909,10 @@ export class Soldier {
       this.root.position.copy(this.target);
       this.last.copy(this.target);
       this.vel.set(0, 0, 0);
+      this.resetMotion();
+      this.pitch = this.targetPitch;
+      this.lean = p.lean ?? 0;
+      this.crouchS.x = p.crouching ? 1 : 0;
       this.yaw = this.targetYaw;
       if (!this.initialized && !p.alive) this.settleRagdoll = true; // already lying there
       this.initialized = true;
@@ -956,7 +975,7 @@ export class Soldier {
    * the camera is there too, then animated. Hidden while dead, as the death cam drops to where the
    * body stood; it appears standing again at the next spawn.
    */
-  follow(dt: number, alive: boolean, pos: Vec3, yaw: number, pitch: number, crouching: boolean, lean = 0) {
+  follow(dt: number, alive: boolean, pos: Vec3, yaw: number, pitch: number, crouching: boolean, lean = 0, grounded = true) {
     this.root.visible = alive;
     if (!alive) {
       this.alive = false;
@@ -971,16 +990,19 @@ export class Soldier {
       // Just spawned: no burst of speed from the jump, and the crouch as it is
       this.last.copy(this.target);
       this.vel.set(0, 0, 0);
+      this.resetMotion();
       this.crouch = this.crouchS.x = this.targetCrouch;
       this.crouchS.v = 0;
       this.alive = true;
     }
+    this.grounded = grounded;
     this.root.position.copy(this.target);
     this.update(dt);
   }
 
   flash() {
     this.muzzleFlash.fire();
+    this.recoil.fire(this.shown === 'mp5' ? 0.6 : this.shown === 'rifle' ? 1 : 1.5);
     this.shotAt = this.time;
   }
 
@@ -1066,7 +1088,22 @@ export class Soldier {
     const inv = 1 / Math.max(dt, 1e-3);
     this.tmp.set((p.x - this.last.x) * inv, (p.y - this.last.y) * inv, (p.z - this.last.z) * inv);
     this.last.copy(p);
-    this.vel.lerp(this.tmp, Math.min(1, dt * 10));
+    this.vel.lerp(this.tmp, 1 - Math.exp(-dt * 10));
+    this.footfall = null;
+    this.recoil.update(dt);
+    // Remote snapshots have no ground flag. Keep the knees tucked through the apex,
+    // where the vertical speed passes through zero before the descent.
+    if (!this.firstPerson) {
+      this.levelTime = Math.abs(this.tmp.y) > 0.5 ? 0 : this.levelTime + dt;
+      if (this.levelTime === 0) this.grounded = false;
+      else if (this.fallingSpeed > 0 || this.levelTime > 0.09) this.grounded = true;
+    }
+    if (!this.grounded && this.tmp.y < -0.5) this.fallingSpeed = Math.max(this.fallingSpeed, -this.tmp.y);
+    else if (this.grounded && this.fallingSpeed > 0) {
+      this.landing.v += Math.min(2.4, 0.3 * this.fallingSpeed);
+      this.fallingSpeed = 0;
+    }
+    spring(this.landing, 0, 0.09, dt);
 
     if (this.ragdoll) {
       this.ragdoll.update(dt);
@@ -1126,14 +1163,14 @@ export class Soldier {
    */
   private animate(dt: number) {
     this.local.set(this.vel.x, 0, this.vel.z).applyAxisAngle(UP, -this.yaw);
-    const speed = this.alive ? Math.hypot(this.local.x, this.local.z) : 0;
+    const speed = Math.hypot(this.local.x, this.local.z);
 
     spring(this.crouchS, this.targetCrouch, 0.065, dt);
     this.crouch = THREE.MathUtils.clamp(this.crouchS.x, 0, 1);
     spring(this.gaitS, smoothstep(0.25, 1.4, speed), 0.1, dt);
     this.gait = THREE.MathUtils.clamp(this.gaitS.x, 0, 1);
-    const airborne = this.alive && Math.abs(this.vel.y) > 1.4 ? 1 : 0;
-    this.air += (airborne - this.air) * Math.min(1, dt * 8);
+    const airborne = this.alive && !this.grounded ? 1 : 0;
+    this.air += (airborne - this.air) * (1 - Math.exp(-dt * (airborne ? 10 : 24)));
 
     spring(this.runS, smoothstep(2.0, 3.2, speed), 0.06, dt);
     // Sprinting is picked from speed, but a player who fires has stopped sprinting while still
@@ -1147,8 +1184,10 @@ export class Soldier {
     const run = THREE.MathUtils.clamp(this.runS.x, 0, 1) * (1 - 0.7 * this.crouch); // 0 walking .. 1 running (with a flight phase)
     const sprint = THREE.MathUtils.clamp(this.sprintS.x, 0, 1) * (1 - this.crouch); // the rifle comes down
     const ads = THREE.MathUtils.clamp(this.aimS.x, 0, 1) * (1 - sprint);
-    const dirX = speed > 1e-3 ? this.local.x / speed : 0;
-    const dirZ = speed > 1e-3 ? this.local.z / speed : -1;
+    // Shorten the stride through a direction reversal. Normalizing tiny velocities
+    // would swing the feet from full forward to full backward in one frame.
+    const dirX = this.local.x / Math.max(1.4, speed);
+    const dirZ = this.local.z / Math.max(1.4, speed);
     const forward = -dirZ; // 1 walking forwards, -1 backwards, 0 strafing
     const g = this.gait * (1 - this.air);
 
@@ -1160,7 +1199,7 @@ export class Soldier {
     // How low the hips go: knees bend more for a run, a sprint and a crouch
     const sink = (0.05 + 0.03 * run + 0.03 * sprint) * g;
     const react = this.react;
-    const hipBase = HIP_Y - CROUCH_DROP * this.crouch - sink - react.dip.x; // a hit makes the knees give
+    const hipBase = HIP_Y - CROUCH_DROP * this.crouch - sink - react.dip.x - this.landing.x; // a hit makes the knees give
     this.body.position.set(react.shoveX.x, 0, react.shoveZ.x); // ...and the body stagger
     // Planted foot travel: what the gait wants (a long contact walking, a short one running),
     // but no more than the legs can reach from that hip height (the heel lifts at the end)
@@ -1174,7 +1213,12 @@ export class Soldier {
     const wanted = THREE.MathUtils.lerp(0.6, 0.3 - 0.05 * sprint, run) * cycle;
     const stride = Math.min(wanted, maxStride);
     const duty = THREE.MathUtils.clamp(stride / cycle, 0.18, 0.66); // share of the cycle each foot is down
-    this.phase = (this.phase + rate * dt) % 1;
+    const previous = this.phase;
+    this.phase = (previous + rate * dt * smoothstep(0.25, 0.8, speed) * (1 - this.air)) % 1;
+    // The boots touch down half a cycle apart. Play the step on the frame we see it.
+    if (this.alive && this.grounded && this.air < 0.15 && speed > 1.2 && Math.floor(previous * 2) !== Math.floor(this.phase * 2)) {
+      this.footfall = this.targetCrouch ? 'crouch' : speed > 7 ? 'sprint' : 'walk';
+    }
 
     // Hips: lowest as each foot takes the weight, over the standing leg, dropping on the swing side
     const step = Math.cos(2 * Math.PI * (this.phase - duty / 2)); // +1: left foot mid-stance, -1: right
@@ -1209,16 +1253,24 @@ export class Soldier {
         const t = u / duty;
         s = stride * (0.5 - t);
         toe = -0.55 * smoothstep(0.65, 1, t); // the heel rises before toe-off...
-        h = 0.05 * smoothstep(0.6, 1, t) * g; // ...lifting the ankle, so the leg reaches further back
+        h = 0.05 * smoothstep(0.6, 1, t); // ...lifting the ankle, so the leg reaches further back
       } else {
         const t = (u - duty) / (1 - duty);
         // Running, the foot keeps going back and up after toe-off (the heel kicks up), then the
         // knee drives it forward to land a little ahead
         const e = t * t * (3 - 2 * t);
         const late = THREE.MathUtils.lerp(e, smoothstep(0.15, 1, t), run);
-        s = stride * (late - 0.5) - 0.1 * run * Math.sin(Math.PI * Math.min(1, t * 1.8)) * (1 - t);
-        h = lift * Math.sin(Math.PI * Math.pow(t, THREE.MathUtils.lerp(0.75, 0.55, run))); // highest early: heel up behind
-        toe = THREE.MathUtils.lerp(-0.6, 0.25, t);
+        // Carry the planted foot's backward speed through both ends of the swing.
+        // Taper that motion close to the contacts so a sprint can't overextend the leg.
+        const edge = Math.min(t, 1 - t);
+        const travel = stride * (1 - duty) / duty;
+        const sweep = edge * Math.max(0, 1 - edge / 0.13) ** 2 * travel;
+        s = stride * (late - 0.5) + (t < 0.5 ? -sweep : sweep);
+        // Keep the heel height and toe angle at lift-off, clear the ground early,
+        // then roll the toe back to level as the heel lands.
+        const peak = 0.44 - 0.12 * run;
+        h = 0.05 + (lift - 0.05) * smoothstep(0, peak, t) - lift * smoothstep(peak, 1, t);
+        toe = -0.55 + 0.76 * smoothstep(0.12, 0.78, t) - 0.21 * smoothstep(0.78, 1, t);
       }
       // Side steps: a wider stance, and a foot never crosses over to the other side
       let fx = leg.side * (HIP_X + 0.015 + 0.07 * Math.abs(dirX) * g) + dirX * s * g;
@@ -1248,7 +1300,7 @@ export class Soldier {
       let toe = this.footToe[i] * (1 - w);
       const twist = p.twist * w;
       // In the air: one knee drawn up, the other leg trailing
-      if (this.air > 0.01) {
+      if (this.air > 0) {
         const a = this.air;
         fx = THREE.MathUtils.lerp(fx, leg.side * HIP_X, a);
         fy = THREE.MathUtils.lerp(fy, hipY - (i === 0 ? 0.5 : 0.72), a);
@@ -1303,8 +1355,8 @@ export class Soldier {
     const swing = Math.sin(2 * Math.PI * this.phase);
     const raise = this.wallRaise * this.wallRaise * (3 - 2 * this.wallRaise) * (1 - sprint);
     this.hold.rotation.set(
-      -0.62 * sprint - 0.02 * g * (1 - sprint) * Math.cos(4 * Math.PI * (this.phase - duty / 2)) + 0.85 * raise,
-      0.3 * sprint + 0.1 * sprint * swing,
+      0.04 * this.recoil.kick - 0.62 * sprint - 0.02 * g * (1 - sprint) * Math.cos(4 * Math.PI * (this.phase - duty / 2)) + 0.85 * raise,
+      0.3 * sprint + 0.1 * sprint * swing + 0.008 * this.recoil.yaw,
       -0.25 * sprint + 0.02 * g * swing,
     );
     // All of it about the shoulder pocket, so the butt stays in it; against a wall he also lifts the

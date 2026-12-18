@@ -54,7 +54,6 @@ export class Grenades {
 
   private mesh() {
     const mesh = this.spare.pop() ?? this.template.clone();
-    mesh.quaternion.random();
     this.scene.add(mesh);
     return mesh;
   }
@@ -70,8 +69,8 @@ export class Grenades {
   }
 
   /** Your own throw, shown at once (`owner`: your id). */
-  predict(owner: string, pos: Vec3, vel: Vec3) {
-    this.make(null, owner, pos, vel);
+  predict(owner: string, pos: Vec3, vel: Vec3, rotation: THREE.Quaternion) {
+    this.make(null, owner, pos, vel).mesh.quaternion.copy(rotation);
   }
 
   /**
@@ -82,7 +81,7 @@ export class Grenades {
     if (this.list.some((g) => g.id === id)) return;
     const mine = this.list.find((g) => g.id === null && g.owner === owner);
     if (!mine) {
-      this.make(id, owner, pos, vel);
+      this.make(id, owner, pos, vel).mesh.quaternion.random();
       return;
     }
     mine.id = id;

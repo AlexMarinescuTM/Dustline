@@ -90,6 +90,10 @@ function frameQuat(axis: THREE.Vector3, side: THREE.Vector3, out: THREE.Quaterni
 export class Ragdoll {
   private p: THREE.Vector3[]; // where each point is
   private q: THREE.Vector3[]; // where it was a step ago
+  // The solver changes q for friction and impacts. Retain the actual previous pose
+  // separately so render frames between the 120 Hz steps can interpolate it.
+  private previous: THREE.Vector3[];
+  private drawn: THREE.Vector3[];
   private links: Link[] = [];
   private hinges: Hinge[] = [];
   private boxes: Box[];
@@ -138,6 +142,8 @@ export class Ragdoll {
       this.q[i].copy(this.p[i]);
     }
 
+    this.previous = this.p.map((p) => p.clone());
+    this.drawn = this.p.map((p) => p.clone());
     const d = (a: number, b: number) => this.p[a].distanceTo(this.p[b]);
     const rigid = (a: number, b: number) => this.links.push({ a, b, min: d(a, b), max: d(a, b) });
     const range = (a: number, b: number, min: number, max: number) => this.links.push({ a, b, min, max });
@@ -219,14 +225,20 @@ export class Ragdoll {
     this.acc = Math.min(this.acc + dt, STEP * 12);
     while (this.acc >= STEP && !this.asleep) {
       this.acc -= STEP;
+      if (this.acc < STEP) {
+        for (let i = 0; i < JOINT_COUNT; i++) this.previous[i].copy(this.p[i]);
+      }
       this.step();
     }
     if (this.age > MAX_AGE) this.asleep = true;
+    const t = this.asleep ? 1 : this.acc / STEP;
+    for (let i = 0; i < JOINT_COUNT; i++) this.drawn[i].lerpVectors(this.previous[i], this.p[i], t);
   }
 
   /** Runs the simulation ahead (a body that was already lying there when first seen). */
   settle(seconds: number) {
     for (let t = 0; t < seconds && !this.asleep; t += STEP) this.step();
+    for (let i = 0; i < JOINT_COUNT; i++) this.drawn[i].copy(this.previous[i].copy(this.p[i]));
   }
 
   /** Remembers how each part sits on the points now (call before the first `apply`). */
@@ -261,7 +273,7 @@ export class Ragdoll {
   }
 
   private ref(r: Ref, out: THREE.Vector3) {
-    return typeof r === 'number' ? out.copy(this.p[r]) : out.addVectors(this.p[r[0]], this.p[r[1]]).multiplyScalar(0.5);
+    return typeof r === 'number' ? out.copy(this.drawn[r]) : out.addVectors(this.drawn[r[0]], this.drawn[r[1]]).multiplyScalar(0.5);
   }
 
   private dir(pair: readonly [Ref, Ref], out: THREE.Vector3) {

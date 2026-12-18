@@ -21,10 +21,12 @@ interface Speck {
 function newSpeck(w: number, h: number, anywhere: boolean): Speck {
   const bokeh = Math.random() < BOKEH_SHARE;
   const depth = bokeh ? 1 : 0.25 + Math.random() * 0.6;
+  // Choose one entry edge so a recycled speck can't appear in the middle.
+  const fromLeft = !anywhere && Math.random() < 0.7;
   return {
     // A new speck drifts in from the left edge or rises from the bottom
-    x: anywhere || Math.random() < 0.5 ? Math.random() * w : -20,
-    y: anywhere ? Math.random() * h : Math.random() < 0.5 ? h + 20 : Math.random() * h,
+    x: fromLeft ? -20 : Math.random() * w,
+    y: anywhere || fromLeft ? Math.random() * h : h + 20,
     depth,
     size: bokeh ? 7 + Math.random() * 9 : 0.7 + depth * 2.2,
     alpha: bokeh ? 0.05 + Math.random() * 0.06 : 0.12 + depth * 0.45,
@@ -102,13 +104,13 @@ export function MenuDust() {
     };
 
     const step = (t: number) => {
-      const dt = Math.min(0.1, (t - last) / 1000);
+      const dt = Math.max(0, Math.min(0.1, (t - last) / 1000));
       last = t;
       for (let i = 0; i < specks.length; i++) {
         const s = specks[i];
         // A light breeze to the right and upwards; nearer specks move faster
         s.x += (9 + 16 * s.depth) * dt + Math.sin(t * 0.0004 * s.sway + s.phase) * 6 * s.depth * dt;
-        s.y -= (3 + 7 * s.depth) * dt;
+        s.y -= (3 + (7 + 4 * Math.cos(t * 0.0007 * s.sway + s.phase)) * s.depth) * dt;
         if (s.x > w + 30 || s.y < -30) specks[i] = newSpeck(w, h, false);
       }
       draw(t);
