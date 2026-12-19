@@ -1,7 +1,7 @@
 {
   "sources": {
     "ffsl": {
-      "title": "The Free Firearm Sound Library (AR-15 and Walther PPQ master tracks)",
+      "title": "The Free Firearm Sound Library (AR-15, Walther PPQ, Benelli Nova, Tikka T3, Carl Gustav M45 and PPSh master tracks)",
       "url": "https://github.com/buddingmonkey/FreeFirearmsSFXLibrary (a mirror of the 2014 Kickstarter library, https://www.kickstarter.com/projects/bjjaszcz/the-firearm-sound-library)",
       "author": "Ben Jaszczak, Still North Media",
       "license": "CC0 1.0 Universal (public domain dedication)"
@@ -19,7 +19,26 @@
     "reload.boltHome": 3,
     "reload.rack": 3,
     "reload.slideHome": 3,
-    "reload.pistolMagRelease": 4
+    "reload.pistolMagRelease": 4,
+    "gunshotOwn.shotgun": 10,
+    "gunshot.shotgun": 13,
+    "gunshotMid.shotgun": 11,
+    "gunshotFar.shotgun": 5,
+    "gunshotOwn.sniper": 10,
+    "gunshot.sniper": 13,
+    "gunshotMid.sniper": 11,
+    "gunshotFar.sniper": 5,
+    "gunshotOwn.mp5": 8,
+    "gunshot.mp5": 13,
+    "gunshotMid.mp5": 11,
+    "gunshotFar.mp5": 5,
+    "reload.pumpBack": 3,
+    "reload.pumpHome": 3,
+    "reload.shellIn": 2,
+    "reload.boltLift": 2,
+    "reload.boltBack": 3,
+    "reload.boltForward": 3,
+    "distantBurst": 5
   },
   "limits": {
     "gunshotOwn.rifle": 16,
@@ -34,14 +53,34 @@
     "reload.rack": 5,
     "reload.chargeHome": 4,
     "reload.slideHome": 5,
-    "reload.pistolMagRelease": 4
+    "reload.pistolMagRelease": 4,
+    "gunshotOwn.shotgun": 16,
+    "gunshot.shotgun": 16,
+    "gunshotMid.shotgun": 10,
+    "gunshotFar.shotgun": 6,
+    "gunshotOwn.sniper": 16,
+    "gunshot.sniper": 16,
+    "gunshotMid.sniper": 10,
+    "gunshotFar.sniper": 6,
+    "gunshotOwn.mp5": 16,
+    "gunshot.mp5": 16,
+    "gunshotMid.mp5": 10,
+    "gunshotFar.mp5": 6,
+    "reload.pumpBack": 4,
+    "reload.pumpHome": 4,
+    "reload.shellIn": 4,
+    "reload.boltLift": 4,
+    "reload.boltBack": 4,
+    "reload.boltForward": 4,
+    "distantBurst": 8
   },
   "leads": {
     "reload.magIn": 0.32,
     "reload.boltHome": 0.012,
     "reload.rack": 0.228,
     "reload.slideHome": 0.012,
-    "reload.pistolMagIn": 0.12
+    "reload.pistolMagIn": 0.12,
+    "reload.shellIn": 0.18
   },
   "slots": {
     "gunshotOwn.rifle": [
@@ -538,6 +577,476 @@
         "dur": 0.2,
         "highpass": 150,
         "note": "release trigger after firing"
+      }
+    ],
+    "gunshotOwn.shotgun": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_18.wav",
+        "start": 1.475,
+        "dur": 1
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_18.wav",
+        "start": 21.599,
+        "dur": 1
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_20.wav",
+        "start": 1.134,
+        "dur": 1
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_20.wav",
+        "start": 5.209,
+        "dur": 1
+      }
+    ],
+    "gunshot.shotgun": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_19.wav",
+        "start": 1.197,
+        "dur": 0.75
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_19.wav",
+        "start": 21.322,
+        "dur": 0.75
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_21.wav",
+        "start": 1.685,
+        "dur": 0.75
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_21.wav",
+        "start": 17.536,
+        "dur": 0.75
+      }
+    ],
+    "gunshotMid.shotgun": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_14.wav",
+        "start": 1.223,
+        "dur": 1.25
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_14.wav",
+        "start": 7.548,
+        "dur": 1.25
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_16.wav",
+        "start": 1.157,
+        "dur": 1.25
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_16.wav",
+        "start": 7.029,
+        "dur": 1.25
+      }
+    ],
+    "gunshotFar.shotgun": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_15.wav",
+        "start": 1.085,
+        "dur": 1.45
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_15.wav",
+        "start": 7.411,
+        "dur": 1.45
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_17.wav",
+        "start": 0.892,
+        "dur": 1.45
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_17.wav",
+        "start": 6.763,
+        "dur": 1.45
+      }
+    ],
+    "gunshotOwn.sniper": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_26.wav",
+        "start": 0.848,
+        "dur": 1.1
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_26.wav",
+        "start": 8.936,
+        "dur": 1.1
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_28.wav",
+        "start": 0.721,
+        "dur": 1.1
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_28.wav",
+        "start": 11.676,
+        "dur": 1.1
+      }
+    ],
+    "gunshot.sniper": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_27.wav",
+        "start": 0.737,
+        "dur": 0.8
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_27.wav",
+        "start": 8.825,
+        "dur": 0.8
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_29.wav",
+        "start": 0.571,
+        "dur": 0.8
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_29.wav",
+        "start": 11.527,
+        "dur": 0.8
+      }
+    ],
+    "gunshotMid.sniper": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_22.wav",
+        "start": 0.703,
+        "dur": 1.4
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_22.wav",
+        "start": 9.575,
+        "dur": 1.4
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_24.wav",
+        "start": 0.749,
+        "dur": 1.4
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_24.wav",
+        "start": 7.401,
+        "dur": 1.4
+      }
+    ],
+    "gunshotFar.sniper": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_23.wav",
+        "start": 0.916,
+        "dur": 1.5
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_23.wav",
+        "start": 9.789,
+        "dur": 1.5
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_25.wav",
+        "start": 0.704,
+        "dur": 1.5
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_25.wav",
+        "start": 7.335,
+        "dur": 1.5
+      }
+    ],
+    "gunshotOwn.mp5": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_26.wav",
+        "start": 0.274,
+        "dur": 0.56
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_26.wav",
+        "start": 3.063,
+        "dur": 0.56
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_26.wav",
+        "start": 6.915,
+        "dur": 0.56
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_32.wav",
+        "start": 0.301,
+        "dur": 0.56
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_32.wav",
+        "start": 3.492,
+        "dur": 0.56
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_32.wav",
+        "start": 6.718,
+        "dur": 0.56
+      }
+    ],
+    "gunshot.mp5": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_25.wav",
+        "start": 0.184,
+        "dur": 0.46
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_25.wav",
+        "start": 2.973,
+        "dur": 0.46
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_25.wav",
+        "start": 6.825,
+        "dur": 0.46
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_31.wav",
+        "start": 0.304,
+        "dur": 0.46
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_31.wav",
+        "start": 3.495,
+        "dur": 0.46
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_31.wav",
+        "start": 6.721,
+        "dur": 0.46
+      }
+    ],
+    "gunshotMid.mp5": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_14.wav",
+        "start": 0.442,
+        "dur": 0.9
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_14.wav",
+        "start": 3.208,
+        "dur": 0.9
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_14.wav",
+        "start": 6.022,
+        "dur": 0.9
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_14.wav",
+        "start": 9.199,
+        "dur": 0.9
+      }
+    ],
+    "gunshotFar.mp5": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_13.wav",
+        "start": 0.229,
+        "dur": 1.1
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_13.wav",
+        "start": 2.995,
+        "dur": 1.1
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_13.wav",
+        "start": 5.81,
+        "dur": 1.1
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_13.wav",
+        "start": 8.986,
+        "dur": 1.1
+      }
+    ],
+    "reload.pumpBack": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_4.wav",
+        "start": 1.006,
+        "dur": 0.28,
+        "highpass": 100
+      }
+    ],
+    "reload.pumpHome": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_5.wav",
+        "start": 1.084,
+        "dur": 0.28,
+        "highpass": 100
+      }
+    ],
+    "reload.shellIn": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_3.wav",
+        "start": 1.686,
+        "dur": 0.31,
+        "highpass": 100
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_3.wav",
+        "start": 7.186,
+        "dur": 0.31,
+        "highpass": 100
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_3.wav",
+        "start": 12.011,
+        "dur": 0.31,
+        "highpass": 100
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Nova/O_3.wav",
+        "start": 15.091,
+        "dur": 0.31,
+        "highpass": 100
+      }
+    ],
+    "reload.boltLift": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_6.wav",
+        "start": 1.032,
+        "dur": 0.18,
+        "highpass": 100
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_6.wav",
+        "start": 4.339,
+        "dur": 0.18,
+        "highpass": 100
+      }
+    ],
+    "reload.boltBack": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_9.wav",
+        "start": 0.298,
+        "dur": 0.27,
+        "highpass": 100
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_9.wav",
+        "start": 2.071,
+        "dur": 0.27,
+        "highpass": 100
+      }
+    ],
+    "reload.boltForward": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_12.wav",
+        "start": 0.509,
+        "dur": 0.22,
+        "highpass": 100
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Tikka/W_12.wav",
+        "start": 2.416,
+        "dur": 0.22,
+        "highpass": 100
+      }
+    ],
+    "distantBurst": [
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_15.wav",
+        "start": 0.479,
+        "dur": 2.2
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/Carl Gustav M45_Swedish K/G_15.wav",
+        "start": 4.093,
+        "dur": 2.2
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/PPSh/P_16.wav",
+        "start": 0.276,
+        "dur": 2.2
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/PPSh/P_16.wav",
+        "start": 5.235,
+        "dur": 2.2
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/PPSh/P_16.wav",
+        "start": 9.031,
+        "dur": 2.2
+      },
+      {
+        "src": "ffsl",
+        "file": "ffsl/PPSh/P_16.wav",
+        "start": 12.984,
+        "dur": 2.2
       }
     ]
   }

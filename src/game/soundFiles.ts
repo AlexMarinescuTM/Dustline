@@ -19,7 +19,26 @@ export const SOUND_GAINS: Record<string, number> = {
   'reload.boltHome': 3,
   'reload.rack': 3,
   'reload.slideHome': 3,
-  'reload.pistolMagRelease': 4
+  'reload.pistolMagRelease': 4,
+  'gunshotOwn.shotgun': 10,
+  'gunshot.shotgun': 13,
+  'gunshotMid.shotgun': 11,
+  'gunshotFar.shotgun': 5,
+  'gunshotOwn.sniper': 10,
+  'gunshot.sniper': 13,
+  'gunshotMid.sniper': 11,
+  'gunshotFar.sniper': 5,
+  'gunshotOwn.mp5': 8,
+  'gunshot.mp5': 13,
+  'gunshotMid.mp5': 11,
+  'gunshotFar.mp5': 5,
+  'reload.pumpBack': 3,
+  'reload.pumpHome': 3,
+  'reload.shellIn': 2,
+  'reload.boltLift': 2,
+  'reload.boltBack': 3,
+  'reload.boltForward': 3,
+  'distantBurst': 5
 };
 /** Where a sound's moment to time it by falls in each of its recordings (s), if not at the start: a magazine's seating click, the bolt or slide slamming home. */
 export const SOUND_LEADS: Record<string, number> = {
@@ -27,7 +46,8 @@ export const SOUND_LEADS: Record<string, number> = {
   'reload.boltHome': 0.012,
   'reload.rack': 0.228,
   'reload.slideHome': 0.012,
-  'reload.pistolMagIn': 0.12
+  'reload.pistolMagIn': 0.12,
+  'reload.shellIn': 0.18
 };
 export const SOUND_FILES: Record<string, number> = {
   'gunshotOwn.rifle': 5,
@@ -51,5 +71,24 @@ export const SOUND_FILES: Record<string, number> = {
   'reload.pistolMagRelease': 1,
   'reload.pistolMagIn': 2,
   'reload.pistolDry': 1,
-  'reload.pistolTriggerReset': 1
+  'reload.pistolTriggerReset': 1,
+  'gunshotOwn.shotgun': 4,
+  'gunshot.shotgun': 4,
+  'gunshotMid.shotgun': 4,
+  'gunshotFar.shotgun': 4,
+  'gunshotOwn.sniper': 4,
+  'gunshot.sniper': 4,
+  'gunshotMid.sniper': 4,
+  'gunshotFar.sniper': 4,
+  'gunshotOwn.mp5': 6,
+  'gunshot.mp5': 6,
+  'gunshotMid.mp5': 4,
+  'gunshotFar.mp5': 4,
+  'reload.pumpBack': 1,
+  'reload.pumpHome': 1,
+  'reload.shellIn': 4,
+  'reload.boltLift': 2,
+  'reload.boltBack': 2,
+  'reload.boltForward': 2,
+  'distantBurst': 6
 };
