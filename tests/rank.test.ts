@@ -14,11 +14,11 @@ describe('XP', () => {
     expect(killXp({ bot: true })).toBe(XP.bot.medium); // a bot of unknown difficulty: the server's default
   });
 
-  it('a headshot kill on a bot adds a bonus: hard 25, medium 10; nothing on easy bots or humans', () => {
+  it('a headshot kill adds a bonus: hard bots 25, humans 20, medium bots 10; nothing on easy bots', () => {
     expect(headshotXp({ bot: true, skill: 'hard' })).toBe(25);
+    expect(headshotXp({ bot: false })).toBe(20);
     expect(headshotXp({ bot: true, skill: 'medium' })).toBe(10);
     expect(headshotXp({ bot: true, skill: 'easy' })).toBe(0);
-    expect(headshotXp({ bot: false })).toBe(0);
   });
 
   it('an assist: 10, on anyone whose kill counts', () => {

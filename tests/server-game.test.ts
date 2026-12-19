@@ -651,7 +651,7 @@ describe('XP for kills and assists (shared/rank.ts)', () => {
     ]);
   });
 
-  it('a headshot kill adds a bonus after the kill: hard bots 25, medium 10; none on easy bots or humans', () => {
+  it('a headshot kill adds a bonus after the kill: hard bots 25, humans 20, medium bots 10; none on easy bots', () => {
     const host = join('Host', null, ['easy', 'medium', 'hard', 'hard'])!;
     const rival = join('Rival')!; // (takes a hard bot's place)
     spawnAll();
@@ -664,6 +664,7 @@ describe('XP for kills and assists (shared/rank.ts)', () => {
       [bot('hard').id, 'kill', 100],
       [bot('hard').id, 'headshot', 25],
       [rival.id, 'kill', 100],
+      [rival.id, 'headshot', 20],
     ]);
   });
 

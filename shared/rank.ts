@@ -90,13 +90,14 @@ export const MAX_LEVEL = RANKS.length;
 
 /**
  * XP per kill, by who was killed: a hard bot or a human 100, a medium bot 50. Easy bots give
- * nothing (too easy to count). A headshot kill on a bot adds a bonus: hard 25, medium 10. An assist
- * gives 10, on anyone whose kill counts.
+ * nothing (too easy to count). A headshot kill adds a bonus: a hard bot 25, a human 20, a medium bot
+ * 10. An assist gives 10, on anyone whose kill counts.
  */
 export const XP = {
   bot: { easy: 0, medium: 50, hard: 100 } satisfies Record<BotSkill, number>,
   player: 100,
   headshot: { easy: 0, medium: 10, hard: 25 } satisfies Record<BotSkill, number>,
+  playerHeadshot: 20,
   assist: 10,
 } as const;
 
@@ -111,9 +112,9 @@ export function killXp(v: XpVictim): number {
   return v.bot ? XP.bot[v.skill ?? 'medium'] : XP.player;
 }
 
-/** The bonus for killing `v` with a headshot: bots only (hard 25, medium 10). */
+/** The bonus for killing `v` with a headshot: a hard bot 25, a human 20, a medium bot 10, an easy bot nothing. */
 export function headshotXp(v: XpVictim): number {
-  return v.bot ? XP.headshot[v.skill ?? 'medium'] : 0;
+  return v.bot ? XP.headshot[v.skill ?? 'medium'] : XP.playerHeadshot;
 }
 
 /** The XP for an assist on `v`'s death: only when killing them counts. */
