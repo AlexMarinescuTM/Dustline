@@ -40,6 +40,7 @@ import {
   pelletDirs,
   shellReloadTime,
   shellStages,
+  shellsLoaded,
   fullLoad,
 } from '../shared/constants';
 
@@ -126,6 +127,26 @@ describe('reloadPlan', () => {
     for (let i = 1; i < all.length; i++) expect(all[i].start).toBeCloseTo(all[i - 1].start + all[i - 1].time, 9);
     // the gun can fire again after enter, a shell and the rack: 1.45 s into a reload from empty
     expect(all[2].start + all[2].time).toBeCloseTo(s.enter + s.each + s.rack, 9);
+  });
+  it('counts the first shell from empty only once the pump has chambered it', () => {
+    // (a weapon switch cuts a reload short: before the pump the gun has nothing to fire)
+    const s = SHOTGUN.shells!;
+    const seated = 0.74;
+    const empty = shellStages(s, 5, false);
+    const rackEnd = s.enter + s.each + s.rack;
+    expect(shellsLoaded(empty, s.enter + s.each, seated)).toBe(0); // in the tube, not chambered
+    expect(shellsLoaded(empty, rackEnd - 0.01, seated)).toBe(0); // the pump still being worked
+    expect(shellsLoaded(empty, rackEnd, seated)).toBe(1);
+    expect(shellsLoaded(empty, rackEnd + s.enter + seated * s.each, seated)).toBe(2); // the next into the tube
+    expect(shellsLoaded(empty, shellReloadTime(s, 5, false), seated)).toBe(5);
+    // one shell from empty: it counts as the pump closes, as the reload ends
+    expect(shellsLoaded(shellStages(s, 1, false), rackEnd - 0.01, seated)).toBe(0);
+    expect(shellsLoaded(shellStages(s, 1, false), rackEnd, seated)).toBe(1);
+    // with rounds left there is no pump: each counts as it clicks into the tube
+    const topUp = shellStages(s, 3, true);
+    expect(shellsLoaded(topUp, s.enter + seated * s.each - 0.01, seated)).toBe(0);
+    expect(shellsLoaded(topUp, s.enter + seated * s.each, seated)).toBe(1);
+    expect(shellsLoaded(topUp, s.enter + s.each + seated * s.each, seated)).toBe(2);
   });
 });
 

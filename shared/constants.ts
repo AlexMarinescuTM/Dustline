@@ -467,6 +467,17 @@ export function shellReloadTime(s: NonNullable<WeaponStats['shells']>, shells: n
   const last = steps[steps.length - 1];
   return last.start + last.time;
 }
+/**
+ * How many shells a shell-at-a-time reload of `steps` has loaded `t` seconds in. Each counts once
+ * it clicks into the tube, `seated` of the way through its step; but from empty the first counts
+ * only once the pump has chambered it (the end of the rack): until then the gun has nothing to
+ * fire, so a reload cut short before the pump (a weapon switch) leaves it empty.
+ */
+export function shellsLoaded(steps: readonly ShellStep[], t: number, seated: number): number {
+  const rack = steps.find((s) => s.stage === 'rack');
+  if (rack && t < rack.start + rack.time) return 0;
+  return steps.filter((s) => s.stage === 'shell' && t >= s.start + seated * s.time).length;
+}
 /** Where a shell-at-a-time reload is `t` seconds in: its step, and how far through it (0..1). */
 export function shellStepAt(steps: readonly ShellStep[], t: number): { step: ShellStep; u: number } {
   let step = steps[0];

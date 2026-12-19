@@ -33,6 +33,7 @@ import {
   rightOf,
   pelletDirs,
   shellReloadTime,
+  shellsLoaded,
   shellStages,
   fullLoad,
   type PrimaryId,
@@ -231,6 +232,10 @@ export class Engine {
   private zoomedAt = -99; // when the wheel last changed the zoom
   private boltAt = -99;
   private boltEjected = true;
+  // A bolt or pump put away before it was worked through (a weapon switch, or a grenade taken out):
+  // it is worked once that gun is back up, and the gun can't fire until it is. `ejected`: its case
+  // is already out
+  private unworked: Partial<Record<WeaponId, { ejected: boolean }>> = {};
   private reloadQueued = false;
   private spentCase = false;
   // The scope's sway, and your breath held to still it (seconds of it left; out of breath: gasping)
@@ -1050,16 +1055,18 @@ export class Engine {
       if (this.nadeStage !== 'idle') return; // the pin is out: the grenade has to be thrown
       this.nadeOut = false;
     } else if (id === this.weaponId) return;
+    const cycling = this.boltCycling;
+    this.putActionAway();
     this.weaponId = id;
-    if (this.reloading || this.boltCycling) {
-      this.reloading = false; // putting a gun away cancels its reload (or the bolt's working: it is closed when it comes back)
+    if (this.reloading || cycling) {
+      this.reloading = false; // putting a gun away cancels its reload (and stops its bolt or pump: putActionAway)
       this.audio.cancelReload();
     }
-    this.boltAt = -99;
     this.reloadQueued = false;
     this.scopeWanted = false;
     this.switchedAt = this.now;
     this.drawTime = WEAPON_SWITCH_TIME;
+    this.takeActionUp();
     // The aim ends with the gun that was aimed: the new gun comes up at the hip. A held aim key
     // needs a new press, and a toggled aim is switched off.
     this.toggled.delete('aim');
@@ -1072,10 +1079,12 @@ export class Engine {
   /** Takes a grenade in hand. `quick`: a quick throw, up faster and back to the gun after. */
   private selectGrenade(quick: boolean) {
     if (!this.alive || this.phase !== 'playing' || this.nadeOut || this.nades <= 0) return;
-    if (this.reloading) {
-      this.reloading = false; // putting the gun away cancels its reload
+    if (this.reloading || this.boltCycling) {
+      this.reloading = false; // putting the gun away cancels its reload (and stops its bolt or pump)
       this.audio.cancelReload();
     }
+    this.putActionAway();
+    this.reloadQueued = false;
     this.weapon.holster();
     this.nadeOut = true;
     this.nadeQuick = quick;
@@ -1099,8 +1108,33 @@ export class Engine {
     this.nadeKey = null;
     this.switchedAt = this.now;
     this.drawTime = WEAPON_SWITCH_TIME;
+    this.takeActionUp();
     this.audio.weaponSwitch();
     this.emitHud();
+  }
+
+  /** The gun is put away: a bolt or pump not yet worked through is left to be worked when it comes back (unworked). */
+  private putActionAway() {
+    if ((this.weaponId === 'sniper' || this.weaponId === 'shotgun') && this.boltCycling) this.unworked[this.weaponId] = { ejected: this.boltEjected };
+    this.boltAt = -99;
+  }
+
+  /**
+   * The gun comes up (switchedAt, over drawTime): a bolt or pump it was put away with is worked
+   * from the start once it is up, throwing the case out if it is still in, and it can't fire until
+   * that is done. So a switch never skips the bolt or the pump.
+   */
+  private takeActionUp() {
+    const left = this.unworked[this.weaponId];
+    if (!left) return;
+    delete this.unworked[this.weaponId];
+    const a = this.handAction;
+    const up = this.switchedAt + this.drawTime;
+    this.boltAt = up - a.delay;
+    this.boltEjected = left.ejected;
+    const delay = Math.max(0, up - this.now);
+    if (this.weaponId === 'shotgun') this.audio.pump(a.time, delay);
+    else this.audio.boltCycle(a.time, delay);
   }
 
   private setNadeStage(stage: GrenadeStage) {
@@ -1219,8 +1253,9 @@ export class Engine {
     const w = this.stats;
     const gun = this.gun;
     if (this.reloading && this.reloadJob.shells > 0 && w.shells) {
-      // A shell at a time (shellStages): each counts once it clicks into the tube. Firing stops the
-      // reload after the shell in hand (from empty, not before the first is chambered).
+      // A shell at a time (shellStages): each counts once it clicks into the tube, and from empty the
+      // first once the pump has chambered it (shellsLoaded). Firing stops the reload after the shell
+      // in hand (from empty, not before the first is chambered).
       const t = now - this.reloadStart;
       const steps = shellStages(w.shells, this.reloadJob.shells, this.reloadJob.tactical);
       const shells = steps.filter((s) => s.stage === 'shell');
@@ -1228,7 +1263,7 @@ export class Engine {
         this.stopShells(Math.max(1, shells.filter((s) => t >= s.start).length));
         this.shotAfterReload = true; // (a click: kept, even if let go before the reload ends)
       }
-      const due = shells.filter((s) => t >= s.start + SHELL_SEATED * s.time).length;
+      const due = shellsLoaded(steps, t, SHELL_SEATED);
       while (this.shellsLoaded < due && gun.reserve > 0) {
         gun.ammo++;
         gun.reserve--;
@@ -1272,7 +1307,10 @@ export class Engine {
         this.startReload();
       }
     }
-    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading && !this.switching && !this.nadeOut && !this.wallBlocked;
+    // The bolt or pump must be worked through first: after a shot fireInterval covers that, but not
+    // when the gun was put away half-worked and its action is worked as it comes back (takeActionUp)
+    const handWorking = (this.weaponId === 'sniper' || this.weaponId === 'shotgun') && this.boltCycling;
+    const canShoot = this.alive && this.phase === 'playing' && this.locked && !this.reloading && !this.switching && !this.nadeOut && !this.wallBlocked && !handWorking;
     // Firing ends a sprint, and the first shot waits until the gun is up out of the sprint carry
     // (about 0.11 s): a shot never leaves the gun while it is still turned for running. A click
     // in that time is kept, so the shot comes as soon as the gun is up.
@@ -1588,6 +1626,7 @@ export class Engine {
         this.zoomIdx = 0;
         this.boltAt = -99;
         this.boltEjected = true;
+        this.unworked = {}; // fresh guns
         this.reloadQueued = false;
         this.spentCase = false;
         this.breath = BREATH_HOLD;
