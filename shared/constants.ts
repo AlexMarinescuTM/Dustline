@@ -362,8 +362,8 @@ export const MP5 = {
 /**
  * The shotgun, after the Remington 870 Wingmaster in 12 gauge: pump action, a 4-shell tube
  * magazine (and one in the chamber), a 26 in vent-rib barrel with a bead sight, 00 buckshot. Each
- * shell throws 8 pellets in a pattern (pelletDirs): up close all of them strike and one shell kills,
- * but the pattern opens with distance and the pellets slow, so past about 15 m it takes two or more.
+ * shell throws 8 pellets in a pattern (pelletDirs): up close three pellets kill and one shell always
+ * does, but the pattern opens with distance and the pellets slow, so past about 22 m it takes two or more.
  * The pump is worked after every shot (action); it is reloaded a shell at a time (shells): from
  * empty the first shell is chambered with the pump, so it can fire again before the tube is full,
  * and firing stops the reload after the shell in hand.
@@ -372,7 +372,7 @@ export const SHOTGUN = {
   name: '870 Wingmaster Shotgun',
   caliber: '12ga',
   auto: false,
-  damage: 19, // each of 8 pellets: 152 when all strike (a shell to the chest kills out to 12 m, half the time at 15 m)
+  damage: 38, // each of 8 pellets: 304 when all strike (a shell to the chest kills out to 20 m, 4 times in 5 at 22 m)
   headshotMultiplier: 1.5,
   fireInterval: 0.8, // a shot, the pump worked, and back on target
   magSize: 4, // the tube; one more rides in the chamber
@@ -387,7 +387,7 @@ export const SHOTGUN = {
   recoil: 0.055, // a 12 gauge load into the shoulder
   recoilRandom: 0.015,
   bloom: 0,
-  falloff: { from: 6, to: 30, least: 0.25 }, // each pellet 4.75 past 30 m
+  falloff: { from: 6, to: 30, least: 0.25 }, // each pellet 9.5 past 30 m
   adsRate: 13,
   pellets: { count: 8, spread: 0.03 }, // an open (improved cylinder) pattern: about 60 cm across at 10 m
   shells: { enter: 0.3, each: 0.5, exit: 0.3, rack: 0.65 },
