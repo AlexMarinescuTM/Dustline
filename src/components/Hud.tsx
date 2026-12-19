@@ -5,9 +5,11 @@ import type { GraphicsSettings } from '../game/graphics';
 import type { HitmarkerSettings } from '../game/hitmarker';
 import type { HudState } from '../game/hud';
 import type { PrimaryId } from '../../shared/constants';
+import type { RankInfo } from '../../shared/rank';
 import { hex } from './util';
 import { LoadoutPicker } from './Loadout';
 import { Scoreboard } from './Scoreboard';
+import { RankInsignia } from './RankInsignia';
 
 const fmtTime = (s: number) => {
   const t = Math.ceil(s);
@@ -114,9 +116,29 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
       )}
       {hud.killPopup && (
         <div key={hud.killPopup.key} className="kill-popup">
-          {hud.killPopup.head ? 'HEADSHOT' : 'ELIMINATED'} <b>{hud.killPopup.name}</b> <span>+1</span>
+          {hud.killPopup.head ? 'HEADSHOT' : 'ELIMINATED'} <b>{hud.killPopup.name}</b>
+          {hud.killPopup.xp > 0 && <span>+{hud.killPopup.xp} XP</span>}
         </div>
       )}
+      {/* XP just earned, and a promotion (shared/rank.ts) */}
+      {hud.xp.popups.length > 0 && (
+        <div className="xp-popups">
+          {hud.xp.popups.map((x) => (
+            <div key={x.key} className={`xp-popup ${x.reason}`}>
+              +{x.amount} <small>{x.reason === 'kill' ? 'KILL' : x.reason === 'headshot' ? 'HEADSHOT' : 'ASSIST'}</small>
+            </div>
+          ))}
+        </div>
+      )}
+      {hud.xp.promoted && hud.alive && (
+        <div key={hud.xp.promoted.key} className="promoted">
+          <small>PROMOTED</small>
+          <RankInsignia level={hud.xp.promoted.level} size={46} />
+          <b>{hud.xp.promoted.name}</b>
+          <span>Level {hud.xp.promoted.level}</span>
+        </div>
+      )}
+      {hud.deployed && hud.alive && !hud.matchEnd && <XpBar rank={hud.xp.rank} />}
 
       {/* Damage direction */}
       <div className="dmg-ring">
@@ -205,6 +227,9 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
                   : 'DRAW'}
             </h1>
             <Scoreboard players={hud.matchEnd.standings} myId={hud.myId} embedded />
+            <div className="match-xp">
+              <b>+{hud.xp.matchXp.toLocaleString()} XP</b> this match · {hud.xp.rank.name}, level {hud.xp.rank.level}
+            </div>
             <div className="next">Next match in {Math.ceil(hud.matchEnd.restartIn)}s</div>
             <button className="btn ghost" onClick={leave}>
               Leave match
@@ -257,6 +282,25 @@ export function Hud({ hud, bindings, toggles, graphics, hitmarker, crosshairType
 }
 
 /** A small frag grenade: the body, the fuze and the lever down its side. */
+/** Your rank at the top of the screen, under the timer: the level and its name, and the XP to the next. */
+const XpBar = memo(function XpBar({ rank }: { rank: RankInfo }) {
+  const fill = rank.xpForNext ? rank.xpIntoLevel / rank.xpForNext : 1;
+  return (
+    <div className="xp-bar">
+      <div className="xp-label">
+        <span>
+          <RankInsignia level={rank.level} size={18} className="xp-insignia" />
+          <b>{rank.level}</b> {rank.name}
+        </span>
+        <span>{rank.xpForNext === null ? `${rank.xp.toLocaleString()} XP · top rank` : `${rank.xpIntoLevel.toLocaleString()} / ${rank.xpForNext.toLocaleString()} XP`}</span>
+      </div>
+      <div className="xp-track">
+        <span style={{ transform: `scaleX(${fill})` }} />
+      </div>
+    </div>
+  );
+});
+
 function GrenadeIcon() {
   return (
     <svg className="nade-icon" viewBox="0 0 14 18" aria-hidden="true">

@@ -1,5 +1,6 @@
 import type { PrimaryId } from '../../shared/constants';
-import type { Phase, PlayerSnapshot, Standing } from '../../shared/protocol';
+import type { Phase, PlayerSnapshot, Standing, XpReason } from '../../shared/protocol';
+import type { RankInfo } from '../../shared/rank';
 import type { FrameReport } from './graphics';
 
 export interface KillFeedItem {
@@ -12,6 +13,23 @@ export interface KillFeedItem {
   grenade: boolean; // killed by a grenade
   mine: boolean;
   time: number;
+}
+
+/** XP just earned other than in a kill's popup (an assist), shown by the crosshair for a moment ("+10 ASSIST"). */
+export interface XpPopup {
+  key: number;
+  amount: number;
+  reason: XpReason;
+}
+
+/** Your rank in the HUD: where it stands, what was just earned, and a promotion just made. */
+export interface HudRank {
+  rank: RankInfo;
+  popups: XpPopup[];
+  /** Promoted just now: the new rank, shown for a few seconds. */
+  promoted: { key: number; level: number; name: string } | null;
+  /** XP earned this match (the match's end shows it). */
+  matchXp: number;
 }
 
 export interface DamageIndicator {
@@ -44,7 +62,8 @@ export interface HudState {
   players: HudPlayer[];
   killFeed: KillFeedItem[];
   hitMarker: { key: number; head: boolean; kill: boolean } | null;
-  killPopup: { key: number; name: string; head: boolean } | null;
+  /** Your kill just now: who, whether a headshot, and the XP it earned (the kill's and its headshot bonus). */
+  killPopup: { key: number; victim: string; name: string; head: boolean; xp: number } | null;
   damage: DamageIndicator[];
   damageFlash: number;
   respawnIn: number;
@@ -60,6 +79,8 @@ export interface HudState {
   /** While scoped: your breath left to hold (0..1), and whether you are out of it (gasping). */
   breath: { left: number; gasping: boolean } | null;
   showScores: boolean;
+  /** Your rank and XP (shared/rank.ts, kept by progress.ts). */
+  xp: HudRank;
   /** Frame rate and frame times, for the counters (null until the first half second is measured). */
   frames: FrameReport | null;
 }

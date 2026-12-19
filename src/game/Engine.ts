@@ -73,7 +73,9 @@ import { FINE_SHADOW_LAYER, type ShadowCascade } from './shadowCascade';
 import { FilmOverlay, useGrade } from './grade';
 import { releaseScene } from './sceneResources';
 import { clearOffscreenMarks, PostFx, postFxSupported } from './postFx';
-import type { DamageIndicator, HudPlayer, HudState, KillFeedItem } from './hud';
+import type { DamageIndicator, HudPlayer, HudState, KillFeedItem, XpPopup } from './hud';
+import { addXp, loadProgress } from './progress';
+import { rankFor } from '../../shared/rank';
 
 // The first-person gun is drawn with its own camera, always at these (vertical) FOVs, so it
 // looks the same and its sights stay lined up whatever field of view the player picks.
@@ -84,6 +86,9 @@ const OVERVIEW_TURN = 0.05;
 const VIEWMODEL_ADS_FOV = 50;
 /** How much aiming down sights magnifies the view: as much as 75° → 50° vertical always did. */
 const ADS_ZOOM = Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((VIEWMODEL_ADS_FOV * Math.PI) / 360);
+/** How long (s) XP just earned shows by the crosshair, and a promotion is announced. */
+const XP_POPUP = 1.6;
+const PROMOTED = 4;
 const MOUSE_BASE = 0.0022; // radians per pixel at sensitivity 1
 const MAX_RECOIL_PITCH = 0.22; // radians: how far recoil (and a flinch when hit) can push the view up
 /** Blood closer than this to the camera (m) is only a few drops: you being hit, or point-blank. */
@@ -312,6 +317,13 @@ export class Engine {
   // browser that replays or skips the fade can't leave them showing.
   private hitMarkerUntil = 0;
   private killPopupUntil = 0;
+  // Your rank (progress.ts): XP just earned, shown by the crosshair for XP_POPUP seconds each; a
+  // promotion, shown for PROMOTED seconds; and the XP earned this match
+  private rank = rankFor(loadProgress().xp);
+  private xpPopups: (XpPopup & { time: number })[] = [];
+  private promoted: HudState['xp']['promoted'] = null;
+  private promotedUntil = 0;
+  private matchXp = 0;
   private damageSources: { key: number; from: Vec3; time: number }[] = [];
   private lastDamageAt = -99;
   private deathAt = 0;
@@ -1671,6 +1683,9 @@ export class Engine {
       case 'kill':
         this.onKill(m);
         break;
+      case 'xp':
+        this.onXp(m);
+        break;
       case 'matchEnd':
         this.matchEnd = { winner: m.winner, standings: m.standings, restartAt: this.now + m.restartIn };
         this.emitHud();
@@ -1678,6 +1693,7 @@ export class Engine {
       case 'matchStart':
         this.matchEnd = null;
         this.killFeed = [];
+        this.matchXp = 0;
         this.grenades.clear();
         this.emitHud();
         break;
@@ -1821,6 +1837,24 @@ export class Engine {
     this.emitHud();
   }
 
+  /** XP earned (a kill or an assist): kept (progress.ts), shown by the crosshair, and a promotion announced. */
+  private onXp(m: Extract<ServerMsg, { t: 'xp' }>) {
+    const gain = addXp(m.amount);
+    this.rank = gain.after;
+    this.matchXp += m.amount;
+    // A kill's XP (and its headshot bonus) shows in the kill's own popup; an assist on its own
+    if (m.reason !== 'assist' && this.killPopup?.victim === m.victim) this.killPopup = { ...this.killPopup, xp: this.killPopup.xp + m.amount };
+    else {
+      this.xpPopups.push({ key: ++this.uid, amount: m.amount, reason: m.reason, time: this.now });
+      if (this.xpPopups.length > 4) this.xpPopups.shift();
+    }
+    if (gain.rankedUp) {
+      this.promoted = { key: ++this.uid, level: gain.after.level, name: gain.after.name };
+      this.promotedUntil = this.now + PROMOTED;
+    }
+    this.emitHud();
+  }
+
   private onKill(m: Extract<ServerMsg, { t: 'kill' }>) {
     const k = this.players.get(m.killer);
     const v = this.players.get(m.victim);
@@ -1841,7 +1875,7 @@ export class Engine {
       this.hitMarkerUntil = this.now + 0.6;
       // Its own key: the hit marker and the popup are siblings in the HUD, and a shared React key
       // made React keep adding copies of the hit marker (it flashed again and again)
-      this.killPopup = { key: ++this.uid, name: v?.name ?? '', head: m.head };
+      this.killPopup = { key: ++this.uid, victim: m.victim, name: v?.name ?? '', head: m.head, xp: 0 };
       this.killPopupUntil = this.now + 1.8;
       // Scavenge ammo: one magazine for each gun, but never more spare rounds than you spawn with
       // (rifle 120, pistol 48)
@@ -1893,6 +1927,8 @@ export class Engine {
     this.damageSources = this.damageSources.filter((d) => now - d.time < 1.5);
     if (now >= this.hitMarkerUntil) this.hitMarker = null;
     if (now >= this.killPopupUntil) this.killPopup = null;
+    this.xpPopups = this.xpPopups.filter((x) => now - x.time < XP_POPUP);
+    if (now >= this.promotedUntil) this.promoted = null;
     this.killFeed = this.killFeed.filter((k) => now - k.time < 7);
     const p = this.body.pos;
     const damage: DamageIndicator[] = this.damageSources.map((d) => {
@@ -1931,6 +1967,7 @@ export class Engine {
       killFeed: [...this.killFeed],
       hitMarker: this.hitMarker,
       killPopup: this.killPopup,
+      xp: { rank: this.rank, popups: this.xpPopups.map(({ key, amount, reason }) => ({ key, amount, reason })), promoted: this.promoted, matchXp: this.matchXp },
       damage,
       damageFlash: clamp(1 - (now - this.lastDamageAt) / 0.4, 0, 1),
       respawnIn: this.alive ? 0 : Math.max(0, this.deathAt + RESPAWN_TIME - now),

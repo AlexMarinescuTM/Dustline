@@ -612,6 +612,106 @@ describe('health coming back', () => {
   });
 });
 
+describe('XP for kills and assists (shared/rank.ts)', () => {
+  /** Kills `victim` with one rifle round from `killer` (from OPEN_5 at DROP), in the chest or the head. */
+  function finish(killer: Player, victim: Player, head = false) {
+    expect(victim.alive).toBe(true);
+    place(killer, OPEN_5);
+    place(victim, DROP);
+    victim.hp = RIFLE.damage;
+    victim.grenades = 0;
+    killer.shotBudgetAt = -100; // a full burst to fire: the fire-rate limit isn't what's tested here
+    shoot(killer, up(DROP, head ? 1.6 : 1.2));
+    expect(victim.alive).toBe(false);
+  }
+  const xpOf = (p: Player) => socketOf(p).of('xp');
+  /** Ticks until everyone has spawned, and no longer: the bots' own fighting would make the tests depend on chance. */
+  function spawnAll() {
+    for (let i = 0; i < 90 && [...game.players.values()].some((p) => !p.alive); i++) game.tick(TICK);
+    expect([...game.players.values()].every((p) => p.alive)).toBe(true);
+  }
+
+  it('a human kill is worth 100 to the killer alone; the victim gets nothing', () => {
+    const killer = join('Killer')!;
+    const victim = join('Victim')!;
+    game.tick(TICK);
+    finish(killer, victim);
+    expect(xpOf(killer)).toEqual([{ t: 'xp', amount: 100, reason: 'kill', victim: victim.id }]);
+    expect(xpOf(victim)).toEqual([]);
+  });
+
+  it('bots: hard 100, medium 50, easy nothing', () => {
+    const host = join('Host', null, ['easy', 'medium', 'hard'])!;
+    spawnAll();
+    const bot = (skill: BotSkill) => [...game.players.values()].find((p) => p.bot?.skill === skill)!;
+    for (const skill of ['easy', 'medium', 'hard'] as const) finish(host, bot(skill));
+    expect(xpOf(host).map((m) => [m.victim, m.amount])).toEqual([
+      [bot('medium').id, 50],
+      [bot('hard').id, 100],
+    ]);
+  });
+
+  it('a headshot kill adds a bonus after the kill: hard bots 25, medium 10; none on easy bots or humans', () => {
+    const host = join('Host', null, ['easy', 'medium', 'hard', 'hard'])!;
+    const rival = join('Rival')!; // (takes a hard bot's place)
+    spawnAll();
+    const bot = (skill: BotSkill) => [...game.players.values()].find((p) => p.bot?.skill === skill)!;
+    for (const skill of ['easy', 'medium', 'hard'] as const) finish(host, bot(skill), true);
+    finish(host, rival, true);
+    expect(xpOf(host).map((m) => [m.victim, m.reason, m.amount])).toEqual([
+      [bot('medium').id, 'kill', 50],
+      [bot('medium').id, 'headshot', 10],
+      [bot('hard').id, 'kill', 100],
+      [bot('hard').id, 'headshot', 25],
+      [rival.id, 'kill', 100],
+    ]);
+  });
+
+  it('everyone else who hurt the victim this life gets a 10 XP assist', () => {
+    const killer = join('Killer')!;
+    const helper = join('Helper')!;
+    const victim = join('Victim')!;
+    game.tick(TICK);
+    place(helper, OPEN_3);
+    place(victim, DROP);
+    shoot(helper, up(DROP, 1.2)); // hurts, doesn't kill
+    place(helper, FAR_AWAY); // out of the killer's line of fire
+    finish(killer, victim);
+    expect(xpOf(killer).map((m) => m.reason)).toEqual(['kill']);
+    expect(xpOf(helper)).toEqual([{ t: 'xp', amount: 10, reason: 'assist', victim: victim.id }]);
+  });
+
+  it('an assist counts within one life only', () => {
+    const killer = join('Killer')!;
+    const helper = join('Helper')!;
+    const victim = join('Victim')!;
+    spawnAll();
+    place(helper, OPEN_3);
+    place(victim, DROP);
+    shoot(helper, up(DROP, 1.2));
+    place(helper, FAR_AWAY); // out of the killer's line of fire
+    finish(killer, victim); // the helper's assist
+    run(RESPAWN_TIME + 0.5); // (no bots here: nobody else fights meanwhile)
+    finish(killer, victim); // a new life: the helper didn't hurt this one
+    expect(xpOf(helper)).toHaveLength(1);
+    expect(xpOf(killer).map((m) => m.amount)).toEqual([100, 100]);
+  });
+
+  it('there is no assist on an easy bot', () => {
+    const killer = join('Killer', null, ['easy', 'easy'])!;
+    const helper = join('Helper')!; // (takes an easy bot's place: one is left)
+    spawnAll();
+    const easy = [...game.players.values()].find((p) => p.bot)!;
+    place(helper, OPEN_3);
+    place(easy, DROP);
+    shoot(helper, up(DROP, 1.2));
+    place(helper, FAR_AWAY);
+    finish(killer, easy);
+    expect(xpOf(helper)).toEqual([]);
+    expect(xpOf(killer)).toEqual([]);
+  });
+});
+
 describe('kills and the match', () => {
   let shooter: Player;
   let target: Player;

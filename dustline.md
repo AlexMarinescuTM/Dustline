@@ -130,7 +130,7 @@ Branch names follow `<type>/<short-description>`, for example `feat/grenades`, `
 | Direction | Messages |
 |---|---|
 | Client → Server | `join {name, bots?, rules?, primary?}` · `deploy` (into the match, from the join screen) · `loadout {primary}` (the primary weapon for the next spawn) · `input {pos, yaw, pitch, crouch, lean?, scoped?, seq}` · `shoot {weapon, origin, dir, seq, view?}` · `throw {style, origin, dir, carry, seq}` |
-| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {time, players, timeLeft, phase}` · `spawn {pos, yaw, seq, primary?}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit {attacker, victim, damage, head, from, at, cause}` · `kill {killer, victim, head, grenade?}` · `grenade {id, owner, pos, vel, fuse, style}` · `explode {id, pos}` · `matchEnd {winner, standings, restartIn}` · `matchStart` |
+| Server → Client | `welcome {id, killLimit}` · `full {max}` · `state {time, players, timeLeft, phase}` · `spawn {pos, yaw, seq, primary?}` · `shot {from, weapon, origin, end, normal, hitPlayer, head}` · `hit {attacker, victim, damage, head, from, at, cause}` · `kill {killer, victim, head, grenade?}` · `grenade {id, owner, pos, vel, fuse, style}` · `explode {id, pos}` · `matchEnd {winner, standings, restartIn}` · `matchStart` · `xp {amount, reason, victim}` (to the earner alone: `kill`, `headshot` or `assist`; shared/rank.ts) |
 
 Each player in a `state` snapshot carries `crouching` (false while dead) and `lean` (−1 left .. 1 right, 0 while dead), so other clients can show the pose and predict hits on the moved hitbox. The server clamps a client's `lean` to −1..1 and to the walls beside it (`leanLimit`); a client that sends no `lean` never leans. **Loadout:** each player has a primary weapon (`PrimaryId`: `'rifle'` or `'sniper'`) and always carries the pistol as well (`carried`). It is set by `join`'s `primary` and changed by `loadout`, which applies at the next spawn (`spawn`'s `primary` says which it is); the server refuses shots from a gun the player doesn't carry. Snapshots carry `primary` (left out for the rifle) and `scoped` (looking through the sniper's scope: the server keeps it only with the sniper in hand and alive), which other clients use for the soldier's gun and the scope's glint. A `hit`'s `cause` is the round (`'7.62x51'`, `'.338LM'`, `'9x19'`) or `'frag'` for a grenade, and sets how hard the hit shoves the body (`impactOf`). For a grenade, `from` is where it went off.
 
@@ -139,6 +139,7 @@ Each player in a `state` snapshot carries `crouching` (false while dead) and `le
 - The first human to join an empty server is the host: their `join` carries the bot list (difficulty per bot, 1–8 entries, checked with `parseBotList`) and the match rules (`{minutes, killLimit}`, 1–30 and 5–100, checked with `parseMatchRules`), and it resets the match. Anyone else's bot list and rules are ignored. Without a list the server's defaults are used (`BOTS`, `BOT_SKILL`); without rules, 5 minutes and 20 kills. `welcome` sends the lobby's kill limit.
 - **The join screen:** a human who joins the lobby waits outside the match, watching from above, until their client sends `deploy` (the join screen's button). Then they spawn on the next tick, or when the next match starts. Until then they aren't alive, nothing they send counts, a new match doesn't spawn them, and snapshots mark them `waiting` (clients draw no soldier for them).
 - **Lobby size = bot count + 1** (4 humans with `BOTS=off`). Each bot has a fixed slot (its name and difficulty). Each human who joins takes the place of the highest-numbered bot, and that bot comes back when they leave. A human who would go over the lobby size gets `full {max}`. When the last human leaves, every bot is removed, so the next host's list applies cleanly.
+- **XP and ranks** (shared/rank.ts): at a kill the killer is sent the kill's XP (a hard bot or a human 100, a medium bot 50, an easy bot nothing), then a headshot bonus on bots (hard 25, medium 10). Everyone else who hurt the victim in that life (`damagedBy`) gets a 10 XP assist, when the kill counts. Bots earn none. Clients keep the total and the rank from it (src/game/progress.ts, CoD4's 55 levels).
 - Respawn after 5 s (until then the body lies where it fell, as a ragdoll on the other players' screens). The spawn point is picked at random from the 3 points farthest from living enemies. Spawn protection lasts 1.5 s and ends early if the player fires or throws a grenade. A protected player still stops bullets, but takes no damage (from grenades either) and shows no blood. Every spawn comes with 2 grenades.
 - The match ends at the lobby's kill limit (default 20) or when its time runs out (default 5 minutes). If time runs out and the top two have the same kills *and* deaths, the result is a **draw** (`winner: null`). After a 10 s intermission, scores reset and everyone **respawns immediately** at a fresh spawn point; nobody is marked dead, so clients never play a fake death.
 
@@ -243,7 +244,7 @@ tests/                unit tests (Vitest, npm test)
   grenade.test.ts     stepGrenade (deterministic, pinned resting spots on the real map, rests, throw distances, bounce per surface, no passing through walls or ground), throwVelocity, keepCarry, throwOrigin, blastReach
   controls.test.ts    parseBindings (the Q → X move, new actions' defaults, duplicates, broken keys), rebind, toggles, key labels
   settings.test.ts    FOV, crosshair, hitmarker and graphics parsers; parseSkill
-  server-game.test.ts the server's Game through fake sockets on the real map: joining, input checks, shooting (damage, walls, spawn protection, fire rate, malformed shots), grenades (limits, fuse, damage by distance and cover, self-kills), kills, the match flow, bot aim, a minute of play against every bot difficulty
+  server-game.test.ts the server's Game through fake sockets on the real map: joining, input checks, shooting (damage, walls, spawn protection, fire rate, malformed shots), grenades (limits, fuse, damage by distance and cover, self-kills), kills, XP (by difficulty, headshot bonus, assists within one life), the match flow, bot aim, a minute of play against every bot difficulty
   audio-synth.test.ts every synthesized sound: real numbers, no clipping, not silent, the same every time
   sdf-mesh.test.ts    the shape modeller (sdfMesh.ts): closed, outward-facing meshes on the true surface, volume, blends, the round cone
   hands.test.ts       the gloved hands and the boot: hand size, fingers on the rifle grip and not through it, each trigger finger's pad on its trigger and the finger outside the frame, only the right index finger in the pistol's trigger guard, posed hands build, the boot's size and triangle budget, the hand worker's messages (one per hand, first-person first, the boot last, each with its own buffers)
@@ -251,6 +252,7 @@ tests/                unit tests (Vitest, npm test)
   reflections.test.ts the echoes off the level: reflection point and delay, nothing from behind a face, past its edge or round a box, soft faces quieter, the strongest in sight kept, fewer is the start of the full list, on the real map
   muzzle-light.test.ts MuzzleLight as the shots' and the blasts' one light: a blast's set-up and fade, back to a shot's, both lit at once, warm-ups
   particles.test.ts   the effects' particles: idle with none alive, only the slots in use sent, colours only after an emit, the step itself
+  rank.test.ts        the ranks: the XP rules (kills, headshots, assists), the table, rankFor at every threshold, your progress (kept, capped, reset, listened to), every level's insignia
   soldier-look.test.ts the soldiers' worn look: the cloth's shader hook (triplanar maps, the dirt uniform), its sheen, the soldiers' rifle merged in the body's space
   soft-shapes.test.ts  the soldiers' soft shapes: closed, facing out, the size asked for (the pouch, the limb's domes and profile, the belt's ring)
   soldier-hold.test.ts how the soldiers hold the rifle: each rifle's butt pad and sight where the hold expects them, the sight line through the right eye and the butt in the shoulder pocket for every face, the low ready pointing down, the arms' two-bone IK
@@ -278,6 +280,7 @@ shared/
   physics.ts          stepBody (gravity, sliding, step-up), ray vs box, sphere, world, player (with a lean, and the head moved by the hinge at the hips); rayBlocked and rayHitsBox (whether anything is in the way: the first hit, nothing allocated); line of sight; leanLimit (how far a lean can go beside a wall); bodyPoint (a point on a leaning body)
   math.ts             Vec3, angles, yaw/pitch → direction, spread cone
   protocol.ts         ClientMsg and ServerMsg types
+  rank.ts             the ranks (Call of Duty 4's 55 levels, the owner's table, with each level's insignia), the XP for a kill, a headshot and an assist (killXp, headshotXp, assistXp), rankFor (where a total of XP stands)
   grenade.ts          grenade flight in fixed steps (bounce, slide, roll per surface; the same on server and clients), throw velocity and start, keepCarry, blastReach (how much of a soldier a blast reaches past cover)
 server/
   index.ts            HTTP static server for dist/, WebSocket /ws, 30 Hz loop, heartbeat
@@ -291,7 +294,7 @@ data/                 bot-brain.json (Hard bots' learning; created by the server
 src/
   main.tsx            React root (StrictMode left out on purpose: it would create two engines); starts building the hands in the background (prewarmHands)
   App.tsx             menu ↔ game screens; settings (including key bindings, hold/toggle choices, FOV, crosshair type, color and size, hitmarker options, and graphics) saved to localStorage ("dustline-settings") on every change
-  components/         MenuDust (the main menu's drifting dust, on a canvas, none behind the open panel), MainMenu (Play Offline with bot setup / Play Online / Loadout / Options with the controls editor, the crosshair type picker, size slider and preview, the hitmarker switches, and the graphics switches (both through one Off / On switch list, `Switches`) / Exit), Loadout (`LoadoutPicker`: the primary weapon cards with icons and stat bars, on the menu's Loadout page and, compact, on the join and pause screens), gunIcons (the cards' gun icons, traced from the real models in three tones), GameView, Hud (including the crosshair, the scope's zoom and breath readout, also used by the Options preview, the hitmarker as its settings ask, and the FPS and frame time counters), Scoreboard, util
+  components/         MenuDust (the main menu's drifting dust, on a canvas, none behind the open panel), MainMenu (Play Offline with bot setup / Play Online / Loadout / Options with the controls editor, the crosshair type picker, size slider and preview, the hitmarker switches, and the graphics switches (both through one Off / On switch list, `Switches`) / Exit), Loadout (`LoadoutPicker`: the primary weapon cards with icons and stat bars, on the menu's Loadout page and, compact, on the join and pause screens), gunIcons (the cards' gun icons, traced from the real models in three tones), GameView, Hud (including your rank under the timer, XP at a kill or an assist, the promotion notice, the crosshair, the scope's zoom and breath readout, also used by the Options preview, the hitmarker as its settings ask, and the FPS and frame time counters), RankInsignia (a rank's insignia as SVG: Marine Corps chevrons and rockers, Army bars, oak leaves, eagle and stars), Scoreboard, util
   game/
     controls.ts       actions (lean left and right on Q/E), default bindings, parseBindings (validates saved keys; moves an old save's Switch weapon from Q to X), rebind (swaps on conflict), hold/toggle for sprint, crouch and aim (parseToggles), action and key labels
     fov.ts            field of view setting: limits, parseFov (validates saved values), horizontal → vertical FOV, ADS zoom
@@ -334,6 +337,7 @@ src/
     mp5Model.ts       the MP5A3 from Blender (models/mp5_submachine_gun.glb, baked by mp5_bake.py; its parts body, bolt, mag with its top round, puller, selector, stock, trigger, all in one worn material): loadMp5Look (once, before a match, at most 15 s), splitRearSight (the rear sight's drum cut out of the body as `rear_sight`, so the first-person view can fade it as the sight comes to the eye), buildMp5Parts (a copy for the first-person view, or plain boxes with the same parts if the file can't be had), soldierMp5 (one merged shape for the soldiers); the muzzle, ejection port and bolt travel
     shotgunModel.ts   the Remington 870 Wingmaster from Blender (models/remington_870_shotgun.glb, baked by remington_870_game_bake.py; its parts body, slide (the fore-end, its action bars and the magazine cap's ring), bolt, trigger, in one worn material): loadShotgunLook (once, before a match, at most 15 s), buildShotgunParts (a copy for the first-person view, or plain boxes with the same parts), soldierShotgun (one merged shape for the soldiers), the shell (a red hull and its brass head: the one in the hand, and the spent hull as debris); the muzzle and the ejection port
     viewParts.ts      building blocks shared by the first-person views (guns and grenade): materials (glove, knuckle guard, trim, brass and copper for the pistol's rounds, the pistol's slide, frame and stippled grip), shape shortcuts, gloveHand (adds a posed hand) and ViewArm (a first-person arm, shoulder to wrist: armShape.ts, laid each frame from its hand to a shoulder fixed to the camera, rebuilt only when it moved)
+    progress.ts       your rank, kept in the browser (localStorage dustline.progress): loadProgress, addXp, resetProgress, onProgress
     soldierLook.ts    the soldiers' worn look from Blender: loadSoldierLook (the camouflage tile, models/camo_tile.webp), camoTexture (the tile worn in: grime, bleaching, dust), withSoldierCloth (the cloth's shader: maps laid on from three sides in the part's space, dark earth from the ground up), clothMaterial (a sheen, little shine)
     softShapes.ts     the soldiers' soft shapes, each made once and handed out as copies: soft (a padded box: rounded edges, faces puffed out, smooth normals), smoothLimb (a limb as one lathe along a radius profile, domed at both joints), softBand (the belt's oval padded band), ease
     armShape.ts       the arm, shoulder to wrist, shared by the first-person arms and the soldiers: a loft of measured cross-sections (ANSUR II sizes; BARE, radiiAt), the sleeve over it (sleeveRadius, cuffRadius, bandRadius), ArmRig (posed by shoulder, elbow, wrist and the palm's facing: rings blended across the elbow, twist spread down the forearm, the crook kept from folding) and ArmLoft (the surface, UVs in metres round and down the arm)
@@ -433,6 +437,40 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-19 · `feat/cod-ranks`
+
+**Status** · [Pull request and merge history](https://github.com/AlexMarinescuTM/Dustline/pulls?q=is%3Apr+head%3Afeat%2Fcod-ranks)
+
+- The owner asked for a Call of Duty 4 style ranking system: the rank table and promotions from [the CoD4 ranks page](https://callofduty.fandom.com/wiki/Ranks/Call_of_Duty_4:_Modern_Warfare). Kill XP: medium bots 50 and hard bots 100. Easy bots give nothing, "because of the difficulty level". A kill assist is 10. No unlockables for now. Then, in a second message: the XP shown on screen at a kill, the rank at the top of the screen in first person, and a headshot bonus of 25 on hard bots and 10 on medium bots. Asked about human players, the owner chose 100 XP a kill, the same as a hard bot.
+- **The table** (`shared/rank.ts`, `RANKS`): fandom refused automated reading (HTTP 402), and reading it through mirror sites was blocked as getting around that. So the table comes from the owner's copy of the page, a Claude Sheet ("CoD4 Modern Warfare ranks and EP"). It has 55 levels, from Private First Class at 0 XP to Commander at 120,280, and the insignia each level wears.
+- **The insignia** (`src/components/RankInsignia.tsx`, new): the owner's Sheet links each rank to a picture on the CoD wiki, some of them the game's own art (`CoD4_1star.png`). Those aren't used. The same insignia, as real US military insignia, are drawn here as SVG shapes:
+  - US Marine Corps enlisted: chevrons, rockers, crossed rifles, and a bursting bomb for the Master Gunnery Sergeant.
+  - US Army officers: gold and silver bars, oak leaves, an eagle.
+  - Generals: one to four stars, and five in a ring for the Commander.
+  - Each grade is paired with its ranks as the Sheet pairs them (E1 to E7 and E9, then OF1 to OF11; there is no E8).
+- **XP** (`shared/rank.ts`):
+  - `killXp`: a hard bot or a human 100, a medium bot 50, an easy bot 0.
+  - `headshotXp`: hard bots 25, medium bots 10. No bonus on easy bots or humans, as the owner named bots only.
+  - `assistXp`: 10, on anyone whose kill counts.
+  - `rankFor(xp)`: the level, name, XP into the level, XP to the next and the next rank's name.
+- **The server** (`server/game.ts`) works out who earned what:
+  - Each player keeps who hurt them this life and how much (`damagedBy`, cleared at each death and spawn).
+  - At a kill, the killer gets the kill's XP, then the headshot bonus. Everyone else who hurt the victim that life gets an assist.
+  - Nothing is given for killing yourself, and bots earn nothing.
+  - Each earner alone is sent `{ t: 'xp', amount, reason: 'kill' | 'headshot' | 'assist', victim }` (`shared/protocol.ts`).
+- **Your rank is kept in the browser** (`src/game/progress.ts`, new): localStorage `dustline.progress` (`{ xp }`), as there are no accounts.
+  - `loadProgress`, `addXp` (says when it promotes), `resetProgress` and `onProgress` (listeners). The XP stops at the top rank, and a damaged record reads as 0.
+  - These are the names agreed with the parallel `feat/player-profile` branch, whose Player screen shows the rank and has a Reset Ranking button.
+- **On screen** (`Engine.ts`, `hud.ts`, `Hud.tsx`, `styles.css`):
+  - The kill notice shows the XP the kill earned in place of "+1", headshot bonus included ("HEADSHOT Hale +125 XP").
+  - An assist shows by the crosshair ("+10 ASSIST").
+  - A promotion shows "PROMOTED", the new insignia, the rank's name and its level for 4 s, while you're alive.
+  - The rank sits under the timer while you're alive in a match: the insignia, the level, the name, a bar and the XP to the next level.
+  - The match's end shows the XP earned in it.
+- **Not done:** no Prestige and no unlockables (the owner's "for now"). Other players' ranks aren't shown, as they aren't sent.
+
+**Verification** · `npx tsc --noEmit` clean; `npm test` 532 passed (46 files, run three times: the XP tests wait only until everyone has spawned, so the bots' own fighting can't change them). New: `tests/rank.test.ts` covers the XP rules, the table (55 levels in order), `rankFor` at every threshold, the progress kept, capped, reset and listened to, and every level's insignia. `server-game.test.ts` covers XP by difficulty, the headshot bonus, assists, assists within one life only, and none on an easy bot. `npm run build` OK. In the real game (built and served on a spare port, an offline match against a hard and a medium bot in headless Chrome), a kill and its XP were fed to the client through its own WebSocket. The kill notice read "HEADSHOT Pvt. Kowalski +125 XP". The kept XP went from 19,300 to 19,435, a promotion to Second Lieutenant (level 25) showed with its gold bar, the rank bar read 45 / 1,770 XP, and assists showed as "+10 ASSIST". The headless browser renders too few frames to run the HUD's CSS fades, so the kill notice was photographed with its fade turned off in the test page only; the game's own hit marker is missed by the screenshots the same way.
 
 ### 2026-12-19 · `feat/weighty-reloads`
 
