@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { WEAPONS } from '../shared/constants';
 import { distanceMix } from '../src/game/Audio';
 import { synthesize } from '../src/game/audioSynth';
 import { SOUND_FILES, SOUND_GAINS, SOUND_LEADS } from '../src/game/soundFiles';
@@ -18,6 +19,15 @@ const recipe = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/sounds/recipe.j
 };
 
 describe('recorded sounds', () => {
+  it('has multiple takes for each weapon at every listening distance and for background bursts', () => {
+    for (const weapon of Object.keys(WEAPONS)) {
+      for (const slot of ['gunshotOwn', 'gunshot', 'gunshotMid', 'gunshotFar']) {
+        expect(SOUND_FILES[`${slot}.${weapon}`]).toBeGreaterThanOrEqual(2);
+      }
+    }
+    expect(SOUND_FILES.distantBurst).toBeGreaterThanOrEqual(2);
+  });
+
   it('each replaces a list of variants in the synthesized bank', () => {
     const bank = synthesize(8000) as unknown as Record<string, unknown>;
     for (const slot of Object.keys(SOUND_FILES)) {

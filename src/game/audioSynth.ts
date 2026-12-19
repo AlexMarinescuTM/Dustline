@@ -6,6 +6,7 @@
 // are sums of decaying sine "modes" at the object's own frequencies. Each sound comes in a few
 // variants so repeats don't sound the same. Plain arithmetic on Float32Arrays (no Web Audio), so
 // it is quick and comes out the same every time; Audio.ts turns the results into AudioBuffers.
+import type { WeaponId } from '../../shared/constants';
 import type { Surface } from './surfaces';
 
 export type Mono = Float32Array;
@@ -260,18 +261,19 @@ type Gun = 'rifle' | 'pistol';
 
 /**
  * A gunshot as heard close by: the muzzle blast's pressure front, its crack, the bark of the
- * escaping gas, the low boom, all pushing the "microphone" into saturation. The 7.62 rifle is
- * bigger and lower; the 9 mm pistol sharper and shorter. (The echoes come from the reverb.)
+ * escaping gas and a short low concussion. A long pure sine here sounds like a drum machine
+ * under automatic fire, so most of the weight comes from turbulent air.
  */
-function gunshot(s: Synth, gun: Gun): Mono {
-  const rifle = gun === 'rifle';
+function gunshot(s: Synth, gun: WeaponId): Mono {
+  const rifle = gun !== 'pistol' && gun !== 'mp5';
+  const decay = { rifle: 0.075, sniper: 0.115, shotgun: 0.095, pistol: 0.04, mp5: 0.032 }[gun];
   const x = s.buf(rifle ? 0.8 : 0.55);
-  s.nwave(x, 0, rifle ? 0.0022 : 0.0016, 1);
+  s.nwave(x, 0, gun === 'shotgun' ? 0.0038 : rifle ? 0.0022 : 0.0016, 1);
   s.burst(x, 0, 'lowpass', rifle ? 9000 : 11000, 0.7, 0.9, 0.0002, rifle ? 0.005 : 0.0035);
   s.burst(x, 0, 'highpass', 2500, 0.7, 0.35, 0.0001, 0.0018);
   s.burst(x, 0.0005, 'bandpass', [rifle ? 1250 : 1900, 650], 0.8, 0.85, 0.001, rifle ? 0.026 : 0.016);
-  s.burst(x, 0, 'lowpass', [rifle ? 800 : 1300, 140], 0.7, 1, 0.0015, rifle ? 0.075 : 0.04);
-  s.thump(x, 0, rifle ? s.rand(92, 108) : s.rand(160, 180), rifle ? 40 : 60, rifle ? 1 : 0.6, rifle ? 0.09 : 0.045);
+  s.burst(x, 0, 'lowpass', [rifle ? 800 : 1300, 140], 0.7, 2.4, 0.0015, decay);
+  s.thump(x, 0, rifle ? s.rand(92, 108) : s.rand(160, 180), rifle ? 40 : 60, 0.55, decay * 0.3);
   s.burst(x, 0.002, 'highpass', 5000, 0.7, 0.12, 0.002, 0.03);
   s.saturate(x, 2.2);
   s.fadeOut(x, 0.1);
@@ -282,12 +284,12 @@ function gunshot(s: Synth, gun: Gun): Mono {
  * A gunshot far off: the crack is gone (the air has soaked up the highs), leaving a dull pop and
  * a boom that rolls on, with echoes coming back off the walls and dunes.
  */
-function gunshotFar(s: Synth, gun: Gun): Mono {
-  const rifle = gun === 'rifle';
+function gunshotFar(s: Synth, gun: WeaponId): Mono {
+  const rifle = gun !== 'pistol' && gun !== 'mp5';
   const x = s.buf(2.4);
   s.burst(x, 0, 'lowpass', rifle ? 1800 : 2400, 0.7, 0.8, 0.001, 0.012);
-  s.burst(x, 0, 'lowpass', [500, 120], 0.8, 1, 0.004, rifle ? 0.14 : 0.1);
-  s.thump(x, 0, 80, 35, 0.6, 0.12);
+  s.burst(x, 0, 'lowpass', [500, 120], 0.8, 1.8, 0.004, rifle ? 0.14 : 0.1);
+  s.thump(x, 0, s.rand(85, 125), 35, 0.28, 0.035);
   const tail = s.noise(2.3);
   s.filter(tail, 'lowpass', 300, 0.6);
   s.env(tail, 0.06, 0.55);
@@ -297,6 +299,16 @@ function gunshotFar(s: Synth, gun: Gun): Mono {
   s.burst(x, s.rand(0.5, 0.7), 'lowpass', 500, 0.7, 0.2, 0.004, 0.07);
   s.fadeOut(x, 0.4);
   return s.normalize(x, 0.9);
+}
+
+/** Short bursts beyond the arena, including the last shot's trailing echoes. */
+function distantBurst(s: Synth): Mono {
+  const x = s.buf(2.6);
+  const interval = s.rand(0.065, 0.115);
+  const count = Math.floor(s.rand(3, 6));
+  const shot = gunshotFar(s, 'mp5');
+  for (let i = 0; i < count; i++) s.mix(x, shot, i * interval, s.rand(0.65, 1));
+  return s.normalize(s.fadeOut(x, 0.3));
 }
 
 /** Your own gun's action cycling after a shot: the bolt or slide slamming back, then home. */
@@ -326,14 +338,15 @@ function crack(s: Synth): Mono {
   return s.normalize(x, 0.9);
 }
 
-/** A bullet glancing off and flying on: a falling, wobbling whine and a hiss. */
+/** A glancing impact with a brief tumbling whistle in the spray of fragments. */
 function ricochet(s: Synth): Mono {
-  const x = s.buf(0.65);
+  const x = s.buf(0.45);
   const f = s.rand(2400, 3800);
-  const len = s.rand(0.35, 0.55);
-  s.whine(x, 0, f, f * s.rand(0.25, 0.35), len, 0.5);
-  s.whine(x, 0, f * 1.03, f * s.rand(0.26, 0.34), len * 0.9, 0.25);
-  s.burst(x, 0, 'bandpass', [f * 0.8, f * 0.3], 3, 0.25, 0.006, 0.12);
+  const len = s.rand(0.09, 0.29);
+  s.whine(x, 0, f, f * s.rand(0.35, 0.65), len, 0.18);
+  s.mul(x, s.wobble(0.45, 80, 0.85));
+  s.burst(x, 0, 'bandpass', [f, f * 0.3], 2, 0.8, 0.001, 0.065);
+  s.grit(x, 0.004, 0.18, 12, 0.24, 2000, 7500);
   s.fadeOut(x, 0.08);
   return s.normalize(x, 0.9);
 }
@@ -353,10 +366,12 @@ function impact(s: Synth, surface: Surface): Mono {
     case 'metal': {
       s.burst(x, 0, 'highpass', 3200, 0.7, 0.8, 0.0001, 0.002);
       const f0 = s.rand(360, 620);
-      for (const [k, a, tau] of [[1, 0.5, 0.5], [2.32, 0.32, 0.35], [4.25, 0.22, 0.22], [6.63, 0.12, 0.12], [8.9, 0.06, 0.07]]) {
+      for (const [k, a, tau] of [[1, 0.3, 0.17], [2.32, 0.22, 0.12], [4.25, 0.18, 0.08], [6.63, 0.11, 0.05], [8.9, 0.06, 0.03]]) {
         s.mode(x, 0, f0 * k * s.rand(0.98, 1.02), a, tau * s.rand(0.8, 1.2));
+        s.burst(x, 0, 'bandpass', f0 * k, 6, 0.85, 0.0004, tau);
       }
-      s.thump(x, 0, s.rand(110, 140), 70, 0.45, 0.15);
+      s.burst(x, 0.002, 'lowpass', 480, 1, 1.9, 0.001, 0.09);
+      s.grit(x, 0.007, 0.19, 9, 0.28, 1800, 6800);
       break;
     }
     case 'wood':
@@ -381,7 +396,7 @@ function impact(s: Synth, surface: Surface): Mono {
       break;
     case 'sand':
       s.burst(x, 0, 'lowpass', 320, 0.7, 1, 0.0008, 0.04);
-      s.thump(x, 0, 95, 60, 0.5, 0.05);
+      s.burst(x, 0, 'bandpass', s.rand(380, 520), 0.8, 1.4, 0.0004, 0.023);
       s.burst(x, 0.003, 'bandpass', 2500, 0.7, 0.18, 0.01, 0.08);
       s.grit(x, 0.02, 0.35, 22, 0.06, 2500, 6000);
       break;
@@ -437,9 +452,16 @@ function bodyFall(s: Synth): Mono {
 
 /** A footstep, heel then toe, on what you stand on. */
 function footstep(s: Synth, surface: Surface): Mono {
-  const x = s.buf(surface === 'metal' ? 0.6 : 0.24);
-  const toe = s.rand(0.04, 0.065);
-  for (const [at, a] of [[0, 1], [toe, 0.65]]) {
+  const x = s.buf(surface === 'metal' ? 0.6 : 0.34);
+  const toe = s.rand(0.043, 0.085);
+  // Weight going onto the heel, rubber flexing, then the tread dragging across loose dirt.
+  const soft = surface === 'sand';
+  s.burst(x, 0, 'lowpass', s.rand(170, 270), 0.9, 2.4, 0.002, 0.038);
+  const scuff = s.noise(0.21);
+  s.filter(scuff, 'bandpass', soft ? [750, 2300] : [500, 1400], 0.8);
+  s.mul(scuff, s.wobble(0.21, 95, 0.95));
+  s.mix(x, s.env(scuff, s.rand(0.026, 0.06), 0.05), toe * 0.65, soft ? 0.42 : 0.2);
+  for (const [at, a] of [[0, 1], [toe, s.rand(0.38, 0.72)]]) {
     switch (surface) {
       case 'sand':
         s.burst(x, at, 'bandpass', s.rand(900, 1400), 0.6, 0.5 * a, 0.004, 0.025);
@@ -459,8 +481,8 @@ function footstep(s: Synth, surface: Surface): Mono {
         s.burst(x, at, 'lowpass', 900, 0.7, 0.5 * a, 0.001, 0.02);
         break;
       case 'metal':
-        s.mode(x, at, s.rand(150, 175), 0.6 * a, 0.12);
-        s.mode(x, at, s.rand(340, 400), 0.35 * a, 0.07);
+        s.mode(x, at, s.rand(150, 175), 0.36 * a, 0.08);
+        s.burst(x, at, 'bandpass', s.rand(340, 400), 3, 2 * a, 0.002, 0.07);
         s.mode(x, at, s.rand(600, 700), 0.2 * a, 0.04);
         s.burst(x, at, 'lowpass', 700, 0.7, 0.45 * a, 0.001, 0.02);
         s.burst(x, at, 'highpass', 2500, 0.7, 0.15 * a, 0.0002, 0.002);
@@ -491,7 +513,7 @@ const RELOAD_PARTS = ['magRelease', 'pouch', 'magIn', 'tap', 'chargeBack', 'bolt
  * handle latching home, and each gun's trigger resetting as it is let go after a shot. They are
  * made after every other sound, from seeds of their own, so adding them changed none of the rest.
  */
-const LATER_PARTS = ['rack', 'chargeHome', 'triggerReset', 'pistolTriggerReset'] as const;
+const LATER_PARTS = ['rack', 'chargeHome', 'triggerReset', 'pistolTriggerReset', 'boltLift', 'boltBack', 'boltForward', 'pumpBack', 'pumpHome', 'shellIn'] as const;
 export type ReloadPart = (typeof RELOAD_PARTS)[number] | (typeof LATER_PARTS)[number];
 /** When the magazine seats in a magIn sound (it slides in first). */
 export const MAG_SEAT = 0.06;
@@ -501,6 +523,22 @@ const RACK_SLAM = 0.2;
 function reloadPart(s: Synth, part: ReloadPart): Mono {
   const x = s.buf(part === 'pouch' ? 0.3 : part === 'rack' ? 0.45 : 0.25);
   switch (part) {
+    case 'boltLift':
+      s.clack(x, 0.01, 1450, 0.65);
+      break;
+    case 'boltBack':
+    case 'boltForward':
+    case 'pumpBack':
+    case 'pumpHome': {
+      const back = part === 'boltBack' || part === 'pumpBack';
+      s.scrape(x, 0, 0.12, back ? 1600 : 2100, 0.75);
+      s.clack(x, 0.12, back ? 850 : 1100, 0.9);
+      break;
+    }
+    case 'shellIn':
+      s.scrape(x, 0, MAG_SEAT, 1250, 0.45);
+      s.click(x, MAG_SEAT, 1750, 1);
+      break;
     case 'magRelease': // the catch pressed, the magazine sliding out of the well
       s.click(x, 0, 2600, 1);
       s.scrape(x, 0.01, 0.07, 2000, 0.4);
@@ -739,8 +777,8 @@ function explosion(s: Synth): Mono {
   const x = s.buf(3.6);
   s.nwave(x, 0, 0.004, 1);
   s.burst(x, 0, 'lowpass', 8000, 0.7, 1, 0.0002, 0.008);
-  s.thump(x, 0, 75, 28, 1.2, 0.28);
-  s.burst(x, 0, 'lowpass', [600, 90], 0.7, 1.3, 0.002, 0.3);
+  s.thump(x, 0, s.rand(65, 85), 28, 1.2, 0.055);
+  s.burst(x, 0, 'lowpass', [600, 90], 0.7, 3.8, 0.002, 0.3);
   s.burst(x, 0.005, 'lowpass', [2500, 350], 0.7, 0.7, 0.01, 0.45);
   for (let i = 0; i < 70; i++) {
     const at = 0.12 + 1.8 * Math.pow(s.rand(), 1.4);
@@ -766,8 +804,8 @@ function explosion(s: Synth): Mono {
 function explosionFar(s: Synth): Mono {
   const x = s.buf(4.5);
   s.burst(x, 0, 'lowpass', [900, 200], 0.7, 1, 0.002, 0.04);
-  s.thump(x, 0, 60, 30, 0.9, 0.35);
-  s.burst(x, 0, 'lowpass', [300, 80], 0.7, 1, 0.01, 0.45);
+  s.thump(x, 0, s.rand(55, 75), 30, 0.8, 0.07);
+  s.burst(x, 0, 'lowpass', [300, 80], 0.7, 3.5, 0.01, 0.45);
   const roll = s.noise(4.3);
   s.filter(roll, 'lowpass', 160, 0.7);
   s.env(roll, 0.15, 1.3);
@@ -831,10 +869,11 @@ function reverbIR(s: Synth): [Mono, Mono] {
 
 /** Every sound, as raw samples: a few variants of each. */
 export interface SoundSamples {
-  gunshotOwn: Record<Gun, Mono[]>; // your own, heard from behind the gun
-  gunshot: Record<Gun, Mono[]>; // another soldier's, close
-  gunshotMid: Record<Gun, Mono[]>;
-  gunshotFar: Record<Gun, Mono[]>;
+  gunshotOwn: Record<WeaponId, Mono[]>; // your own, heard from behind the gun
+  gunshot: Record<WeaponId, Mono[]>; // another soldier's, close
+  gunshotMid: Record<WeaponId, Mono[]>;
+  gunshotFar: Record<WeaponId, Mono[]>;
+  distantBurst: Mono[];
   action: Record<Gun, Mono[]>;
   crack: Mono[];
   ricochet: Mono[];
@@ -870,7 +909,7 @@ const SURFACES: Surface[] = ['metal', 'stone', 'masonry', 'wood', 'sand'];
 /** Builds every sound at sample rate `sr` (about a tenth of a second of work). */
 export function synthesize(sr: number): SoundSamples {
   const s = new Synth(sr);
-  let seed = 1;
+  let seed = 1000;
   const variants = (n: number, make: () => Mono) =>
     Array.from({ length: n }, () => {
       s.seed(seed++);
@@ -879,14 +918,20 @@ export function synthesize(sr: number): SoundSamples {
   const per = <K extends string>(keys: readonly K[], n: number, make: (k: K) => Mono) =>
     Object.fromEntries(keys.map((k) => [k, variants(n, () => make(k))])) as Record<K, Mono[]>;
   const guns = ['rifle', 'pistol'] as const;
+  const weapons = [...guns, 'sniper', 'shotgun', 'mp5'] as const;
+  const reports = {
+    gunshotOwn: per(weapons, 4, (g) => gunshot(s, g)),
+    gunshot: per(weapons, 4, (g) => gunshot(s, g)),
+    gunshotMid: per(weapons, 2, (g) => gunshotFar(s, g)),
+    gunshotFar: per(weapons, 2, (g) => gunshotFar(s, g)),
+    distantBurst: variants(3, () => distantBurst(s)),
+  };
+  seed = 25; // Keep the other sounds' original seeds as the weapon list grows.
   s.seed(9001);
   const reverb = reverbIR(s);
   s.seed(9002);
   const bank: SoundSamples = {
-    gunshotOwn: per(guns, 4, (g) => gunshot(s, g)),
-    gunshot: per(guns, 4, (g) => gunshot(s, g)),
-    gunshotMid: per(guns, 2, (g) => gunshotFar(s, g)),
-    gunshotFar: per(guns, 2, (g) => gunshotFar(s, g)),
+    ...reports,
     action: per(guns, 3, (g) => action(s, g)),
     crack: variants(3, () => crack(s)),
     ricochet: variants(4, () => ricochet(s)),

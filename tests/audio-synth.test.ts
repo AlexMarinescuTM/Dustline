@@ -52,6 +52,16 @@ describe('synthesize', () => {
     expect(a.length === b.length && a.every((s, i) => s === b[i])).toBe(false);
   });
 
+  it('fallback bursts have successive reports and fade to silence without a loop seam', () => {
+    for (const x of bank.distantBurst) {
+      const attack = peak(x.subarray(0, SR * 0.06));
+      expect(attack).toBeGreaterThan(0.3);
+      expect(peak(x.subarray(SR * 0.12, SR * 0.5))).toBeGreaterThan(attack * 0.5);
+      expect(peak(x.subarray(-SR / 4))).toBeLessThan(attack * 0.05);
+      expect(Math.abs(x[x.length - 1])).toBe(0);
+    }
+  });
+
   it('comes out exactly the same every time', () => {
     const again = buffers(synthesize(SR));
     expect(again.map(([p]) => p)).toEqual(all.map(([p]) => p));

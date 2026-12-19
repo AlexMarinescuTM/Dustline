@@ -759,6 +759,7 @@ export class Engine {
     // be at this frame's position (otherwise tracers start where the gun was last frame)
     this.updateCamera(dt);
     this.updateListener();
+    this.audio.updateAmbience(this.deployed && this.phase === 'playing' && !document.hidden);
     this.updateWallBlock(dt);
     this.weapon.prepareDraw(this.weaponId, (now - this.switchedAt) / this.drawTime);
     this.updateGun(dt, gunUp);
