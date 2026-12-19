@@ -485,7 +485,6 @@ export class Soldier {
   private targetLean = 0;
   private wallRaise = 0; // 0 .. 1: the rifle raised against a wall in front
   private time = Math.random() * 10;
-  private hitT = 0;
   private tmp = new THREE.Vector3();
 
   // Hit reactions (see hit): the torso shoved back or forwards, tipped sideways and twisted, the
@@ -866,14 +865,13 @@ export class Soldier {
     this.viewer = null;
     this.lastHit = null;
     this.initialized = this.alive = this.settleRagdoll = this.scoped = false;
-    this.pitch = this.lean = this.crouch = this.wallRaise = this.hitT = 0;
+    this.pitch = this.lean = this.crouch = this.wallRaise = 0;
     this.muzzleFlash.hide();
     this.glint.visible = false;
     this.tag.material.map?.dispose();
     this.tag.material.map = nameTagTexture(name, color);
     (this.shield.material as THREE.MeshBasicMaterial).color.setHex(color);
     this.fitHead(name, color);
-    for (const m of this.mats) m.emissiveIntensity = 0;
   }
 
   viewFrom(camera: THREE.Vector3, magnification: number) {
@@ -1007,14 +1005,13 @@ export class Soldier {
   }
 
   /**
-   * A hit: a red flash, and a shove that depends on which way the bullet was going (`from` the
+   * A hit: a shove that depends on which way the bullet was going (`from` the
    * shooter's eyes to `at`, where it struck) and how hard its round hits (`impact`, 1 = a 5.56 mm
    * round). A hit from the front tips the torso back, one from the side tips it over, one off the
    * middle twists it; a headshot snaps the head back; a hit in the legs makes the knees give; the
    * whole body staggers a little. If the hit kills, it also aims the ragdoll's fall.
    */
   hit(from: THREE.Vector3, at: THREE.Vector3, head = false, impact = 1) {
-    this.hitT = 0.15;
     const rel = at.clone().sub(this.target); // from where the server had the body (see lastHit)
     this.lastHit = { dir: at.clone().sub(from), at: rel.clone(), head, impact, time: this.time };
     if (!this.alive || this.ragdoll) return;
@@ -1119,16 +1116,7 @@ export class Soldier {
     this.shield.position.y = 0.95 - CROUCH_DROP * 0.5 * this.crouch;
     this.tag.visible = this.alive;
 
-    // Hit flash + muzzle flash. The flash is a tint, not a glow: what shows a hit is the body
-    // being shoved (see hit), and a full red glow hid that for the first tenth of a second.
-    if (this.hitT > 0 || this.mats[0].emissiveIntensity > 0) {
-      this.hitT = Math.max(0, this.hitT - dt);
-      const v = this.hitT / 0.15;
-      for (const m of this.mats) {
-        m.emissive.setRGB(1, 0.15, 0.1);
-        m.emissiveIntensity = v * 0.35;
-      }
-    }
+    // A hit shows only as the body being shoved (see hit): no flash on the soldier
     this.muzzleFlash.update(dt);
   }
 
