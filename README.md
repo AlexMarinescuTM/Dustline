@@ -203,11 +203,12 @@ src/
     audioWorker.ts makes the sounds in the background at the first click
     reflections.ts echoes of gunshots and blasts off the walls, containers and crates
     soundFiles.ts  which sounds are recorded (written by tools/sounds/build.ts)
-    menuSound.ts   the main menu's click sound
+    menuSound.ts   menu music, metallic button cues, volume and playback lifetime
     textures.ts    procedural textures (surfaces, blood, camouflage)
 tests/             unit tests (npm test): shared code, the server's match rules, settings, sounds, hands and boots
 public/sounds/    the recorded gun sounds (The Free Firearm Sound Library, CC0; see CREDITS.md there)
-tools/sounds/     rebuilds the recorded sounds from downloaded recordings (needs ffmpeg)
+public/music/     Mobilisation, the original 132 BPM menu soundtrack
+tools/sounds/     rebuilds the recorded sounds and the original menu score (see public/music/README.md)
 tools/head/       builds the soldiers' head data (src/game/headMesh.ts) from MakeHuman's files (CC0)
 .github/workflows/
   test.yml         Test Run: type check, build and tests on every pull request

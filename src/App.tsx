@@ -26,6 +26,7 @@ const DEFAULTS: Settings = {
   name: '',
   sensitivity: 1,
   volume: 0.7,
+  menuMusicVolume: 0.45,
   fov: FOV_DEFAULT,
   crosshairType: CROSSHAIR_TYPE_DEFAULT,
   crosshairColor: CROSSHAIR_COLOR_DEFAULT,
@@ -48,6 +49,8 @@ function loadSettings(): Settings {
     return {
       ...DEFAULTS,
       ...saved,
+      menuMusicVolume: typeof saved?.menuMusicVolume === 'number' && Number.isFinite(saved.menuMusicVolume)
+        ? Math.max(0, Math.min(1, saved.menuMusicVolume)) : DEFAULTS.menuMusicVolume,
       bots: parseBotList(saved?.bots) ?? DEFAULTS.bots,
       match: parseMatchRules(saved?.match) ?? { ...DEFAULT_RULES },
       bindings: parseBindings(saved?.bindings),
