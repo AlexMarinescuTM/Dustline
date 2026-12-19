@@ -147,8 +147,8 @@ export class Debris {
   private s = new THREE.Vector3();
   private o: Vec3 = [0, 0, 0];
   private d: Vec3 = [0, 0, 0];
-  /** Called when a piece hits something hard enough to be heard. */
-  onImpact: ((kind: DebrisKind, at: THREE.Vector3, speed: number) => void) | null = null;
+  /** Actual contact point and speed perpendicular to the struck face, in m/s. */
+  onImpact: ((kind: DebrisKind, at: Vec3, normal: Vec3, speed: number) => void) | null = null;
 
   constructor(scene: THREE.Scene) {
     const brass = new THREE.MeshStandardMaterial({ color: 0xd2a650, roughness: 0.3, metalness: 0.85 });
@@ -245,10 +245,12 @@ export class Debris {
         // Stop just short of the surface, then bounce: lose most of the speed into it, some along it
         p.pos.set(this.o[0] + this.d[0] * Math.max(0, hit.t - r), this.o[1] + this.d[1] * Math.max(0, hit.t - r), this.o[2] + this.d[2] * Math.max(0, hit.t - r));
         const into = p.vel.dot(n);
-        const speed = p.vel.length();
         p.vel.addScaledVector(n, -into).multiplyScalar(FRICTION).addScaledVector(n, -into * RESTITUTION);
         p.spin.multiplyScalar(0.55);
-        if (-into > 0.8 && p.bounces < 3) this.onImpact?.(kind, p.pos, speed);
+        if (-into > 0.8 && p.bounces < 3 && this.onImpact) {
+          const at: Vec3 = [this.o[0] + this.d[0] * hit.t, this.o[1] + this.d[1] * hit.t, this.o[2] + this.d[2] * hit.t];
+          this.onImpact(kind, at, hit.normal, -into);
+        }
         p.bounces++;
         // Settled on a floor: lie down (long axis flat) where it stopped
         if (n.y > 0.7 && p.vel.length() < 0.5) {

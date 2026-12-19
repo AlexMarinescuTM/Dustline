@@ -39,3 +39,9 @@ export function surfaceAt(at: Vec3, normal: Vec3): Surface {
   const b = boxAt(at, normal);
   return b ? KIND_SURFACE[b.kind] : 'sand';
 }
+
+/** Place the emitter a centimetre outside the face so the line-of-sight ray doesn't
+ * immediately hit the same box and muffle the strike on the exposed side. */
+export function impactSoundPoint(at: Vec3, normal: Vec3): Vec3 {
+  return [at[0] + normal[0] * 0.01, at[1] + normal[1] * 0.01, at[2] + normal[2] * 0.01];
+}

@@ -62,7 +62,7 @@ import { sampleLooks, Soldier } from './Soldier';
 import { faceTextures } from './faceTextures';
 import { sunVisibility } from './sunlight';
 import { reflections } from './reflections';
-import { surfaceAt, type Surface } from './surfaces';
+import { impactSoundPoint, surfaceAt, type Surface } from './surfaces';
 import { SIGHTS_UP, Weapon } from './Weapon';
 import { spring } from './footwork';
 import { SPRINT_FIRE_READY, ViewMotion } from './viewMotion';
@@ -770,7 +770,7 @@ export class Engine {
     for (const s of this.soldiers.values()) {
       s.renderTime = this.viewTime;
       s.update(dt);
-      if (s.footfall) this.audio.remoteStep(s.position, surfaceAt(s.position, [0, 1, 0]), s.footfall);
+      if (s.footfall) this.audio.footstep(surfaceAt(s.position, [0, 1, 0]), s.footfall, s.position);
     }
     this.effects.update(dt);
     this.muzzleLight.update(dt, this.camera.position);
@@ -923,7 +923,7 @@ export class Engine {
     const back = OWN_BODY_BACK + OWN_BODY_TIP * Math.sin(Math.max(0, -pitch));
     this.ownRig.position.set(Math.sin(yaw) * back, 0, Math.cos(yaw) * back);
     this.ownBody.follow(dt, this.alive, this.body.pos, yaw, pitch, this.crouching, this.lean, this.body.onGround);
-    if (this.alive && this.ownBody.footfall) this.audio.footstep(surfaceAt(this.body.pos, [0, 1, 0]), this.sprinting);
+    if (this.alive && this.ownBody.footfall) this.audio.footstep(surfaceAt(this.body.pos, [0, 1, 0]), this.ownBody.footfall);
   }
 
   /**
@@ -1404,19 +1404,19 @@ export class Engine {
   }
 
   /** Clinks and thuds of casings, magazines and grenade levers landing, by what they land on. */
-  private onDebrisImpact = (kind: DebrisKind, at: THREE.Vector3) => {
-    const p: Vec3 = [at.x, at.y, at.z];
-    const surface = surfaceAt(p, [0, 1, 0]);
-    if (kind === 'rifleMag' || kind === 'pistolMag' || kind === 'sniperMag' || kind === 'mp5Mag') this.audio.magDrop(p);
-    else if (kind === 'spoon') this.audio.spoonLand(p, surface);
-    else this.audio.casing(p, kind, surface);
+  private onDebrisImpact = (kind: DebrisKind, contact: Vec3, normal: Vec3, speed: number) => {
+    const surface = surfaceAt(contact, normal);
+    const at = impactSoundPoint(contact, normal);
+    if (kind === 'rifleMag' || kind === 'pistolMag' || kind === 'sniperMag' || kind === 'mp5Mag') this.audio.magDrop(at, surface, speed, kind);
+    else if (kind === 'spoon') this.audio.spoonLand(at, surface);
+    else this.audio.casing(at, kind, surface, speed);
   };
 
   /** A bullet hitting the level: particles and a hole, and the sound of what it hit (surfaces.ts). `dir`: the way it was going. `sound`: heard (one shotgun shell's pellets: only a few). */
   private bulletImpact(end: Vec3, normal: Vec3, dir?: Vec3, sound = true) {
     const surface = surfaceAt(end, normal);
     this.effects.impact(end, normal, surface, dir);
-    if (sound) this.audio.impact(surface, end);
+    if (sound) this.audio.impact(surface, impactSoundPoint(end, normal));
   }
 
   private shoot(now: number) {
@@ -1811,7 +1811,7 @@ export class Engine {
     else {
       const fallen = this.soldiers.get(m.victim);
       this.remoteBarrels.delete(m.victim); // a new gun when they come back
-      if (fallen) this.audio.bodyFall(fallen.position);
+      if (fallen) this.audio.bodyFall(fallen.position, !!v?.bot, !!v?.crouching);
     }
     this.emitHud();
   }

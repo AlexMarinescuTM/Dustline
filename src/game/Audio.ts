@@ -13,13 +13,16 @@
 // versions. Wind and off-map gunfire fill the gaps. A limiter keeps the loudest moments clean.
 // A grenade going off close leaves your ears ringing and the world muffled for a few seconds, as
 // does dying.
-import { shellStages, type ThrowStyle, type WeaponId } from '../../shared/constants';
+import { eyeHeight, shellStages, type ThrowStyle, type WeaponId } from '../../shared/constants';
 import type { Vec3 } from '../../shared/math';
 import { MAG_SEAT, synthesize, type Mono, type ReloadPart, type SoundSamples } from './audioSynth';
 import type { Reflection } from './reflections';
 import { SOUND_FILES, SOUND_GAINS, SOUND_LEADS } from './soundFiles';
 import type { Surface } from './surfaces';
 import { BOLT_PHASES, RELOAD_BOLT } from './boltCycle';
+import type { DebrisKind } from './debris';
+
+type Pace = 'crouch' | 'walk' | 'sprint';
 
 const SPEED_OF_SOUND = 343; // m/s
 const MAX_DELAY = 0.45; // the longest a sound waits for its trip to you (s)
@@ -659,10 +662,15 @@ export class GameAudio {
     f.exponentialRampToValueAtTime(UNMUFFLED, t + 0.4);
   }
 
-  /** Another soldier falling dead at `at`. */
-  bodyFall(at: Vec3) {
+  /** A bot's voice comes from head height, followed by its kit striking the ground. */
+  bodyFall(at: Vec3, bot: boolean, crouching: boolean) {
     if (!this.live) return;
-    this.at(this.pick(this.bank!.bodyFall), at, { gain: 0.8, ref: 2, range: 40 });
+    const b = this.bank!;
+    if (bot) {
+      const head: Vec3 = [at[0], at[1] + eyeHeight(crouching), at[2]];
+      this.at(this.pick(b.botDeath), head, { gain: 0.63, ref: 3, range: 38, delay: 0.065, rate: rnd(0.92, 1.03) });
+    }
+    this.at(this.pick(b.bodyFall), at, { gain: 0.8, ref: 2, range: 40, delay: bot ? (crouching ? 0.23 : 0.36) : 0 });
   }
 
   /**
@@ -786,44 +794,51 @@ export class GameAudio {
 
   // ---- Movement -----------------------------------------------------------------------
 
-  /** Your own footstep on `surface`; running adds your kit rattling. */
-  footstep(surface: Surface, sprint: boolean) {
+  /** Local and remote steps follow the animated boot contact. Crouching quiets the tread
+   * and keeps the player's kit still. */
+  footstep(surface: Surface, pace: Pace, at?: Vec3) {
     if (!this.live) return;
     const b = this.bank!;
-    this.local(this.pick(b.footstep[surface]), sprint ? 0.3 : 0.2, { rate: rnd(0.93, 1.07), wet: 0.04 });
-    if (sprint) this.local(this.pick(b.gear), 0.1, { rate: rnd(0.9, 1.1), wet: 0.02 });
-  }
-
-  /** Another soldier's footstep at `at` (their feet): sneaking is near silent, running loud. */
-  remoteStep(at: Vec3, surface: Surface, pace: 'crouch' | 'walk' | 'sprint') {
-    if (!this.live) return;
-    const b = this.bank!;
-    const gain = pace === 'crouch' ? 0.18 : pace === 'walk' ? 0.45 : 0.75;
-    this.at(this.pick(b.footstep[surface]), at, { gain, ref: 2, range: pace === 'crouch' ? 12 : 35, rate: rnd(0.93, 1.07) });
-    if (pace === 'sprint') this.at(this.pick(b.gear), at, { gain: 0.25, ref: 2, range: 16 });
+    const run = pace === 'sprint', quiet = pace === 'crouch';
+    const step = this.pick((run ? b.runStep : b.footstep)[surface]);
+    const rate = quiet ? rnd(0.85, 0.94) : rnd(0.94, 1.06);
+    if (at) {
+      this.at(step, at, { gain: quiet ? 0.18 : run ? 0.75 : 0.45, ref: 2, range: quiet ? 12 : 35, rate });
+      if (run) this.at(this.pick(b.gear), at, { gain: 0.2, ref: 2, range: 16, delay: 0.045 });
+    } else {
+      this.local(step, quiet ? 0.085 : run ? 0.3 : 0.2, { rate, wet: 0.04 });
+      if (!quiet) this.local(this.pick(b.gear), run ? 0.11 : 0.045, { at: this.ctx!.currentTime + rnd(0.03, 0.07), rate: rnd(0.91, 1.09), wet: 0.02 });
+    }
   }
 
   /** Landing from a jump or a fall. */
   jumpLand(surface: Surface) {
     if (!this.live) return;
     const b = this.bank!;
-    this.local(this.pick(b.footstep[surface]), 0.45, { rate: 0.85, wet: 0.05 });
-    this.local(this.pick(b.gear), 0.22);
+    this.local(this.pick(b.landing[surface]), 0.45, { wet: 0.05 });
+    this.local(this.pick(b.gear), 0.19, { at: this.ctx!.currentTime + 0.06 });
   }
 
   // ---- Things falling --------------------------------------------------------------
 
   /** A spent casing landing at `at` (brass rings on hard ground; a dull tick on sand). */
-  casing(at: Vec3, gun: WeaponId, surface: Surface) {
+  casing(at: Vec3, gun: WeaponId, surface: Surface, speed: number) {
     if (!this.live) return;
     const b = this.bank!;
-    this.at(this.pick(surface === 'sand' ? b.casingSand : b.casing[ACTION_OF[gun]]), at, { gain: 0.35, ref: 1, range: 14, ...(gun === 'sniper' ? { rate: rnd(0.72, 0.8) } : gun === 'shotgun' ? { rate: rnd(0.5, 0.58), gain: 0.28 } : {}) });
+    const soft = surface === 'sand';
+    const takes = soft ? b.casingSand : gun === 'shotgun' ? b.hull : b.casing[ACTION_OF[gun]];
+    const level = soft ? 0.3 : gun === 'shotgun' ? 0.3 : surface === 'metal' ? 0.57 : 0.5;
+    const gain = level * Math.min(1, speed / 5);
+    const rate = gun === 'sniper' ? rnd(0.76, 0.84) : rnd(0.96, 1.04);
+    this.at(this.pick(takes), at, { gain, ref: 1, range: 14, rate, cutoff: surface === 'wood' ? 4800 : undefined });
   }
 
   /** A magazine landing at `at`. */
-  magDrop(at: Vec3) {
+  magDrop(at: Vec3, surface: Surface, speed: number, kind: Extract<DebrisKind, `${string}Mag`>) {
     if (!this.live) return;
-    this.at(this.pick(this.bank!.magDrop), at, { gain: 0.55, ref: 1, range: 20 });
+    const pitch = { rifleMag: 0.93, pistolMag: 1.15, sniperMag: 0.85, mp5Mag: 1.04 }[kind];
+    const gain = (surface === 'sand' ? 0.38 : 0.55) * Math.min(1, speed / 4);
+    this.at(this.pick(this.bank!.magDrop[surface]), at, { gain, ref: 1, range: 20, rate: pitch * rnd(0.97, 1.03) });
   }
 
   /** A grenade's lever landing at `at`: a light tink (deeper than brass), or a tick on sand. */
