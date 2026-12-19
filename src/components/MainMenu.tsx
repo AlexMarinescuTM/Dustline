@@ -53,7 +53,7 @@ import {
 import { FOV_DEFAULT, FOV_MAX, FOV_MIN, parseFov } from '../game/fov';
 import type { GraphicsSettings } from '../game/graphics';
 import type { HitmarkerSettings } from '../game/hitmarker';
-import { playMenuSound, sleepMenuSound } from '../game/menuSound';
+import { mountMenuSound, playMenuSound, setMenuVolume } from '../game/menuSound';
 import { Crosshair } from './Hud';
 import { MenuDust } from './MenuDust';
 import { LoadoutPicker } from './Loadout';
@@ -62,6 +62,7 @@ export interface Settings {
   name: string;
   sensitivity: number;
   volume: number;
+  menuMusicVolume: number;
   /** Horizontal field of view on a 16:9 screen, in degrees (src/game/fov.ts). */
   fov: number;
   /** Crosshair type, color ("#rrggbb") and size, a percentage of the full size (src/game/crosshair.ts). */
@@ -560,6 +561,11 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
   const volume = useRef(settings.volume);
   volume.current = settings.volume;
 
+  useEffect(() => {
+    setMenuVolume(settings.volume, settings.menuMusicVolume);
+  }, [settings.volume, settings.menuMusicVolume]);
+  useEffect(mountMenuSound, []);
+
   // A slider clicks when it is let go, and the custom crosshair color when its picker closes with a
   // choice: the native change event. (React's onChange fires on every step.) The Volume slider
   // clicks at its new volume, as a preview.
@@ -574,7 +580,6 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
     el.addEventListener('change', onSliderSet);
     return () => {
       el.removeEventListener('change', onSliderSet);
-      sleepMenuSound();
     };
   }, []);
 
@@ -788,7 +793,7 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
           <div className="eyebrow">OPTIONS</div>
           <h2>Volume</h2>
           <label>
-            Volume <em>{Math.round(settings.volume * 100)}%</em>
+            Master volume <em>{Math.round(settings.volume * 100)}%</em>
             <input
               type="range"
               min={0}
@@ -799,7 +804,18 @@ export function MainMenu({ settings, mode, connecting, error, onChange, onDeploy
               onChange={(e) => set({ volume: Number(e.target.value) })}
             />
           </label>
-          <p className="lead">Changes are saved automatically.</p>
+          <label>
+            Menu music <em>{Math.round(settings.menuMusicVolume * 100)}%</em>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={settings.menuMusicVolume}
+              onChange={(e) => set({ menuMusicVolume: Number(e.target.value) })}
+            />
+          </label>
+          <p className="lead">Music plays in the menu and fades out when you deploy. Set it to 0% to mute it. Changes are saved automatically.</p>
         </div>
       );
       break;
