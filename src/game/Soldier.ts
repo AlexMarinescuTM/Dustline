@@ -13,7 +13,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PlayerSnapshot } from '../../shared/protocol';
-import { LEAN_ROLL, hingeHips, rightOf, type PrimaryId } from '../../shared/constants';
+import { LEAN_ROLL, hingeHips, rightOf, type PrimaryId, type WeaponId } from '../../shared/constants';
 import { MAP_BOXES } from '../../shared/map';
 import { angleDiff, dirFromYawPitch, type Vec3 } from '../../shared/math';
 import { raycastWorld } from '../../shared/physics';
@@ -785,7 +785,7 @@ export class Soldier {
     this.body.add(this.pelvis, this.trunk);
 
     // Muzzle flash
-    this.muzzleFlash = new MuzzleFlash(0.6);
+    this.muzzleFlash = new MuzzleFlash();
     this.muzzle.add(this.muzzleFlash.group);
 
     // Spawn-protection bubble
@@ -998,10 +998,10 @@ export class Soldier {
     this.update(dt);
   }
 
-  flash() {
-    this.muzzleFlash.fire();
+  flash(weapon: WeaponId) {
     this.recoil.fire(this.shown === 'mp5' ? 0.6 : this.shown === 'rifle' ? 1 : 1.5);
     this.shotAt = this.time;
+    return this.muzzleFlash.fire(weapon);
   }
 
   /**

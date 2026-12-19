@@ -512,7 +512,7 @@ function buildRifle(mats: Materials): GunModel {
   const muzzle = new THREE.Object3D();
   muzzle.position.set(...RIFLE_MUZZLE);
   body.add(muzzle);
-  const flash = new MuzzleFlash(0.4);
+  const flash = new MuzzleFlash();
   muzzle.add(flash.group);
 
   // Reload: the gun turns in the right hand at the wrist. The left hand lets go and the wrist rolls
@@ -848,7 +848,7 @@ function buildPistol(mats: Materials): GunModel {
   const muzzle = new THREE.Object3D();
   muzzle.position.set(0, BARREL_Y, PISTOL_NOSE - 0.0165);
   g.add(muzzle);
-  const flash = new MuzzleFlash(0.28);
+  const flash = new MuzzleFlash();
   muzzle.add(flash.group);
 
   // Reload (as in a modern shooter's first-person reload): the gun turns in the right hand at the
@@ -1113,7 +1113,7 @@ function buildSniper(mats: Materials, smats: SniperMaterials): GunModel {
   const muzzle = new THREE.Object3D();
   muzzle.position.set(...SNIPER_MUZZLE);
   body.add(muzzle);
-  const flash = new MuzzleFlash(0.6);
+  const flash = new MuzzleFlash();
   muzzle.add(flash.group);
 
   // Reload: the gun rolls a little to the right, the well towards the left hand, which lets go of
@@ -1282,7 +1282,7 @@ function buildMp5(mats: Materials): GunModel {
   const muzzle = new THREE.Object3D();
   muzzle.position.set(...MP5_MUZZLE);
   body.add(muzzle);
-  const flash = new MuzzleFlash(0.3);
+  const flash = new MuzzleFlash();
   muzzle.add(flash.group);
 
   // Reload: the gun rolls a little to the right, the well towards the left hand, which lets go of
@@ -1457,7 +1457,7 @@ function buildShotgun(mats: Materials): GunModel {
   const muzzle = new THREE.Object3D();
   muzzle.position.set(...SG_MUZZLE);
   body.add(muzzle);
-  const flash = new MuzzleFlash(0.45);
+  const flash = new MuzzleFlash();
   muzzle.add(flash.group);
 
   // Reload, a shell at a time: the gun comes up and rolls to the right, the loading port under the
@@ -1717,7 +1717,6 @@ export class Weapon {
   private key = new THREE.DirectionalLight(0xfff0d8, KEY_INTENSITY);
   private sky = new THREE.HemisphereLight(0xe8eeff, 0x6b5a40, SKY_INTENSITY); // sky above, sand below
   private probes = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
-  private flashLightT = 0;
   private lastReload: number | null = null;
   private droppedMag: WeaponId | null = null;
   private heldAt = new Heave(); // where a gun with heft is, following its reload's gun keys
@@ -1961,7 +1960,7 @@ export class Weapon {
     if (this.gun.sniper) this.gun.sniper.lens.uniforms.uOn.value = 0;
     this.gun.flash.hide();
     if (this.gun.reticle) this.gun.reticle.visible = false;
-    this.flashLight.intensity = this.flashLightT = 0;
+    this.flashLight.intensity = 0;
     this.lastReload = null;
     this.heldAt.reset();
     this.flying = null;
@@ -1985,7 +1984,7 @@ export class Weapon {
     this.gun.muzzle.add(this.flashLight);
     this.recoil.reset();
     this.shotT = Infinity;
-    this.flashLightT = 0;
+    this.flashLight.intensity = 0;
     this.lastReload = null;
     this.heldAt.reset();
     this.flying = null;
@@ -1994,8 +1993,7 @@ export class Weapon {
   fire() {
     this.recoil.fire();
     this.shotT = 0;
-    this.gun.flash.fire();
-    this.flashLightT = 0.05;
+    return this.gun.flash.fire(this.gun.id);
   }
 
   /**
@@ -2299,9 +2297,7 @@ export class Weapon {
     // Kick recovery
     this.recoil.update(dt);
     this.shotT += dt;
-    gun.flash.update(dt);
-    this.flashLightT = Math.max(0, this.flashLightT - dt);
-    this.flashLight.intensity = 0.25 * (this.flashLightT / 0.05) ** 2;
+    this.flashLight.intensity = 0.16 * gun.flash.update(dt);
 
     // Bob, sway behind the mouse (which also rolls the gun into the turn), landing dip and sprint
     // carry: springs, so each eases in and out (viewMotion.ts)

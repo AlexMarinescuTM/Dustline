@@ -324,7 +324,7 @@ src/
     interp.ts         snapshot interpolation: ServerClock (the server's clock, eased) and PoseTrack (a soldier's recent snapshots, sampled 100 ms in the past)
     rotationCurve.ts  timed wrist rotations through reload and throw poses, stopping at held poses
     viewMotion.ts     Recoil (shot impulses for hands and soldiers) and ViewMotion: camera and gun bob in step with the boots, idle breathing, sway (with a roll into the turn), landing dip and sprint carry, on springs (the gun comes up out of the carry faster than it goes down, and `SPRINT_FIRE_READY` is how far up it must be before it fires); handShapeAt: which hand shape shows during a reload, and the one dissolving out
-    muzzleFlash.ts    MuzzleFlash (the flame, for guns and soldiers) and MuzzleLight (the flash's shadow-casting light, and a grenade blast's flash without a shadow (blast), so the level lights one point light: with both lit, the one brighter where you stand; warmUp draws its shadow once, dark, with two invisible stand-ins, one textured and one not, so all its shadow shaders and the sun's compile ahead of the first shot)
+    muzzleFlash.ts    MuzzleFlash draws a turbulent volume per shot, with a profile for each gun and lateral jets for the AWM. FlashPulse times the flame, gun lighting and MuzzleLight. The level uses one point light for shots (with shadows) and grenade blasts (without). When both are lit it shows the brighter one where you stand. warmUp draws its shadow once while dark, with textured and plain stand-ins to compile the shadow shaders before the first shot.
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres; a part with `userData.ownUVs` keeps its own), with a choice per material of which meshes cast shadows
     sniperModel.ts    the AWM-style sniper rifle's model (a .338 Lapua Magnum bolt action at real size, 1230 mm: a round action on a black chassis, a thumbhole stock of two olive polymer halves (its top dipping behind the action, under the bolt's travel; the butt level with the bore, with a flat black cheek pad), an ejection port cut through the receiver's upper right side, a 27" heavy barrel with a muzzle brake, a big trigger guard, the fluted bolt with its round knob, a 5-round box magazine, and a 34 mm scope with a 56 mm objective, turrets and a power ring in two tall rings on a rail, 70 mm over the bore) and its materials: buildSniperParts builds it for the first-person view (Weapon.ts adds the hands, moves the bolt and magazine, and puts the scope's picture on the rear lens `eyepiece`); sniperGeometry merges it once for the soldiers; SCOPE, the muzzle, the ejection port and the magazine's place
     boltCycle.ts      the sniper rifle's bolt cycle on one 0..1 clock (BOLT_DELAY, BOLT_TIME, BOLT_PHASES: reach, lift, back, forward, down, return; BOLT_EJECT; RELOAD_BOLT, the span of a reload from empty in which the bolt is worked): boltAt (the bolt's lift and travel) and handOnBolt
@@ -432,6 +432,15 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-19 · `feat/muzzle-flashes`
+
+**Status** · [Pull request and merge history](https://github.com/AlexMarinescuTM/Dustline/pulls?q=is%3Apr+head%3Afeat%2Fmuzzle-flashes)
+
+- The owner requested more realistic muzzle flashes. The [photographs in Interior Ballistics of Guns, figures 5-4 to 5-6](https://www.mori.bz.it/Balistica/U.S.ARMY%20Interior%20ballistics.pdf#page=143) guided the narrow primary jet and the larger, irregular flare farther out. [Sensors to Support the Soldier, p. 52](https://irp.fas.org/agency/dod/jason/sensors.pdf#page=58) puts a rifle flash on the scale of a few milliseconds. For visibility at game frame rates, ignition gets one render even after a slow frame, followed by a 30 ms fade.
+- Each shot samples a different part of a shared 32³ noise texture. The shader takes 16 steps through a box at the muzzle, so the flame has depth from the side, from the front and through the sights. The AWM also vents at the two sides of its existing brake. The sizes and brightness of all five weapon profiles are artistic choices.
+- Local shots and shots from other players and bots use the firing weapon's profile. The flame and the lights on the hands and nearby surfaces share the shot's strength and timing. Smoke starts at varying distances and only some shots throw visible grains of burning powder. Your own tracer starts slimmer and farther out so the streak does not cover the flash up close.
+- Tests cover slow frames, synchronised light decay, hiding and firing again, and switching between a sniper rifle and an MP5. No weapon meshes, hit detection or network messages changed.
 
 ### 2026-12-19 · `feat/foley-and-bot-voices`
 
