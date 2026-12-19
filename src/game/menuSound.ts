@@ -1,108 +1,197 @@
-// The main menu's click: a short mechanical click, like a rifle's selector switch, synthesized
-// with the Web Audio API like the game's other sounds (no audio files).
-
-/** `click`: any button or slider; `confirm`: Deploy and Connect, a heavier clack like a bolt going home. */
+// Original menu sound design and the looping Mobilisation score.
 export type MenuSound = 'click' | 'confirm';
-
-/** How loud the click is at full volume, next to the game's other sounds. */
-const LEVEL = 0.55;
 
 let ctx: AudioContext | null = null;
 let noise: AudioBuffer | null = null;
+let musicBuffer: AudioBuffer | null = null;
+let loading: Promise<void> | null = null;
+let music: AudioBufferSourceNode | null = null;
+let musicGain: GainNode | null = null;
+let master = 0.7;
+let musicVolume = 0.45;
+let mounted = false;
 let sleepTimer = 0;
+let offset = 0;
+let started = 0;
 
-/** The menu's audio context, made on the first click (browsers only allow sound after one). */
+const audible = () => mounted && !document.hidden;
+const clamp = (n: number) => Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
+
+/** Called during a gesture. Construction and resume may be blocked by the browser. */
 function context(): AudioContext | null {
   if (ctx) return ctx;
   try {
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     ctx = new AC();
-    // A tenth of a second of white noise is plenty for clicks
-    const len = Math.round(ctx.sampleRate * 0.1);
-    noise = ctx.createBuffer(1, len, ctx.sampleRate);
+    noise = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.5), ctx.sampleRate);
     const data = noise.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    musicGain = ctx.createGain();
+    musicGain.gain.value = 0;
+    musicGain.connect(ctx.destination);
   } catch {
     ctx = null;
   }
   return ctx;
 }
 
-/** A burst of noise through a band-pass filter: the sharp "tick" of metal parts striking. */
-function tick(c: AudioContext, out: AudioNode, at: number, freq: number, q: number, gain: number, decay: number) {
+function fadeMusic(level: number, duration: number) {
+  if (!ctx || !musicGain) return;
+  const gain = musicGain.gain;
+  gain.cancelAndHoldAtTime(ctx.currentTime);
+  gain.linearRampToValueAtTime(level, ctx.currentTime + duration);
+}
+
+function syncMusic() {
+  const c = ctx;
+  if (!c || !musicGain || c.state !== 'running' || !audible()) return;
+  if (!music && musicBuffer && master * musicVolume > 0) {
+    music = c.createBufferSource();
+    music.buffer = musicBuffer;
+    music.loop = true;
+    music.connect(musicGain);
+    started = c.currentTime;
+    music.start(0, offset % musicBuffer.duration);
+  }
+  fadeMusic(master * musicVolume * 0.65, 0.45);
+}
+
+function loadMusic(c: AudioContext) {
+  if (musicBuffer || loading) return;
+  loading = (async () => {
+    try {
+      const response = await fetch('/music/mobilisation.ogg');
+      if (!response.ok) throw new Error('Menu soundtrack unavailable');
+      musicBuffer = await c.decodeAudioData(await response.arrayBuffer());
+      // Deployment or a hidden tab can happen while fetching or decoding.
+      syncMusic();
+    } catch {
+      // The menu and its feedback remain usable if the track cannot be loaded.
+    } finally {
+      loading = null;
+    }
+  })();
+}
+
+function wakeMenuSound() {
+  if (!audible()) return;
+  clearTimeout(sleepTimer);
+  const c = context();
+  if (!c) return;
+  void c.resume().then(syncMusic).catch(() => {});
+  if (master * musicVolume > 0) loadMusic(c);
+}
+
+function pauseMenuSound() {
+  if (!ctx) return;
+  fadeMusic(0, 0.18);
+  clearTimeout(sleepTimer);
+  // Allow the confirmation sound and fade to finish before suspending.
+  sleepTimer = window.setTimeout(() => {
+    const c = ctx;
+    if (!c || audible()) return;
+    if (music) {
+      offset += c.currentTime - started;
+      music.stop();
+      music.disconnect();
+      music = null;
+    }
+    void c.suspend().then(() => {
+      // A quick return to the menu can race the asynchronous suspend.
+      if (audible()) wakeMenuSound();
+    }).catch(() => {});
+  }, 350);
+}
+
+function visibility() {
+  if (document.hidden) pauseMenuSound();
+  else if (ctx) wakeMenuSound();
+}
+
+/** Menu lifetime, including React StrictMode's setup/cleanup/setup. */
+export function mountMenuSound() {
+  mounted = true;
+  clearTimeout(sleepTimer);
+  document.addEventListener('pointerdown', wakeMenuSound);
+  document.addEventListener('keydown', wakeMenuSound);
+  document.addEventListener('visibilitychange', visibility);
+  // Browsers require a gesture on a fresh page. Returning from a match can resume.
+  if (ctx || navigator.userActivation?.hasBeenActive) wakeMenuSound();
+  return () => {
+    mounted = false;
+    document.removeEventListener('pointerdown', wakeMenuSound);
+    document.removeEventListener('keydown', wakeMenuSound);
+    document.removeEventListener('visibilitychange', visibility);
+    pauseMenuSound();
+  };
+}
+
+export function setMenuVolume(volume: number, soundtrack: number) {
+  master = clamp(volume);
+  musicVolume = clamp(soundtrack);
+  if (!ctx) return;
+  if (master * musicVolume > 0 && audible()) loadMusic(ctx);
+  syncMusic();
+}
+
+function tick(c: BaseAudioContext, out: AudioNode, at: number, freq: number, q: number, gain: number, decay: number, buffer: AudioBuffer) {
   const src = c.createBufferSource();
-  src.buffer = noise;
+  src.buffer = buffer;
   const band = c.createBiquadFilter();
   band.type = 'bandpass';
   band.frequency.value = freq;
   band.Q.value = q;
   const g = c.createGain();
-  g.gain.setValueAtTime(gain, at);
+  g.gain.setValueAtTime(0, at);
+  g.gain.linearRampToValueAtTime(gain, at + 0.001);
   g.gain.exponentialRampToValueAtTime(0.0001, at + decay);
   src.connect(band).connect(g).connect(out);
-  src.start(at, Math.random() * 0.05);
+  src.start(at, Math.random() * 0.1);
   src.stop(at + decay + 0.01);
+  src.onended = () => { src.disconnect(); band.disconnect(); g.disconnect(); };
 }
 
-/** A tone that drops in pitch as it dies away: the ring or the knock of a part. */
-function ping(c: AudioContext, out: AudioNode, at: number, from: number, to: number, type: OscillatorType, gain: number, decay: number) {
+function knock(c: BaseAudioContext, out: AudioNode, at: number, from: number, to: number, gain: number, decay: number) {
   const o = c.createOscillator();
-  o.type = type;
   o.frequency.setValueAtTime(from, at);
   o.frequency.exponentialRampToValueAtTime(to, at + decay);
   const g = c.createGain();
-  g.gain.setValueAtTime(0.0001, at);
-  g.gain.exponentialRampToValueAtTime(gain, at + 0.002);
+  g.gain.setValueAtTime(0, at);
+  g.gain.linearRampToValueAtTime(gain, at + 0.002);
   g.gain.exponentialRampToValueAtTime(0.0001, at + decay);
   o.connect(g).connect(out);
   o.start(at);
   o.stop(at + decay + 0.01);
+  o.onended = () => { o.disconnect(); g.disconnect(); };
 }
 
-/** Plays a menu sound at `volume` (0–1, the Volume setting). */
+/** Also usable in an OfflineAudioContext to audition exactly the same cues. */
+export function renderMenuCue(c: BaseAudioContext, out: AudioNode, buffer: AudioBuffer, sound: MenuSound, at: number) {
+  const v = 0.96 + Math.random() * 0.08;
+  // A dry switch snap with a low chassis knock and a gritty contact settling.
+  tick(c, out, at, 2200*v, 0.75, .74, .022, buffer);
+  tick(c, out, at+.006, 680*v, 1.1, .48, .045, buffer);
+  knock(c, out, at, 156*v, 87, .31, .052);
+  tick(c, out, at+.026, 3400*v, 1.4, .20, .012, buffer);
+  tick(c, out, at+.035, 1150*v, .8, .12, .07, buffer);
+  if (sound === 'confirm') {
+    // The latch releases, followed by a solid closing action and a short room tail.
+    const close = at + .065;
+    tick(c, out, close, 1450*v, .7, .85, .045, buffer);
+    knock(c, out, close, 105*v, 53, .42, .12);
+    tick(c, out, close+.012, 4100*v, 1.5, .28, .025, buffer);
+    tick(c, out, close+.034, 750*v, 1.2, .19, .12, buffer);
+  }
+}
+
 export function playMenuSound(volume: number, sound: MenuSound = 'click') {
-  if (!(volume > 0)) return;
+  if (!(volume > 0) || document.hidden) return;
   const c = context();
   if (!c || !noise) return;
-  clearTimeout(sleepTimer);
-  if (c.state !== 'running') c.resume().catch(() => {});
+  void c.resume().catch(() => {});
   const out = c.createGain();
-  out.gain.value = LEVEL * Math.min(1, volume);
+  out.gain.value = 0.55 * clamp(volume);
   out.connect(c.destination);
-  // A few milliseconds ahead, so a context that is just waking up doesn't cut the start
-  const t = c.currentTime + 0.005;
-  // A little variety, so repeated clicks don't sound like a loop
-  const v = 0.94 + Math.random() * 0.12;
-  if (sound === 'click') {
-    // The lever snaps over: a bright tick, a short metallic ring and a small knock...
-    tick(c, out, t, 3400 * v, 1.6, 0.9, 0.018);
-    ping(c, out, t, 2300 * v, 1400 * v, 'triangle', 0.22, 0.03);
-    ping(c, out, t, 190 * v, 120, 'sine', 0.28, 0.04);
-    // ...then settles into its detent, quieter and higher
-    tick(c, out, t + 0.022, 5200 * v, 2.2, 0.35, 0.012);
-  } else {
-    // The click, then the bolt slamming home: a heavier, lower clack
-    tick(c, out, t, 3000 * v, 1.4, 0.8, 0.02);
-    ping(c, out, t, 2000 * v, 1200 * v, 'triangle', 0.18, 0.03);
-    const home = t + 0.075;
-    tick(c, out, home, 1500 * v, 0.9, 1.0, 0.05);
-    ping(c, out, home, 900 * v, 500 * v, 'triangle', 0.25, 0.08);
-    ping(c, out, home, 130 * v, 70, 'sine', 0.42, 0.1);
-    tick(c, out, home + 0.012, 4200 * v, 2, 0.5, 0.03);
-  }
-  // Let go of the output once the sound is over
+  renderMenuCue(c, out, noise, sound, c.currentTime + 0.005);
   setTimeout(() => out.disconnect(), 400);
-}
-
-/**
- * Called when the menu closes: suspends the menu's audio once its last sound has played, so it
- * doesn't keep an audio thread busy during a match. The next click wakes it again.
- */
-export function sleepMenuSound() {
-  const c = ctx;
-  if (!c) return;
-  clearTimeout(sleepTimer);
-  sleepTimer = window.setTimeout(() => {
-    if (c.state === 'running') c.suspend().catch(() => {});
-  }, 500);
 }

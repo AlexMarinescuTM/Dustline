@@ -356,7 +356,7 @@ src/
     audioWorker.ts    runs audioSynth in a Web Worker at the first click (once per page: later matches reuse the sounds), so the game doesn't stall while the sounds are made
     reflections.ts    the echoes of a sound off the level's upright faces (image-source method): where each is heard from, its path, and how much and how brightly each kind of box sends it back; ranked first, then checked for visibility strongest first until enough are found
     soundFiles.ts     written by tools/sounds/build.ts: which sounds have recordings and how many, their gain trims, and where a magazine's seating click or a bolt's or slide's slam falls in them
-    menuSound.ts      the main menu's synthesized click (buttons, sliders) and the heavier clack for Deploy and Connect; suspended during a match
+    menuSound.ts      original metallic button cues and the Mobilisation menu soundtrack; starts on interaction, follows master and menu-music volume, fades on deployment and suspends in a hidden tab or during a match
     textures.ts       canvas-drawn textures (the level's worn, rusty, cracked and stained surfaces, the ruins' windows, the town's plaster walls with rows of windows (townTexture), dry grass, 4 blood splatter shapes, a blood drip, and the blast scorch mark; the soldiers' camouflage is soldierLook.ts's)
     hud.ts            HudState types
   styles.css
@@ -433,6 +433,16 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-19 · `feat/menu-music`
+
+**Status** · [Pull request and merge history](https://github.com/AlexMarinescuTM/Dustline/pulls?q=is%3Apr+head%3Afeat%2Fmenu-music)
+
+- Added Mobilisation, an original 132 BPM military menu instrumental. Its 64 bars last 116.364 seconds and include bass pulses, snare cadences, tom fills, bowed harmonics, brass swells and a quieter middle section. The arrangement and stereo reflections wrap across the loop boundary. The Vorbis asset is 1.75 MiB. All instruments are synthesised locally by the reproducible score in `tools/sounds/build-menu.py`.
+- Reworked button feedback with dry metallic snaps, a low chassis knock and gritty settling contacts, following the owner's S.T.A.L.K.E.R. 2 reference. Deploy and Connect add a heavier latch closing. The cues are original synthesis with subtle variation per click.
+- Options → Volume now has Master volume and Menu music sliders. Menu music defaults to 45% of its bus level and is saved separately. The master control affects music and clicks. Browsers require a first interaction before playback on a fresh page.
+- Music fades in and out, suspends while the tab is hidden or after deployment, and resumes its position on returning to the menu. A download finishing after deployment cannot start playback. A rapid return or repeated input cannot create duplicate loops. The confirmation cue finishes before suspension.
+- Verified the real browser controls, saved values, hidden-tab pause and deployment. Six lifecycle tests cover interaction, volume, mute, suspension, delayed downloads and rapid remounts. The standalone preview is `E:/Projects/Dustline-menu-audio.html`.
 
 ### 2026-12-19 · `feat/weighty-reloads`
 
