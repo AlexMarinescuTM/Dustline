@@ -49,7 +49,7 @@ import { GameAudio } from './Audio';
 import { isToggleAction, mouseCode, type Action, type Bindings, type ToggleAction, type Toggles } from './controls';
 import { Effects } from './Effects';
 import type { DebrisKind } from './debris';
-import { MuzzleLight } from './muzzleFlash';
+import { FLASH_LIFE, MuzzleLight } from './muzzleFlash';
 import { ServerClock } from './interp';
 import { parseFov, verticalFov, zoomedFov } from './fov';
 import { FrameLoop, FrameStats, type GraphicsSettings } from './graphics';
@@ -1456,18 +1456,18 @@ export class Engine {
         }
       }
       const end: Vec3 = [origin[0] + d[0] * t, origin[1] + d[1] * t, origin[2] + d[2] * t];
-      if (i < PELLET_TRACERS) this.effects.tracer(muzzle, new THREE.Vector3(...end));
+      if (i < PELLET_TRACERS) this.effects.tracer(muzzle, new THREE.Vector3(...end), true);
       if (hitSoldier) {
         if (!hitShielded) this.effects.blood(end, d, hitHead, t < BLOOD_NEAR);
       } else if (world) this.bulletImpact(end, world.normal, d, i < PELLET_SOUNDS);
     });
     const fireDir = new THREE.Vector3(...dir);
-    this.muzzleLight.flash(muzzle, fireDir);
-    this.ownFlashUntil = this.now + 0.06;
+    const power = this.weapon.fire();
+    this.muzzleLight.flash(muzzle, fireDir, power);
+    this.ownFlashUntil = this.now + FLASH_LIFE;
     const barrel = this.barrels[this.weaponId];
     this.effects.muzzleSmoke(muzzle, fireDir, true, barrel.heat);
     barrel.shot(this.weaponId);
-    this.weapon.fire();
     if (this.weaponId === 'sniper') {
       // The bolt is worked by hand: the case comes out with it (or, after the last round, with the
       // reload's bolt)
@@ -1715,7 +1715,7 @@ export class Engine {
     const end = new THREE.Vector3(...m.end);
     this.effects.tracer(from, end);
     if (s) {
-      s.flash();
+      const power = s.flash(m.weapon);
       const dir = end.clone().sub(from).normalize();
       let rb = this.remoteBarrels.get(m.from);
       if (!rb) this.remoteBarrels.set(m.from, (rb = { heat: new BarrelHeat(), weapon: m.weapon }));
@@ -1728,7 +1728,7 @@ export class Engine {
         this.effects.debris.spawn(m.weapon, e.pos, e.dir.multiplyScalar(speed), e.quat);
       }
       // The flash lights up the area around the shooter, unless your own shot has the light
-      if (this.now >= this.ownFlashUntil && from.distanceTo(this.camera.position) < 40) this.muzzleLight.flash(from, dir, 0.85);
+      if (this.now >= this.ownFlashUntil && from.distanceTo(this.camera.position) < 40) this.muzzleLight.flash(from, dir, 0.85 * power);
     }
     // A shotgun's other pellets (the first is the shot's own end): their impacts, and a few tracers
     const pellets = [{ end: m.end, normal: m.normal, hitPlayer: m.hitPlayer, head: m.head }, ...(Array.isArray(m.pellets) ? m.pellets : [])];

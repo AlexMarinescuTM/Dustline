@@ -102,6 +102,7 @@ interface Tracer {
   dir: THREE.Vector3;
   length: number;
   traveled: number;
+  own: boolean;
 }
 
 /**
@@ -507,7 +508,7 @@ export class Effects {
     this.goreMist.material.uniforms.uScale.value = scale;
   }
 
-  tracer(from: THREE.Vector3, to: THREE.Vector3) {
+  tracer(from: THREE.Vector3, to: THREE.Vector3, own = false) {
     const dir = to.clone().sub(from);
     const length = dir.length();
     if (length < 0.5) return;
@@ -523,7 +524,7 @@ export class Effects {
       }
     }
     mesh.visible = false;
-    this.tracers.push({ mesh, start: from.clone(), dir, length, traveled: 1.5 });
+    this.tracers.push({ mesh, start: from.clone(), dir, length, traveled: 1.5, own });
   }
 
   /**
@@ -720,15 +721,17 @@ export class Effects {
       v.y += 0.15 + Math.random() * 0.25;
       v.z += (Math.random() - 0.5) * 0.3;
       const shade = 0.62 + Math.random() * 0.12;
-      const p = at.clone().addScaledVector(dir, own ? 0.25 : 0.05);
+      const p = at.clone().addScaledVector(dir, (own ? 0.22 : 0.06) + Math.random() * 0.12);
       pool.emit(p, v, this.tmpColor.setRGB(shade, shade * 0.97, shade * 0.92), (0.7 + Math.random() * 0.5) * linger, (own ? 0.06 : 0.1) * PUFF_SIZE, 4, -0.25, opacity);
     }
-    for (let i = 0; i < 3; i++) {
+    // Occasional burning grains beyond the flare, with many shots producing none.
+    const grains = Math.floor(Math.random() ** 2 * 4);
+    for (let i = 0; i < grains; i++) {
       const v = this.tmp.copy(dir).multiplyScalar(8 + Math.random() * 8);
       v.x += (Math.random() - 0.5) * 3;
       v.y += (Math.random() - 0.5) * 3;
       v.z += (Math.random() - 0.5) * 3;
-      this.sparks.emit(at, v, this.tmpColor.setRGB(1, 0.7, 0.3), 0.05 + Math.random() * 0.06, 0.012, 0, 4);
+      this.sparks.emit(at, v, this.tmpColor.setRGB(1, 0.38 + Math.random() * 0.25, 0.09), 0.045 + Math.random() * 0.04, 0.004 + Math.random() * 0.005, 0, 4);
     }
   }
 
@@ -1025,7 +1028,10 @@ export class Effects {
       const head = Math.min(t.traveled, t.length);
       // Include the path swept since the last frame. Otherwise a close shot
       // can disappear before it ever renders, or leave gaps at lower refresh rates.
-      const tail = t.mesh.visible ? Math.max(0, t.traveled - Math.max(TRACER_LENGTH, TRACER_SPEED * dt)) : 0;
+      // The full 25 mm streak next to the eye washes out the flash. Start your
+      // tracer beyond the flame and ease it to full width as it travels away.
+      const clearance = t.own ? Math.min(0.85, t.length * 0.5) : 0;
+      const tail = t.mesh.visible ? Math.max(clearance, t.traveled - Math.max(TRACER_LENGTH, TRACER_SPEED * dt)) : clearance;
       if (tail >= t.length) {
         t.mesh.visible = false;
         this.tracerPool.push(t.mesh);
@@ -1034,7 +1040,8 @@ export class Effects {
       }
       t.mesh.visible = true;
       t.mesh.position.copy(t.start).addScaledVector(t.dir, tail);
-      t.mesh.scale.set(1, 1, Math.max(0.01, head - tail));
+      const width = t.own ? Math.min(1, 0.25 + 0.15 * tail) : 1;
+      t.mesh.scale.set(width, width, Math.max(0.01, head - tail));
       t.mesh.lookAt(this.tmp.copy(t.start).addScaledVector(t.dir, head + 0.01));
     }
     this.sparks.update(dt);

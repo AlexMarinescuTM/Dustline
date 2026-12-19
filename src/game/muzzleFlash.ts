@@ -1,196 +1,193 @@
-// Muzzle flashes: the visible flame (first-person guns and other soldiers) and the flash of
-// light it throws on the level, with shadows.
+// The luminous gas at the muzzle, and the light it throws on the gun and the level.
 import * as THREE from 'three';
+import type { WeaponId } from '../../shared/constants';
 import { markBright } from './postFx';
 
-const STAR_VARIANTS = 4;
-const PLUME_VARIANTS = 4;
+// Bounds in metres, then relative light output. The visible gas occupies part of the box.
+// The BR-7's slotted flash hider keeps its bloom narrower than the 870's open muzzle.
+const FLASH: Record<WeaponId, { length: number; width: number; power: number }> = {
+  rifle:   { length: 0.45, width: 0.21, power: 1 },
+  pistol:  { length: 0.24, width: 0.17, power: 0.66 },
+  sniper:  { length: 0.62, width: 0.31, power: 1.45 },
+  mp5:     { length: 0.29, width: 0.15, power: 0.57 },
+  shotgun: { length: 0.5, width: 0.36, power: 1.25 },
+};
 
-/** Canvas-drawn flame textures, shared by every flash. Made on first use. */
-let shared: { stars: THREE.Texture[]; plumes: THREE.Texture[]; star: THREE.BufferGeometry; plume: THREE.BufferGeometry } | null = null;
+// A real flash can be shorter than a frame. Keep the ignition for one render, then let
+// the last gas cool over 30 ms. Both light sources follow the same exposure as the flame.
+export const FLASH_LIFE = 0.03;
+class FlashPulse {
+  phase = 1;
+  private fresh = false;
+  private peak = 0;
 
-function canvasTexture(c: HTMLCanvasElement) {
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-/** The flash seen from the front: a white-hot core with uneven spikes. */
-function starTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d')!;
-  g.translate(64, 64);
-  g.globalCompositeOperation = 'lighter';
-  const spikes = 4 + Math.floor(Math.random() * 3);
-  for (let i = 0; i < spikes; i++) {
-    g.save();
-    g.rotate((i / spikes) * Math.PI * 2 + (Math.random() - 0.5) * 0.6);
-    const len = 34 + Math.random() * 26;
-    const w = 4 + Math.random() * 5;
-    const grd = g.createLinearGradient(0, 0, 0, -len);
-    grd.addColorStop(0, 'rgba(255,236,190,0.95)');
-    grd.addColorStop(0.35, 'rgba(255,170,70,0.6)');
-    grd.addColorStop(1, 'rgba(255,110,30,0)');
-    g.fillStyle = grd;
-    g.beginPath();
-    g.moveTo(-w, 0);
-    g.quadraticCurveTo(-w * 0.4, -len * 0.5, 0, -len);
-    g.quadraticCurveTo(w * 0.4, -len * 0.5, w, 0);
-    g.fill();
-    g.restore();
+  fire(peak: number) {
+    this.phase = 0;
+    this.fresh = true;
+    this.peak = peak;
+    return peak;
   }
-  // glowing gas around the core, then the core itself
-  const glow = g.createRadialGradient(0, 0, 0, 0, 0, 40);
-  glow.addColorStop(0, 'rgba(255,190,100,0.55)');
-  glow.addColorStop(1, 'rgba(255,120,40,0)');
-  g.fillStyle = glow;
-  g.fillRect(-64, -64, 128, 128);
-  const core = g.createRadialGradient(0, 0, 0, 0, 0, 14);
-  core.addColorStop(0, 'rgba(255,255,245,1)');
-  core.addColorStop(1, 'rgba(255,220,150,0)');
-  g.fillStyle = core;
-  g.fillRect(-64, -64, 128, 128);
-  return canvasTexture(c);
-}
 
-/**
- * The flash seen from the side: burning gas pushed out of the barrel, bright at the muzzle
- * (the left edge), with the bulge a little way out where it meets the air.
- */
-function plumeTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 64;
-  const g = c.getContext('2d')!;
-  g.globalCompositeOperation = 'lighter';
-  const blob = (x: number, y: number, rx: number, ry: number, a: number, hot: boolean) => {
-    g.save();
-    g.translate(x, y);
-    g.scale(rx / ry, 1);
-    const grd = g.createRadialGradient(0, 0, 0, 0, 0, ry);
-    grd.addColorStop(0, hot ? `rgba(255,245,215,${a})` : `rgba(255,185,90,${a})`);
-    grd.addColorStop(0.5, `rgba(255,140,50,${a * 0.45})`);
-    grd.addColorStop(1, 'rgba(255,100,30,0)');
-    g.fillStyle = grd;
-    g.beginPath();
-    g.arc(0, 0, ry, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
-  };
-  blob(18, 32, 26, 13, 0.9, true); // right at the muzzle
-  const bulge = 70 + Math.random() * 40;
-  blob(bulge, 32 + (Math.random() - 0.5) * 6, 46 + Math.random() * 20, 18 + Math.random() * 8, 0.75, true);
-  for (let i = 0; i < 5; i++) {
-    const x = 40 + Math.random() * 170;
-    blob(x, 32 + (Math.random() - 0.5) * 14, 14 + Math.random() * 22, 6 + Math.random() * 7, 0.35 * (1 - x / 280), false);
+  update(dt: number) {
+    if (!this.fresh) this.phase = Math.min(1, this.phase + dt / FLASH_LIFE);
+    this.fresh = false;
+    return this.peak * (1 - this.phase) ** 2;
   }
-  // fade out towards the far end
-  g.globalCompositeOperation = 'destination-in';
-  const fade = g.createLinearGradient(0, 0, 256, 0);
-  fade.addColorStop(0, 'rgba(0,0,0,1)');
-  fade.addColorStop(0.55, 'rgba(0,0,0,0.85)');
-  fade.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = fade;
-  g.fillRect(0, 0, 256, 64);
-  return canvasTexture(c);
 }
 
-function getShared() {
-  if (shared) return shared;
-  // The plume: two crossed planes along the barrel, starting at the muzzle and pointing at -z
-  const a = new THREE.PlaneGeometry(1, 0.42).translate(0.5, 0, 0).rotateY(Math.PI / 2);
-  const b = a.clone().rotateZ(Math.PI / 2);
-  const plume = new THREE.BufferGeometry();
-  const pa = a.attributes.position.array as Float32Array, pb = b.attributes.position.array as Float32Array;
-  plume.setAttribute('position', new THREE.Float32BufferAttribute([...pa, ...pb], 3));
-  const ua = a.attributes.uv.array as Float32Array;
-  plume.setAttribute('uv', new THREE.Float32BufferAttribute([...ua, ...ua], 2));
-  const ia = [...(a.index!.array as Uint16Array)];
-  plume.setIndex([...ia, ...ia.map((i) => i + 4)]);
-  a.dispose();
-  b.dispose();
-  shared = {
-    stars: Array.from({ length: STAR_VARIANTS }, starTexture),
-    plumes: Array.from({ length: PLUME_VARIANTS }, plumeTexture),
-    star: new THREE.PlaneGeometry(1, 1),
-    plume,
-  };
-  return shared;
+const bounds = new THREE.BoxGeometry().translate(0, 0, -0.5);
+
+// One repeating volume, shared by every gun. Hardware interpolation gives smooth noise
+// on all three axes. Each shot starts in a different part of it.
+function noiseVolume() {
+  const size = 32;
+  const data = new Uint8Array(size ** 3 * 4);
+  let seed = 7241;
+  for (let i = 0; i < data.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    data[i] = seed >>> 24;
+  }
+  const texture = new THREE.Data3DTexture(data, size, size, size);
+  texture.format = THREE.RGBAFormat;
+  texture.wrapS = texture.wrapT = texture.wrapR = THREE.RepeatWrapping;
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+const noise = noiseVolume();
+
+function flameMaterial() {
+  return markBright(new THREE.ShaderMaterial({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      field: { value: noise },
+      offset: { value: new THREE.Vector3() },
+      phase: { value: 0 },
+      flare: { value: 1 },
+    },
+    vertexShader: `
+      varying vec3 entry;
+      varying vec3 ray;
+      void main() {
+        // Unit cube, with the bore at (0,0,0) and the tip at z=1.
+        entry = vec3(position.xy, -position.z);
+        vec3 eye = inverse(modelViewMatrix)[3].xyz;
+        ray = entry - vec3(eye.xy, -eye.z);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform highp sampler3D field;
+      uniform vec3 offset;
+      uniform float phase, flare;
+      varying vec3 entry;
+      varying vec3 ray;
+
+      void main() {
+        // Integrate emission from the front face to the exit plane. No crossed cards
+        // edge-on or rotating towards the camera when seen down the sights.
+        vec3 dir = normalize(ray);
+        vec3 edge = entry - vec3(0.0, 0.0, 0.5);
+        vec3 t = (0.5 - sign(dir) * edge) / max(abs(dir), vec3(0.00001));
+        float stepSize = min(t.x, min(t.y, t.z)) / 16.0;
+        vec3 p = entry + dir * (0.5 * stepSize);
+        float radiance = 0.0;
+        for (int i = 0; i < 16; i++, p += dir * stepSize) {
+          // A narrow primary jet, then an irregular secondary flare as the gas
+          // mixes with air. Advect the turbulent boundary away from the muzzle.
+          float z = p.z;
+          vec3 q = vec3(p.xy, z - phase * 0.32) * vec3(0.18, 0.18, 0.13) + offset;
+          vec4 n = texture(field, q) - 0.5;
+          vec4 eddy = texture(field, q * vec3(6.7, 6.7, 4.3) + n.xyz * 0.13) - 0.5;
+          float r = length(p.xy + (n.xy + eddy.xy * 0.32) * min(0.34, z * 0.8));
+          float jet = 1.0 - smoothstep(0.0, 0.054 + z * (0.25 + eddy.y * 0.22), length(p.xy + n.xy * 0.035));
+          jet *= 1.0 - smoothstep(0.06, 0.34, z + n.w * 0.09 + phase * 0.35);
+          float axial = (z - 0.43 - phase * 0.19) * 0.65;
+          float d = length(vec2(r, axial)) - 0.17 + n.z * 0.29 + eddy.z * 0.16;
+          float cloud = 1.0 - smoothstep(-0.075, 0.05, d);
+          cloud *= smoothstep(0.07, 0.29, z) * (1.0 - smoothstep(0.72, 1.0, z));
+          cloud *= 1.0 - smoothstep(0.4, 0.5, length(p.xy));
+          radiance += jet * 1.85 + flare * cloud * max(0.0, 0.72 + n.w + eddy.w);
+        }
+        radiance *= stepSize * 6.0;
+        // An incandescent centre through amber to faint red filaments. Let the
+        // game's bloom pass spread only the hottest light beyond the flame.
+        float fade = 1.0 - phase;
+        float h = radiance * fade;
+        vec3 outgoingLight = vec3(1.0, 0.073 + 0.49*h, 0.008 + 0.235*h*h);
+        outgoingLight = min(outgoingLight, vec3(1.0));
+        vec4 diffuseColor = vec4(1.0, 1.0, 1.0, min(1.0, h * 1.3) * fade);
+        #include <opaque_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  }));
 }
 
-const pick = <T>(list: T[]) => list[Math.floor(Math.random() * list.length)];
-
-/**
- * A muzzle flash to attach at a muzzle (firing along its -z). Each shot picks another flame
- * shape, size and spin, and it burns out over about three frames.
- */
+/** Attached to an existing muzzle, firing along its local -Z axis. */
 export class MuzzleFlash {
   readonly group = new THREE.Group();
-  private star: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
-  private plume: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
-  private t = 0;
-  private life = 0.05;
+  private flame = new THREE.Mesh(bounds, flameMaterial());
+  private jets: THREE.Mesh[] = [];
+  private pulse = new FlashPulse();
 
-  /** `size`: the flash's length in metres (it varies a little shot to shot). */
-  constructor(private size: number) {
-    const s = getShared();
-    // Each starts with a texture (fire() swaps it), so the shader compiled while the match loads
-    // is the one a shot uses; without one, the first shot compiled another and stalled a frame
-    const mat = (map: THREE.Texture) =>
-      markBright(new THREE.MeshBasicMaterial({
-        map,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-        fog: false,
-      }));
-    this.star = new THREE.Mesh(s.star, mat(s.stars[0]));
-    this.plume = new THREE.Mesh(s.plume, mat(s.plumes[0]));
-    this.star.renderOrder = this.plume.renderOrder = 3;
-    this.group.add(this.plume, this.star);
+  constructor() {
+    this.flame.renderOrder = 3;
+    this.group.add(this.flame);
     this.group.visible = false;
   }
 
-  fire() {
-    const s = getShared();
-    this.star.material.map = pick(s.stars);
-    this.plume.material.map = pick(s.plumes);
-    const k = 0.75 + Math.random() * 0.5;
-    this.star.scale.setScalar(this.size * 0.75 * k);
-    this.star.rotation.z = Math.random() * Math.PI * 2;
-    const w = this.size * (0.8 + Math.random() * 0.4);
-    this.plume.scale.set(w, w, this.size * k);
-    this.plume.rotation.z = Math.random() * Math.PI;
-    this.life = 0.04 + Math.random() * 0.02;
-    this.t = this.life;
-    this.update(0);
+  fire(weapon: WeaponId) {
+    const profile = FLASH[weapon];
+    const burst = Math.random();
+    const length = profile.length * (0.7 + 0.46 * burst);
+    const width = profile.width * (0.82 + Math.random() * 0.35);
+    this.flame.scale.set(width, width, length);
+    this.flame.rotation.z = Math.random() * Math.PI * 2;
+    const u = this.flame.material.uniforms;
+    u.offset.value.random();
+    u.flare.value = 0.28 + burst * 0.98;
+    u.phase.value = 0;
+
+    // The AWM brake vents to either side, centred 36 mm behind the bore exit.
+    if (weapon === 'sniper' && !this.jets.length) {
+      for (const side of [-1, 1]) {
+        const jet = new THREE.Mesh(bounds, this.flame.material);
+        jet.renderOrder = 3;
+        jet.position.set(side * 0.013, 0, 0.036);
+        jet.rotation.y = -side * Math.PI / 2;
+        this.jets.push(jet);
+        this.group.add(jet);
+      }
+    }
+    for (const jet of this.jets) {
+      jet.visible = weapon === 'sniper';
+      jet.scale.set(width * 0.55, width * 0.47, length * (0.32 + Math.random() * 0.13));
+    }
+    this.group.scale.setScalar(1);
+    this.group.visible = true;
+    return this.pulse.fire(profile.power * (0.68 + burst * 0.55));
   }
 
   hide() {
-    this.t = 0;
     this.group.visible = false;
   }
 
   update(dt: number) {
-    // A long frame before ignition mustn't consume the whole flash.
-    this.t -= this.t === this.life ? Math.min(dt, 1 / 60) : dt;
-    const on = this.t > 0;
-    this.group.visible = on;
-    if (!on) return;
-    // Bright at once, then fading as the gas burns out and spreads a little
-    const f = this.t / this.life;
-    this.star.material.opacity = Math.min(1, f * 1.6);
-    this.plume.material.opacity = Math.min(1, f * 1.4);
-    this.group.scale.setScalar(1 + (1 - f) * 0.25);
+    if (!this.group.visible) return 0;
+    const light = this.pulse.update(dt);
+    const phase = this.pulse.phase;
+    this.group.visible = phase < 1;
+    this.flame.material.uniforms.phase.value = phase;
+    this.group.scale.set(1 + phase * 0.32, 1 + phase * 0.32, 1 + phase * 0.16);
+    return light;
   }
 
-  /** Frees the materials (the textures and shapes are shared and stay). */
   dispose() {
-    this.star.material.dispose();
-    this.plume.material.dispose();
+    this.flame.material.dispose();
   }
 }
 
@@ -224,15 +221,13 @@ function whitePixel() {
  */
 export class MuzzleLight {
   readonly light = new THREE.PointLight(0xffa858, 0, LIGHT_RANGE, LIGHT_DECAY);
-  private peak = 0;
-  private t = 0;
+  private shot = new FlashPulse();
   private at = new THREE.Vector3(); // the last shot's light: where, and its colour
   private colour = new THREE.Color();
   private blastAt = new THREE.Vector3();
   private blastT = 0;
   private showing: 'shot' | 'blast' = 'shot';
   private warmFrames = 0;
-  private static readonly LIFE = 0.06;
   /**
    * Two invisible stand-ins, one with a texture and one without, drawn into the shadow maps (this
    * light's and the sun's) during a warm-up. three.js gives its shared shadow material each caster's
@@ -269,8 +264,7 @@ export class MuzzleLight {
   flash(at: THREE.Vector3, dir: THREE.Vector3, strength = 1) {
     if (this.warmFrames > 0) this.endWarmUp();
     this.at.copy(at).addScaledVector(dir, 0.3);
-    this.peak = (4 + Math.random() * 2) * strength;
-    this.t = MuzzleLight.LIFE;
+    this.shot.fire(4 * strength);
     this.colour.setHSL(0.07 + Math.random() * 0.02, 1, 0.62);
   }
 
@@ -287,7 +281,7 @@ export class MuzzleLight {
    * Skipped while a shot is lit (its own shadow is being drawn then), or a blast.
    */
   warmUp(at: THREE.Vector3, range = LIGHT_RANGE) {
-    if (this.t > 0 || this.blastT > 0) return;
+    if (this.shot.phase < 1 || this.blastT > 0) return;
     this.show('shot');
     this.light.position.copy(at);
     for (const p of this.probes) {
@@ -332,10 +326,8 @@ export class MuzzleLight {
   /** `eye`: where you are (when a shot and a blast are lit at once, it picks the one brighter there). */
   update(dt: number, eye: THREE.Vector3) {
     if (this.warmFrames > 0 && --this.warmFrames === 0) this.endWarmUp();
-    this.t = Math.max(0, this.t - dt);
+    const shot = this.shot.update(dt);
     this.blastT = Math.max(0, this.blastT - dt);
-    const f = this.t / MuzzleLight.LIFE;
-    const shot = this.peak * f * f;
     const b = this.blastT / BLAST_LIFE;
     const blast = BLAST_LIGHT * b * b * b;
     const l = this.light;
