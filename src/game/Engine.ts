@@ -1553,7 +1553,13 @@ export class Engine {
       // Leaning moves the eyes out to the side and tilts the view a little that way
       const eye = this.eyePos();
       this.camera.position.set(eye[0] + sx * 0.03, eye[1] + this.motion.cameraY + sy * 0.03, eye[2]);
-      this.camera.rotation.set(this.pitch + this.recoilPitch + this.swayPitch + sy * 0.025, this.viewYaw + this.swayYaw + sx * 0.025, -this.lean * LEAN_ROLL + sx * 0.02);
+      // (a reload turns the head a little towards the work: Weapon.look, the view only)
+      const look = this.weapon.look;
+      this.camera.rotation.set(
+        this.pitch + this.recoilPitch + this.swayPitch + sy * 0.025 + look.x,
+        this.viewYaw + this.swayYaw + sx * 0.025 + look.y,
+        -this.lean * LEAN_ROLL + sx * 0.02 + look.z,
+      );
     } else if (!this.spawnedOnce) {
       // On the join screen (or about to spawn for the first time): circling slowly high over the
       // arena, looking down into the middle of it

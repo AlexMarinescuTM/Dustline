@@ -323,6 +323,7 @@ src/
     footwork.ts       spring (a critically damped spring, for blends that ease in and out) and Footwork (feet that stay planted while a soldier stands, stepping to catch up when it turns or shifts)
     interp.ts         snapshot interpolation: ServerClock (the server's clock, eased) and PoseTrack (a soldier's recent snapshots, sampled 100 ms in the past)
     rotationCurve.ts  timed wrist rotations through reload and throw poses, stopping at held poses
+    reloadLife.ts     what keeps a reload from looking stiff (`feat/weighty-reloads`): ReloadLook, the head following the left hand's work on a slow spring (the view only, a few degrees at most); reloadDrift, breath and a hand's tremor swaying the gun through the reload; settleInHolds, the gun sagging in its long holds and lifting again for the next move
     viewMotion.ts     Recoil (shot impulses for hands and soldiers) and ViewMotion: camera and gun bob in step with the boots, idle breathing, sway (with a roll into the turn), landing dip and sprint carry, on springs (the gun comes up out of the carry faster than it goes down, and `SPRINT_FIRE_READY` is how far up it must be before it fires); handShapeAt: which hand shape shows during a reload, and the one dissolving out
     muzzleFlash.ts    MuzzleFlash draws a turbulent volume per shot, with a profile for each gun and lateral jets for the AWM. FlashPulse times the flame, gun lighting and MuzzleLight. The level uses one point light for shots (with shadows) and grenade blasts (without). When both are lit it shows the brighter one where you stand. warmUp draws its shadow once while dark, with textured and plain stand-ins to compile the shadow shaders before the first shot.
     parts.ts          PartBuilder: builds models from simple shapes, merged into one mesh per material (optionally with texture coordinates in metres; a part with `userData.ownUVs` keeps its own), with a choice per material of which meshes cast shadows
@@ -432,6 +433,23 @@ src/
 ## Change log
 
 Newest first. Each entry lists the date, branch, what changed and why, and its status (`staged` → `committed` → `PR #n` → `merged`).
+
+### 2026-12-19 · `feat/weighty-reloads`
+
+**Status** · [Pull request and merge history](https://github.com/AlexMarinescuTM/Dustline/pulls?q=is%3Apr+head%3Afeat%2Fweighty-reloads)
+
+- The owner asked for the reloads to feel less stiff, in the spirit of Stalker 2's, and to redo them in Blender after some research. They were away, so every question took its recommended answer.
+- **Where the reloads live:** the game plays its first-person reloads from keyframes in `src/game/Weapon.ts` (the left hand's path and the gun's offset, with a weight spring), not from Blender actions: the hands are built in code, and the MP5's Blender actions aren't used in the game. So the rework is in the game's keyframes, where it shows.
+- **Research:** YouTube refused the reload showcase videos without a signed-in browser, and the owner's account wasn't used for that, so no Stalker 2 footage was studied frame by frame. The rework follows what first-person animation guides give for weight and what Stalker 2's reloads are known for: a camera that rides with the work, a beat of anticipation before each move, arcs instead of straight lines, overlap and follow-through, and nothing ever quite still. The guides read were [MoCap Online's first-person animation guide](https://mocaponline.com/blogs/mocap-news/first-person-animation-guide), [a thread on camera-driven reload weight](https://devforum.roblox.com/t/2503890) and [a set of animation guidelines](https://devforum.roblox.com/t/animation-guidelines-keep-your-animations-well-made/1293802).
+- **The cause:** the view never moved during a reload; only the gun did, on keys with long holds where it stood still.
+- **What changed, on every gun** (`src/game/reloadLife.ts`, new):
+  - **The head follows the work** (`ReloadLook`): the view turns a little towards the left hand as it goes down to the vest, brings the magazine or shell up and reaches for the charging handle or slide, rolls a little with the gun's cant, and is jolted by the gun's hits. A slow spring (1.7 Hz) carries it, eased towards soft limits of about 3–3.7°. It is the view only (`Weapon.look`, added in `Engine.updateCamera`): shots still go where you aim. Measured through a reload from empty: 2.4–3.5° of pitch and 2.9–3.2° of yaw at most on each gun, and level again after.
+  - **Never dead still** (`reloadDrift`): breath and a hand's tremor sway the gun by a couple of millimetres and under a degree through the whole reload, fading in and out with it.
+  - **Holds become arcs** (`settleInHolds`): every long span between two gun keys gets a key in its middle, sunk up to 7 mm with the muzzle dipping 1.8°, so the gun sags as it is held up and lifts again for the next move. The left hand rides in the gun's space, so its grip on the magazine, handle and slide is unchanged.
+  - **Anticipation and follow-through** (new heft hits): the gun sags onto the right hand as the left lets go, and is caught as the left takes hold again (in tactical reloads too); the charging handle, slide or cocking handle drags it back as it is pulled. The weight springs are a little looser (damping 0.48–0.55 from 0.55–0.65), and the AWM is slower (2.7 Hz) as the heaviest. The 870 rolls its loading port towards each shell and back as it clicks home.
+- Timings, sounds and what each reload loads are unchanged.
+
+**Verification** · `npm run build` and `npm test`, with new tests for `reloadLife.ts` (the holds' settle, the sway's size and smoothness, and the head's rest, limits, roll, hits, return and frame-rate independence). In the real game, every gun's reload from empty and with rounds left was filmed frame by frame at 30 fps before and after (headless Chrome, the frame loop stopped and the clock stepped), and the head's turn was measured through each reload from empty at 60 fps. The films are side by side on a private comparison page for the owner (https://claude.ai/artifact/H1JPFsWJ183yjdw2xWhpJz).
 
 ### 2026-12-19 · `fix/reload-switch-exploit`
 
