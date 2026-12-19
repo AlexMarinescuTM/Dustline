@@ -565,7 +565,7 @@ export class Bot {
     this.aimAndShoot(me, game, eye, aim, dt, now);
     if (this.seekReloadCover(me, [this.eyeOf(target)], dt, now)) return;
     // Crouched in cover or kneeling: hold the spot instead of strafing (with the shotgun it closes
-    // in: its pellets do little past 15 m)
+    // in: a shell rarely kills past 22 m)
     if (me.crouching) me.body.vel[0] = me.body.vel[2] = 0;
     else if (this.weapon === 'shotgun') this.fightMove(me, target.pos, now, 3, SHOTGUN_RANGE);
     else this.fightMove(me, target.pos, now, 7, 24);
