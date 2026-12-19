@@ -5,6 +5,42 @@
       "url": "https://github.com/buddingmonkey/FreeFirearmsSFXLibrary (a mirror of the 2014 Kickstarter library, https://www.kickstarter.com/projects/bjjaszcz/the-firearm-sound-library)",
       "author": "Ben Jaszczak, Still North Media",
       "license": "CC0 1.0 Universal (public domain dedication)"
+    },
+    "nox": {
+      "title": "Footsteps Essentials",
+      "author": "Nox_Sound",
+      "url": "https://cc0-sounds.exi.software/download/Essentials_Series_NOX_SOUND/",
+      "license": "CC0 1.0 Universal (public domain dedication)"
+    },
+    "impact": {
+      "title": "Impact Sounds",
+      "author": "Kenney",
+      "url": "https://kenney.nl/assets/impact-sounds (mirror https://cc0-sounds.exi.software/download/kenney_impactsounds/)",
+      "license": "CC0 1.0 Universal (public domain dedication)"
+    },
+    "cloth": {
+      "title": "RPG Audio",
+      "author": "Kenney",
+      "url": "https://kenney.nl/assets/rpg-audio (mirror https://cc0-sounds.exi.software/download/kenney_rpgaudio/)",
+      "license": "CC0 1.0 Universal (public domain dedication)"
+    },
+    "voice": {
+      "title": "Male Grunt/Yelling sounds",
+      "author": "HaelDB",
+      "url": "https://opengameart.org/content/male-gruntyelling-sounds",
+      "license": "CC0 1.0 Universal (public domain dedication)"
+    },
+    "brass": {
+      "title": "Bouncing Shell Casings (Various Sizes)",
+      "author": "GryffDavid",
+      "url": "https://freesound.org/people/GryffDavid/sounds/318964/",
+      "license": "CC0 1.0 Universal (public domain dedication)"
+    },
+    "mag": {
+      "title": "Mag drop:table.mp3",
+      "author": "Pjkasinski3",
+      "url": "https://freesound.org/people/Pjkasinski3/sounds/171620/",
+      "license": "CC0 1.0 Universal (public domain dedication)"
     }
   },
   "trims": {
@@ -1047,6 +1083,789 @@
         "file": "ffsl/PPSh/P_16.wav",
         "start": 12.984,
         "dur": 2.2
+      }
+    ],
+    "footstep.sand": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Walk_01.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3,
+        "peak": 0.65
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Walk_02.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3,
+        "peak": 0.65
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Walk_03.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3,
+        "peak": 0.65
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Walk_04.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3,
+        "peak": 0.65
+      }
+    ],
+    "runStep.sand": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Run_01.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Run_02.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Run_03.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "landing.sand": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Jump_Land_01.wav",
+        "start": 0,
+        "dur": 0.45,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Jump_Land_02.wav",
+        "start": 0,
+        "dur": 0.45,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "impact.sand": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Jump_Land_01.wav",
+        "start": 0,
+        "dur": 0.35,
+        "fadeIn": 0.0001,
+        "layer": 2.1,
+        "highpass": 65
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Jump_Land_02.wav",
+        "start": 0,
+        "dur": 0.35,
+        "fadeIn": 0.0001,
+        "layer": 2.1,
+        "highpass": 65
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Sand_Jump_Land_03.wav",
+        "start": 0,
+        "dur": 0.35,
+        "fadeIn": 0.0001,
+        "layer": 2.1,
+        "highpass": 65
+      }
+    ],
+    "magDrop.sand": [
+      {
+        "src": "mag",
+        "file": "foley/171620_968159-hq.mp3",
+        "start": 0.116,
+        "dur": 0.19,
+        "highpass": 60,
+        "lowpass": 1200,
+        "layer": 1.6
+      },
+      {
+        "src": "mag",
+        "file": "foley/171620_968159-hq.mp3",
+        "start": 0.349,
+        "dur": 0.18,
+        "highpass": 60,
+        "lowpass": 1200,
+        "layer": 1.6
+      }
+    ],
+    "footstep.wood": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Wood_Walk_01.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Wood_Walk_02.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Wood_Walk_03.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Wood_Walk_04.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "runStep.wood": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Wood_Run_01.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3,
+        "peak": 0.65
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Wood_Run_02.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3,
+        "peak": 0.65
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Wood_Run_03.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3,
+        "peak": 0.65
+      }
+    ],
+    "landing.wood": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Wood_Jump_Land_01.wav",
+        "start": 0,
+        "dur": 0.45,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Wood_Jump_Land_02.wav",
+        "start": 0,
+        "dur": 0.45,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "impact.wood": [
+      {
+        "src": "impact",
+        "file": "foley/impactWood_heavy_000.ogg",
+        "start": 0,
+        "dur": 0.3,
+        "fadeIn": 0.0001,
+        "layer": 1.1
+      },
+      {
+        "src": "impact",
+        "file": "foley/impactWood_heavy_001.ogg",
+        "start": 0,
+        "dur": 0.3,
+        "fadeIn": 0.0001,
+        "layer": 1.1
+      },
+      {
+        "src": "impact",
+        "file": "foley/impactWood_heavy_002.ogg",
+        "start": 0,
+        "dur": 0.3,
+        "fadeIn": 0.0001,
+        "layer": 1.1
+      }
+    ],
+    "magDrop.wood": [
+      {
+        "src": "mag",
+        "file": "foley/171620_968159-hq.mp3",
+        "start": 0.116,
+        "dur": 0.19,
+        "highpass": 60,
+        "lowpass": 3800,
+        "layer": 0.85
+      },
+      {
+        "src": "mag",
+        "file": "foley/171620_968159-hq.mp3",
+        "start": 0.349,
+        "dur": 0.18,
+        "highpass": 60,
+        "lowpass": 3800,
+        "layer": 0.85
+      }
+    ],
+    "footstep.metal": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_MetalV1_Walk_01.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_MetalV1_Walk_02.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_MetalV1_Walk_03.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_MetalV1_Walk_04.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "runStep.metal": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_MetalV1_Run_01.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_MetalV1_Run_02.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_MetalV1_Run_03.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "landing.metal": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_MetalV1_Jump_Land_01.wav",
+        "start": 0,
+        "dur": 0.45,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_MetalV1_Jump_Land_02.wav",
+        "start": 0,
+        "dur": 0.45,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "impact.metal": [
+      {
+        "src": "impact",
+        "file": "foley/impactPlate_heavy_000.ogg",
+        "start": 0,
+        "dur": 0.44,
+        "fadeIn": 0.0001,
+        "layer": 1.1
+      },
+      {
+        "src": "impact",
+        "file": "foley/impactPlate_heavy_001.ogg",
+        "start": 0,
+        "dur": 0.44,
+        "fadeIn": 0.0001,
+        "layer": 1.1
+      },
+      {
+        "src": "impact",
+        "file": "foley/impactPlate_heavy_002.ogg",
+        "start": 0,
+        "dur": 0.44,
+        "fadeIn": 0.0001,
+        "layer": 1.1
+      }
+    ],
+    "magDrop.metal": [
+      {
+        "src": "mag",
+        "file": "foley/171620_968159-hq.mp3",
+        "start": 0.116,
+        "dur": 0.19,
+        "highpass": 60,
+        "lowpass": 11000,
+        "layer": 0.85
+      },
+      {
+        "src": "mag",
+        "file": "foley/171620_968159-hq.mp3",
+        "start": 0.349,
+        "dur": 0.18,
+        "highpass": 60,
+        "lowpass": 11000,
+        "layer": 0.85
+      }
+    ],
+    "footstep.stone": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Rock_Walk_01.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Rock_Walk_02.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Rock_Walk_03.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Rock_Walk_04.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "runStep.stone": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Rock_Run_01.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Rock_Run_02.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Rock_Run_03.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "landing.stone": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Rock_Jump_Land_03.wav",
+        "start": 0,
+        "dur": 0.45,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "impact.stone": [
+      {
+        "src": "impact",
+        "file": "foley/impactMining_000.ogg",
+        "start": 0,
+        "dur": 0.3,
+        "fadeIn": 0.0001,
+        "layer": 1.1
+      },
+      {
+        "src": "impact",
+        "file": "foley/impactMining_001.ogg",
+        "start": 0,
+        "dur": 0.3,
+        "fadeIn": 0.0001,
+        "layer": 1.1
+      },
+      {
+        "src": "impact",
+        "file": "foley/impactMining_002.ogg",
+        "start": 0,
+        "dur": 0.3,
+        "fadeIn": 0.0001,
+        "layer": 1.1
+      }
+    ],
+    "magDrop.stone": [
+      {
+        "src": "mag",
+        "file": "foley/171620_968159-hq.mp3",
+        "start": 0.116,
+        "dur": 0.19,
+        "highpass": 60,
+        "lowpass": 7600,
+        "layer": 0.85
+      },
+      {
+        "src": "mag",
+        "file": "foley/171620_968159-hq.mp3",
+        "start": 0.349,
+        "dur": 0.18,
+        "highpass": 60,
+        "lowpass": 7600,
+        "layer": 0.85
+      }
+    ],
+    "footstep.masonry": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Tile_Walk_01.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Tile_Walk_02.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Tile_Walk_03.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Tile_Walk_04.wav",
+        "start": 0,
+        "dur": 0.375,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "runStep.masonry": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Tile_Run_01.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Tile_Run_02.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Tile_Run_03.wav",
+        "start": 0,
+        "dur": 0.27,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "landing.masonry": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Tile_Jump_Land_01.wav",
+        "start": 0,
+        "dur": 0.45,
+        "highpass": 48,
+        "limit": 3
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Tile_Jump_Land_02.wav",
+        "start": 0,
+        "dur": 0.45,
+        "highpass": 48,
+        "limit": 3
+      }
+    ],
+    "impact.masonry": [
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Gravel_Run_01.wav",
+        "start": 0,
+        "dur": 0.38,
+        "fadeIn": 0.0001,
+        "layer": 2.5,
+        "highpass": 65
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Gravel_Run_02.wav",
+        "start": 0,
+        "dur": 0.38,
+        "fadeIn": 0.0001,
+        "layer": 2.5,
+        "highpass": 65
+      },
+      {
+        "src": "nox",
+        "file": "steps/Footsteps_Gravel_Run_03.wav",
+        "start": 0,
+        "dur": 0.38,
+        "fadeIn": 0.0001,
+        "layer": 2.5,
+        "highpass": 65
+      }
+    ],
+    "magDrop.masonry": [
+      {
+        "src": "mag",
+        "file": "foley/171620_968159-hq.mp3",
+        "start": 0.116,
+        "dur": 0.19,
+        "highpass": 60,
+        "lowpass": 5200,
+        "layer": 0.85
+      },
+      {
+        "src": "mag",
+        "file": "foley/171620_968159-hq.mp3",
+        "start": 0.349,
+        "dur": 0.18,
+        "highpass": 60,
+        "lowpass": 5200,
+        "layer": 0.85
+      }
+    ],
+    "gear": [
+      {
+        "src": "cloth",
+        "file": "foley/cloth2.ogg",
+        "start": 0.045,
+        "dur": 0.31,
+        "layer": 0.14,
+        "peak": 0.8
+      },
+      {
+        "src": "cloth",
+        "file": "foley/cloth3.ogg",
+        "start": 0.014,
+        "dur": 0.31,
+        "layer": 0.14,
+        "peak": 0.8
+      },
+      {
+        "src": "cloth",
+        "file": "foley/cloth4.ogg",
+        "start": 0,
+        "dur": 0.31,
+        "layer": 0.14,
+        "peak": 0.8
+      }
+    ],
+    "casing.rifle": [
+      {
+        "src": "brass",
+        "file": "foley/318964_5421667-hq.mp3",
+        "start": 13.086,
+        "dur": 0.105,
+        "highpass": 450,
+        "limit": 8
+      },
+      {
+        "src": "brass",
+        "file": "foley/318964_5421667-hq.mp3",
+        "start": 19.013,
+        "dur": 0.105,
+        "highpass": 450,
+        "limit": 8
+      },
+      {
+        "src": "brass",
+        "file": "foley/318964_5421667-hq.mp3",
+        "start": 25.973,
+        "dur": 0.105,
+        "highpass": 450,
+        "limit": 8
+      }
+    ],
+    "casing.pistol": [
+      {
+        "src": "brass",
+        "file": "foley/318964_5421667-hq.mp3",
+        "start": 0.094,
+        "dur": 0.105,
+        "highpass": 450,
+        "limit": 8
+      },
+      {
+        "src": "brass",
+        "file": "foley/318964_5421667-hq.mp3",
+        "start": 4.662,
+        "dur": 0.105,
+        "highpass": 450,
+        "limit": 8
+      },
+      {
+        "src": "brass",
+        "file": "foley/318964_5421667-hq.mp3",
+        "start": 7.011,
+        "dur": 0.105,
+        "highpass": 450,
+        "limit": 8
+      }
+    ],
+    "botDeath": [
+      {
+        "src": "voice",
+        "file": "yelling sounds/3grunt1.wav",
+        "start": 0.507,
+        "dur": 0.45,
+        "highpass": 85,
+        "fadeIn": 0.008,
+        "gain": -3
+      },
+      {
+        "src": "voice",
+        "file": "yelling sounds/3grunt3.wav",
+        "start": 0.005,
+        "dur": 0.48,
+        "highpass": 85,
+        "fadeIn": 0.008
+      },
+      {
+        "src": "voice",
+        "file": "yelling sounds/3grunt6.wav",
+        "start": 0.4,
+        "dur": 0.74,
+        "highpass": 85,
+        "fadeIn": 0.008
+      },
+      {
+        "src": "voice",
+        "file": "yelling sounds/1yell1.wav",
+        "start": 0.308,
+        "dur": 0.56,
+        "highpass": 85,
+        "fadeIn": 0.008
+      },
+      {
+        "src": "voice",
+        "file": "yelling sounds/2yell1.wav",
+        "start": 0.391,
+        "dur": 0.55,
+        "highpass": 85,
+        "fadeIn": 0.008
+      },
+      {
+        "src": "voice",
+        "file": "yelling sounds/1yell8.wav",
+        "start": 0.211,
+        "dur": 0.63,
+        "highpass": 85,
+        "fadeIn": 0.008
+      }
+    ],
+    "casingSand": [
+      {
+        "src": "brass",
+        "file": "foley/318964_5421667-hq.mp3",
+        "start": 0.094,
+        "dur": 0.095,
+        "lowpass": 2400,
+        "layer": 2,
+        "peak": 0.62
+      },
+      {
+        "src": "brass",
+        "file": "foley/318964_5421667-hq.mp3",
+        "start": 13.086,
+        "dur": 0.095,
+        "lowpass": 2400,
+        "layer": 2,
+        "peak": 0.62
+      },
+      {
+        "src": "brass",
+        "file": "foley/318964_5421667-hq.mp3",
+        "start": 19.013,
+        "dur": 0.095,
+        "lowpass": 2400,
+        "layer": 2,
+        "peak": 0.62
       }
     ]
   }

@@ -13,6 +13,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { synthesize } from '../../src/game/audioSynth';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = path.join(ROOT, 'public/sounds');
@@ -37,6 +38,7 @@ interface Take {
   fadeOut?: number; // s (default a fifth of the take, at most 0.15)
   channel?: 'mix' | 'left' | 'right'; // default: the two mixed
   limit?: number; // dB the limiter takes off this take's peak (default: its slot's, `limits`)
+  layer?: number; // amount of the matching synthesized effect to mix into the recording
   note?: string;
 }
 interface Recipe {
@@ -181,6 +183,7 @@ function build(dir: string) {
   const counts: Record<string, number> = {};
   const used = new Map<string, Set<string>>();
   const cache = new Map<string, Float32Array[]>();
+  const bank = synthesize(SR);
   for (const [slot, takes] of Object.entries(recipe.slots)) {
     takes.forEach((t, i) => {
       if (!recipe.sources[t.src]) throw new Error(`${slot}[${i}]: unknown source ${t.src}`);
@@ -194,6 +197,17 @@ function build(dir: string) {
       biquad(x, 'highpass', t.highpass ?? 30);
       if (t.lowpass) biquad(x, 'lowpass', t.lowpass);
       limit(x, t.limit ?? recipe.limits?.[slot] ?? 0);
+      // Bake the initial crack, fragments or surface resonance into the take. Each impact
+      // still needs only one source, filter and positional panner during play.
+      const source = stats(x);
+      if (t.layer) {
+        let variants: unknown = bank;
+        for (const key of slot.split('.')) variants = (variants as Record<string, unknown>)[key];
+        if (!Array.isArray(variants) || !variants.length) throw new Error(`Missing layer for ${slot}`);
+        const layer: Float32Array = variants[i % variants.length];
+        const gain = t.layer * source.peak;
+        for (let k = 0; k < Math.min(layer.length, x.length); k++) x[k] += gain * layer[k];
+      }
       const fi = Math.round((t.fadeIn ?? 0.002) * SR);
       for (let k = 0; k < fi && k < x.length; k++) x[k] *= k / fi;
       const fo = Math.round(Math.min(t.fadeOut ?? Math.min(0.15, t.dur / 5), t.dur) * SR);
@@ -207,7 +221,7 @@ function build(dir: string) {
       });
       if (!used.has(t.src)) used.set(t.src, new Set());
       used.get(t.src)!.add(t.file);
-      console.log(`${name}\t${t.dur.toFixed(2)} s from ${t.file} @ ${start.toFixed(3)} s\tclipped in source ${st.clip}`);
+      console.log(`${name}\t${t.dur.toFixed(2)} s from ${t.file} @ ${start.toFixed(3)} s\tclipped in source ${source.clip}`);
     });
     counts[slot] = takes.length;
   }
@@ -221,7 +235,7 @@ function build(dir: string) {
   const credits = [
     '# Recorded sounds',
     '',
-    'The recordings in this folder were cut, cleaned and levelled from the sources below by `tools/sounds/build.ts` (as `tools/sounds/recipe.json` says). Every other sound in the game is synthesized (`src/game/audioSynth.ts`).',
+    'The recordings in this folder were cut, cleaned and levelled from the sources below by `tools/sounds/build.ts` using `tools/sounds/recipe.json`. Takes marked `layer` include a synthesized effect from `src/game/audioSynth.ts`, which also provides the other sounds and playback fallbacks.',
     '',
     ...[...used.keys()].flatMap((k) => {
       const s = recipe.sources[k];

@@ -3,9 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { WEAPONS } from '../shared/constants';
+import { MAP_BOXES } from '../shared/map';
+import { lineOfSight } from '../shared/physics';
 import { distanceMix } from '../src/game/Audio';
 import { synthesize } from '../src/game/audioSynth';
 import { SOUND_FILES, SOUND_GAINS, SOUND_LEADS } from '../src/game/soundFiles';
+import { impactSoundPoint, surfaceAt } from '../src/game/surfaces';
 
 // The recorded sounds (public/sounds/, listed in soundFiles.ts by tools/sounds/build.ts) replace
 // synthesized ones by their place in the sound bank. These check the list, the files and the bank
@@ -19,6 +22,17 @@ const recipe = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/sounds/recipe.j
 };
 
 describe('recorded sounds', () => {
+  it('covers the five surfaces, movement, falling brass and bot vocals', () => {
+    for (const surface of ['sand', 'stone', 'metal', 'wood', 'masonry']) {
+      for (const slot of ['impact', 'magDrop', 'footstep', 'runStep', 'landing']) {
+        expect(SOUND_FILES[`${slot}.${surface}`]).toBeGreaterThan(0);
+      }
+    }
+    for (const slot of ['gear', 'casing.rifle', 'casing.pistol', 'casingSand', 'botDeath']) {
+      expect(SOUND_FILES[slot]).toBeGreaterThan(1);
+    }
+  });
+
   it('has multiple takes for each weapon at every listening distance and for background bursts', () => {
     for (const weapon of Object.keys(WEAPONS)) {
       for (const slot of ['gunshotOwn', 'gunshot', 'gunshotMid', 'gunshotFar']) {
@@ -64,6 +78,18 @@ describe('recorded sounds', () => {
       expect(recipe.sources[src]?.license, src).toMatch(/CC0/);
       expect(credits).toContain(recipe.sources[src].url);
     }
+  });
+});
+
+describe('impact audio', () => {
+  it('keeps a container strike clear on the exposed side and muffled on the other', () => {
+    const box = MAP_BOXES.find((b) => b.kind === 'container')!;
+    const [x, , z] = box.max;
+    const face: [number, number, number] = [x - 1, 1, z];
+    expect(surfaceAt(face, [0, 0, 1])).toBe('metal');
+    const point = impactSoundPoint(face, [0, 0, 1]);
+    expect(lineOfSight(point, [x - 1, 1.6, z + 2], [box])).toBe(true);
+    expect(lineOfSight(point, [x - 1, 1.6, box.min[2] - 2], [box])).toBe(false);
   });
 });
 

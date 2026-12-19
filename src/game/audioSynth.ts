@@ -430,6 +430,25 @@ function hurt(s: Synth): Mono {
   return s.normalize(x, 0.9);
 }
 
+/** A short, breathy grunt when voice recordings aren't available. Pass a rough pulse train
+ * through two vowel resonances and let the voice break up into an exhale. */
+function botDeath(s: Synth): Mono {
+  const x = s.buf(0.54);
+  const throat = s.noise(0.54);
+  const pitch = s.rand(115, 170);
+  let phase = 0;
+  for (let i = 0; i < throat.length; i++) {
+    const t = i / s.sr;
+    phase += (pitch * (1 - 0.85 * t) + s.rand(-25, 25)) / s.sr;
+    const pulse = Math.exp(-12 * (phase % 1));
+    throat[i] = pulse * Math.max(0, 1 - 3.5 * t) + 0.09 * throat[i];
+  }
+  s.mix(x, s.filter(throat.slice(), 'bandpass', [590, 330], 4));
+  s.mix(x, s.filter(throat, 'bandpass', [1250, 920], 6), 0, 0.48);
+  s.mul(x, s.wobble(0.54, 38, 0.5));
+  return s.normalize(s.fadeOut(s.env(x, 0.04, 0.18), 0.12));
+}
+
 /** A soldier falling: the body hitting the ground, then the limbs, the kit clattering and the rifle. */
 function bodyFall(s: Synth): Mono {
   const x = s.buf(1);
@@ -451,9 +470,10 @@ function bodyFall(s: Synth): Mono {
 }
 
 /** A footstep, heel then toe, on what you stand on. */
-function footstep(s: Synth, surface: Surface): Mono {
+function footstep(s: Synth, surface: Surface, pace: 'walk' | 'run' | 'land' = 'walk'): Mono {
   const x = s.buf(surface === 'metal' ? 0.6 : 0.34);
-  const toe = s.rand(0.043, 0.085);
+  const toe = pace === 'run' ? s.rand(0.022, 0.045) : s.rand(0.043, 0.085);
+  if (pace === 'land') s.burst(x, 0.008, 'lowpass', 190, 0.9, 3.6, 0.004, 0.065);
   // Weight going onto the heel, rubber flexing, then the tread dragging across loose dirt.
   const soft = surface === 'sand';
   s.burst(x, 0, 'lowpass', s.rand(170, 270), 0.9, 2.4, 0.002, 0.038);
@@ -618,39 +638,33 @@ function weaponSwitch(s: Synth, grenade: boolean): Mono {
   return s.normalize(x, 0.9);
 }
 
-/** A spent casing landing: on hard ground brass rings as it bounces; on sand only a dull tick. */
-function casing(s: Synth, gun: Gun, sand: boolean): Mono {
-  const x = s.buf(0.5);
-  const f0 = (gun === 'pistol' ? 5200 : 4300) * s.rand(0.92, 1.08);
-  if (sand) {
-    s.burst(x, 0, 'lowpass', 2500, 0.7, 0.6, 0.0003, 0.004);
-    s.mode(x, 0, f0, 0.15, 0.006);
-    s.burst(x, s.rand(0.04, 0.07), 'lowpass', 2000, 0.7, 0.25, 0.0003, 0.003);
+/** One contact only. The debris simulation supplies each subsequent bounce. */
+function casing(s: Synth, kind: Gun | 'sand' | 'hull'): Mono {
+  const x = s.buf(0.18);
+  if (kind === 'sand') {
+    s.burst(x, 0, 'lowpass', 2100, 0.7, 1, 0.0003, 0.007);
+    s.grit(x, 0.001, 0.05, 16, 0.28, 1400, 6100);
     return s.normalize(x, 0.6);
   }
-  let at = 0;
-  for (const a of [1, 0.55, 0.3, 0.15]) {
-    s.mode(x, at, f0, 0.6 * a, 0.05);
-    s.mode(x, at, f0 * 1.52, 0.35 * a, 0.035);
-    s.mode(x, at, f0 * 2.71, 0.18 * a, 0.02);
-    s.burst(x, at, 'highpass', 5000, 0.7, 0.2 * a, 0.0001, 0.001);
-    at += s.rand(0.05, 0.12) * a + 0.03;
-  }
-  s.fadeOut(x, 0.05);
-  return s.normalize(x, 0.9);
+  const hull = kind === 'hull';
+  const f = (hull ? 1450 : kind === 'pistol' ? 5200 : 4300) * s.rand(0.92, 1.08);
+  s.burst(x, 0, 'bandpass', f, 0.7, 1, 0.0001, hull ? 0.009 : 0.002);
+  s.mode(x, 0, f, 0.4, hull ? 0.012 : 0.035);
+  s.mode(x, 0, f * 1.57, 0.25, 0.018);
+  if (hull) s.burst(x, 0.006, 'bandpass', 560, 2, 1.4, 0.001, 0.025);
+  return s.normalize(s.fadeOut(x, 0.04));
 }
 
-/** An empty magazine landing: a thud, the steel clacking, a second smaller bounce. */
-function magDrop(s: Synth): Mono {
-  const x = s.buf(0.5);
-  for (const [at, a] of [[0, 1], [s.rand(0.07, 0.1), 0.5]]) {
-    s.burst(x, at, 'lowpass', 600, 0.7, 0.8 * a, 0.001, 0.03);
-    s.mode(x, at, s.rand(780, 860), 0.35 * a, 0.03);
-    s.mode(x, at, s.rand(1800, 2000), 0.2 * a, 0.02);
-  }
-  s.grit(x, 0.005, 0.1, 10, 0.12, 2000, 5000);
-  s.fadeOut(x, 0.05);
-  return s.normalize(x, 0.9);
+/** One magazine strike, with the follower rattling inside the empty shell. */
+function magDrop(s: Synth, surface: Surface): Mono {
+  const x = s.buf(0.3);
+  const f = { metal: 470, wood: 230, stone: 920, masonry: 660, sand: 270 }[surface];
+  s.burst(x, 0, 'lowpass', f, 0.85, 1.3, 0.0005, 0.035);
+  s.burst(x, 0, 'bandpass', f * 2, 1.4, 0.6, 0.0002, 0.016);
+  if (surface === 'metal') s.mode(x, 0, s.rand(370, 480), 0.19, 0.085);
+  if (surface === 'sand') s.grit(x, 0, 0.12, 36, 0.2, 900, 4000);
+  s.click(x, s.rand(0.006, 0.02), s.rand(1300, 1900), surface === 'sand' ? 0.1 : 0.35);
+  return s.normalize(s.fadeOut(x, 0.06));
 }
 
 /** Hit marker: a dry tick; a headshot adds the bright ping of a helmet. */
@@ -882,14 +896,18 @@ export interface SoundSamples {
   headHit: Mono[];
   hurt: Mono[];
   bodyFall: Mono[];
+  botDeath: Mono[];
   footstep: Record<Surface, Mono[]>;
+  runStep: Record<Surface, Mono[]>;
+  landing: Record<Surface, Mono[]>;
   gear: Mono[];
   reload: Record<ReloadPart, Mono[]>;
   switchGun: Mono[];
   switchGrenade: Mono[];
   casing: Record<Gun, Mono[]>;
   casingSand: Mono[];
-  magDrop: Mono[];
+  hull: Mono[];
+  magDrop: Record<Surface, Mono[]>;
   hitTick: Mono[];
   headTick: Mono[];
   killTick: Mono[];
@@ -919,19 +937,24 @@ export function synthesize(sr: number): SoundSamples {
     Object.fromEntries(keys.map((k) => [k, variants(n, () => make(k))])) as Record<K, Mono[]>;
   const guns = ['rifle', 'pistol'] as const;
   const weapons = [...guns, 'sniper', 'shotgun', 'mp5'] as const;
-  const reports = {
+  const additions = {
     gunshotOwn: per(weapons, 4, (g) => gunshot(s, g)),
     gunshot: per(weapons, 4, (g) => gunshot(s, g)),
     gunshotMid: per(weapons, 2, (g) => gunshotFar(s, g)),
     gunshotFar: per(weapons, 2, (g) => gunshotFar(s, g)),
     distantBurst: variants(3, () => distantBurst(s)),
+    botDeath: variants(4, () => botDeath(s)),
+    runStep: per(SURFACES, 3, (k) => footstep(s, k, 'run')),
+    landing: per(SURFACES, 2, (k) => footstep(s, k, 'land')),
+    hull: variants(3, () => casing(s, 'hull')),
+    magDrop: per(SURFACES, 2, (k) => magDrop(s, k)),
   };
   seed = 25; // Keep the other sounds' original seeds as the weapon list grows.
   s.seed(9001);
   const reverb = reverbIR(s);
   s.seed(9002);
-  const bank: SoundSamples = {
-    ...reports,
+  const first = {
+    ...additions,
     action: per(guns, 3, (g) => action(s, g)),
     crack: variants(3, () => crack(s)),
     ricochet: variants(4, () => ricochet(s)),
@@ -945,9 +968,12 @@ export function synthesize(sr: number): SoundSamples {
     reload: per(RELOAD_PARTS, 2, (p) => reloadPart(s, p)) as Record<ReloadPart, Mono[]>, // LATER_PARTS: below
     switchGun: variants(2, () => weaponSwitch(s, false)),
     switchGrenade: variants(2, () => weaponSwitch(s, true)),
-    casing: per(guns, 3, (g) => casing(s, g, false)),
-    casingSand: variants(3, () => casing(s, 'rifle', true)),
-    magDrop: variants(2, () => magDrop(s)),
+    casing: per(guns, 3, (g) => casing(s, g)),
+    casingSand: variants(3, () => casing(s, 'sand')),
+  };
+  seed += 2; // The original two magazine drops. Preserve the HUD, grenade and wind seeds.
+  const bank: SoundSamples = {
+    ...first,
     hitTick: variants(1, () => hitTick(s, false)),
     headTick: variants(1, () => hitTick(s, true)),
     killTick: variants(1, () => killTick(s)),
