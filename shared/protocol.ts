@@ -78,7 +78,16 @@ export type ServerMsg =
   /** Grenade `id` went off at `pos`. */
   | { t: 'explode'; id: number; pos: Vec3 }
   | { t: 'matchEnd'; winner: string | null; standings: Standing[]; restartIn: number }
-  | { t: 'matchStart' };
+  | { t: 'matchStart' }
+  /**
+   * XP you earned (sent to you alone; shared/rank.ts sets how much): for the kill of `victim`, the
+   * headshot bonus on top (sent after the kill's), or an assist on it (you hurt them this life and
+   * someone else finished them). Clients add it to the rank kept in the browser (src/game/progress.ts).
+   */
+  | { t: 'xp'; amount: number; reason: XpReason; victim: string };
+
+/** What XP was earned for. */
+export type XpReason = 'kill' | 'headshot' | 'assist';
 
 export type ClientMsg =
   /**

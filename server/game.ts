@@ -34,7 +34,8 @@ import { GRENADE_STEP, blastReach, keepCarry, stepGrenade, throwOrigin, throwVel
 import { ARENA, MAP_BOXES, SPAWN_POINTS } from '../shared/map';
 import { clamp, dist2D, dist3, isVec3, normalize, type Vec3 } from '../shared/math';
 import { bodyPoint, leanLimit, raycastWorld, rayPlayer, stepBody, type Body } from '../shared/physics';
-import type { ClientMsg, PelletEnd, Phase, PlayerSnapshot, ServerMsg, Standing } from '../shared/protocol';
+import type { ClientMsg, PelletEnd, Phase, PlayerSnapshot, ServerMsg, Standing, XpReason } from '../shared/protocol';
+import { assistXp, headshotXp, killXp } from '../shared/rank';
 import { Bot } from './bot';
 import { BotBrain } from './brain';
 import { TacticalBot } from './tacticalBot';
@@ -75,6 +76,8 @@ export class Player {
   kills = 0;
   deaths = 0;
   respawnAt = 0;
+  /** Who has hurt this player this life, and by how much: each of them but the killer gets an assist. */
+  damagedBy = new Map<Player, number>();
   /**
    * In the match: a human who joins waits outside it until they ask to join (`deploy`), so nobody
    * is shot while still on the join screen. Bots are always in.
@@ -413,6 +416,7 @@ export class Game {
     if (!self) {
       victim.bot?.onHurt(attacker, this.time, dealt);
       attacker.bot?.onDealt(victim, dealt, victim.hp <= 0);
+      if (dealt > 0) victim.damagedBy.set(attacker, (victim.damagedBy.get(attacker) ?? 0) + dealt);
     }
     if (victim.hp <= 0) {
       victim.alive = false;
@@ -424,8 +428,25 @@ export class Game {
       victim.bot?.onDeath(attacker, this.time);
       this.brain.onKill(attacker, victim);
       this.broadcast({ t: 'kill', killer: attacker.id, victim: victim.id, head, ...(cause === 'frag' ? { grenade: true } : {}) });
+      if (!self) this.awardXp(attacker, victim, head);
+      victim.damagedBy.clear();
       if (!self && attacker.kills >= this.rules.killLimit) this.endMatch();
     }
+  }
+
+  /**
+   * XP for a kill (shared/rank.ts: by the victim's difficulty) to the killer, with the headshot
+   * bonus if `head`, and for an assist to everyone else who hurt the victim this life. Only humans
+   * are told: bots have no rank.
+   */
+  private awardXp(killer: Player, victim: Player, head: boolean) {
+    const who = { bot: !!victim.bot, skill: victim.bot?.skill };
+    const give = (p: Player, amount: number, reason: XpReason) => {
+      if (amount > 0 && !p.bot) this.send(p, { t: 'xp', amount, reason, victim: victim.id });
+    };
+    give(killer, killXp(who), 'kill');
+    if (head) give(killer, headshotXp(who), 'headshot');
+    for (const p of victim.damagedBy.keys()) if (p !== killer && p !== victim) give(p, assistXp(who), 'assist');
   }
 
   private respawn(p: Player) {
@@ -451,6 +472,7 @@ export class Game {
     p.lastThrowAt = -99;
     p.spawnSeq++;
     p.history.clear(); // no sliding from where they died
+    p.damagedBy.clear();
     this.record(p);
     if (p.bot) p.bot.onSpawn();
     else this.send(p, { t: 'spawn', pos: pick.pos, yaw: pick.yaw, seq: p.spawnSeq, primary: p.primary });
